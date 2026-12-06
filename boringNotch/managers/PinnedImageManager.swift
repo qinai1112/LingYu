@@ -490,7 +490,10 @@ private final class PinnedImageContentView: NSView {
         menu.addItem(makeMenuItem("还原原始大小 (100%)", action: #selector(handleResetScale)))
 
         if sourceURL != nil {
+            menu.addItem(makeMenuItem("提取文字（OCR 复制）", action: #selector(handleExtractText)))
             menu.addItem(makeMenuItem("识图翻译", action: #selector(handleOCRTranslate)))
+            menu.addItem(makeMenuItem("一键抠图（去背景）", action: #selector(handleRemoveBackground)))
+            menu.addItem(makeMenuItem("识别二维码", action: #selector(handleDetectQR)))
         }
 
         menu.addItem(NSMenuItem.separator())
@@ -529,6 +532,27 @@ private final class PinnedImageContentView: NSView {
         currentOpacity = CGFloat(sender.tag) / 100.0
         window?.alphaValue = currentOpacity
         showHUD("透明 \(sender.tag)%")
+    }
+
+    @objc private func handleExtractText() {
+        guard let url = sourceURL else { return }
+        Task { @MainActor in
+            await ImageToolsManager.shared.extractTextOnly(from: url)
+        }
+    }
+
+    @objc private func handleRemoveBackground() {
+        guard let url = sourceURL else { return }
+        Task { @MainActor in
+            await ImageToolsManager.shared.removeBackground(from: url, addToScreenshots: true)
+        }
+    }
+
+    @objc private func handleDetectQR() {
+        guard let url = sourceURL else { return }
+        Task { @MainActor in
+            await ImageToolsManager.shared.detectQRCode(from: url)
+        }
     }
 
     @objc private func handleOCRTranslate() {

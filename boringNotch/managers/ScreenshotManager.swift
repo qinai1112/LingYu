@@ -189,6 +189,32 @@ final class ScreenshotManager: ObservableObject {
         }
     }
 
+    @discardableResult
+    func addProcessedImage(data: Data, suggestedFileName: String) async -> ScreenshotItem? {
+        guard let savedURL = saveLocally(fileName: suggestedFileName, data: data) else {
+            return nil
+        }
+
+        let item = ScreenshotItem(
+            id: savedURL.lastPathComponent,
+            url: savedURL,
+            fileName: savedURL.lastPathComponent,
+            createdAt: Date()
+        )
+
+        let thumb = await generateThumbnail(for: savedURL, maxPixelSize: 420)
+        if let thumb {
+            thumbnailCache[savedURL] = thumb
+        }
+
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+            items.removeAll { $0.id == item.id }
+            items.insert(item, at: 0)
+        }
+        enforceMaxCount()
+        return item
+    }
+
     private func saveLocally(fileName: String, data: Data) -> URL? {
         let fm = FileManager.default
         let dir = screenshotsDirectory

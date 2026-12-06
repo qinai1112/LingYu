@@ -97,6 +97,8 @@ struct ClipboardView: View {
                     .foregroundStyle(.gray)
             }
 
+            ImageToolStatusPill()
+
             if !manager.isMonitoring {
                 Button {
                     manager.setEnabled(true)
@@ -112,6 +114,23 @@ struct ClipboardView: View {
             }
 
             Spacer()
+
+            Button {
+                ImageToolsManager.shared.showQRCodeForCurrentClipboard()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "qrcode")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("转二维码")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .foregroundStyle(.white.opacity(0.88))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.white.opacity(0.09)))
+            }
+            .buttonStyle(.plain)
+            .help("将当前剪贴板文字/链接生成二维码，方便手机扫码打开")
 
             if hasUnpinnedItems {
                 Button {
@@ -243,12 +262,24 @@ private struct ClipboardCardView: View {
                                     action: pinImageToScreen
                                 )
                                 cardActionButton(
-                                    icon: "globe",
-                                    tint: Color.effectiveAccent,
-                                    help: "识图翻译",
-                                    action: translateImage
+                                    icon: "doc.text.viewfinder",
+                                    tint: .cyan,
+                                    help: "提取文字（OCR 复制）",
+                                    action: extractImageText
+                                )
+                                cardActionButton(
+                                    icon: "wand.and.stars",
+                                    tint: .purple,
+                                    help: "更多图像工具（抠图 / 二维码 / 翻译 / 压缩）",
+                                    action: presentImageToolsMenu
                                 )
                             } else {
+                                cardActionButton(
+                                    icon: "qrcode",
+                                    tint: .cyan,
+                                    help: "生成二维码（手机扫码）",
+                                    action: generateQRCode
+                                )
                                 cardActionButton(
                                     icon: "globe",
                                     tint: Color.effectiveAccent,
@@ -296,8 +327,15 @@ private struct ClipboardCardView: View {
             Button(item.isPinned ? "取消收藏" : "置顶收藏") { manager.togglePin(item) }
             if item.kind == .image {
                 Button("钉在屏幕上（贴图）") { pinImageToScreen() }
+                Button("提取文字（OCR 复制）") { extractImageText() }
                 Button("识图翻译") { translateImage() }
+                Divider()
+                Button("一键抠图（去背景）") { removeImageBackground() }
+                Button("识别二维码") { detectImageQRCode() }
+                Button("压缩为 JPG 并存至桌面") { compressImageToDesktop() }
+                Button("导出单页 PDF 到桌面") { exportImageToPDF() }
             } else {
+                Button("生成二维码（手机扫码）") { generateQRCode() }
                 Button("发送到翻译") { sendTextToTranslation() }
                 if item.kind == .link, let text = item.text, let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) {
                     Button("在浏览器中打开链接") { NSWorkspace.shared.open(url) }
@@ -409,6 +447,11 @@ private struct ClipboardCardView: View {
         }
     }
 
+    private func generateQRCode() {
+        guard let text = item.text else { return }
+        ImageToolsManager.shared.showQRCodePopup(for: text)
+    }
+
     private func sendTextToTranslation() {
         guard let text = item.text else { return }
         withAnimation(.smooth) {
@@ -420,6 +463,50 @@ private struct ClipboardCardView: View {
     private func pinImageToScreen() {
         guard let url = manager.imageURL(for: item) else { return }
         PinnedImageManager.shared.pin(imageURL: url)
+    }
+
+    private func extractImageText() {
+        guard let url = manager.imageURL(for: item) else { return }
+        Task { @MainActor in
+            await ImageToolsManager.shared.extractTextOnly(from: url)
+        }
+    }
+
+    private func removeImageBackground() {
+        guard let url = manager.imageURL(for: item) else { return }
+        Task { @MainActor in
+            await ImageToolsManager.shared.removeBackground(from: url, addToScreenshots: true)
+        }
+    }
+
+    private func detectImageQRCode() {
+        guard let url = manager.imageURL(for: item) else { return }
+        Task { @MainActor in
+            await ImageToolsManager.shared.detectQRCode(from: url)
+        }
+    }
+
+    private func compressImageToDesktop() {
+        guard let url = manager.imageURL(for: item) else { return }
+        Task { @MainActor in
+            await ImageToolsManager.shared.convertImage(url: url, preset: .compressJPEG, saveToDesktop: true, addToScreenshots: false)
+        }
+    }
+
+    private func exportImageToPDF() {
+        guard let url = manager.imageURL(for: item) else { return }
+        Task { @MainActor in
+            await ImageToolsManager.shared.exportImagesToPDF(urls: [url], suggestedTitle: "剪贴板图片")
+        }
+    }
+
+    private func presentImageToolsMenu() {
+        guard let url = manager.imageURL(for: item) else { return }
+        ImageToolsManager.shared.presentImageToolsMenu(
+            for: url,
+            isScreenshot: false,
+            onTranslate: translateImage
+        )
     }
 
     private func translateImage() {

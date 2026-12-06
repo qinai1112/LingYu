@@ -89,6 +89,7 @@
 		A1B2C3D42F00000E00AA0001 /* PinnedImageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000D00AA0001 /* PinnedImageManager.swift */; };
 		A1B2C3D42F00001000AA0001 /* CalculatorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000F00AA0001 /* CalculatorManager.swift */; };
 		A1B2C3D42F00001200AA0001 /* CalculatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001100AA0001 /* CalculatorView.swift */; };
+		A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */; };
 		1471A8592C6281BD0058408D /* BoringNotchWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1471A8582C6281BD0058408D /* BoringNotchWindow.swift */; };
 		149E0B972C737D00006418B1 /* WebcamManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149E0B962C737D00006418B1 /* WebcamManager.swift */; };
 		149E0B9A2C737D40006418B1 /* WebcamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149E0B992C737D40006418B1 /* WebcamView.swift */; };
@@ -266,6 +267,7 @@
 		A1B2C3D42F00000D00AA0001 /* PinnedImageManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedImageManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000F00AA0001 /* CalculatorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatorManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001100AA0001 /* CalculatorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatorView.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageToolsManager.swift; sourceTree = "<group>"; };
 		1471A8582C6281BD0058408D /* BoringNotchWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoringNotchWindow.swift; sourceTree = "<group>"; };
 		149E0B962C737D00006418B1 /* WebcamManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebcamManager.swift; sourceTree = "<group>"; };
 		149E0B992C737D40006418B1 /* WebcamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebcamView.swift; sourceTree = "<group>"; };
@@ -537,6 +539,7 @@
 				A1B2C3D42F00000900AA0001 /* ClipboardManager.swift */,
 				A1B2C3D42F00000D00AA0001 /* PinnedImageManager.swift */,
 				A1B2C3D42F00000F00AA0001 /* CalculatorManager.swift */,
+				A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */,
 				149E0B962C737D00006418B1 /* WebcamManager.swift */,
 				14C08BB52C8DE42D000F8AA0 /* CalendarManager.swift */,
 				B1F0A0012E60000100000001 /* BrightnessManager.swift */,
@@ -989,6 +992,7 @@
 				A1B2C3D42F00000E00AA0001 /* PinnedImageManager.swift in Sources */,
 				A1B2C3D42F00001000AA0001 /* CalculatorManager.swift in Sources */,
 				A1B2C3D42F00001200AA0001 /* CalculatorView.swift in Sources */,
+				A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */,
 				B1B112932C6A577E00093D8F /* MouseTracker.swift in Sources */,
 				B1C448962C9712C4001F0858 /* ActionBar.swift in Sources */,
 				118EBE312E9717DB00D54B5A /* URL+SecurityScoped.swift in Sources */,

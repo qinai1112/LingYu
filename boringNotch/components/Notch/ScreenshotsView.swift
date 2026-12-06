@@ -89,6 +89,8 @@ struct ScreenshotsView: View {
                     .foregroundStyle(.gray)
             }
 
+            ImageToolStatusPill()
+
             Spacer()
 
             if pinnedManager.pinnedCount > 0 {
@@ -108,6 +110,28 @@ struct ScreenshotsView: View {
                 }
                 .buttonStyle(.plain)
                 .help("关闭屏幕上所有悬浮置顶贴图")
+            }
+
+            if !manager.items.isEmpty {
+                Button {
+                    let orderedURLs = manager.items.reversed().map(\.url)
+                    Task { @MainActor in
+                        await ImageToolsManager.shared.exportImagesToPDF(urls: orderedURLs)
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "doc.richtext")
+                            .font(.system(size: 9.5, weight: .medium))
+                        Text("合 PDF")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                }
+                .buttonStyle(.plain)
+                .help("将当前全部截图按时间顺序合并为 1 个 PDF 并保存到桌面")
             }
 
             Button {
@@ -214,6 +238,11 @@ private struct ScreenshotCardView: View {
                 thumbnail: thumbnail,
                 onTap: onQuickLook,
                 onPin: performPinToScreen,
+                onExtractText: performExtractText,
+                onRemoveBackground: performRemoveBackground,
+                onDetectQR: performDetectQR,
+                onCompressJPEG: performCompressJPEG,
+                onExportPDF: performExportSinglePDF,
                 onTranslate: performOCRTranslate,
                 onCopy: performCopy,
                 onSaveToDesktop: performSaveToDesktop,
@@ -252,6 +281,12 @@ private struct ScreenshotCardView: View {
                             action: performPinToScreen
                         )
                         actionPill(
+                            icon: "doc.text.viewfinder",
+                            tint: .cyan,
+                            help: "纯文字提取（OCR 复制，不翻译）",
+                            action: performExtractText
+                        )
+                        actionPill(
                             icon: "globe",
                             tint: Color.effectiveAccent,
                             help: "识别图中文字并翻译",
@@ -264,16 +299,10 @@ private struct ScreenshotCardView: View {
                             action: performCopy
                         )
                         actionPill(
-                            icon: savedFeedback ? "checkmark" : "desktopcomputer",
-                            tint: savedFeedback ? .green : .white,
-                            help: "保存到桌面",
-                            action: performSaveToDesktop
-                        )
-                        actionPill(
-                            icon: "folder",
-                            tint: .white,
-                            help: "在访达中显示",
-                            action: { manager.revealInFinder(item) }
+                            icon: "wand.and.stars",
+                            tint: .purple,
+                            help: "更多图像工具（一键抠图 / 扫二维码 / 压缩转格式 / 存桌面）",
+                            action: presentToolsMenu
                         )
                     }
                     .padding(.horizontal, 6)
@@ -319,6 +348,47 @@ private struct ScreenshotCardView: View {
         PinnedImageManager.shared.pin(imageURL: item.url)
     }
 
+    private func performExtractText() {
+        Task { @MainActor in
+            await ImageToolsManager.shared.extractTextOnly(from: item.url)
+        }
+    }
+
+    private func performRemoveBackground() {
+        Task { @MainActor in
+            await ImageToolsManager.shared.removeBackground(from: item.url, addToScreenshots: true)
+        }
+    }
+
+    private func performDetectQR() {
+        Task { @MainActor in
+            await ImageToolsManager.shared.detectQRCode(from: item.url)
+        }
+    }
+
+    private func performCompressJPEG() {
+        Task { @MainActor in
+            await ImageToolsManager.shared.convertImage(url: item.url, preset: .compressJPEG, saveToDesktop: false, addToScreenshots: true)
+        }
+    }
+
+    private func performExportSinglePDF() {
+        let stem = item.url.deletingPathExtension().lastPathComponent
+        Task { @MainActor in
+            await ImageToolsManager.shared.exportImagesToPDF(urls: [item.url], suggestedTitle: stem)
+        }
+    }
+
+    private func presentToolsMenu() {
+        ImageToolsManager.shared.presentImageToolsMenu(
+            for: item.url,
+            isScreenshot: true,
+            onTranslate: performOCRTranslate,
+            onSaveOriginalToDesktop: performSaveToDesktop,
+            onRevealInFinder: { manager.revealInFinder(item) }
+        )
+    }
+
     private func performOCRTranslate() {
         withAnimation(.smooth) {
             BoringViewCoordinator.shared.currentView = .translation
@@ -345,6 +415,7 @@ private struct ScreenshotCardView: View {
         Task { @MainActor in
             let ok = await manager.saveToDesktop(item)
             if ok {
+                ImageToolsManager.shared.showToast("已保存原图到桌面")
                 withAnimation(.easeInOut(duration: 0.15)) {
                     savedFeedback = true
                 }
@@ -364,6 +435,11 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
     let thumbnail: NSImage?
     let onTap: () -> Void
     let onPin: () -> Void
+    let onExtractText: () -> Void
+    let onRemoveBackground: () -> Void
+    let onDetectQR: () -> Void
+    let onCompressJPEG: () -> Void
+    let onExportPDF: () -> Void
     let onTranslate: () -> Void
     let onCopy: () -> Void
     let onSaveToDesktop: () -> Void
@@ -386,6 +462,11 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         view.thumbnail = thumbnail
         view.onTap = onTap
         view.onPin = onPin
+        view.onExtractText = onExtractText
+        view.onRemoveBackground = onRemoveBackground
+        view.onDetectQR = onDetectQR
+        view.onCompressJPEG = onCompressJPEG
+        view.onExportPDF = onExportPDF
         view.onTranslate = onTranslate
         view.onCopy = onCopy
         view.onSaveToDesktop = onSaveToDesktop
@@ -399,6 +480,11 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         var thumbnail: NSImage?
         var onTap: (() -> Void)?
         var onPin: (() -> Void)?
+        var onExtractText: (() -> Void)?
+        var onRemoveBackground: (() -> Void)?
+        var onDetectQR: (() -> Void)?
+        var onCompressJPEG: (() -> Void)?
+        var onExportPDF: (() -> Void)?
         var onTranslate: (() -> Void)?
         var onCopy: (() -> Void)?
         var onSaveToDesktop: (() -> Void)?
@@ -442,7 +528,14 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         override func rightMouseDown(with event: NSEvent) {
             let menu = NSMenu()
             menu.addItem(makeItem(title: "钉在屏幕上（贴图）", action: #selector(handlePin)))
+            menu.addItem(makeItem(title: "提取文字（OCR 复制）", action: #selector(handleExtractText)))
             menu.addItem(makeItem(title: "识图翻译", action: #selector(handleTranslate)))
+            menu.addItem(NSMenuItem.separator())
+            menu.addItem(makeItem(title: "一键抠图（去背景）", action: #selector(handleRemoveBackground)))
+            menu.addItem(makeItem(title: "识别二维码", action: #selector(handleDetectQR)))
+            menu.addItem(makeItem(title: "智能压缩为 JPG", action: #selector(handleCompressJPEG)))
+            menu.addItem(makeItem(title: "导出单页 PDF 到桌面", action: #selector(handleExportPDF)))
+            menu.addItem(NSMenuItem.separator())
             menu.addItem(makeItem(title: "快速预览", action: #selector(handleQuickLook)))
             menu.addItem(makeItem(title: "复制图片", action: #selector(handleCopy)))
             menu.addItem(makeItem(title: "保存到桌面", action: #selector(handleSaveToDesktop)))
@@ -468,6 +561,11 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         }
 
         @objc private func handlePin() { onPin?() }
+        @objc private func handleExtractText() { onExtractText?() }
+        @objc private func handleRemoveBackground() { onRemoveBackground?() }
+        @objc private func handleDetectQR() { onDetectQR?() }
+        @objc private func handleCompressJPEG() { onCompressJPEG?() }
+        @objc private func handleExportPDF() { onExportPDF?() }
         @objc private func handleTranslate() { onTranslate?() }
         @objc private func handleQuickLook() { onTap?() }
         @objc private func handleCopy() { onCopy?() }
