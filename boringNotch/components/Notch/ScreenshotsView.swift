@@ -261,7 +261,11 @@ private struct ScreenshotCardView: View {
             isHovering = hovering
         }
         .task(id: item.url) {
-            thumbnail = manager.thumbnail(for: item) ?? await manager.loadThumbnailIfNeeded(for: item)
+            if let cached = manager.thumbnail(for: item) {
+                thumbnail = cached
+            } else {
+                thumbnail = await manager.loadThumbnailIfNeeded(for: item)
+            }
         }
     }
 
