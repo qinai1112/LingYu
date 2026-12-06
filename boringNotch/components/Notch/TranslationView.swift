@@ -20,16 +20,25 @@ struct TranslationView: View {
     @ObservedObject var manager = TranslationManager.shared
     @Default(.translationEngine) var engine
     @State private var copiedFeedback: Bool = false
+    @State private var showHistory: Bool = false
+    @State private var copiedHistoryID: UUID? = nil
 
     var body: some View {
         VStack(spacing: 6) {
             topBar
 
-            HStack(spacing: 8) {
-                sourcePane
-                outputPane
+            if showHistory {
+                historyPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            } else {
+                HStack(spacing: 8) {
+                    sourcePane
+                    outputPane
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, 4)
         .padding(.top, 2)
@@ -41,6 +50,20 @@ struct TranslationView: View {
         }
         .onDisappear {
             manager.releaseKeyboardFocus()
+        }
+        .onChange(of: manager.isTranslating) { _, translating in
+            if translating && showHistory {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    showHistory = false
+                }
+            }
+        }
+        .onChange(of: manager.isRecognizingOCR) { _, recognizing in
+            if recognizing && showHistory {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    showHistory = false
+                }
+            }
         }
     }
 
@@ -87,7 +110,33 @@ struct TranslationView: View {
             .buttonStyle(.plain)
             .help("点击打开翻译设置（切换苹果离线 / AI 接口）")
 
-            if let status = manager.statusMessage, !status.isEmpty {
+            // Translation history toggle pill
+            Button {
+                if !showHistory {
+                    manager.releaseKeyboardFocus()
+                }
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    showHistory.toggle()
+                }
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: showHistory ? "arrow.uturn.backward" : "clock.arrow.circlepath")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(showHistory ? "返回翻译" : (manager.history.isEmpty ? "历史" : "历史 \(manager.history.count)"))
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .foregroundStyle(showHistory ? Color.effectiveAccent : .white.opacity(0.85))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill(showHistory ? Color.effectiveAccent.opacity(0.18) : Color.white.opacity(0.08))
+                )
+            }
+            .buttonStyle(.plain)
+            .help(showHistory ? "返回翻译框" : "查看最近 20 条翻译历史")
+
+            if !showHistory, let status = manager.statusMessage, !status.isEmpty {
                 Text(status)
                     .font(.system(size: 10.5))
                     .foregroundStyle(.gray)
@@ -97,48 +146,71 @@ struct TranslationView: View {
 
             Spacer()
 
-            if manager.wantsKeyboardFocus {
-                Button {
-                    manager.releaseKeyboardFocus(reactivateFrontmostApp: true)
-                } label: {
-                    Text("完成输入")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color.effectiveAccent)
+            if showHistory {
+                if !manager.history.isEmpty {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            manager.clearHistory()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 9.5, weight: .medium))
+                            Text("清空历史")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.red.opacity(0.85))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.effectiveAccent.opacity(0.18)))
+                        .background(Capsule().fill(Color.red.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空所有翻译历史记录")
                 }
-                .buttonStyle(.plain)
-                .help("结束输入并释放焦点（也可按 Esc）")
-            }
-
-            Button {
-                manager.pasteAndTranslate()
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 10, weight: .medium))
-                    Text("粘贴")
-                        .font(.system(size: 10.5, weight: .medium))
+            } else {
+                if manager.wantsKeyboardFocus {
+                    Button {
+                        manager.releaseKeyboardFocus(reactivateFrontmostApp: true)
+                    } label: {
+                        Text("完成输入")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color.effectiveAccent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.effectiveAccent.opacity(0.18)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("结束输入并释放焦点（也可按 Esc）")
                 }
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(Color.white.opacity(0.09)))
-            }
-            .buttonStyle(.plain)
-            .help("粘贴剪贴板文字并立即翻译")
 
-            if !manager.sourceText.isEmpty || !manager.translatedText.isEmpty {
                 Button {
-                    manager.clearAll()
+                    manager.pasteAndTranslate()
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.gray)
+                    HStack(spacing: 3) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 10, weight: .medium))
+                        Text("粘贴")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.09)))
                 }
                 .buttonStyle(.plain)
-                .help("清空")
+                .help("粘贴剪贴板文字并立即翻译")
+
+                if !manager.sourceText.isEmpty || !manager.translatedText.isEmpty {
+                    Button {
+                        manager.clearAll()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.gray)
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空")
+                }
             }
         }
         .frame(height: 22)
@@ -309,6 +381,119 @@ struct TranslationView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var historyPane: some View {
+        Group {
+            if manager.history.isEmpty {
+                VStack(spacing: 5) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(.white.opacity(0.7))
+                    Text("暂无翻译历史")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                    Text("翻译成功后会自动保留最近 20 条记录，点击任意一条即可回填查看")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.gray)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.white.opacity(0.05))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
+                        )
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 5) {
+                        ForEach(manager.history) { entry in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(entry.pairLabel)
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(Color.effectiveAccent)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(Color.effectiveAccent.opacity(0.16)))
+
+                                        Text(entry.sourceText.replacingOccurrences(of: "\n", with: " "))
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(.white.opacity(0.92))
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                    }
+
+                                    Text(entry.translatedText.replacingOccurrences(of: "\n", with: " "))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.gray)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                HStack(spacing: 4) {
+                                    Button {
+                                        manager.copyText(entry.translatedText)
+                                        copiedHistoryID = entry.id
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .milliseconds(950))
+                                            if copiedHistoryID == entry.id {
+                                                copiedHistoryID = nil
+                                            }
+                                        }
+                                    } label: {
+                                        Image(systemName: copiedHistoryID == entry.id ? "checkmark" : "doc.on.doc")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(copiedHistoryID == entry.id ? .green : .white.opacity(0.85))
+                                            .frame(width: 22, height: 22)
+                                            .background(Circle().fill(Color.white.opacity(0.08)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("复制译文")
+
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.15)) {
+                                            manager.deleteHistoryItem(entry)
+                                        }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(.gray)
+                                            .frame(width: 22, height: 22)
+                                            .background(Circle().fill(Color.white.opacity(0.06)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("删除此条历史")
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color.white.opacity(0.06))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.8)
+                                    )
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .onTapGesture {
+                                manager.applyHistoryItem(entry)
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    showHistory = false
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+                .scrollIndicators(.never)
+            }
+        }
     }
 
     private func performCopy() {

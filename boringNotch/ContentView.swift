@@ -358,6 +358,8 @@ struct ContentView: View {
                         ScreenshotsView()
                     case .translation:
                         TranslationView()
+                    case .clipboard:
+                        ClipboardView()
                     }
                 }
                 .transition(

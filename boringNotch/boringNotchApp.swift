@@ -84,6 +84,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         MusicManager.shared.destroy()
         ScreenshotManager.shared.stopAndRestoreSynchronously()
+        ClipboardManager.shared.stopMonitoring()
+        PinnedImageManager.shared.closeAll()
         cleanupDragDetectors()
         cleanupWindows()
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
@@ -335,6 +337,34 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name.openNotchForTranslation, object: nil, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let mouseLocation = NSEvent.mouseLocation
+                var viewModel = self.vm
+                if Defaults[.showOnAllDisplays] {
+                    for screen in NSScreen.screens {
+                        if screen.frame.contains(mouseLocation),
+                           let uuid = screen.displayUUID,
+                           let screenViewModel = self.viewModels[uuid] {
+                            viewModel = screenViewModel
+                            break
+                        }
+                    }
+                }
+                self.closeNotchTask?.cancel()
+                self.closeNotchTask = nil
+                withAnimation(.smooth) {
+                    self.coordinator.currentView = .translation
+                }
+                if viewModel.notchState == .closed {
+                    viewModel.open()
+                }
+            }
+        }
+
         // Use closure-based observers for DistributedNotificationCenter and keep tokens for removal
         screenLockedObserver = DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name(rawValue: "com.apple.screenIsLocked"),
@@ -457,6 +487,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         setupDragDetectors()
         ScreenshotManager.shared.start()
+        ClipboardManager.shared.startMonitoring()
 
         if coordinator.firstLaunch {
             DispatchQueue.main.async {
@@ -639,6 +670,7 @@ extension Notification.Name {
     static let showOnAllDisplaysChanged = Notification.Name("showOnAllDisplaysChanged")
     static let automaticallySwitchDisplayChanged = Notification.Name("automaticallySwitchDisplayChanged")
     static let expandedDragDetectionChanged = Notification.Name("expandedDragDetectionChanged")
+    static let openNotchForTranslation = Notification.Name("openNotchForTranslation")
 }
 
 extension CGRect: @retroactive Hashable {

@@ -84,6 +84,9 @@
 		A1B2C3D42F00000400AA0001 /* ScreenshotsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000300AA0001 /* ScreenshotsView.swift */; };
 		A1B2C3D42F00000600AA0001 /* TranslationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000500AA0001 /* TranslationManager.swift */; };
 		A1B2C3D42F00000800AA0001 /* TranslationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000700AA0001 /* TranslationView.swift */; };
+		A1B2C3D42F00000A00AA0001 /* ClipboardManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000900AA0001 /* ClipboardManager.swift */; };
+		A1B2C3D42F00000C00AA0001 /* ClipboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000B00AA0001 /* ClipboardView.swift */; };
+		A1B2C3D42F00000E00AA0001 /* PinnedImageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000D00AA0001 /* PinnedImageManager.swift */; };
 		1471A8592C6281BD0058408D /* BoringNotchWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1471A8582C6281BD0058408D /* BoringNotchWindow.swift */; };
 		149E0B972C737D00006418B1 /* WebcamManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149E0B962C737D00006418B1 /* WebcamManager.swift */; };
 		149E0B9A2C737D40006418B1 /* WebcamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149E0B992C737D40006418B1 /* WebcamView.swift */; };
@@ -256,6 +259,9 @@
 		A1B2C3D42F00000300AA0001 /* ScreenshotsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotsView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000500AA0001 /* TranslationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000700AA0001 /* TranslationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationView.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00000900AA0001 /* ClipboardManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00000B00AA0001 /* ClipboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardView.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00000D00AA0001 /* PinnedImageManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedImageManager.swift; sourceTree = "<group>"; };
 		1471A8582C6281BD0058408D /* BoringNotchWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoringNotchWindow.swift; sourceTree = "<group>"; };
 		149E0B962C737D00006418B1 /* WebcamManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebcamManager.swift; sourceTree = "<group>"; };
 		149E0B992C737D40006418B1 /* WebcamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebcamView.swift; sourceTree = "<group>"; };
@@ -524,6 +530,8 @@
 				147163992C5D35FF0068B555 /* MusicManager.swift */,
 				A1B2C3D42F00000100AA0001 /* ScreenshotManager.swift */,
 				A1B2C3D42F00000500AA0001 /* TranslationManager.swift */,
+				A1B2C3D42F00000900AA0001 /* ClipboardManager.swift */,
+				A1B2C3D42F00000D00AA0001 /* PinnedImageManager.swift */,
 				149E0B962C737D00006418B1 /* WebcamManager.swift */,
 				14C08BB52C8DE42D000F8AA0 /* CalendarManager.swift */,
 				B1F0A0012E60000100000001 /* BrightnessManager.swift */,
@@ -719,6 +727,7 @@
 				9AB0C6BB2C73C9CB00F7CD30 /* NotchHomeView.swift */,
 				A1B2C3D42F00000300AA0001 /* ScreenshotsView.swift */,
 				A1B2C3D42F00000700AA0001 /* TranslationView.swift */,
+				A1B2C3D42F00000B00AA0001 /* ClipboardView.swift */,
 				14D570C52C5F38210011E668 /* BoringHeader.swift */,
 				14D570D12C5F6C6A0011E668 /* BoringExtrasMenu.swift */,
 				1471A8582C6281BD0058408D /* BoringNotchWindow.swift */,
@@ -969,6 +978,9 @@
 				A1B2C3D42F00000400AA0001 /* ScreenshotsView.swift in Sources */,
 				A1B2C3D42F00000600AA0001 /* TranslationManager.swift in Sources */,
 				A1B2C3D42F00000800AA0001 /* TranslationView.swift in Sources */,
+				A1B2C3D42F00000A00AA0001 /* ClipboardManager.swift in Sources */,
+				A1B2C3D42F00000C00AA0001 /* ClipboardView.swift in Sources */,
+				A1B2C3D42F00000E00AA0001 /* PinnedImageManager.swift in Sources */,
 				B1B112932C6A577E00093D8F /* MouseTracker.swift in Sources */,
 				B1C448962C9712C4001F0858 /* ActionBar.swift in Sources */,
 				118EBE312E9717DB00D54B5A /* URL+SecurityScoped.swift in Sources */,

@@ -50,7 +50,15 @@ struct ExpandedItem {
 class BoringViewCoordinator: ObservableObject {
     static let shared = BoringViewCoordinator()
 
-    @Published var currentView: NotchViews = .home
+    @AppStorage("lastSelectedNotchView") private var lastSelectedNotchViewRaw: String = NotchViews.home.rawValue
+
+    @Published var currentView: NotchViews = .home {
+        didSet {
+            if lastSelectedNotchViewRaw != currentView.rawValue {
+                lastSelectedNotchViewRaw = currentView.rawValue
+            }
+        }
+    }
     @Published var helloAnimationRunning: Bool = false
     private var sneakPeekDispatch: DispatchWorkItem?
     private var expandingViewDispatch: DispatchWorkItem?
@@ -72,7 +80,7 @@ class BoringViewCoordinator: ObservableObject {
         }
     }
 
-    @AppStorage("openLastTabByDefault") var openLastTabByDefault: Bool = false {
+    @AppStorage("openLastTabByDefault") var openLastTabByDefault: Bool = true {
         didSet {
             if openLastTabByDefault {
                 alwaysShowTabs = true
@@ -122,6 +130,9 @@ class BoringViewCoordinator: ObservableObject {
         }
         
         selectedScreenUUID = preferredScreenUUID ?? NSScreen.main?.displayUUID ?? ""
+        if openLastTabByDefault, let savedView = NotchViews(rawValue: lastSelectedNotchViewRaw) {
+            currentView = savedView
+        }
         // Observe changes to accessibility authorization and react accordingly
         accessibilityObserver = NotificationCenter.default.addObserver(
             forName: Notification.Name.accessibilityAuthorizationChanged,

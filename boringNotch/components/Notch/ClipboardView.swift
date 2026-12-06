@@ -1,0 +1,434 @@
+//
+//  ClipboardView.swift
+//  boringNotch
+//
+//  Fifth notch tab: horizontal clipboard history cards supporting text, links, images,
+//  favorites pinning, one-click copy, send-to-translation, and floating image pinning.
+//
+
+import AppKit
+import Defaults
+import SwiftUI
+
+private enum ClipboardFilter: String, CaseIterable {
+    case all = "全部"
+    case pinned = "收藏"
+    case images = "图片"
+}
+
+struct ClipboardView: View {
+    @EnvironmentObject var vm: BoringViewModel
+    @ObservedObject var manager = ClipboardManager.shared
+    @State private var filter: ClipboardFilter = .all
+
+    private var filteredItems: [ClipboardItem] {
+        switch filter {
+        case .all:
+            return manager.items
+        case .pinned:
+            return manager.items.filter(\.isPinned)
+        case .images:
+            return manager.items.filter { $0.kind == .image }
+        }
+    }
+
+    private var hasUnpinnedItems: Bool {
+        manager.items.contains { !$0.isPinned }
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            topBar
+
+            if filteredItems.isEmpty {
+                emptyState
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 9) {
+                        ForEach(filteredItems) { item in
+                            ClipboardCardView(item: item)
+                                .transition(.asymmetric(
+                                    insertion: .scale(scale: 0.85).combined(with: .opacity),
+                                    removal: .scale(scale: 0.85).combined(with: .opacity)
+                                ))
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.never)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 6) {
+            // Filter pills
+            HStack(spacing: 2) {
+                ForEach(ClipboardFilter.allCases, id: \.self) { option in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            filter = option
+                        }
+                    } label: {
+                        Text(option.rawValue)
+                            .font(.system(size: 11, weight: filter == option ? .semibold : .regular))
+                            .foregroundStyle(filter == option ? .white : .gray)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule()
+                                    .fill(filter == option ? Color.white.opacity(0.16) : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(1)
+            .background(Capsule().fill(Color.white.opacity(0.06)))
+
+            if !filteredItems.isEmpty {
+                Text("\(filteredItems.count) 条")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.gray)
+            }
+
+            if !manager.isMonitoring {
+                Button {
+                    manager.setEnabled(true)
+                } label: {
+                    Text("已暂停 · 点击开启")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.orange.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer()
+
+            if hasUnpinnedItems {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        manager.clearUnpinned()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10, weight: .medium))
+                        Text("清空")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(.red.opacity(0.85))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.red.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+                .help("清空未收藏的剪贴板记录（保留已收藏项）")
+            }
+        }
+        .frame(height: 22)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 5) {
+            Image(systemName: filter == .pinned ? "star" : (filter == .images ? "photo" : "doc.on.clipboard"))
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(.white.opacity(0.75))
+
+            Text(emptyTitle)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.85))
+
+            Text("自动记录复制的文字、链接与图片 · 点击卡片即刻复制 · 已过滤密码管理器隐私数据")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.gray)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white.opacity(0.1), style: StrokeStyle(lineWidth: 1.5, dash: [6]))
+        )
+    }
+
+    private var emptyTitle: String {
+        switch filter {
+        case .all: return "剪贴板历史还是空的"
+        case .pinned: return "还没有收藏的常用条目"
+        case .images: return "还没有复制过图片"
+        }
+    }
+}
+
+// MARK: - Individual Clipboard Card
+
+private struct ClipboardCardView: View {
+    let item: ClipboardItem
+
+    @ObservedObject var manager = ClipboardManager.shared
+    @State private var thumbnail: NSImage?
+    @State private var isHovering: Bool = false
+    @State private var copiedFeedback: Bool = false
+
+    private let cardWidth: CGFloat = 166
+    private let cardHeight: CGFloat = 96
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(isHovering ? 0.095 : 0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            copiedFeedback
+                                ? Color.green.opacity(0.85)
+                                : (item.isPinned ? Color.yellow.opacity(0.45) : (isHovering ? Color.white.opacity(0.35) : Color.white.opacity(0.12))),
+                            lineWidth: (copiedFeedback || isHovering) ? 1.35 : 1
+                        )
+                )
+
+            if item.kind == .image {
+                imageContent
+            } else {
+                textContent
+            }
+
+            // Copied feedback badge
+            if copiedFeedback {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("已复制")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.green.opacity(0.88)))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+            }
+
+            // Hover quick action bar
+            if isHovering && !copiedFeedback {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        HStack(spacing: 3) {
+                            cardActionButton(
+                                icon: item.isPinned ? "star.fill" : "star",
+                                tint: item.isPinned ? .yellow : .white,
+                                help: item.isPinned ? "取消收藏" : "置顶收藏",
+                                action: {
+                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                        manager.togglePin(item)
+                                    }
+                                }
+                            )
+
+                            if item.kind == .image {
+                                cardActionButton(
+                                    icon: "pin.fill",
+                                    tint: .orange,
+                                    help: "钉在屏幕上（贴图）",
+                                    action: pinImageToScreen
+                                )
+                                cardActionButton(
+                                    icon: "globe",
+                                    tint: Color.effectiveAccent,
+                                    help: "识图翻译",
+                                    action: translateImage
+                                )
+                            } else {
+                                cardActionButton(
+                                    icon: "globe",
+                                    tint: Color.effectiveAccent,
+                                    help: "发送到翻译",
+                                    action: sendTextToTranslation
+                                )
+                            }
+
+                            cardActionButton(
+                                icon: "xmark",
+                                tint: .white.opacity(0.85),
+                                help: "删除记录",
+                                action: {
+                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                        manager.delete(item)
+                                    }
+                                }
+                            )
+                        }
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule()
+                                .fill(Color.black.opacity(0.8))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.7))
+                        )
+                    }
+                    .padding(5)
+                }
+                .transition(.opacity)
+            }
+        }
+        .frame(width: cardWidth, height: cardHeight)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onTapGesture {
+            performCopy()
+        }
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovering = hovering
+            }
+        }
+        .contextMenu {
+            Button("复制") { performCopy() }
+            Button(item.isPinned ? "取消收藏" : "置顶收藏") { manager.togglePin(item) }
+            if item.kind == .image {
+                Button("钉在屏幕上（贴图）") { pinImageToScreen() }
+                Button("识图翻译") { translateImage() }
+            } else {
+                Button("发送到翻译") { sendTextToTranslation() }
+                if item.kind == .link, let text = item.text, let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    Button("在浏览器中打开链接") { NSWorkspace.shared.open(url) }
+                }
+            }
+            Divider()
+            Button("删除", role: .destructive) { manager.delete(item) }
+        }
+        .task(id: item.imageFileName) {
+            guard item.kind == .image else { return }
+            if let cached = manager.cachedThumbnail(for: item) {
+                thumbnail = cached
+            } else {
+                thumbnail = await manager.loadThumbnailIfNeeded(for: item)
+            }
+        }
+    }
+
+    private var textContent: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Image(systemName: item.kind == .link ? "link" : "text.alignleft")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(item.kind == .link ? Color.cyan : Color.white.opacity(0.65))
+
+                Text(item.shortRelativeTime)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.gray)
+
+                Spacer()
+
+                if item.isPinned {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.yellow)
+                }
+            }
+
+            Text(item.previewText)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+    }
+
+    private var imageContent: some View {
+        ZStack(alignment: .topLeading) {
+            if let img = thumbnail {
+                Image(nsImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: cardWidth, height: cardHeight)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            HStack(spacing: 4) {
+                if let w = item.pixelWidth, let h = item.pixelHeight {
+                    Text("\(w)×\(h)")
+                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.black.opacity(0.62)))
+                }
+                Spacer()
+                if item.isPinned {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.yellow)
+                        .padding(4)
+                        .background(Circle().fill(Color.black.opacity(0.62)))
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private func cardActionButton(icon: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 20, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func performCopy() {
+        manager.copyItem(item)
+        withAnimation(.easeInOut(duration: 0.14)) {
+            copiedFeedback = true
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(950))
+            withAnimation(.easeInOut(duration: 0.18)) {
+                copiedFeedback = false
+            }
+        }
+    }
+
+    private func sendTextToTranslation() {
+        guard let text = item.text else { return }
+        withAnimation(.smooth) {
+            BoringViewCoordinator.shared.currentView = .translation
+        }
+        TranslationManager.shared.translateText(text, originHint: "剪贴板历史")
+    }
+
+    private func pinImageToScreen() {
+        guard let url = manager.imageURL(for: item) else { return }
+        PinnedImageManager.shared.pin(imageURL: url)
+    }
+
+    private func translateImage() {
+        guard let url = manager.imageURL(for: item) else { return }
+        withAnimation(.smooth) {
+            BoringViewCoordinator.shared.currentView = .translation
+        }
+        Task { @MainActor in
+            await TranslationManager.shared.recognizeAndTranslateImage(url: url)
+        }
+    }
+}

@@ -15,6 +15,7 @@ import SwiftUI
 struct ScreenshotsView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var manager = ScreenshotManager.shared
+    @ObservedObject var pinnedManager = PinnedImageManager.shared
     @State private var quickLookURL: URL?
 
     private var allURLs: [URL] {
@@ -90,6 +91,25 @@ struct ScreenshotsView: View {
 
             Spacer()
 
+            if pinnedManager.pinnedCount > 0 {
+                Button {
+                    pinnedManager.closeAll()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "pin.slash.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("收起贴图(\(pinnedManager.pinnedCount))")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.orange.opacity(0.15)))
+                }
+                .buttonStyle(.plain)
+                .help("关闭屏幕上所有悬浮置顶贴图")
+            }
+
             Button {
                 manager.openScreenshotsFolder()
             } label: {
@@ -159,7 +179,7 @@ private struct ScreenshotCardView: View {
     @State private var copiedFeedback: Bool = false
     @State private var savedFeedback: Bool = false
 
-    private let cardWidth: CGFloat = 138
+    private let cardWidth: CGFloat = 152
     private let cardHeight: CGFloat = 96
 
     var body: some View {
@@ -193,6 +213,7 @@ private struct ScreenshotCardView: View {
                 item: item,
                 thumbnail: thumbnail,
                 onTap: onQuickLook,
+                onPin: performPinToScreen,
                 onTranslate: performOCRTranslate,
                 onCopy: performCopy,
                 onSaveToDesktop: performSaveToDesktop,
@@ -223,7 +244,13 @@ private struct ScreenshotCardView: View {
 
                     Spacer()
 
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
+                        actionPill(
+                            icon: "pin.fill",
+                            tint: .orange,
+                            help: "钉在屏幕上（贴图置顶）",
+                            action: performPinToScreen
+                        )
                         actionPill(
                             icon: "globe",
                             tint: Color.effectiveAccent,
@@ -288,6 +315,10 @@ private struct ScreenshotCardView: View {
         .help(help)
     }
 
+    private func performPinToScreen() {
+        PinnedImageManager.shared.pin(imageURL: item.url)
+    }
+
     private func performOCRTranslate() {
         withAnimation(.smooth) {
             BoringViewCoordinator.shared.currentView = .translation
@@ -332,6 +363,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
     let item: ScreenshotItem
     let thumbnail: NSImage?
     let onTap: () -> Void
+    let onPin: () -> Void
     let onTranslate: () -> Void
     let onCopy: () -> Void
     let onSaveToDesktop: () -> Void
@@ -353,6 +385,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         view.item = item
         view.thumbnail = thumbnail
         view.onTap = onTap
+        view.onPin = onPin
         view.onTranslate = onTranslate
         view.onCopy = onCopy
         view.onSaveToDesktop = onSaveToDesktop
@@ -365,6 +398,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         var item: ScreenshotItem!
         var thumbnail: NSImage?
         var onTap: (() -> Void)?
+        var onPin: (() -> Void)?
         var onTranslate: (() -> Void)?
         var onCopy: (() -> Void)?
         var onSaveToDesktop: (() -> Void)?
@@ -407,6 +441,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
 
         override func rightMouseDown(with event: NSEvent) {
             let menu = NSMenu()
+            menu.addItem(makeItem(title: "钉在屏幕上（贴图）", action: #selector(handlePin)))
             menu.addItem(makeItem(title: "识图翻译", action: #selector(handleTranslate)))
             menu.addItem(makeItem(title: "快速预览", action: #selector(handleQuickLook)))
             menu.addItem(makeItem(title: "复制图片", action: #selector(handleCopy)))
@@ -432,6 +467,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
             return menuItem
         }
 
+        @objc private func handlePin() { onPin?() }
         @objc private func handleTranslate() { onTranslate?() }
         @objc private func handleQuickLook() { onTap?() }
         @objc private func handleCopy() { onCopy?() }

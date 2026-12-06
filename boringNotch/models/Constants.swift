@@ -257,6 +257,10 @@ extension Defaults.Keys {
     static let translationLastTranslatedText = Key<String>("translationLastTranslatedText", default: "")
     static let translationLastPairLabel = Key<String>("translationLastPairLabel", default: "英 → 中")
     static let translationLastTargetIsChinese = Key<Bool>("translationLastTargetIsChinese", default: true)
+
+    // MARK: Clipboard History
+    static let enableClipboardHistory = Key<Bool>("enableClipboardHistory", default: true)
+    static let clipboardHistoryMaxCount = Key<Int>("clipboardHistoryMaxCount", default: 50)
     
     // MARK: Calendar
     static let calendarSelectionState = Key<CalendarSelectionState>("calendarSelectionState", default: .all)

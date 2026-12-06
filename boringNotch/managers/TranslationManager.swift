@@ -24,6 +24,15 @@ enum AppleTranslationPackStatus: Equatable {
     case unsupported
 }
 
+struct TranslationHistoryItem: Identifiable, Codable, Equatable {
+    let id: UUID
+    let sourceText: String
+    let translatedText: String
+    let pairLabel: String
+    let targetIsChinese: Bool
+    let timestamp: Date
+}
+
 #if canImport(Translation)
 @available(macOS 15.0, *)
 @MainActor
@@ -100,6 +109,7 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
     @Published var applePackStatus: AppleTranslationPackStatus = .unknown
     @Published var isDownloadingPack: Bool = false
     @Published var isSpeaking: Bool = false
+    @Published private(set) var history: [TranslationHistoryItem] = []
 
     /// While true, the floating notch NSPanel allows key focus for typing and won't auto-close on mouse exit.
     @Published var wantsKeyboardFocus: Bool = false
@@ -108,8 +118,17 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
     private var aiRequestTask: Task<Void, Never>?
     private var pendingAppleRequestID: UUID?
     private var pendingAppleText: String?
+    private var pendingApplePairLabel: String = "英 → 中"
+    private var pendingAppleTargetIsChinese: Bool = true
     private var activeRequestID: UUID = UUID()
     private let synthesizer = AVSpeechSynthesizer()
+    private let maxHistoryCount: Int = 20
+
+    private var historyFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("boringNotch/translation_history.json")
+    }
 
     private override init() {
         super.init()
@@ -117,6 +136,7 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
         self.translatedText = Defaults[.translationLastTranslatedText]
         self.resolvedPairLabel = Defaults[.translationLastPairLabel]
         self.targetIsChinese = Defaults[.translationLastTargetIsChinese]
+        self.loadHistoryFromDisk()
         synthesizer.delegate = self
         Task {
             await refreshApplePackStatus()
@@ -315,27 +335,31 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
         statusMessage = "未检测到选中文字，可直接输入或复制后再试"
     }
 
-    // MARK: - Trigger 3: Vision OCR on Screenshot -> Translate
+    // MARK: - Trigger 3: Vision OCR on Screenshot / Image -> Translate
 
     func recognizeAndTranslateScreenshot(_ item: ScreenshotItem) async {
+        await recognizeAndTranslateImage(url: item.url)
+    }
+
+    func recognizeAndTranslateImage(url: URL) async {
         debounceTask?.cancel()
         aiRequestTask?.cancel()
         errorMessage = nil
         translatedText = ""
         isRecognizingOCR = true
-        statusMessage = "正在识别截图文字…"
+        statusMessage = "正在识别图片文字…"
 
-        let recognized = await performVisionOCR(imageURL: item.url)
+        let recognized = await performVisionOCR(imageURL: url)
         isRecognizingOCR = false
 
         guard let text = recognized?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             sourceText = ""
             statusMessage = nil
-            errorMessage = "未在截图中识别到文字"
+            errorMessage = "未在图片中识别到文字"
             return
         }
 
-        translateText(text, originHint: "截图识字翻译")
+        translateText(text, originHint: "识图翻译")
     }
 
     private nonisolated func performVisionOCR(imageURL: URL) async -> String? {
@@ -404,6 +428,12 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
                     self.translatedText = result
                     self.errorMessage = nil
                     self.isTranslating = false
+                    self.recordHistory(
+                        source: cleaned,
+                        translated: result,
+                        pairLabel: pair.label,
+                        targetIsChinese: pair.targetIsZh
+                    )
                 } catch {
                     guard !Task.isCancelled, self.activeRequestID == reqID else { return }
                     self.errorMessage = error.localizedDescription
@@ -423,6 +453,8 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
                     if #available(macOS 15.0, *) {
                         self.pendingAppleRequestID = reqID
                         self.pendingAppleText = cleaned
+                        self.pendingApplePairLabel = pair.label
+                        self.pendingAppleTargetIsChinese = pair.targetIsZh
                         AppleTranslationSessionBridge.shared.triggerNotchTranslation(
                             source: pair.source,
                             target: pair.target
@@ -457,6 +489,8 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
             return
         }
 
+        let pairLabel = pendingApplePairLabel
+        let isZh = pendingAppleTargetIsChinese
         pendingAppleRequestID = nil
         pendingAppleText = nil
 
@@ -466,6 +500,12 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
             translatedText = response.targetText
             errorMessage = nil
             isTranslating = false
+            recordHistory(
+                source: text,
+                translated: response.targetText,
+                pairLabel: pairLabel,
+                targetIsChinese: isZh
+            )
         } catch {
             guard activeRequestID == reqID else { return }
             errorMessage = "翻译失败：\(error.localizedDescription)"
@@ -569,6 +609,78 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
             return .success(output)
         } catch {
             return .failure(error)
+        }
+    }
+
+    // MARK: - Translation History (Recent 20)
+
+    private func recordHistory(source: String, translated: String, pairLabel: String, targetIsChinese: Bool) {
+        let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTranslated = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSource.isEmpty, !trimmedTranslated.isEmpty else { return }
+
+        history.removeAll { $0.sourceText == trimmedSource && $0.pairLabel == pairLabel }
+        let entry = TranslationHistoryItem(
+            id: UUID(),
+            sourceText: trimmedSource,
+            translatedText: trimmedTranslated,
+            pairLabel: pairLabel,
+            targetIsChinese: targetIsChinese,
+            timestamp: Date()
+        )
+        history.insert(entry, at: 0)
+        if history.count > maxHistoryCount {
+            history = Array(history.prefix(maxHistoryCount))
+        }
+        saveHistoryToDisk()
+    }
+
+    func applyHistoryItem(_ item: TranslationHistoryItem) {
+        debounceTask?.cancel()
+        aiRequestTask?.cancel()
+        stopSpeaking()
+        activeRequestID = UUID()
+        isTranslating = false
+        isRecognizingOCR = false
+        errorMessage = nil
+        sourceText = item.sourceText
+        translatedText = item.translatedText
+        resolvedPairLabel = item.pairLabel
+        targetIsChinese = item.targetIsChinese
+        statusMessage = "已加载历史记录"
+    }
+
+    func deleteHistoryItem(_ item: TranslationHistoryItem) {
+        history.removeAll { $0.id == item.id }
+        saveHistoryToDisk()
+    }
+
+    func clearHistory() {
+        history.removeAll()
+        saveHistoryToDisk()
+    }
+
+    func copyText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(trimmed, forType: .string)
+    }
+
+    private func loadHistoryFromDisk() {
+        guard let data = try? Data(contentsOf: historyFileURL),
+              let decoded = try? JSONDecoder().decode([TranslationHistoryItem].self, from: data) else {
+            return
+        }
+        history = Array(decoded.prefix(maxHistoryCount))
+    }
+
+    private func saveHistoryToDisk() {
+        let dir = historyFileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(history) {
+            try? data.write(to: historyFileURL, options: .atomic)
         }
     }
 

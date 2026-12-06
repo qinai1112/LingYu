@@ -24,11 +24,12 @@ public enum NotchState {
     case open
 }
 
-public enum NotchViews {
+public enum NotchViews: String {
     case home
     case shelf
     case screenshots
     case translation
+    case clipboard
 }
 
 enum SettingsEnum {

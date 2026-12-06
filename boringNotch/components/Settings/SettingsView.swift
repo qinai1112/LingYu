@@ -54,6 +54,9 @@ struct SettingsView: View {
                 NavigationLink(value: "Translation") {
                     Label("翻译", systemImage: "globe")
                 }
+                NavigationLink(value: "Clipboard") {
+                    Label("剪贴板", systemImage: "doc.on.clipboard")
+                }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
@@ -90,6 +93,8 @@ struct SettingsView: View {
                     ScreenshotsSettings()
                 case "Translation":
                     TranslationSettings()
+                case "Clipboard":
+                    ClipboardSettings()
                 case "Shortcuts":
                     Shortcuts()
                 case "Extensions":
@@ -1104,6 +1109,62 @@ struct TranslationSettings: View {
             apiModel = model
         }
         .controlSize(.small)
+    }
+}
+
+struct ClipboardSettings: View {
+    @ObservedObject var manager = ClipboardManager.shared
+    @Default(.enableClipboardHistory) var enableClipboardHistory
+    @Default(.clipboardHistoryMaxCount) var clipboardHistoryMaxCount
+
+    var body: some View {
+        Form {
+            Section {
+                Defaults.Toggle(key: .enableClipboardHistory) {
+                    Text("自动记录剪贴板历史")
+                }
+                Stepper(value: $clipboardHistoryMaxCount, in: 20...100, step: 10) {
+                    HStack {
+                        Text("最多保留普通历史条数")
+                        Spacer()
+                        Text("\(clipboardHistoryMaxCount) 条")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("剪贴板记录设置")
+            } footer: {
+                Text("自动记录你复制的文字、链接和图片，点击灵动岛「剪贴板」卡片即可重新复制；置顶收藏的条目不受数量上限影响，并会自动跳过密码管理器产生的敏感内容。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                HStack {
+                    Text("当前已保存记录")
+                    Spacer()
+                    let pinnedCount = manager.items.filter(\.isPinned).count
+                    Text("\(manager.items.count) 条（含收藏 \(pinnedCount) 条）")
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("清空未收藏记录") {
+                        manager.clearUnpinned()
+                    }
+                    .disabled(!manager.items.contains { !$0.isPinned })
+
+                    Spacer()
+
+                    Button("清空全部（含收藏）", role: .destructive) {
+                        manager.clearAll()
+                    }
+                    .disabled(manager.items.isEmpty)
+                }
+            } header: {
+                Text("存储管理")
+            }
+        }
+        .navigationTitle("剪贴板")
     }
 }
 

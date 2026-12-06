@@ -211,11 +211,12 @@ class BoringViewModel: NSObject, ObservableObject {
         TranslationManager.shared.releaseKeyboardFocus()
         TranslationManager.shared.stopSpeaking()
 
-        // Set the current view to shelf if it contains files and the user enables openShelfByDefault
-        // Otherwise, if the user has not enabled openLastShelfByDefault, set the view to home
-    if !ShelfStateViewModel.shared.isEmpty && Defaults[.openShelfByDefault] {
+        // Priority 1: keep the page active before closing when openLastTabByDefault is enabled
+        if coordinator.openLastTabByDefault {
+            // Preserve coordinator.currentView as-is
+        } else if !ShelfStateViewModel.shared.isEmpty && Defaults[.openShelfByDefault] {
             coordinator.currentView = .shelf
-        } else if !coordinator.openLastTabByDefault {
+        } else {
             coordinator.currentView = .home
         }
     }

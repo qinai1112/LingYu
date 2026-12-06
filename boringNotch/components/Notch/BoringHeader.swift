@@ -12,27 +12,36 @@ struct BoringHeader: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @StateObject var tvm = ShelfStateViewModel.shared
+
+    private var hasHardwareNotch: Bool {
+        (NSScreen.screen(withUUID: coordinator.selectedScreenUUID)?.safeAreaInsets.top ?? 0) > 0
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: hasHardwareNotch ? 0 : 8) {
             HStack {
-                if (!tvm.isEmpty || coordinator.alwaysShowTabs || !ScreenshotManager.shared.items.isEmpty || Defaults[.enableScreenshotCapture]) && (Defaults[.boringShelf] || Defaults[.enableScreenshotCapture]) {
-                    TabSelectionView()
+                if coordinator.alwaysShowTabs || !tvm.isEmpty || !ScreenshotManager.shared.items.isEmpty || Defaults[.enableScreenshotCapture] || Defaults[.enableClipboardHistory] {
+                    TabSelectionView(showLabels: !hasHardwareNotch)
                 } else if vm.notchState == .open {
                     EmptyView()
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: hasHardwareNotch ? .infinity : nil, alignment: .leading)
             .opacity(vm.notchState == .closed ? 0 : 1)
             .blur(radius: vm.notchState == .closed ? 20 : 0)
             .zIndex(2)
 
             if vm.notchState == .open {
-                Rectangle()
-                    .fill(NSScreen.screen(withUUID: coordinator.selectedScreenUUID)?.safeAreaInsets.top ?? 0 > 0 ? .black : .clear)
-                    .frame(width: vm.closedNotchSize.width)
-                    .mask {
-                        NotchShape()
-                    }
+                if hasHardwareNotch {
+                    Rectangle()
+                        .fill(.black)
+                        .frame(width: vm.closedNotchSize.width)
+                        .mask {
+                            NotchShape()
+                        }
+                } else {
+                    Spacer(minLength: 8)
+                }
             }
 
             HStack(spacing: 4) {
@@ -95,12 +104,13 @@ struct BoringHeader: View {
                                     }
                             }
                             .buttonStyle(PlainButtonStyle())
+                            .help("设置")
                         }
                     }
                 }
             }
             .font(.system(.headline, design: .rounded))
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(maxWidth: hasHardwareNotch ? .infinity : nil, alignment: .trailing)
             .opacity(vm.notchState == .closed ? 0 : 1)
             .blur(radius: vm.notchState == .closed ? 20 : 0)
             .zIndex(2)
