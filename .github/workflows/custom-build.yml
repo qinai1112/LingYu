@@ -52,7 +52,20 @@ jobs:
             ls -la "$RUNNER_TEMP/DerivedData/Build/Products/Release" || true
             exit 1
           fi
-          codesign -dv --verbose=2 "$APP_PATH" || true
+          # Re-sign embedded frameworks and app ad-hoc (preserving entitlements) so Team IDs match under macOS dyld
+          mkdir -p "$RUNNER_TEMP/ent"
+          codesign -d --entitlements :- "$APP_PATH" > "$RUNNER_TEMP/ent/app.entitlements" 2>/dev/null
+          codesign -d --entitlements :- "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc" > "$RUNNER_TEMP/ent/xpc.entitlements" 2>/dev/null
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Lottie.framework"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework"
+          codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/xpc.entitlements" "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc"
+          codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/app.entitlements" "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/BoringNotch-arm64.zip"
           ls -lh "$RUNNER_TEMP/BoringNotch-arm64.zip"
 
