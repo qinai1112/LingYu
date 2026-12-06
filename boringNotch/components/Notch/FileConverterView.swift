@@ -26,6 +26,10 @@ struct FileConverterView: View {
 
                 targetAndProgressPane
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                        vm.dropEvent = true
+                        return manager.handleDroppedProviders(providers)
+                    }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

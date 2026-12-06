@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct TabModel: Identifiable {
     let id = UUID()
@@ -26,6 +27,7 @@ let tabs = [
 
 struct TabSelectionView: View {
     var showLabels: Bool = false
+    @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @ObservedObject var screenshotManager = ScreenshotManager.shared
     @Namespace var animation
@@ -57,9 +59,51 @@ struct TabSelectionView: View {
                                 .hidden()
                         }
                     }
+                    .conditionalModifier(tab.view == .shelf || tab.view == .converter) { view in
+                        view.onDrop(
+                            of: [.fileURL, .url, .utf8PlainText, .plainText, .data],
+                            delegate: TabSpringLoadDropDelegate(targetView: tab.view, vm: vm)
+                        )
+                    }
             }
         }
         .clipShape(Capsule())
+    }
+}
+
+private struct TabSpringLoadDropDelegate: DropDelegate {
+    let targetView: NotchViews
+    let vm: BoringViewModel
+
+    func dropEntered(info: DropInfo) {
+        Task { @MainActor in
+            if BoringViewCoordinator.shared.currentView != targetView {
+                withAnimation(.smooth) {
+                    BoringViewCoordinator.shared.currentView = targetView
+                }
+            }
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .copy)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let providers = info.itemProviders(for: [.fileURL, .url, .utf8PlainText, .plainText, .data])
+        guard !providers.isEmpty else { return false }
+        Task { @MainActor in
+            vm.dropEvent = true
+            withAnimation(.smooth) {
+                BoringViewCoordinator.shared.currentView = targetView
+            }
+            if targetView == .converter {
+                _ = FileConverterManager.shared.handleDroppedProviders(providers)
+            } else if targetView == .shelf {
+                ShelfStateViewModel.shared.load(providers)
+            }
+        }
+        return true
     }
 }
 

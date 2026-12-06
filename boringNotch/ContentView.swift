@@ -302,7 +302,9 @@ struct ContentView: View {
 
             if isTargeted {
                 if vm.notchState == .closed {
-                    coordinator.currentView = .shelf
+                    if coordinator.currentView != .converter {
+                        coordinator.currentView = .shelf
+                    }
                     doOpen()
                 }
                 return
@@ -318,7 +320,7 @@ struct ContentView: View {
                 }
 
                 vm.dropEvent = false
-                if !SharingStateManager.shared.preventNotchClose && !shouldPreventAutoCloseForTranslation {
+                if !SharingStateManager.shared.preventNotchClose && !shouldPreventAutoCloseForTranslation && !isHovering {
                     vm.close()
                 }
             }
@@ -579,6 +581,9 @@ struct ContentView: View {
                 .contentShape(Rectangle())
         .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
             vm.dropEvent = true
+            if coordinator.currentView == .converter {
+                return FileConverterManager.shared.handleDroppedProviders(providers)
+            }
             ShelfStateViewModel.shared.load(providers)
             return true
         }
