@@ -13,6 +13,7 @@ import Sparkle
 class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
     private var updaterController: SPUStandardUpdaterController?
+    var pendingSelectedTab: String?
     
     private init() {
         let window = NSWindow(
@@ -66,7 +67,11 @@ class SettingsWindowController: NSWindowController {
         window.delegate = self
     }
     
-    func showWindow() {
+    func showWindow(tab: String? = nil) {
+        if let tab {
+            pendingSelectedTab = tab
+            NotificationCenter.default.post(name: .selectSettingsTab, object: tab)
+        }
         // Set app to regular mode first
         NSApp.setActivationPolicy(.regular)
         
@@ -103,6 +108,10 @@ class SettingsWindowController: NSWindowController {
         // Set app back to accessory mode immediately
         NSApp.setActivationPolicy(.accessory)
     }
+}
+
+extension Notification.Name {
+    static let selectSettingsTab = Notification.Name("BoringNotchSelectSettingsTab")
 }
 
 extension SettingsWindowController: NSWindowDelegate {

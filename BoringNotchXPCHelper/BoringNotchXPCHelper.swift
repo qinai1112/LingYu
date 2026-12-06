@@ -402,4 +402,47 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             reply(nil)
         }
     }
+
+    // MARK: - Selected Text Grabbing for Translation
+
+    @objc func readFocusedSelectedText(with reply: @escaping (String?) -> Void) {
+        guard AXIsProcessTrusted() else {
+            reply(nil)
+            return
+        }
+
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedObj: CFTypeRef?
+        let focusErr = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedObj)
+        guard focusErr == .success, let focusedElement = focusedObj else {
+            reply(nil)
+            return
+        }
+
+        var selectedTextObj: CFTypeRef?
+        let textErr = AXUIElementCopyAttributeValue(focusedElement as! AXUIElement, kAXSelectedTextAttribute as CFString, &selectedTextObj)
+        if textErr == .success, let text = selectedTextObj as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            reply(trimmed.isEmpty ? nil : trimmed)
+            return
+        }
+
+        reply(nil)
+    }
+
+    @objc func simulateCommandC(with reply: @escaping (Bool) -> Void) {
+        guard AXIsProcessTrusted(),
+              let source = CGEventSource(stateID: .combinedSessionState),
+              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 8, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 8, keyDown: false) else {
+            reply(false)
+            return
+        }
+
+        keyDown.flags = .maskCommand
+        keyUp.flags = .maskCommand
+        keyDown.post(tap: .cghidEventTap)
+        keyUp.post(tap: .cghidEventTap)
+        reply(true)
+    }
 }

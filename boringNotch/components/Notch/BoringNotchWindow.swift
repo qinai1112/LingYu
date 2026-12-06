@@ -41,7 +41,7 @@ class BoringNotchWindow: NSPanel {
     }
     
     override var canBecomeKey: Bool {
-        false
+        TranslationManager.shared.wantsKeyboardFocus
     }
     
     override var canBecomeMain: Bool {

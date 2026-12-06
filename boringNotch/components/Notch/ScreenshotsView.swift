@@ -193,6 +193,7 @@ private struct ScreenshotCardView: View {
                 item: item,
                 thumbnail: thumbnail,
                 onTap: onQuickLook,
+                onTranslate: performOCRTranslate,
                 onCopy: performCopy,
                 onSaveToDesktop: performSaveToDesktop,
                 onRevealInFinder: { manager.revealInFinder(item) },
@@ -222,7 +223,13 @@ private struct ScreenshotCardView: View {
 
                     Spacer()
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        actionPill(
+                            icon: "globe",
+                            tint: Color.effectiveAccent,
+                            help: "识别图中文字并翻译",
+                            action: performOCRTranslate
+                        )
                         actionPill(
                             icon: copiedFeedback ? "checkmark" : "doc.on.doc",
                             tint: copiedFeedback ? .green : .white,
@@ -281,6 +288,15 @@ private struct ScreenshotCardView: View {
         .help(help)
     }
 
+    private func performOCRTranslate() {
+        withAnimation(.smooth) {
+            BoringViewCoordinator.shared.currentView = .translation
+        }
+        Task { @MainActor in
+            await TranslationManager.shared.recognizeAndTranslateScreenshot(item)
+        }
+    }
+
     private func performCopy() {
         manager.copyToClipboard(item)
         withAnimation(.easeInOut(duration: 0.15)) {
@@ -316,6 +332,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
     let item: ScreenshotItem
     let thumbnail: NSImage?
     let onTap: () -> Void
+    let onTranslate: () -> Void
     let onCopy: () -> Void
     let onSaveToDesktop: () -> Void
     let onRevealInFinder: () -> Void
@@ -336,6 +353,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         view.item = item
         view.thumbnail = thumbnail
         view.onTap = onTap
+        view.onTranslate = onTranslate
         view.onCopy = onCopy
         view.onSaveToDesktop = onSaveToDesktop
         view.onRevealInFinder = onRevealInFinder
@@ -347,6 +365,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         var item: ScreenshotItem!
         var thumbnail: NSImage?
         var onTap: (() -> Void)?
+        var onTranslate: (() -> Void)?
         var onCopy: (() -> Void)?
         var onSaveToDesktop: (() -> Void)?
         var onRevealInFinder: (() -> Void)?
@@ -388,6 +407,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
 
         override func rightMouseDown(with event: NSEvent) {
             let menu = NSMenu()
+            menu.addItem(makeItem(title: "识图翻译", action: #selector(handleTranslate)))
             menu.addItem(makeItem(title: "快速预览", action: #selector(handleQuickLook)))
             menu.addItem(makeItem(title: "复制图片", action: #selector(handleCopy)))
             menu.addItem(makeItem(title: "保存到桌面", action: #selector(handleSaveToDesktop)))
@@ -412,6 +432,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
             return menuItem
         }
 
+        @objc private func handleTranslate() { onTranslate?() }
         @objc private func handleQuickLook() { onTap?() }
         @objc private func handleCopy() { onCopy?() }
         @objc private func handleSaveToDesktop() { onSaveToDesktop?() }

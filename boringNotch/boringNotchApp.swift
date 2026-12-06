@@ -411,6 +411,40 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        KeyboardShortcuts.onKeyDown(for: .translateSelection) { [weak self] in
+            Task { [weak self] in
+                guard let self = self else { return }
+
+                // Grab selected text while the previously active app still owns focus
+                await TranslationManager.shared.grabSelectionOrClipboardAndTranslate()
+
+                let mouseLocation = NSEvent.mouseLocation
+                var viewModel = self.vm
+                if Defaults[.showOnAllDisplays] {
+                    for screen in NSScreen.screens {
+                        if screen.frame.contains(mouseLocation),
+                           let uuid = screen.displayUUID,
+                           let screenViewModel = self.viewModels[uuid] {
+                            viewModel = screenViewModel
+                            break
+                        }
+                    }
+                }
+
+                self.closeNotchTask?.cancel()
+                self.closeNotchTask = nil
+
+                await MainActor.run {
+                    withAnimation(.smooth) {
+                        self.coordinator.currentView = .translation
+                    }
+                    if viewModel.notchState == .closed {
+                        viewModel.open()
+                    }
+                }
+            }
+        }
+
         if !Defaults[.showOnAllDisplays] {
             let viewModel = self.vm
             let window = createBoringNotchWindow(

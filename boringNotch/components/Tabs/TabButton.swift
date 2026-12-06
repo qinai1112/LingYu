@@ -24,7 +24,7 @@ struct TabButton: View {
                         .foregroundStyle(selected ? .white.opacity(0.9) : .gray)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .contentShape(Capsule())
         }
         .buttonStyle(PlainButtonStyle())

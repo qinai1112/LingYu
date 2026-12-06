@@ -51,6 +51,9 @@ struct SettingsView: View {
                 NavigationLink(value: "Screenshots") {
                     Label("截图", systemImage: "camera.viewfinder")
                 }
+                NavigationLink(value: "Translation") {
+                    Label("翻译", systemImage: "globe")
+                }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
@@ -85,6 +88,8 @@ struct SettingsView: View {
                     Shelf()
                 case "Screenshots":
                     ScreenshotsSettings()
+                case "Translation":
+                    TranslationSettings()
                 case "Shortcuts":
                     Shortcuts()
                 case "Extensions":
@@ -123,6 +128,18 @@ struct SettingsView: View {
         .id(accentColorUpdateTrigger)
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("AccentColorChanged"))) { _ in
             accentColorUpdateTrigger = UUID()
+        }
+        .onAppear {
+            if let tab = SettingsWindowController.shared.pendingSelectedTab {
+                selectedTab = tab
+                SettingsWindowController.shared.pendingSelectedTab = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .selectSettingsTab)) { notification in
+            if let tab = notification.object as? String {
+                selectedTab = tab
+                SettingsWindowController.shared.pendingSelectedTab = nil
+            }
         }
     }
 }
@@ -906,6 +923,187 @@ struct About: View {
             CheckForUpdatesView(updater: updaterController.updater)
         }
         .navigationTitle("About")
+    }
+}
+
+struct TranslationSettings: View {
+    @ObservedObject var manager = TranslationManager.shared
+    @Default(.translationEngine) var engine
+    @Default(.translationDirection) var direction
+    @Default(.translationAIBaseURL) var apiBaseURL
+    @Default(.translationAIModel) var apiModel
+    @Default(.translationAIAPIKey) var apiKey
+    @State private var accessibilityAuthorized = false
+    @State private var isTestingAPI = false
+    @State private var apiTestResult: String? = nil
+    @State private var apiTestSucceeded = false
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("翻译引擎", selection: $engine) {
+                    ForEach(TranslationEngine.allCases) { item in
+                        Text(item.localizedTitle).tag(item)
+                    }
+                }
+                Picker("默认翻译方向", selection: $direction) {
+                    ForEach(TranslationDirection.allCases) { item in
+                        Text(item.localizedTitle).tag(item)
+                    }
+                }
+            } header: {
+                Text("基本设置")
+            }
+
+            Section {
+                HStack {
+                    Text("中英离线语言包状态")
+                    Spacer()
+                    switch manager.applePackStatus {
+                    case .installed:
+                        Label("已就绪（离线可用）", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    case .needsDownload:
+                        Label("尚未下载", systemImage: "arrow.down.circle")
+                            .foregroundStyle(.orange)
+                    case .unsupported:
+                        Text("当前系统不支持")
+                            .foregroundStyle(.secondary)
+                    case .unknown:
+                        Text("检测中…")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack {
+                    Button(manager.applePackStatus == .installed ? "重新检查语言包" : "下载中英离线语言包") {
+                        if manager.applePackStatus == .installed {
+                            Task { await manager.refreshApplePackStatus() }
+                        } else {
+                            manager.requestApplePackDownloadFromSettings()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(manager.isDownloadingPack || manager.applePackStatus == .unsupported)
+
+                    if manager.isDownloadingPack {
+                        ProgressView()
+                            .controlSize(.small)
+                            .padding(.leading, 6)
+                    }
+                }
+            } header: {
+                Text("苹果原生离线翻译")
+            } footer: {
+                Text("使用 macOS 内置翻译框架，完全免费、纯离线、秒出结果。首次使用点击上方按钮下载官方中英语言包后即可免弹窗直接翻译。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                HStack(spacing: 8) {
+                    Text("快捷预设")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    presetButton("DeepSeek", url: "https://api.deepseek.com/v1", model: "deepseek-chat")
+                    presetButton("Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash")
+                    presetButton("OpenAI", url: "https://api.openai.com/v1", model: "gpt-4o-mini")
+                    presetButton("Ollama", url: "http://localhost:11434/v1", model: "qwen2.5:7b")
+                }
+
+                TextField("API 地址 (Base URL)", text: $apiBaseURL)
+                    .textFieldStyle(.roundedBorder)
+                TextField("模型名称 (Model)", text: $apiModel)
+                    .textFieldStyle(.roundedBorder)
+                SecureField("API Key（本地 Ollama 可留空）", text: $apiKey)
+                    .textFieldStyle(.roundedBorder)
+
+                HStack {
+                    Button("测试接口连接") {
+                        isTestingAPI = true
+                        apiTestResult = nil
+                        Task {
+                            let res = await manager.testCustomAIConnection()
+                            await MainActor.run {
+                                isTestingAPI = false
+                                switch res {
+                                case .success(let output):
+                                    apiTestSucceeded = true
+                                    apiTestResult = "连接成功：\(output)"
+                                case .failure(let err):
+                                    apiTestSucceeded = false
+                                    apiTestResult = err.localizedDescription
+                                }
+                            }
+                        }
+                    }
+                    .disabled(isTestingAPI)
+
+                    if isTestingAPI {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else if let result = apiTestResult {
+                        Text(result)
+                            .font(.caption)
+                            .foregroundStyle(apiTestSucceeded ? .green : .red)
+                            .lineLimit(2)
+                    }
+                }
+            } header: {
+                Text("自定义 AI 接口（预留）")
+            } footer: {
+                Text("支持任意 OpenAI 兼容格式接口。将上方「翻译引擎」切换为「自定义 AI 接口」即可启用。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                KeyboardShortcuts.Recorder("划词 / 剪贴板翻译：", name: .translateSelection)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("划词自动取词权限（辅助功能）")
+                        Text(accessibilityAuthorized ? "已授权：选中文字按快捷键即可直接翻译" : "未授权：可点右侧授权实现免复制划词，或先 ⌘C 再按快捷键翻译")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if accessibilityAuthorized {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        Button("请求授权") {
+                            XPCHelperClient.shared.requestAccessibilityAuthorization()
+                        }
+                    }
+                }
+            } header: {
+                Text("快捷触发与截图联动")
+            } footer: {
+                Text("除快捷键外，在「截图」分区悬停任意截图卡片并点击地球图标，也可离线识别图中文字并自动翻译。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("翻译")
+        .modifier(AppleTranslationSettingsDownloadModifier())
+        .task {
+            await manager.refreshApplePackStatus()
+            accessibilityAuthorized = await XPCHelperClient.shared.isAccessibilityAuthorized()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .accessibilityAuthorizationChanged)) { notification in
+            if let granted = notification.userInfo?["granted"] as? Bool {
+                accessibilityAuthorized = granted
+            }
+        }
+    }
+
+    private func presetButton(_ title: String, url: String, model: String) -> some View {
+        Button(title) {
+            apiBaseURL = url
+            apiModel = model
+        }
+        .controlSize(.small)
     }
 }
 
@@ -1801,6 +1999,7 @@ struct Shortcuts: View {
             }
             Section {
                 KeyboardShortcuts.Recorder("Toggle Notch Open:", name: .toggleNotchOpen)
+                KeyboardShortcuts.Recorder("划词 / 剪贴板翻译：", name: .translateSelection)
             }
         }
         .accentColor(.effectiveAccent)

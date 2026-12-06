@@ -26,5 +26,8 @@ import Foundation
     func readPendingScreenshot(_ fileName: String, with reply: @escaping (NSData?) -> Void)
     func removePendingScreenshot(_ fileName: String, with reply: @escaping (Bool) -> Void)
     func saveScreenshotToDesktop(_ fileName: String, data: NSData, with reply: @escaping (String?) -> Void)
+    // Selected text / translation helpers (unsandboxed helper)
+    func readFocusedSelectedText(with reply: @escaping (String?) -> Void)
+    func simulateCommandC(with reply: @escaping (Bool) -> Void)
 }
 

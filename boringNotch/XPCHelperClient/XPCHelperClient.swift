@@ -335,6 +335,38 @@ final class XPCHelperClient: NSObject {
             return nil
         }
     }
+
+    // MARK: - Selected Text Grabbing
+
+    nonisolated func readFocusedSelectedText() async -> String? {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.readFocusedSelectedText { text in
+                    continuation.resume(returning: text)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func simulateCommandC() async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.simulateCommandC { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
 }
 
 extension Notification.Name {

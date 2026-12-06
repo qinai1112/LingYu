@@ -92,6 +92,51 @@ enum OptionKeyAction: String, CaseIterable, Identifiable, Defaults.Serializable 
     }
 }
 
+enum TranslationEngine: String, CaseIterable, Identifiable, Defaults.Serializable {
+    case appleNative = "appleNative"
+    case customAI = "customAI"
+
+    var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .appleNative: return "苹果原生离线翻译（推荐）"
+        case .customAI: return "自定义 AI 接口（OpenAI 兼容）"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .appleNative: return "苹果离线"
+        case .customAI: return "AI 翻译"
+        }
+    }
+}
+
+enum TranslationDirection: String, CaseIterable, Identifiable, Defaults.Serializable {
+    case auto = "auto"
+    case enToZh = "enToZh"
+    case zhToEn = "zhToEn"
+
+    var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .auto: return "自动互译"
+        case .enToZh: return "英 → 中"
+        case .zhToEn: return "中 → 英"
+        }
+    }
+
+    var next: TranslationDirection {
+        switch self {
+        case .auto: return .enToZh
+        case .enToZh: return .zhToEn
+        case .zhToEn: return .auto
+        }
+    }
+}
+
 extension Defaults.Keys {
     // MARK: General
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
@@ -201,6 +246,13 @@ extension Defaults.Keys {
     static let screenshotAutoCopy = Key<Bool>("screenshotAutoCopy", default: false)
     static let screenshotRemoveAfterDrag = Key<Bool>("screenshotRemoveAfterDrag", default: false)
     static let screenshotMaxCount = Key<Int>("screenshotMaxCount", default: 50)
+
+    // MARK: Translation
+    static let translationEngine = Key<TranslationEngine>("translationEngine", default: .appleNative)
+    static let translationDirection = Key<TranslationDirection>("translationDirection", default: .auto)
+    static let translationAIBaseURL = Key<String>("translationAIBaseURL", default: "https://api.deepseek.com/v1")
+    static let translationAIModel = Key<String>("translationAIModel", default: "deepseek-chat")
+    static let translationAIAPIKey = Key<String>("translationAIAPIKey", default: "")
     
     // MARK: Calendar
     static let calendarSelectionState = Key<CalendarSelectionState>("calendarSelectionState", default: .all)

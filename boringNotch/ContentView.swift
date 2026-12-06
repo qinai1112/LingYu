@@ -23,6 +23,7 @@ struct ContentView: View {
     @ObservedObject var brightnessManager = BrightnessManager.shared
     @ObservedObject var volumeManager = VolumeManager.shared
     @ObservedObject var screenshotManager = ScreenshotManager.shared
+    @ObservedObject var translationManager = TranslationManager.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
@@ -216,6 +217,21 @@ struct ContentView: View {
         .background(dragDetector)
         .preferredColorScheme(.dark)
         .environmentObject(vm)
+        .modifier(AppleTranslationNotchModifier())
+        .onChange(of: translationManager.wantsKeyboardFocus) { _, focused in
+            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose {
+                hoverTask?.cancel()
+                hoverTask = Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        if !self.translationManager.wantsKeyboardFocus && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
+                            self.vm.close()
+                        }
+                    }
+                }
+            }
+        }
         .onChange(of: screenshotManager.latestIngestedItem) { _, newItem in
             if newItem != nil && vm.notchState == .open {
                 withAnimation(.smooth) {
@@ -336,6 +352,8 @@ struct ContentView: View {
                         ShelfView()
                     case .screenshots:
                         ScreenshotsView()
+                    case .translation:
+                        TranslationView()
                     }
                 }
                 .transition(
@@ -540,7 +558,7 @@ struct ContentView: View {
                         self.isHovering = false
                     }
                     
-                    if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose {
+                    if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.translationManager.wantsKeyboardFocus {
                         self.vm.close()
                     }
                 }
