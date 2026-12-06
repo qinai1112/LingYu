@@ -188,4 +188,218 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             return nil
         }()
     }
+
+    // MARK: - Screenshot Capture Management (Unsandboxed)
+
+    private static let screencaptureDomain = "com.apple.screencapture" as CFString
+    private static let managedScreencaptureKeys = ["location", "location-screenshot", "show-thumbnail", "target"]
+    private static let supportedImageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif", "webp"]
+
+    private var screenshotBaseDir: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("BoringNotch", isDirectory: true)
+    }
+
+    private var screenshotStagingDir: URL {
+        screenshotBaseDir.appendingPathComponent("Screenshots", isDirectory: true)
+    }
+
+    private var screenshotBackupURL: URL {
+        screenshotBaseDir.appendingPathComponent("screencapture_backup.plist")
+    }
+
+    private func reloadSystemUIServer() {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        task.arguments = ["SystemUIServer"]
+        task.standardOutput = Pipe()
+        task.standardError = Pipe()
+        do {
+            try task.run()
+            task.waitUntilExit()
+        } catch {
+            // Ignore if SystemUIServer is momentarily absent
+        }
+    }
+
+    @objc func enableScreenshotCapture(_ enable: Bool, with reply: @escaping (Bool) -> Void) {
+        let fm = FileManager.default
+        let stagingDir = screenshotStagingDir
+        let backupURL = screenshotBackupURL
+        let domain = Self.screencaptureDomain
+
+        if enable {
+            do {
+                try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+            } catch {
+                reply(false)
+                return
+            }
+
+            // Save original com.apple.screencapture settings only once so we never overwrite the real backup
+            if !fm.fileExists(atPath: backupURL.path) {
+                var present: [String: Any] = [:]
+                var absent: [String] = []
+                for key in Self.managedScreencaptureKeys {
+                    if let val = CFPreferencesCopyAppValue(key as CFString, domain) {
+                        if let str = val as? String, str == stagingDir.path {
+                            absent.append(key)
+                        } else {
+                            present[key] = val
+                        }
+                    } else {
+                        absent.append(key)
+                    }
+                }
+                let backupDict: [String: Any] = [
+                    "present": present,
+                    "absent": absent
+                ]
+                if let data = try? PropertyListSerialization.data(fromPropertyList: backupDict, format: .xml, options: 0) {
+                    try? data.write(to: backupURL, options: .atomic)
+                }
+            }
+
+            CFPreferencesSetAppValue("location" as CFString, stagingDir.path as CFString, domain)
+            CFPreferencesSetAppValue("location-screenshot" as CFString, stagingDir.path as CFString, domain)
+            CFPreferencesSetAppValue("target" as CFString, "file" as CFString, domain)
+            CFPreferencesSetAppValue("show-thumbnail" as CFString, kCFBooleanFalse, domain)
+            CFPreferencesAppSynchronize(domain)
+            reloadSystemUIServer()
+            reply(true)
+        } else {
+            if fm.fileExists(atPath: backupURL.path),
+               let data = try? Data(contentsOf: backupURL),
+               let dict = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] {
+                let present = dict["present"] as? [String: Any] ?? [:]
+                let absent = dict["absent"] as? [String] ?? []
+                for (key, value) in present {
+                    CFPreferencesSetAppValue(key as CFString, value as CFPropertyList, domain)
+                }
+                for key in absent {
+                    CFPreferencesSetAppValue(key as CFString, nil, domain)
+                }
+                try? fm.removeItem(at: backupURL)
+                CFPreferencesAppSynchronize(domain)
+                reloadSystemUIServer()
+                reply(true)
+                return
+            }
+
+            // Fallback cleanup if backup file was missing while still pointing to our staging dir
+            var changed = false
+            for key in ["location", "location-screenshot"] {
+                if let str = CFPreferencesCopyAppValue(key as CFString, domain) as? String, str == stagingDir.path {
+                    CFPreferencesSetAppValue(key as CFString, nil, domain)
+                    changed = true
+                }
+            }
+            if changed {
+                CFPreferencesSetAppValue("show-thumbnail" as CFString, nil, domain)
+                CFPreferencesSetAppValue("target" as CFString, nil, domain)
+                CFPreferencesAppSynchronize(domain)
+                reloadSystemUIServer()
+            }
+            reply(true)
+        }
+    }
+
+    @objc func listPendingScreenshots(with reply: @escaping ([String]) -> Void) {
+        let fm = FileManager.default
+        let stagingDir = screenshotStagingDir
+        guard let urls = try? fm.contentsOfDirectory(
+            at: stagingDir,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            reply([])
+            return
+        }
+
+        let now = Date()
+        var candidates: [(name: String, date: Date)] = []
+
+        for url in urls {
+            let name = url.lastPathComponent
+            if name.hasPrefix(".") { continue }
+            let ext = url.pathExtension.lowercased()
+            guard Self.supportedImageExtensions.contains(ext) else { continue }
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey]),
+                  values.isRegularFile == true,
+                  let size = values.fileSize, size > 0 else {
+                continue
+            }
+            let mtime = values.contentModificationDate ?? values.creationDate ?? now
+            // Wait briefly so partially flushed writes settle cleanly
+            if now.timeIntervalSince(mtime) < 0.15 {
+                continue
+            }
+            candidates.append((name: name, date: values.creationDate ?? mtime))
+        }
+
+        candidates.sort { $0.date < $1.date }
+        reply(candidates.map(\.name))
+    }
+
+    @objc func readPendingScreenshot(_ fileName: String, with reply: @escaping (NSData?) -> Void) {
+        let safeName = URL(fileURLWithPath: fileName).lastPathComponent
+        guard !safeName.isEmpty, safeName != ".", safeName != ".." else {
+            reply(nil)
+            return
+        }
+        let fileURL = screenshotStagingDir.appendingPathComponent(safeName)
+        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else {
+            reply(nil)
+            return
+        }
+        reply(data as NSData)
+    }
+
+    @objc func removePendingScreenshot(_ fileName: String, with reply: @escaping (Bool) -> Void) {
+        let safeName = URL(fileURLWithPath: fileName).lastPathComponent
+        guard !safeName.isEmpty, safeName != ".", safeName != ".." else {
+            reply(false)
+            return
+        }
+        let fileURL = screenshotStagingDir.appendingPathComponent(safeName)
+        do {
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                try FileManager.default.removeItem(at: fileURL)
+            }
+            reply(true)
+        } catch {
+            reply(false)
+        }
+    }
+
+    @objc func saveScreenshotToDesktop(_ fileName: String, data: NSData, with reply: @escaping (String?) -> Void) {
+        let safeName = URL(fileURLWithPath: fileName).lastPathComponent
+        guard !safeName.isEmpty, safeName != ".", safeName != ".." else {
+            reply(nil)
+            return
+        }
+        let fm = FileManager.default
+        let desktopDir = fm.urls(for: .desktopDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop", isDirectory: true)
+
+        let baseURL = desktopDir.appendingPathComponent(safeName)
+        let ext = baseURL.pathExtension
+        let stem = baseURL.deletingPathExtension().lastPathComponent
+
+        var targetURL = baseURL
+        var counter = 1
+        while fm.fileExists(atPath: targetURL.path) {
+            let candidateName = ext.isEmpty ? "\(stem) (\(counter))" : "\(stem) (\(counter)).\(ext)"
+            targetURL = desktopDir.appendingPathComponent(candidateName)
+            counter += 1
+        }
+
+        do {
+            try (data as Data).write(to: targetURL, options: .atomic)
+            reply(targetURL.path)
+        } catch {
+            reply(nil)
+        }
+    }
 }

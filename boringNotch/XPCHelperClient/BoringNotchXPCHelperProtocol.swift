@@ -20,5 +20,11 @@ import Foundation
     func isScreenBrightnessAvailable(with reply: @escaping (Bool) -> Void)
     func currentScreenBrightness(with reply: @escaping (NSNumber?) -> Void)
     func setScreenBrightness(_ value: Float, with reply: @escaping (Bool) -> Void)
+    // Screenshot capture management (unsandboxed helper)
+    func enableScreenshotCapture(_ enable: Bool, with reply: @escaping (Bool) -> Void)
+    func listPendingScreenshots(with reply: @escaping ([String]) -> Void)
+    func readPendingScreenshot(_ fileName: String, with reply: @escaping (NSData?) -> Void)
+    func removePendingScreenshot(_ fileName: String, with reply: @escaping (Bool) -> Void)
+    func saveScreenshotToDesktop(_ fileName: String, data: NSData, with reply: @escaping (String?) -> Void)
 }
 

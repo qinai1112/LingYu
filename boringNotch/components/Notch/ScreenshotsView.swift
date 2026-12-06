@@ -1,0 +1,586 @@
+//
+//  ScreenshotsView.swift
+//  boringNotch
+//
+//  Third notch tab for captured screenshots + "sucked into notch" live activity banner.
+//
+
+import AppKit
+import Defaults
+import QuickLook
+import SwiftUI
+
+// MARK: - Third Tab: Screenshots Gallery View
+
+struct ScreenshotsView: View {
+    @EnvironmentObject var vm: BoringViewModel
+    @ObservedObject var manager = ScreenshotManager.shared
+    @State private var quickLookURL: URL?
+
+    private var allURLs: [URL] {
+        manager.items.map(\.url)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            topBar
+
+            if manager.items.isEmpty {
+                emptyState
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(manager.items) { item in
+                            ScreenshotCardView(
+                                item: item,
+                                onQuickLook: {
+                                    quickLookURL = item.url
+                                }
+                            )
+                            .transition(.asymmetric(
+                                insertion: .scale(scale: 0.72, anchor: .top).combined(with: .opacity),
+                                removal: .scale(scale: 0.72).combined(with: .opacity)
+                            ))
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.never)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .quickLookPreview($quickLookURL, in: allURLs)
+        .onAppear {
+            manager.loadSavedScreenshots()
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                manager.setCaptureEnabled(!manager.isCapturing)
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(manager.isCapturing ? Color.green : Color.gray.opacity(0.6))
+                        .frame(width: 6, height: 6)
+                        .shadow(color: manager.isCapturing ? .green.opacity(0.8) : .clear, radius: 3)
+                    Text(manager.isCapturing ? "接管截图中" : "点击开启接管")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(manager.isCapturing ? .white.opacity(0.9) : .gray)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(manager.isCapturing ? 0.12 : 0.07))
+                )
+            }
+            .buttonStyle(.plain)
+
+            if !manager.items.isEmpty {
+                Text("\(manager.items.count) 张")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(.gray)
+            }
+
+            Spacer()
+
+            Button {
+                manager.openScreenshotsFolder()
+            } label: {
+                Image(systemName: "folder")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.gray)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.07)))
+            }
+            .buttonStyle(.plain)
+            .help("在访达中打开截图目录")
+
+            if !manager.items.isEmpty {
+                Button {
+                    manager.clearAll()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10, weight: .medium))
+                        Text("清空")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(.red.opacity(0.85))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.red.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+                .help("清空全部截图")
+            }
+        }
+        .frame(height: 22)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "camera.viewfinder")
+                .font(.system(size: 24, weight: .light))
+                .foregroundStyle(.white.opacity(0.75))
+
+            Text(manager.isCapturing ? "截图后会自动吸入这里" : "开启上方「接管截图」后，截图将自动吸入这里")
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.85))
+
+            Text("使用 ⌘⇧3 / ⌘⇧4 / ⌘⇧5 截图 · 不堆桌面 · 直接拖放或一键复制")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.gray)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white.opacity(0.1), style: StrokeStyle(lineWidth: 1.5, dash: [6]))
+        )
+    }
+}
+
+// MARK: - Individual Screenshot Card
+
+private struct ScreenshotCardView: View {
+    let item: ScreenshotItem
+    let onQuickLook: () -> Void
+
+    @ObservedObject var manager = ScreenshotManager.shared
+    @State private var thumbnail: NSImage?
+    @State private var isHovering: Bool = false
+    @State private var copiedFeedback: Bool = false
+    @State private var savedFeedback: Bool = false
+
+    private let cardWidth: CGFloat = 138
+    private let cardHeight: CGFloat = 96
+
+    var body: some View {
+        ZStack {
+            // Card surface & thumbnail
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+                .overlay {
+                    if let img = thumbnail {
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: cardWidth, height: cardHeight)
+                            .clipped()
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            isHovering ? Color.white.opacity(0.45) : Color.white.opacity(0.14),
+                            lineWidth: isHovering ? 1.5 : 1
+                        )
+                )
+
+            // AppKit drag & click handler underneath hover action buttons
+            ScreenshotDragInteractionView(
+                item: item,
+                thumbnail: thumbnail,
+                onTap: onQuickLook,
+                onCopy: performCopy,
+                onSaveToDesktop: performSaveToDesktop,
+                onRevealInFinder: { manager.revealInFinder(item) },
+                onOpen: { manager.openFile(item) },
+                onDelete: { manager.delete(item) }
+            )
+
+            // Hover overlay controls (delete top-right, copy/save/reveal bottom bar)
+            if isHovering || copiedFeedback || savedFeedback {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button {
+                            manager.delete(item)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 20, height: 20)
+                                .background(Circle().fill(Color.black.opacity(0.72)))
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .help("丢弃此截图")
+                    }
+                    .padding(6)
+
+                    Spacer()
+
+                    HStack(spacing: 6) {
+                        actionPill(
+                            icon: copiedFeedback ? "checkmark" : "doc.on.doc",
+                            tint: copiedFeedback ? .green : .white,
+                            help: "复制图片",
+                            action: performCopy
+                        )
+                        actionPill(
+                            icon: savedFeedback ? "checkmark" : "desktopcomputer",
+                            tint: savedFeedback ? .green : .white,
+                            help: "保存到桌面",
+                            action: performSaveToDesktop
+                        )
+                        actionPill(
+                            icon: "folder",
+                            tint: .white,
+                            help: "在访达中显示",
+                            action: { manager.revealInFinder(item) }
+                        )
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(Color.black.opacity(0.75))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+                    )
+                    .padding(.bottom, 6)
+                }
+                .transition(.opacity)
+            }
+        }
+        .frame(width: cardWidth, height: cardHeight)
+        .scaleEffect(isHovering ? 1.02 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: isHovering)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .task(id: item.url) {
+            thumbnail = manager.thumbnail(for: item) ?? await manager.loadThumbnailIfNeeded(for: item)
+        }
+    }
+
+    private func actionPill(icon: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 22, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func performCopy() {
+        manager.copyToClipboard(item)
+        withAnimation(.easeInOut(duration: 0.15)) {
+            copiedFeedback = true
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1100))
+            withAnimation(.easeInOut(duration: 0.2)) {
+                copiedFeedback = false
+            }
+        }
+    }
+
+    private func performSaveToDesktop() {
+        Task { @MainActor in
+            let ok = await manager.saveToDesktop(item)
+            if ok {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    savedFeedback = true
+                }
+                try? await Task.sleep(for: .milliseconds(1100))
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    savedFeedback = false
+                }
+            }
+        }
+    }
+}
+
+// MARK: - AppKit NSDraggingSource + Click + Context Menu
+
+private struct ScreenshotDragInteractionView: NSViewRepresentable {
+    let item: ScreenshotItem
+    let thumbnail: NSImage?
+    let onTap: () -> Void
+    let onCopy: () -> Void
+    let onSaveToDesktop: () -> Void
+    let onRevealInFinder: () -> Void
+    let onOpen: () -> Void
+    let onDelete: () -> Void
+
+    func makeNSView(context: Context) -> DragNSView {
+        let view = DragNSView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: DragNSView, context: Context) {
+        update(nsView)
+    }
+
+    private func update(_ view: DragNSView) {
+        view.item = item
+        view.thumbnail = thumbnail
+        view.onTap = onTap
+        view.onCopy = onCopy
+        view.onSaveToDesktop = onSaveToDesktop
+        view.onRevealInFinder = onRevealInFinder
+        view.onOpen = onOpen
+        view.onDelete = onDelete
+    }
+
+    final class DragNSView: NSView, NSDraggingSource {
+        var item: ScreenshotItem!
+        var thumbnail: NSImage?
+        var onTap: (() -> Void)?
+        var onCopy: (() -> Void)?
+        var onSaveToDesktop: (() -> Void)?
+        var onRevealInFinder: (() -> Void)?
+        var onOpen: (() -> Void)?
+        var onDelete: (() -> Void)?
+
+        private var mouseDownEvent: NSEvent?
+        private var didStartDrag: Bool = false
+        private let dragThreshold: CGFloat = 4.0
+
+        override func mouseDown(with event: NSEvent) {
+            mouseDownEvent = event
+            didStartDrag = false
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if !didStartDrag, mouseDownEvent != nil {
+                onTap?()
+            }
+            mouseDownEvent = nil
+            didStartDrag = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let down = mouseDownEvent, !didStartDrag else {
+                super.mouseDragged(with: event)
+                return
+            }
+
+            let dist = hypot(
+                event.locationInWindow.x - down.locationInWindow.x,
+                event.locationInWindow.y - down.locationInWindow.y
+            )
+            if dist >= dragThreshold {
+                didStartDrag = true
+                startDrag(with: down)
+            }
+        }
+
+        override func rightMouseDown(with event: NSEvent) {
+            let menu = NSMenu()
+            menu.addItem(makeItem(title: "快速预览", action: #selector(handleQuickLook)))
+            menu.addItem(makeItem(title: "复制图片", action: #selector(handleCopy)))
+            menu.addItem(makeItem(title: "保存到桌面", action: #selector(handleSaveToDesktop)))
+            menu.addItem(NSMenuItem.separator())
+            menu.addItem(makeItem(title: "在访达中显示", action: #selector(handleReveal)))
+            menu.addItem(makeItem(title: "打开原图", action: #selector(handleOpen)))
+            menu.addItem(NSMenuItem.separator())
+            menu.addItem(makeItem(title: "丢弃此截图", action: #selector(handleDelete)))
+
+            Task { @MainActor in
+                SharingStateManager.shared.beginInteraction()
+            }
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+            Task { @MainActor in
+                SharingStateManager.shared.endInteraction()
+            }
+        }
+
+        private func makeItem(title: String, action: Selector) -> NSMenuItem {
+            let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            menuItem.target = self
+            return menuItem
+        }
+
+        @objc private func handleQuickLook() { onTap?() }
+        @objc private func handleCopy() { onCopy?() }
+        @objc private func handleSaveToDesktop() { onSaveToDesktop?() }
+        @objc private func handleReveal() { onRevealInFinder?() }
+        @objc private func handleOpen() { onOpen?() }
+        @objc private func handleDelete() { onDelete?() }
+
+        private func startDrag(with event: NSEvent) {
+            guard let item else { return }
+
+            let pbItem = NSPasteboardItem()
+            pbItem.setString(item.url.absoluteString, forType: .fileURL)
+            if let data = try? Data(contentsOf: item.url), item.url.pathExtension.lowercased() == "png" {
+                pbItem.setData(data, forType: .png)
+            }
+
+            let draggingItem = NSDraggingItem(pasteboardWriter: pbItem)
+            let previewImage = makeDragPreviewImage()
+            let frame = NSRect(
+                x: max(0, (bounds.width - previewImage.size.width) / 2),
+                y: max(0, (bounds.height - previewImage.size.height) / 2),
+                width: previewImage.size.width,
+                height: previewImage.size.height
+            )
+            draggingItem.setDraggingFrame(frame, contents: previewImage)
+
+            beginDraggingSession(with: [draggingItem], event: event, source: self)
+        }
+
+        private func makeDragPreviewImage() -> NSImage {
+            let targetSize = NSSize(width: 120, height: 84)
+            let source = thumbnail ?? NSImage(contentsOf: item.url) ?? NSImage(systemSymbolName: "photo", accessibilityDescription: nil) ?? NSImage()
+            let result = NSImage(size: targetSize)
+            result.lockFocus()
+            let rect = NSRect(origin: .zero, size: targetSize)
+            let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+            path.addClip()
+
+            let imgSize = source.size
+            if imgSize.width > 0 && imgSize.height > 0 {
+                let scale = max(targetSize.width / imgSize.width, targetSize.height / imgSize.height)
+                let drawSize = NSSize(width: imgSize.width * scale, height: imgSize.height * scale)
+                let drawOrigin = NSPoint(
+                    x: (targetSize.width - drawSize.width) / 2,
+                    y: (targetSize.height - drawSize.height) / 2
+                )
+                source.draw(in: NSRect(origin: drawOrigin, size: drawSize))
+            }
+
+            NSColor.white.withAlphaComponent(0.4).setStroke()
+            path.lineWidth = 1.5
+            path.stroke()
+            result.unlockFocus()
+            return result
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            [.copy, .move]
+        }
+
+        func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+            Task { @MainActor in
+                SharingStateManager.shared.beginInteraction()
+            }
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            let draggedItem = item
+            Task { @MainActor in
+                SharingStateManager.shared.endInteraction()
+                if Defaults[.screenshotRemoveAfterDrag], !operation.isEmpty, let draggedItem {
+                    ScreenshotManager.shared.delete(draggedItem)
+                }
+            }
+        }
+
+        func ignoreModifierKeys(for session: NSDraggingSession) -> Bool {
+            false
+        }
+    }
+}
+
+// MARK: - Closed-Notch "Sucked Into Island" Ingestion Banner
+
+struct ScreenshotIngestionBanner: View {
+    @EnvironmentObject var vm: BoringViewModel
+    @ObservedObject var manager = ScreenshotManager.shared
+
+    private var thumbScale: CGFloat {
+        switch manager.ingestionPhase {
+        case .appearing: return 1.25
+        case .holding: return 1.0
+        case .sucking: return 0.22
+        case .idle: return 0.1
+        }
+    }
+
+    private var thumbOffsetY: CGFloat {
+        switch manager.ingestionPhase {
+        case .appearing: return 12
+        case .holding: return 0
+        case .sucking: return -14
+        case .idle: return -16
+        }
+    }
+
+    private var thumbOpacity: Double {
+        switch manager.ingestionPhase {
+        case .appearing: return 0.85
+        case .holding: return 1.0
+        case .sucking: return 0.0
+        case .idle: return 0.0
+        }
+    }
+
+    private var labelScale: CGFloat {
+        manager.ingestionPhase == .sucking ? 0.72 : 1.0
+    }
+
+    private var labelOpacity: Double {
+        manager.ingestionPhase == .sucking ? 0.0 : 1.0
+    }
+
+    private var pillHeight: CGFloat {
+        max(vm.effectiveClosedNotchHeight, 34)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            // Left wing: captured screenshot thumbnail getting pulled up into the notch
+            HStack(spacing: 6) {
+                if let img = manager.latestIngestedThumbnail {
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 28, height: 20)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.6), lineWidth: 0.8)
+                        )
+                        .scaleEffect(thumbScale)
+                        .offset(y: thumbOffsetY)
+                        .opacity(thumbOpacity)
+                } else {
+                    Image(systemName: "photo.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white)
+                        .scaleEffect(thumbScale)
+                        .offset(y: thumbOffsetY)
+                        .opacity(thumbOpacity)
+                }
+            }
+            .frame(width: 44, alignment: .leading)
+
+            Rectangle()
+                .fill(.black)
+                .frame(width: max(80, vm.closedNotchSize.width - 10))
+
+            // Right wing: suction indicator badge
+            HStack(spacing: 5) {
+                Image(systemName: manager.ingestionPhase == .sucking ? "arrow.up.circle.fill" : "camera.viewfinder")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.green)
+                Text("已吸入")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .scaleEffect(labelScale)
+            .opacity(labelOpacity)
+            .frame(width: 72, alignment: .trailing)
+        }
+        .frame(height: pillHeight, alignment: .center)
+    }
+}

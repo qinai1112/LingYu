@@ -170,6 +170,13 @@ extension Defaults.Keys {
     static let copyOnDrag = Key<Bool>("copyOnDrag", default: false)
     static let autoRemoveShelfItems = Key<Bool>("autoRemoveShelfItems", default: false)
     static let expandedDragDetection = Key<Bool>("expandedDragDetection", default: true)
+
+    // MARK: Screenshots
+    static let enableScreenshotCapture = Key<Bool>("enableScreenshotCapture", default: true)
+    static let screenshotShowIngestionAnimation = Key<Bool>("screenshotShowIngestionAnimation", default: true)
+    static let screenshotAutoCopy = Key<Bool>("screenshotAutoCopy", default: false)
+    static let screenshotRemoveAfterDrag = Key<Bool>("screenshotRemoveAfterDrag", default: false)
+    static let screenshotMaxCount = Key<Int>("screenshotMaxCount", default: 50)
     
     // MARK: Calendar
     static let calendarSelectionState = Key<CalendarSelectionState>("calendarSelectionState", default: .all)

@@ -23,6 +23,7 @@ struct ContentView: View {
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var brightnessManager = BrightnessManager.shared
     @ObservedObject var volumeManager = VolumeManager.shared
+    @ObservedObject var screenshotManager = ScreenshotManager.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
@@ -61,7 +62,9 @@ struct ContentView: View {
     private var computedChinWidth: CGFloat {
         var chinWidth: CGFloat = vm.closedNotchSize.width
 
-        if coordinator.expandingView.type == .battery && coordinator.expandingView.show
+        if screenshotManager.isShowingIngestion && vm.notchState == .closed {
+            chinWidth += 126
+        } else if coordinator.expandingView.type == .battery && coordinator.expandingView.show
             && vm.notchState == .closed && Defaults[.showPowerStatusNotifications]
         {
             chinWidth = 640
@@ -132,6 +135,10 @@ struct ContentView: View {
                         handleHover(hovering)
                     }
                     .onTapGesture {
+                        if screenshotManager.isShowingIngestion && vm.notchState == .closed {
+                            screenshotManager.dismissIngestionImmediately()
+                            coordinator.currentView = .screenshots
+                        }
                         doOpen()
                     }
                     .conditionalModifier(Defaults[.enableGestures]) { view in
@@ -214,6 +221,13 @@ struct ContentView: View {
         .background(dragDetector)
         .preferredColorScheme(.dark)
         .environmentObject(vm)
+        .onChange(of: screenshotManager.latestIngestedItem) { _, newItem in
+            if newItem != nil && vm.notchState == .open {
+                withAnimation(.smooth) {
+                    coordinator.currentView = .screenshots
+                }
+            }
+        }
         .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
             anyDropDebounceTask?.cancel()
 
@@ -257,7 +271,10 @@ struct ContentView: View {
                     .padding(.top, 40)
                     Spacer()
                 } else {
-                    if coordinator.expandingView.type == .battery && coordinator.expandingView.show
+                    if screenshotManager.isShowingIngestion && vm.notchState == .closed {
+                        ScreenshotIngestionBanner()
+                            .transition(.opacity)
+                    } else if coordinator.expandingView.type == .battery && coordinator.expandingView.show
                         && vm.notchState == .closed && Defaults[.showPowerStatusNotifications]
                     {
                         HStack(spacing: 0) {
@@ -349,6 +366,8 @@ struct ContentView: View {
                         NotchHomeView(albumArtNamespace: albumArtNamespace)
                     case .shelf:
                         ShelfView()
+                    case .screenshots:
+                        ScreenshotsView()
                     }
                 }
                 .transition(
@@ -503,6 +522,10 @@ struct ContentView: View {
     }
 
     private func doOpen() {
+        if screenshotManager.isShowingIngestion {
+            screenshotManager.dismissIngestionImmediately()
+            coordinator.currentView = .screenshots
+        }
         withAnimation(animationSpring) {
             vm.open()
         }

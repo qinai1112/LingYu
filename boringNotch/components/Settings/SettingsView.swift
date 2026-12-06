@@ -51,6 +51,9 @@ struct SettingsView: View {
                 NavigationLink(value: "Shelf") {
                     Label("Shelf", systemImage: "books.vertical")
                 }
+                NavigationLink(value: "Screenshots") {
+                    Label("截图", systemImage: "camera.viewfinder")
+                }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
@@ -85,6 +88,8 @@ struct SettingsView: View {
                     Charge()
                 case "Shelf":
                     Shelf()
+                case "Screenshots":
+                    ScreenshotsSettings()
                 case "Shortcuts":
                     Shortcuts()
                 case "Extensions":
@@ -906,6 +911,68 @@ struct About: View {
             CheckForUpdatesView(updater: updaterController.updater)
         }
         .navigationTitle("About")
+    }
+}
+
+struct ScreenshotsSettings: View {
+    @ObservedObject var manager = ScreenshotManager.shared
+    @Default(.enableScreenshotCapture) var enableScreenshotCapture
+    @Default(.screenshotShowIngestionAnimation) var screenshotShowIngestionAnimation
+    @Default(.screenshotAutoCopy) var screenshotAutoCopy
+    @Default(.screenshotRemoveAfterDrag) var screenshotRemoveAfterDrag
+    @Default(.screenshotMaxCount) var screenshotMaxCount
+
+    var body: some View {
+        Form {
+            Section {
+                Defaults.Toggle(key: .enableScreenshotCapture) {
+                    Text("接管系统截图（类似晾衣绳，不落桌面）")
+                }
+                Defaults.Toggle(key: .screenshotShowIngestionAnimation) {
+                    Text("截完图后播放灵动岛吸入动效")
+                }
+                Defaults.Toggle(key: .screenshotAutoCopy) {
+                    Text("吸入截图时自动复制到剪贴板")
+                }
+                Defaults.Toggle(key: .screenshotRemoveAfterDrag) {
+                    Text("将截图拖出灵动岛后自动移除")
+                }
+                Stepper(value: $screenshotMaxCount, in: 10...200, step: 10) {
+                    HStack {
+                        Text("最多保留截图数量")
+                        Spacer()
+                        Text("\(screenshotMaxCount) 张")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("截图吸入设置")
+            } footer: {
+                Text("开启后，使用 ⌘⇧3 / ⌘⇧4 / ⌘⇧5 截图将跳过右下角浮窗与桌面，直接被吸入灵动岛「截图」分区；关闭此开关或退出 Boring Notch 时会自动还原系统原本的截图设置。")
+            }
+
+            Section {
+                HStack {
+                    Text("当前已暂存截图")
+                    Spacer()
+                    Text("\(manager.items.count) 张")
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("打开截图目录") {
+                        manager.openScreenshotsFolder()
+                    }
+                    Spacer()
+                    Button("清空全部截图", role: .destructive) {
+                        manager.clearAll()
+                    }
+                    .disabled(manager.items.isEmpty)
+                }
+            } header: {
+                Text("存储管理")
+            }
+        }
+        .navigationTitle("截图")
     }
 }
 
