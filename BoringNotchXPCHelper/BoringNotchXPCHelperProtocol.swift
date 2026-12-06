@@ -34,6 +34,15 @@ import Foundation
     func startFileConversion(_ jobId: String, inputPaths: [String], targetFormat: String, with reply: @escaping (Bool) -> Void)
     func getFileConversionStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void)
     func cancelFileConversion(_ jobId: String, with reply: @escaping (Bool) -> Void)
+    // LAN Quick Transfer (unsandboxed local HTTP server)
+    func startLanTransferServer(_ preferredPort: Int, with reply: @escaping ([String: String]?) -> Void)
+    func stopLanTransferServer(with reply: @escaping (Bool) -> Void)
+    func getLanTransferState(with reply: @escaping (String?) -> Void)
+    func lanTransferShareFiles(_ filePaths: [String], with reply: @escaping (Bool) -> Void)
+    func lanTransferAddText(_ text: String, with reply: @escaping (Bool) -> Void)
+    func lanTransferRemoveItem(_ itemId: String, with reply: @escaping (Bool) -> Void)
+    func lanTransferClearItems(with reply: @escaping (Bool) -> Void)
+    func getLanTransferSaveDirectory(with reply: @escaping (String?) -> Void)
 }
 
 /*

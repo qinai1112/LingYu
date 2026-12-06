@@ -110,7 +110,9 @@ class BoringNotchSkyLightWindow: NSPanel {
     private var observers: Set<AnyCancellable> = []
     
     override var canBecomeKey: Bool {
-        TranslationManager.shared.wantsKeyboardFocus || CalculatorManager.shared.wantsKeyboardFocus
+        TranslationManager.shared.wantsKeyboardFocus
+            || CalculatorManager.shared.wantsKeyboardFocus
+            || QuickTransferManager.shared.wantsKeyboardFocus
     }
     override var canBecomeMain: Bool { false }
 
@@ -121,5 +123,6 @@ class BoringNotchSkyLightWindow: NSPanel {
         }
         TranslationManager.shared.releaseKeyboardFocus()
         CalculatorManager.shared.releaseKeyboardFocus()
+        QuickTransferManager.shared.releaseKeyboardFocus()
     }
 }

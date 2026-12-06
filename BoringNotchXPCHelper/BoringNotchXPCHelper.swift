@@ -463,4 +463,41 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
     @objc func cancelFileConversion(_ jobId: String, with reply: @escaping (Bool) -> Void) {
         reply(FileConversionEngine.shared.cancelJob(jobId: jobId))
     }
+
+    // MARK: - LAN Quick Transfer (Local HTTP Server)
+
+    @objc func startLanTransferServer(_ preferredPort: Int, with reply: @escaping ([String: String]?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = LanTransferServer.shared.startServer(preferredPort: preferredPort)
+            reply(result)
+        }
+    }
+
+    @objc func stopLanTransferServer(with reply: @escaping (Bool) -> Void) {
+        reply(LanTransferServer.shared.stopServer())
+    }
+
+    @objc func getLanTransferState(with reply: @escaping (String?) -> Void) {
+        reply(LanTransferServer.shared.stateSnapshotJSON())
+    }
+
+    @objc func lanTransferShareFiles(_ filePaths: [String], with reply: @escaping (Bool) -> Void) {
+        reply(LanTransferServer.shared.shareFiles(filePaths))
+    }
+
+    @objc func lanTransferAddText(_ text: String, with reply: @escaping (Bool) -> Void) {
+        reply(LanTransferServer.shared.addSentText(text))
+    }
+
+    @objc func lanTransferRemoveItem(_ itemId: String, with reply: @escaping (Bool) -> Void) {
+        reply(LanTransferServer.shared.removeItem(itemId))
+    }
+
+    @objc func lanTransferClearItems(with reply: @escaping (Bool) -> Void) {
+        reply(LanTransferServer.shared.clearItems())
+    }
+
+    @objc func getLanTransferSaveDirectory(with reply: @escaping (String?) -> Void) {
+        reply(LanTransferServer.shared.ensureSaveDirectoryPath())
+    }
 }

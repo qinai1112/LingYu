@@ -13,18 +13,24 @@ struct TabButton: View {
     let selected: Bool
     var showLabel: Bool = false
     var badgeCount: Int = 0
+    var isLiveIndicator: Bool = false
     let onClick: () -> Void
     
     var body: some View {
         Button(action: onClick) {
-            HStack(spacing: 4) {
+            HStack(spacing: showLabel ? 3 : 4) {
                 Image(systemName: icon)
-                    .font(.system(size: showLabel ? 11.5 : 13, weight: .medium))
+                    .font(.system(size: showLabel ? 11 : 13, weight: .medium))
                 if showLabel {
                     Text(label)
-                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
+                }
+                if isLiveIndicator {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 5, height: 5)
                 }
                 if badgeCount > 0 {
                     Text("\(badgeCount)")
@@ -32,7 +38,7 @@ struct TabButton: View {
                         .foregroundStyle(selected ? .white.opacity(0.9) : .gray)
                 }
             }
-            .padding(.horizontal, showLabel ? 7 : 10)
+            .padding(.horizontal, showLabel ? 5.5 : 10)
             .frame(height: 26)
             .contentShape(Capsule())
         }

@@ -1,0 +1,583 @@
+//
+//  QuickTransferManager.swift
+//  boringNotch
+//
+//  Client-side state machine for the 8th notch tab ("快传"):
+//  - Controls the unsandboxed LAN HTTP server in BoringNotchXPCHelper.
+//  - Strictly OFF by default on app launch (zero background timers, zero open ports, 0% CPU/GPU).
+//  - Supports bidirectional streaming file transfer (Phone <-> Mac) and text/link sharing,
+//    live transfer progress polling while running, QR code rendering, and Finder integration.
+//
+
+import AppKit
+import Combine
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct QuickTransferItem: Identifiable, Codable, Equatable {
+    let id: String
+    /// "receivedFile" | "sharedFile" | "receivedText" | "sentText"
+    let kind: String
+    let title: String
+    let filePath: String?
+    let fileSize: Int64
+    let text: String?
+    let timestamp: Double
+
+    var isFile: Bool {
+        kind == "receivedFile" || kind == "sharedFile"
+    }
+
+    var isFromPhone: Bool {
+        kind == "receivedFile" || kind == "receivedText"
+    }
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
+    }
+
+    var detectedURL: URL? {
+        guard let text else { return nil }
+        let pattern = #"https?://[^\s]+"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text) else {
+            return nil
+        }
+        return URL(string: String(text[range]))
+    }
+
+    var formattedTime: String {
+        let date = Date(timeIntervalSince1970: timestamp)
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: date)
+    }
+}
+
+struct QuickTransferProgress: Codable, Equatable {
+    let id: String
+    /// "upload" (Phone -> Mac) | "download" (Mac -> Phone)
+    let direction: String
+    let fileName: String
+    let transferredBytes: Int64
+    let totalBytes: Int64
+    let progress: Double
+    let updatedAt: Double
+
+    var isPhoneToMac: Bool {
+        direction == "upload"
+    }
+
+    var percentageText: String {
+        "\(Int(round(min(1.0, max(0.0, progress)) * 100)))%"
+    }
+
+    var sizeSummary: String {
+        let cur = ByteCountFormatter.string(fromByteCount: transferredBytes, countStyle: .file)
+        let tot = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+        return "\(cur) / \(tot)"
+    }
+}
+
+private struct LanTransferSnapshotPayload: Codable {
+    let running: Bool
+    let url: String
+    let ip: String
+    let port: Int
+    let saveDir: String
+    let revision: Int
+    let activeTransfer: QuickTransferProgress?
+    let items: [QuickTransferItem]
+}
+
+@MainActor
+final class QuickTransferManager: ObservableObject {
+    static let shared = QuickTransferManager()
+
+    static let defaultPort: Int = 18765
+
+    @Published private(set) var isRunning: Bool = false
+    @Published private(set) var isBusyToggling: Bool = false
+    @Published private(set) var serverURL: String = ""
+    @Published private(set) var serverIP: String = ""
+    @Published private(set) var serverPort: Int = 0
+    @Published private(set) var saveDirPath: String = ""
+    @Published private(set) var qrImage: NSImage? = nil
+    @Published private(set) var items: [QuickTransferItem] = []
+    @Published private(set) var activeTransfer: QuickTransferProgress? = nil
+
+    @Published private(set) var statusBanner: String? = nil
+    @Published private(set) var statusIsError: Bool = false
+    @Published private(set) var closedNotchToast: String? = nil
+
+    @Published var isComposingText: Bool = false
+    @Published var draftText: String = ""
+    @Published var wantsKeyboardFocus: Bool = false
+
+    private var pollTask: Task<Void, Never>?
+    private var statusClearTask: Task<Void, Never>?
+    private var closedToastTask: Task<Void, Never>?
+    private var seenItemIds: Set<String> = []
+    private var hasSeededSeenIds: Bool = false
+
+    private init() {
+        // Strictly OFF by default on app launch — zero timers, zero network sockets.
+    }
+
+    var shouldShowClosedBanner: Bool {
+        activeTransfer != nil || closedNotchToast != nil
+    }
+
+    // MARK: - Server Lifecycle
+
+    func toggleServer() {
+        if isRunning {
+            stopServer()
+        } else {
+            startServer()
+        }
+    }
+
+    func startServer(completion: ((Bool) -> Void)? = nil) {
+        guard !isBusyToggling else {
+            completion?(isRunning)
+            return
+        }
+        if isRunning {
+            completion?(true)
+            return
+        }
+
+        isBusyToggling = true
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let info = await XPCHelperClient.shared.startLanTransferServer(preferredPort: Self.defaultPort)
+            self.isBusyToggling = false
+
+            guard let info, info["ok"] == "1", let url = info["url"], !url.isEmpty else {
+                let err = info?["error"]?.isEmpty == false ? info!["error"]! : "启动快传服务失败"
+                self.isRunning = false
+                self.showStatus(err, isError: true)
+                completion?(false)
+                return
+            }
+
+            self.serverURL = url
+            self.serverIP = info["ip"] ?? ""
+            self.serverPort = Int(info["port"] ?? "0") ?? 0
+            self.saveDirPath = info["saveDir"] ?? ""
+            self.qrImage = ImageToolsManager.generateQRCodeImage(from: url)
+            self.isRunning = true
+
+            if self.serverIP == "127.0.0.1" {
+                self.showStatus("未检测到局域网连接，请检查 Wi-Fi/网线", isError: true)
+            } else {
+                self.showStatus("快传已开启 · 手机扫码即连")
+            }
+
+            await self.refreshStateOnce()
+            self.startPollingWhileRunning()
+            completion?(true)
+        }
+    }
+
+    func stopServer() {
+        pollTask?.cancel()
+        pollTask = nil
+        isComposingText = false
+        releaseKeyboardFocus()
+
+        isBusyToggling = true
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            _ = await XPCHelperClient.shared.stopLanTransferServer()
+            self.isBusyToggling = false
+            self.isRunning = false
+            self.activeTransfer = nil
+            self.closedNotchToast = nil
+            self.serverURL = ""
+            self.serverPort = 0
+            self.qrImage = nil
+            self.showStatus("服务已关闭 · 零资源占用")
+        }
+    }
+
+    func stopServerSynchronously() {
+        pollTask?.cancel()
+        pollTask = nil
+        if isRunning {
+            XPCHelperClient.shared.stopLanTransferServerSynchronously()
+            isRunning = false
+        }
+    }
+
+    // MARK: - Polling (ONLY runs while isRunning == true)
+
+    private func startPollingWhileRunning() {
+        pollTask?.cancel()
+        pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self = self, self.isRunning else { break }
+                let delayMs: UInt64 = (self.activeTransfer != nil) ? 240 : 1100
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                if Task.isCancelled || !self.isRunning { break }
+                await self.refreshStateOnce()
+            }
+        }
+    }
+
+    private func refreshStateOnce() async {
+        guard let json = await XPCHelperClient.shared.getLanTransferState(),
+              let data = json.data(using: .utf8),
+              let snapshot = try? JSONDecoder().decode(LanTransferSnapshotPayload.self, from: data) else {
+            return
+        }
+
+        if snapshot.running != isRunning {
+            isRunning = snapshot.running
+            if !snapshot.running {
+                pollTask?.cancel()
+                pollTask = nil
+            }
+        }
+
+        if !snapshot.saveDir.isEmpty {
+            saveDirPath = snapshot.saveDir
+        }
+
+        if snapshot.running && !snapshot.url.isEmpty && snapshot.url != serverURL {
+            serverURL = snapshot.url
+            serverIP = snapshot.ip
+            serverPort = snapshot.port
+            qrImage = ImageToolsManager.generateQRCodeImage(from: snapshot.url)
+        }
+
+        activeTransfer = snapshot.activeTransfer
+
+        // Detect newly arrived phone items to trigger closed-notch banner toast
+        if hasSeededSeenIds {
+            let newFromPhone = snapshot.items.filter { $0.isFromPhone && !seenItemIds.contains($0.id) }
+            if let newest = newFromPhone.first {
+                if newest.kind == "receivedFile" {
+                    showClosedToast("已接收：\(newest.title)")
+                } else {
+                    showClosedToast("收到手机文字")
+                }
+            }
+        } else {
+            hasSeededSeenIds = true
+        }
+        for item in snapshot.items {
+            seenItemIds.insert(item.id)
+        }
+
+        if items != snapshot.items {
+            items = snapshot.items
+        }
+    }
+
+    // MARK: - Sharing Files & Text (Mac -> Phone)
+
+    func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        if !fileProviders.isEmpty {
+            Task { @MainActor [weak self] in
+                var urls: [URL] = []
+                for provider in fileProviders {
+                    if let url = await Self.extractFileURL(from: provider) {
+                        urls.append(url)
+                    }
+                }
+                if !urls.isEmpty {
+                    self?.shareFiles(urls)
+                }
+            }
+            return true
+        }
+
+        // Also allow dropping plain text or URLs directly to share with phone
+        let textProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.url.identifier)
+        }
+        if let first = textProviders.first {
+            Task { @MainActor [weak self] in
+                if let text = await Self.extractDroppedText(from: first), !text.isEmpty {
+                    self?.sendTextToPhone(text)
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    func shareFiles(_ urls: [URL]) {
+        let paths = urls.map(\.path)
+        guard !paths.isEmpty else { return }
+
+        let performShare: (Bool) -> Void = { [weak self] autoStarted in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                let ok = await XPCHelperClient.shared.lanTransferShareFiles(paths)
+                if ok {
+                    await self.refreshStateOnce()
+                    let msg = autoStarted
+                        ? "已开启快传并分享 \(paths.count) 个文件"
+                        : "已分享 \(paths.count) 个文件给手机"
+                    self.showStatus(msg)
+                } else {
+                    self.showStatus("暂不支持直接分享文件夹，请选文件", isError: true)
+                }
+            }
+        }
+
+        if isRunning {
+            performShare(false)
+        } else {
+            startServer { started in
+                if started {
+                    performShare(true)
+                }
+            }
+        }
+    }
+
+    func openFilePicker() {
+        SharingStateManager.shared.beginInteraction()
+        let panel = NSOpenPanel()
+        panel.title = "选择要传给手机的文件"
+        panel.prompt = "分享给手机"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+
+        NSApp.activate(ignoringOtherApps: true)
+        let response = panel.runModal()
+        SharingStateManager.shared.endInteraction()
+
+        if response == .OK && !panel.urls.isEmpty {
+            shareFiles(panel.urls)
+        }
+    }
+
+    func sendClipboardText() {
+        guard let str = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !str.isEmpty else {
+            showStatus("剪贴板里没有文字或链接", isError: true)
+            return
+        }
+        sendTextToPhone(str)
+    }
+
+    func sendDraftText() {
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            showStatus("请先输入文字或链接", isError: true)
+            return
+        }
+        draftText = ""
+        isComposingText = false
+        releaseKeyboardFocus()
+        sendTextToPhone(trimmed)
+    }
+
+    func sendTextToPhone(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let performSend: (Bool) -> Void = { [weak self] autoStarted in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                let ok = await XPCHelperClient.shared.lanTransferAddText(trimmed)
+                if ok {
+                    await self.refreshStateOnce()
+                    self.showStatus(autoStarted ? "已开启快传并发送文字" : "已发送文字到手机网页")
+                }
+            }
+        }
+
+        if isRunning {
+            performSend(false)
+        } else {
+            startServer { started in
+                if started {
+                    performSend(true)
+                }
+            }
+        }
+    }
+
+    // MARK: - Item & Utility Actions
+
+    func copyServerURL() {
+        guard !serverURL.isEmpty else { return }
+        copyText(serverURL, toast: "已复制局域网网址")
+    }
+
+    func showLargeQRPopup() {
+        guard !serverURL.isEmpty else { return }
+        ImageToolsManager.shared.showQRCodePopup(for: serverURL)
+    }
+
+    func openSaveDirectory() {
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let path = await XPCHelperClient.shared.getLanTransferSaveDirectory() ?? self.saveDirPath
+            guard !path.isEmpty else { return }
+            self.saveDirPath = path
+            NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
+        }
+    }
+
+    func revealInFinder(_ path: String) {
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: path) else {
+            showStatus("文件已移动或不存在", isError: true)
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func openFile(_ path: String) {
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: path) else {
+            showStatus("文件已移动或不存在", isError: true)
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func copyText(_ text: String, toast: String = "已复制到剪贴板") {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        showStatus(toast)
+    }
+
+    func openURL(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
+    func sendTextToTranslation(_ text: String) {
+        withAnimation(.smooth) {
+            BoringViewCoordinator.shared.currentView = .translation
+        }
+        TranslationManager.shared.translateText(text, originHint: "局域网快传")
+    }
+
+    func removeItem(_ id: String) {
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            _ = await XPCHelperClient.shared.lanTransferRemoveItem(id)
+            self.items.removeAll { $0.id == id }
+        }
+    }
+
+    func clearItems() {
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            _ = await XPCHelperClient.shared.lanTransferClearItems()
+            self.items = []
+            self.showStatus("已清空列表（原文件保留在磁盘）")
+        }
+    }
+
+    func iconForFile(at path: String?) -> NSImage? {
+        guard let path, FileManager.default.fileExists(atPath: path) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        icon.size = NSSize(width: 28, height: 28)
+        return icon
+    }
+
+    // MARK: - Keyboard Focus Management (Inline Text Composer)
+
+    func releaseKeyboardFocus(reactivateFrontmostApp: Bool = false) {
+        var notchWasKey = false
+        for window in NSApp.windows where window is BoringNotchSkyLightWindow || window is BoringNotchWindow {
+            if window.isKeyWindow {
+                notchWasKey = true
+            }
+            if window.firstResponder is NSTextView {
+                window.makeFirstResponder(nil)
+            }
+        }
+        if wantsKeyboardFocus {
+            wantsKeyboardFocus = false
+        }
+        if reactivateFrontmostApp && notchWasKey {
+            if let frontApp = NSWorkspace.shared.frontmostApplication,
+               frontApp.bundleIdentifier != Bundle.main.bundleIdentifier {
+                frontApp.activate()
+            }
+        }
+    }
+
+    // MARK: - Status & Toast Helpers
+
+    private func showStatus(_ message: String, isError: Bool = false) {
+        statusClearTask?.cancel()
+        statusIsError = isError
+        statusBanner = message
+        statusClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled else { return }
+            self?.statusBanner = nil
+        }
+    }
+
+    private func showClosedToast(_ message: String) {
+        closedToastTask?.cancel()
+        withAnimation(.smooth) {
+            closedNotchToast = message
+        }
+        closedToastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.8))
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth) {
+                self?.closedNotchToast = nil
+            }
+        }
+    }
+
+    // MARK: - NSItemProvider Extraction Helpers
+
+    private static func extractFileURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let data = item as? Data,
+                   let str = String(data: data, encoding: .utf8),
+                   let url = URL(string: str) {
+                    continuation.resume(returning: url)
+                } else if let url = item as? URL {
+                    continuation.resume(returning: url)
+                } else if let nsurl = item as? NSURL, let url = nsurl as URL? {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private static func extractDroppedText(from provider: NSItemProvider) async -> String? {
+        let typeId = provider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier)
+            ? UTType.utf8PlainText.identifier
+            : UTType.url.identifier
+
+        return await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: typeId, options: nil) { item, _ in
+                if let str = item as? String {
+                    continuation.resume(returning: str)
+                } else if let url = item as? URL {
+                    continuation.resume(returning: url.absoluteString)
+                } else if let data = item as? Data, let str = String(data: data, encoding: .utf8) {
+                    continuation.resume(returning: str)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,1752 @@
+//
+//  LanTransferServer.swift
+//  BoringNotchXPCHelper
+//
+//  Lightweight, zero-dependency, event-driven LAN HTTP file & text transfer server
+//  built on Apple's Network.framework (NWListener / NWConnection).
+//  - Starts strictly on demand (OFF by default on app launch) and cancels all sockets
+//    immediately when stopped (0% CPU/GPU, zero open ports when OFF).
+//  - Uses raw streaming I/O (256 KB chunks) for uploads & downloads so multi-GB files
+//    transfer at full LAN speed with flat memory usage.
+//  - Non-destructive: Mac -> Phone streams original files read-only; Phone -> Mac saves
+//    into ~/Downloads/BoringNotch快传 with auto-numbered unique filenames.
+//
+
+import Darwin
+import Foundation
+import Network
+import UniformTypeIdentifiers
+
+final class LanTransferServer {
+    static let shared = LanTransferServer()
+
+    struct TransferItem: Codable {
+        let id: String
+        /// "receivedFile" | "sharedFile" | "receivedText" | "sentText"
+        let kind: String
+        let title: String
+        let filePath: String?
+        let fileSize: Int64
+        let text: String?
+        let timestamp: Double
+    }
+
+    struct ActiveTransfer: Codable {
+        let id: String
+        /// "upload" (Phone -> Mac) | "download" (Mac -> Phone)
+        let direction: String
+        let fileName: String
+        let transferredBytes: Int64
+        let totalBytes: Int64
+        let progress: Double
+        let updatedAt: Double
+    }
+
+    struct ServerSnapshot: Codable {
+        let running: Bool
+        let url: String
+        let ip: String
+        let port: Int
+        let saveDir: String
+        let revision: Int
+        let activeTransfer: ActiveTransfer?
+        let items: [TransferItem]
+    }
+
+    private struct WebItem: Codable {
+        let id: String
+        let kind: String
+        let title: String
+        let fileSize: Int64
+        let text: String?
+        let timestamp: Double
+        let isImage: Bool
+    }
+
+    private struct WebStatePayload: Codable {
+        let unchanged: Bool
+        let revision: Int
+        let deviceName: String
+        let items: [WebItem]?
+    }
+
+    private let stateLock = NSLock()
+    private let networkQueue = DispatchQueue(label: "theboringteam.boringnotch.lantransfer.net", qos: .userInitiated, attributes: .concurrent)
+    private let ioQueue = DispatchQueue(label: "theboringteam.boringnotch.lantransfer.io", qos: .userInitiated, attributes: .concurrent)
+
+    private var listener: NWListener?
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    private var isRunning: Bool = false
+    private var currentIP: String = ""
+    private var currentPort: Int = 0
+    private var revision: Int = 0
+    private var items: [TransferItem] = []
+    private var activeTransfers: [String: ActiveTransfer] = [:]
+
+    private static let maxHistoryItems = 60
+    private static let headerMaxBytes = 32_768
+    private static let chunkSize = 262_144 // 256 KB streaming chunks
+    private static let maxTextPayloadBytes = 2 * 1024 * 1024 // 2 MB text cap
+    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "bmp", "tiff", "tif"]
+
+    private init() {}
+
+    // MARK: - Save Directory
+
+    var saveDirectoryURL: URL {
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads", isDirectory: true)
+        return downloads.appendingPathComponent("BoringNotch快传", isDirectory: true)
+    }
+
+    func ensureSaveDirectoryPath() -> String {
+        let dir = saveDirectoryURL
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.path
+    }
+
+    // MARK: - Public Lifecycle API (called from XPC)
+
+    func startServer(preferredPort: Int) -> [String: String] {
+        stateLock.lock()
+        if isRunning, let _ = listener, currentPort > 0 {
+            let ip = detectBestLANIPv4() ?? (currentIP.isEmpty ? "127.0.0.1" : currentIP)
+            currentIP = ip
+            let url = "http://\(ip):\(currentPort)"
+            let portStr = "\(currentPort)"
+            stateLock.unlock()
+            return [
+                "ok": "1",
+                "url": url,
+                "ip": ip,
+                "port": portStr,
+                "saveDir": ensureSaveDirectoryPath(),
+                "error": ""
+            ]
+        }
+        stateLock.unlock()
+
+        let basePort = (preferredPort >= 1024 && preferredPort <= 65000) ? preferredPort : 18765
+        var candidatePorts: [UInt16] = (0..<16).compactMap { offset in
+            let p = basePort + offset
+            return p <= 65535 ? UInt16(p) : nil
+        }
+        candidatePorts.append(0) // final fallback: OS ephemeral port
+
+        var lastError = "无法启动本地网络监听"
+
+        for port in candidatePorts {
+            let attempt = tryStartListener(on: port)
+            if let startedListener = attempt.listener, let boundPort = attempt.boundPort {
+                let detectedIP = detectBestLANIPv4() ?? "127.0.0.1"
+                let saveDir = ensureSaveDirectoryPath()
+                let url = "http://\(detectedIP):\(boundPort)"
+
+                stateLock.lock()
+                listener = startedListener
+                isRunning = true
+                currentIP = detectedIP
+                currentPort = Int(boundPort)
+                revision += 1
+                stateLock.unlock()
+
+                return [
+                    "ok": "1",
+                    "url": url,
+                    "ip": detectedIP,
+                    "port": "\(boundPort)",
+                    "saveDir": saveDir,
+                    "error": ""
+                ]
+            } else if let err = attempt.error {
+                lastError = err
+            }
+        }
+
+        return [
+            "ok": "0",
+            "url": "",
+            "ip": "",
+            "port": "0",
+            "saveDir": saveDirectoryURL.path,
+            "error": lastError
+        ]
+    }
+
+    private func tryStartListener(on portValue: UInt16) -> (listener: NWListener?, boundPort: UInt16?, error: String?) {
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+
+        let nwListener: NWListener
+        do {
+            if portValue == 0 {
+                nwListener = try NWListener(using: params)
+            } else if let nwPort = NWEndpoint.Port(rawValue: portValue) {
+                nwListener = try NWListener(using: params, on: nwPort)
+            } else {
+                return (nil, nil, "无效端口")
+            }
+        } catch {
+            return (nil, nil, error.localizedDescription)
+        }
+
+        let readyLock = NSLock()
+        var settled = false
+        var succeeded = false
+        var errorMessage: String?
+        let sem = DispatchSemaphore(value: 0)
+
+        nwListener.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                readyLock.lock()
+                if !settled {
+                    settled = true
+                    succeeded = true
+                    sem.signal()
+                }
+                readyLock.unlock()
+            case .failed(let err):
+                readyLock.lock()
+                if !settled {
+                    settled = true
+                    succeeded = false
+                    errorMessage = err.localizedDescription
+                    sem.signal()
+                }
+                readyLock.unlock()
+                // If it failed later while running, tear down cleanly
+                self?.handleListenerUnexpectedFailure(nwListener)
+            case .cancelled:
+                readyLock.lock()
+                if !settled {
+                    settled = true
+                    succeeded = false
+                    errorMessage = "监听已取消"
+                    sem.signal()
+                }
+                readyLock.unlock()
+            default:
+                break
+            }
+        }
+
+        nwListener.newConnectionHandler = { [weak self] connection in
+            self?.acceptConnection(connection)
+        }
+
+        nwListener.start(queue: networkQueue)
+        let waitResult = sem.wait(timeout: .now() + 2.5)
+
+        readyLock.lock()
+        let ok = (waitResult == .success) && succeeded
+        let errMsg = errorMessage
+        readyLock.unlock()
+
+        if ok, let actualPort = nwListener.port?.rawValue, actualPort > 0 {
+            return (nwListener, actualPort, nil)
+        } else {
+            nwListener.stateUpdateHandler = nil
+            nwListener.newConnectionHandler = nil
+            nwListener.cancel()
+            return (nil, nil, errMsg ?? "端口绑定超时")
+        }
+    }
+
+    private func handleListenerUnexpectedFailure(_ failedListener: NWListener) {
+        stateLock.lock()
+        guard listener === failedListener else {
+            stateLock.unlock()
+            return
+        }
+        listener = nil
+        isRunning = false
+        currentPort = 0
+        activeTransfers.removeAll()
+        let conns = Array(activeConnections.values)
+        activeConnections.removeAll()
+        stateLock.unlock()
+
+        failedListener.cancel()
+        for c in conns { c.cancel() }
+    }
+
+    func stopServer() -> Bool {
+        stateLock.lock()
+        let currentListener = listener
+        listener = nil
+        isRunning = false
+        currentPort = 0
+        activeTransfers.removeAll()
+        let conns = Array(activeConnections.values)
+        activeConnections.removeAll()
+        stateLock.unlock()
+
+        currentListener?.stateUpdateHandler = nil
+        currentListener?.newConnectionHandler = nil
+        currentListener?.cancel()
+        for conn in conns {
+            conn.stateUpdateHandler = nil
+            conn.cancel()
+        }
+        return true
+    }
+
+    // MARK: - Public State & Item Management
+
+    func stateSnapshotJSON() -> String? {
+        stateLock.lock()
+        let running = isRunning
+        let ip = running ? (currentIP.isEmpty ? (detectBestLANIPv4() ?? "127.0.0.1") : currentIP) : currentIP
+        let port = currentPort
+        let url = (running && port > 0 && !ip.isEmpty) ? "http://\(ip):\(port)" : ""
+        let rev = revision
+        let currentItems = items
+        let active = activeTransfers.values.sorted(by: { $0.updatedAt > $1.updatedAt }).first
+        stateLock.unlock()
+
+        let snapshot = ServerSnapshot(
+            running: running,
+            url: url,
+            ip: ip,
+            port: port,
+            saveDir: saveDirectoryURL.path,
+            revision: rev,
+            activeTransfer: active,
+            items: currentItems
+        )
+
+        guard let data = try? JSONEncoder().encode(snapshot) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    func shareFiles(_ filePaths: [String]) -> Bool {
+        let fm = FileManager.default
+        var added: [TransferItem] = []
+
+        for path in filePaths {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            let url = URL(fileURLWithPath: path)
+            let attrs = try? fm.attributesOfItem(atPath: path)
+            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+
+            let item = TransferItem(
+                id: UUID().uuidString,
+                kind: "sharedFile",
+                title: url.lastPathComponent,
+                filePath: path,
+                fileSize: size,
+                text: nil,
+                timestamp: Date().timeIntervalSince1970
+            )
+            added.append(item)
+        }
+
+        guard !added.isEmpty else { return false }
+
+        stateLock.lock()
+        // Deduplicate by exact path for sharedFile so re-dragging brings it cleanly to top
+        let addedPaths = Set(added.compactMap(\.filePath))
+        items.removeAll { $0.kind == "sharedFile" && ($0.filePath.map { addedPaths.contains($0) } ?? false) }
+        items.insert(contentsOf: added, at: 0)
+        if items.count > Self.maxHistoryItems {
+            items = Array(items.prefix(Self.maxHistoryItems))
+        }
+        revision += 1
+        stateLock.unlock()
+        return true
+    }
+
+    func addSentText(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        let titlePreview = String(trimmed.replacingOccurrences(of: "\n", with: " ").prefix(60))
+        let item = TransferItem(
+            id: UUID().uuidString,
+            kind: "sentText",
+            title: titlePreview,
+            filePath: nil,
+            fileSize: Int64(trimmed.utf8.count),
+            text: trimmed,
+            timestamp: Date().timeIntervalSince1970
+        )
+
+        stateLock.lock()
+        items.insert(item, at: 0)
+        if items.count > Self.maxHistoryItems {
+            items = Array(items.prefix(Self.maxHistoryItems))
+        }
+        revision += 1
+        stateLock.unlock()
+        return true
+    }
+
+    func removeItem(_ itemId: String) -> Bool {
+        stateLock.lock()
+        let before = items.count
+        items.removeAll { $0.id == itemId }
+        let removed = items.count != before
+        if removed {
+            revision += 1
+        }
+        stateLock.unlock()
+        return removed
+    }
+
+    func clearItems() -> Bool {
+        stateLock.lock()
+        items.removeAll()
+        revision += 1
+        stateLock.unlock()
+        return true
+    }
+
+    // MARK: - Connection Handling
+
+    private func acceptConnection(_ connection: NWConnection) {
+        let connKey = ObjectIdentifier(connection)
+        stateLock.lock()
+        guard isRunning else {
+            stateLock.unlock()
+            connection.cancel()
+            return
+        }
+        activeConnections[connKey] = connection
+        stateLock.unlock()
+
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                self?.unregisterConnection(connKey)
+            default:
+                break
+            }
+        }
+
+        connection.start(queue: networkQueue)
+        readRequestHeaders(connection: connection, buffer: Data())
+    }
+
+    private func unregisterConnection(_ key: ObjectIdentifier) {
+        stateLock.lock()
+        activeConnections.removeValue(forKey: key)
+        stateLock.unlock()
+    }
+
+    private func closeConnection(_ connection: NWConnection) {
+        unregisterConnection(ObjectIdentifier(connection))
+        connection.cancel()
+    }
+
+    private static let headerDelimiter = Data([0x0D, 0x0A, 0x0D, 0x0A]) // \r\n\r\n
+
+    private func readRequestHeaders(connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] content, _, isComplete, error in
+            guard let self = self else { return }
+
+            if error != nil {
+                self.closeConnection(connection)
+                return
+            }
+
+            var accumulated = buffer
+            if let data = content, !data.isEmpty {
+                accumulated.append(data)
+            }
+
+            if let range = accumulated.range(of: Self.headerDelimiter) {
+                let headerData = accumulated[..<range.lowerBound]
+                let bodyPrefix = Data(accumulated[range.upperBound...])
+                self.handleParsedHeader(connection: connection, headerData: Data(headerData), bodyPrefix: bodyPrefix)
+                return
+            }
+
+            if accumulated.count > Self.headerMaxBytes || isComplete {
+                self.sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8))
+                return
+            }
+
+            self.readRequestHeaders(connection: connection, buffer: accumulated)
+        }
+    }
+
+    private func handleParsedHeader(connection: NWConnection, headerData: Data, bodyPrefix: Data) {
+        guard let headerString = String(data: headerData, encoding: .utf8) ?? String(data: headerData, encoding: .isoLatin1) else {
+            sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Invalid header".utf8))
+            return
+        }
+
+        let lines = headerString.components(separatedBy: "\r\n")
+        guard let requestLine = lines.first else {
+            sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Empty request".utf8))
+            return
+        }
+
+        let parts = requestLine.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+        guard parts.count >= 2 else {
+            sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Malformed request line".utf8))
+            return
+        }
+
+        let method = String(parts[0]).uppercased()
+        let rawTarget = String(parts[1])
+
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            headers[key] = val
+        }
+
+        let components = URLComponents(string: "http://localhost" + rawTarget)
+        let path = components?.path ?? rawTarget
+        let queryItems = components?.queryItems ?? []
+
+        // Handle CORS preflight cleanly
+        if method == "OPTIONS" {
+            let head = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-File-Name\r\nConnection: close\r\n\r\n"
+            connection.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] _ in
+                self?.closeConnection(connection)
+            })
+            return
+        }
+
+        // Route dispatch
+        if method == "GET" && (path == "/" || path == "/index.html") {
+            sendSimpleResponse(
+                connection: connection,
+                status: "200 OK",
+                contentType: "text/html; charset=utf-8",
+                body: Data(Self.mobileWebHTML.utf8)
+            )
+            return
+        }
+
+        if method == "GET" && path == "/favicon.ico" {
+            let head = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+            connection.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] _ in
+                self?.closeConnection(connection)
+            })
+            return
+        }
+
+        if method == "GET" && path == "/api/state" {
+            handleGetWebState(connection: connection, queryItems: queryItems)
+            return
+        }
+
+        if method == "POST" && path == "/api/text" {
+            handlePostText(connection: connection, headers: headers, bodyPrefix: bodyPrefix)
+            return
+        }
+
+        if method == "POST" && path == "/api/upload" {
+            handlePostUpload(connection: connection, headers: headers, queryItems: queryItems, bodyPrefix: bodyPrefix)
+            return
+        }
+
+        if (method == "GET" || method == "HEAD") && (path.hasPrefix("/api/download/") || path.hasPrefix("/api/preview/")) {
+            let isPreview = path.hasPrefix("/api/preview/")
+            let prefix = isPreview ? "/api/preview/" : "/api/download/"
+            let itemId = String(path.dropFirst(prefix.count))
+            handleFileDownload(connection: connection, itemId: itemId, headers: headers, isHead: method == "HEAD", isInlinePreview: isPreview)
+            return
+        }
+
+        sendSimpleResponse(
+            connection: connection,
+            status: "404 Not Found",
+            contentType: "application/json; charset=utf-8",
+            body: Data("{\"ok\":false,\"error\":\"Not Found\"}".utf8)
+        )
+    }
+
+    // MARK: - Route: GET /api/state
+
+    private func handleGetWebState(connection: NWConnection, queryItems: [URLQueryItem]) {
+        let clientRev = queryItems.first(where: { $0.name == "rev" })?.value.flatMap { Int($0) }
+
+        stateLock.lock()
+        let rev = revision
+        if let clientRev, clientRev == rev {
+            stateLock.unlock()
+            let json = "{\"unchanged\":true,\"revision\":\(rev)}"
+            sendSimpleResponse(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(json.utf8))
+            return
+        }
+        let currentItems = items
+        stateLock.unlock()
+
+        let webItems: [WebItem] = currentItems.map { item in
+            let ext = URL(fileURLWithPath: item.title).pathExtension.lowercased()
+            let isImage = (item.kind == "sharedFile" || item.kind == "receivedFile") && Self.imageExtensions.contains(ext)
+            return WebItem(
+                id: item.id,
+                kind: item.kind,
+                title: item.title,
+                fileSize: item.fileSize,
+                text: item.text,
+                timestamp: item.timestamp,
+                isImage: isImage
+            )
+        }
+
+        let deviceName = Host.current().localizedName ?? "Mac"
+        let payload = WebStatePayload(unchanged: false, revision: rev, deviceName: deviceName, items: webItems)
+        let data = (try? JSONEncoder().encode(payload)) ?? Data("{\"unchanged\":false,\"revision\":0,\"deviceName\":\"Mac\",\"items\":[]}".utf8)
+        sendSimpleResponse(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: data)
+    }
+
+    // MARK: - Route: POST /api/text
+
+    private func handlePostText(connection: NWConnection, headers: [String: String], bodyPrefix: Data) {
+        let contentLength = Int(headers["content-length"] ?? "0") ?? 0
+        if contentLength <= 0 || contentLength > Self.maxTextPayloadBytes {
+            sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"Invalid text payload size\"}".utf8))
+            return
+        }
+
+        if headers["expect"]?.lowercased().contains("100-continue") == true {
+            connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .idempotent)
+        }
+
+        readFixedBody(connection: connection, accumulated: bodyPrefix, targetLength: contentLength) { [weak self] bodyData in
+            guard let self = self else { return }
+            guard let bodyData else {
+                self.closeConnection(connection)
+                return
+            }
+
+            struct TextReq: Decodable { let text: String }
+            let rawText: String
+            if let decoded = try? JSONDecoder().decode(TextReq.self, from: bodyData) {
+                rawText = decoded.text
+            } else if let plain = String(data: bodyData, encoding: .utf8) {
+                rawText = plain
+            } else {
+                self.sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"Invalid UTF-8\"}".utf8))
+                return
+            }
+
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                self.sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"Empty text\"}".utf8))
+                return
+            }
+
+            let titlePreview = String(trimmed.replacingOccurrences(of: "\n", with: " ").prefix(60))
+            let newItem = TransferItem(
+                id: UUID().uuidString,
+                kind: "receivedText",
+                title: titlePreview,
+                filePath: nil,
+                fileSize: Int64(trimmed.utf8.count),
+                text: trimmed,
+                timestamp: Date().timeIntervalSince1970
+            )
+
+            self.stateLock.lock()
+            self.items.insert(newItem, at: 0)
+            if self.items.count > Self.maxHistoryItems {
+                self.items = Array(self.items.prefix(Self.maxHistoryItems))
+            }
+            self.revision += 1
+            self.stateLock.unlock()
+
+            let resp = "{\"ok\":true,\"id\":\"\(newItem.id)\"}"
+            self.sendSimpleResponse(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(resp.utf8))
+        }
+    }
+
+    private func readFixedBody(connection: NWConnection, accumulated: Data, targetLength: Int, completion: @escaping (Data?) -> Void) {
+        if accumulated.count >= targetLength {
+            completion(Data(accumulated.prefix(targetLength)))
+            return
+        }
+
+        let remaining = min(65_536, targetLength - accumulated.count)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: remaining) { [weak self] content, _, isComplete, error in
+            guard let self = self else { return }
+            if error != nil {
+                completion(nil)
+                return
+            }
+            var next = accumulated
+            if let data = content, !data.isEmpty {
+                next.append(data)
+            }
+            if next.count >= targetLength {
+                completion(Data(next.prefix(targetLength)))
+                return
+            }
+            if isComplete {
+                completion(next)
+                return
+            }
+            self.readFixedBody(connection: connection, accumulated: next, targetLength: targetLength, completion: completion)
+        }
+    }
+
+    // MARK: - Route: POST /api/upload (Streaming to Disk)
+
+    private func handlePostUpload(connection: NWConnection, headers: [String: String], queryItems: [URLQueryItem], bodyPrefix: Data) {
+        let contentLength = Int64(headers["content-length"] ?? "-1") ?? -1
+        guard contentLength >= 0 else {
+            sendSimpleResponse(connection: connection, status: "411 Length Required", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"Missing Content-Length\"}".utf8))
+            return
+        }
+
+        let queryName = queryItems.first(where: { $0.name == "name" })?.value
+        let headerName = headers["x-file-name"]?.removingPercentEncoding
+        let rawName = queryName ?? headerName ?? "手机文件_\(Int(Date().timeIntervalSince1970))"
+        let safeFileName = sanitizeFileName(rawName)
+
+        let dirPath = ensureSaveDirectoryPath()
+        let dirURL = URL(fileURLWithPath: dirPath, isDirectory: true)
+        let transferId = UUID().uuidString
+        let tempURL = dirURL.appendingPathComponent(".bn_upload_\(transferId).part")
+
+        guard FileManager.default.createFile(atPath: tempURL.path, contents: nil),
+              let fileHandle = try? FileHandle(forWritingTo: tempURL) else {
+            sendSimpleResponse(connection: connection, status: "500 Internal Server Error", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"Cannot create file on Mac\"}".utf8))
+            return
+        }
+
+        if headers["expect"]?.lowercased().contains("100-continue") == true {
+            connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .idempotent)
+        }
+
+        updateActiveTransfer(id: transferId, direction: "upload", fileName: safeFileName, transferred: 0, total: contentLength)
+
+        ioQueue.async { [weak self] in
+            guard let self = self else { return }
+            var received: Int64 = 0
+
+            if !bodyPrefix.isEmpty {
+                let toWriteCount = Int(min(Int64(bodyPrefix.count), contentLength))
+                if toWriteCount > 0 {
+                    do {
+                        try fileHandle.write(contentsOf: bodyPrefix.prefix(toWriteCount))
+                        received += Int64(toWriteCount)
+                    } catch {
+                        self.abortUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, transferId: transferId)
+                        return
+                    }
+                }
+            }
+
+            self.updateActiveTransfer(id: transferId, direction: "upload", fileName: safeFileName, transferred: received, total: contentLength)
+
+            if received >= contentLength {
+                self.finishUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: safeFileName, fileSize: received, transferId: transferId)
+            } else {
+                self.streamNextUploadChunk(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: safeFileName, transferId: transferId, receivedSoFar: received, totalLength: contentLength)
+            }
+        }
+    }
+
+    private func streamNextUploadChunk(
+        connection: NWConnection,
+        fileHandle: FileHandle,
+        tempURL: URL,
+        dirURL: URL,
+        preferredName: String,
+        transferId: String,
+        receivedSoFar: Int64,
+        totalLength: Int64
+    ) {
+        let remaining = totalLength - receivedSoFar
+        let maxRead = Int(min(Int64(Self.chunkSize), remaining))
+
+        connection.receive(minimumIncompleteLength: 1, maximumLength: max(1, maxRead)) { [weak self] content, _, isComplete, error in
+            guard let self = self else { return }
+
+            if error != nil {
+                self.abortUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, transferId: transferId)
+                return
+            }
+
+            self.ioQueue.async {
+                var received = receivedSoFar
+                if let data = content, !data.isEmpty {
+                    let allowed = Int(min(Int64(data.count), totalLength - received))
+                    if allowed > 0 {
+                        do {
+                            try fileHandle.write(contentsOf: data.prefix(allowed))
+                            received += Int64(allowed)
+                        } catch {
+                            self.abortUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, transferId: transferId)
+                            return
+                        }
+                    }
+                }
+
+                self.updateActiveTransfer(id: transferId, direction: "upload", fileName: preferredName, transferred: received, total: totalLength)
+
+                if received >= totalLength {
+                    self.finishUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: preferredName, fileSize: received, transferId: transferId)
+                } else if isComplete {
+                    // Client disconnected prematurely before full Content-Length arrived
+                    self.abortUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, transferId: transferId)
+                } else {
+                    self.streamNextUploadChunk(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: preferredName, transferId: transferId, receivedSoFar: received, totalLength: totalLength)
+                }
+            }
+        }
+    }
+
+    private func finishUpload(
+        connection: NWConnection,
+        fileHandle: FileHandle,
+        tempURL: URL,
+        dirURL: URL,
+        preferredName: String,
+        fileSize: Int64,
+        transferId: String
+    ) {
+        try? fileHandle.close()
+        removeActiveTransfer(id: transferId)
+
+        let finalURL = uniqueFileURL(in: dirURL, preferredName: preferredName)
+        do {
+            try FileManager.default.moveItem(at: tempURL, to: finalURL)
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            sendSimpleResponse(connection: connection, status: "500 Internal Server Error", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"Failed to finalize file\"}".utf8))
+            return
+        }
+
+        let newItem = TransferItem(
+            id: UUID().uuidString,
+            kind: "receivedFile",
+            title: finalURL.lastPathComponent,
+            filePath: finalURL.path,
+            fileSize: fileSize,
+            text: nil,
+            timestamp: Date().timeIntervalSince1970
+        )
+
+        stateLock.lock()
+        items.insert(newItem, at: 0)
+        if items.count > Self.maxHistoryItems {
+            items = Array(items.prefix(Self.maxHistoryItems))
+        }
+        revision += 1
+        stateLock.unlock()
+
+        struct UploadResp: Codable {
+            let ok: Bool
+            let id: String
+            let name: String
+        }
+        let body = (try? JSONEncoder().encode(UploadResp(ok: true, id: newItem.id, name: newItem.title))) ?? Data("{\"ok\":true}".utf8)
+        sendSimpleResponse(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: body)
+    }
+
+    private func abortUpload(connection: NWConnection, fileHandle: FileHandle, tempURL: URL, transferId: String) {
+        try? fileHandle.close()
+        try? FileManager.default.removeItem(at: tempURL)
+        removeActiveTransfer(id: transferId)
+        closeConnection(connection)
+    }
+
+    // MARK: - Route: GET/HEAD /api/download/<id> & /api/preview/<id> (Streaming Backpressure)
+
+    private func handleFileDownload(
+        connection: NWConnection,
+        itemId: String,
+        headers: [String: String],
+        isHead: Bool,
+        isInlinePreview: Bool
+    ) {
+        stateLock.lock()
+        let found = items.first(where: { $0.id == itemId })
+        stateLock.unlock()
+
+        guard let item = found, let filePath = item.filePath, FileManager.default.fileExists(atPath: filePath) else {
+            sendSimpleResponse(connection: connection, status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: Data("File not found".utf8))
+            return
+        }
+
+        let fileURL = URL(fileURLWithPath: filePath)
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: filePath),
+              let totalSize = (attrs[.size] as? NSNumber)?.int64Value else {
+            sendSimpleResponse(connection: connection, status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data("Cannot read file size".utf8))
+            return
+        }
+
+        // Parse optional Range header: bytes=start-end
+        var startByte: Int64 = 0
+        var endByte: Int64 = max(0, totalSize - 1)
+        var isPartial = false
+
+        if let rangeHeader = headers["range"]?.lowercased(), rangeHeader.hasPrefix("bytes="), totalSize > 0 {
+            let spec = rangeHeader.dropFirst("bytes=".count).split(separator: ",").first ?? ""
+            let bounds = spec.split(separator: "-", omittingEmptySubsequences: false)
+            if bounds.count == 2 {
+                let sStr = String(bounds[0]).trimmingCharacters(in: .whitespaces)
+                let eStr = String(bounds[1]).trimmingCharacters(in: .whitespaces)
+                if let s = Int64(sStr) {
+                    startByte = min(max(0, s), totalSize - 1)
+                    if let e = Int64(eStr) {
+                        endByte = min(max(startByte, e), totalSize - 1)
+                    } else {
+                        endByte = totalSize - 1
+                    }
+                    isPartial = true
+                } else if let suffix = Int64(eStr), suffix > 0 {
+                    startByte = max(0, totalSize - suffix)
+                    endByte = totalSize - 1
+                    isPartial = true
+                }
+            }
+        }
+
+        let contentLength: Int64 = (totalSize == 0) ? 0 : (endByte - startByte + 1)
+        let mimeType = mimeTypeForURL(fileURL)
+        let statusLine = isPartial ? "HTTP/1.1 206 Partial Content" : "HTTP/1.1 200 OK"
+
+        var headerLines = [
+            statusLine,
+            "Content-Type: \(mimeType)",
+            "Content-Length: \(contentLength)",
+            "Accept-Ranges: bytes",
+            "Cache-Control: no-store",
+            "Connection: close"
+        ]
+        if isPartial {
+            headerLines.append("Content-Range: bytes \(startByte)-\(endByte)/\(totalSize)")
+        }
+        if isInlinePreview {
+            headerLines.append("Content-Disposition: inline; filename*=UTF-8''\(encodeRFC5987(item.title))")
+        } else {
+            let asciiFallback = asciiFilenameFallback(item.title)
+            headerLines.append("Content-Disposition: attachment; filename=\"\(asciiFallback)\"; filename*=UTF-8''\(encodeRFC5987(item.title))")
+        }
+
+        let headerBytes = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+
+        if isHead || contentLength == 0 {
+            connection.send(content: headerBytes, completion: .contentProcessed { [weak self] _ in
+                self?.closeConnection(connection)
+            })
+            return
+        }
+
+        guard let fileHandle = try? FileHandle(forReadingFrom: fileURL) else {
+            sendSimpleResponse(connection: connection, status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data("Cannot open file".utf8))
+            return
+        }
+
+        do {
+            if startByte > 0 {
+                try fileHandle.seek(toOffset: UInt64(startByte))
+            }
+        } catch {
+            try? fileHandle.close()
+            sendSimpleResponse(connection: connection, status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data("Seek error".utf8))
+            return
+        }
+
+        let trackProgress = !isInlinePreview || contentLength >= 2 * 1024 * 1024
+        let transferId = trackProgress ? UUID().uuidString : nil
+        if let transferId {
+            updateActiveTransfer(id: transferId, direction: "download", fileName: item.title, transferred: 0, total: contentLength)
+        }
+
+        connection.send(content: headerBytes, completion: .contentProcessed { [weak self] error in
+            guard let self = self else {
+                try? fileHandle.close()
+                return
+            }
+            if error != nil {
+                try? fileHandle.close()
+                if let transferId { self.removeActiveTransfer(id: transferId) }
+                self.closeConnection(connection)
+                return
+            }
+            self.streamNextDownloadChunk(
+                connection: connection,
+                fileHandle: fileHandle,
+                fileName: item.title,
+                transferId: transferId,
+                sentSoFar: 0,
+                totalToSend: contentLength
+            )
+        })
+    }
+
+    private func streamNextDownloadChunk(
+        connection: NWConnection,
+        fileHandle: FileHandle,
+        fileName: String,
+        transferId: String?,
+        sentSoFar: Int64,
+        totalToSend: Int64
+    ) {
+        ioQueue.async { [weak self] in
+            guard let self = self else {
+                try? fileHandle.close()
+                return
+            }
+
+            let remaining = totalToSend - sentSoFar
+            if remaining <= 0 {
+                try? fileHandle.close()
+                if let transferId { self.removeActiveTransfer(id: transferId) }
+                self.closeConnection(connection)
+                return
+            }
+
+            let readCount = Int(min(Int64(Self.chunkSize), remaining))
+            let chunk: Data
+            do {
+                chunk = try fileHandle.read(upToCount: readCount) ?? Data()
+            } catch {
+                try? fileHandle.close()
+                if let transferId { self.removeActiveTransfer(id: transferId) }
+                self.closeConnection(connection)
+                return
+            }
+
+            if chunk.isEmpty {
+                try? fileHandle.close()
+                if let transferId { self.removeActiveTransfer(id: transferId) }
+                self.closeConnection(connection)
+                return
+            }
+
+            let newSent = sentSoFar + Int64(chunk.count)
+            connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
+                guard let self = self else {
+                    try? fileHandle.close()
+                    return
+                }
+                if error != nil {
+                    try? fileHandle.close()
+                    if let transferId { self.removeActiveTransfer(id: transferId) }
+                    self.closeConnection(connection)
+                    return
+                }
+                if let transferId {
+                    self.updateActiveTransfer(id: transferId, direction: "download", fileName: fileName, transferred: newSent, total: totalToSend)
+                }
+                if newSent >= totalToSend {
+                    try? fileHandle.close()
+                    if let transferId { self.removeActiveTransfer(id: transferId) }
+                    self.closeConnection(connection)
+                } else {
+                    self.streamNextDownloadChunk(
+                        connection: connection,
+                        fileHandle: fileHandle,
+                        fileName: fileName,
+                        transferId: transferId,
+                        sentSoFar: newSent,
+                        totalToSend: totalToSend
+                    )
+                }
+            })
+        }
+    }
+
+    // MARK: - HTTP Response & Progress Helpers
+
+    private func sendSimpleResponse(connection: NWConnection, status: String, contentType: String, body: Data) {
+        let header = [
+            "HTTP/1.1 \(status)",
+            "Content-Type: \(contentType)",
+            "Content-Length: \(body.count)",
+            "Cache-Control: no-store",
+            "Access-Control-Allow-Origin: *",
+            "Connection: close",
+            "",
+            ""
+        ].joined(separator: "\r\n")
+
+        var packet = Data(header.utf8)
+        packet.append(body)
+        connection.send(content: packet, completion: .contentProcessed { [weak self] _ in
+            self?.closeConnection(connection)
+        })
+    }
+
+    private func updateActiveTransfer(id: String, direction: String, fileName: String, transferred: Int64, total: Int64) {
+        let ratio = total > 0 ? min(1.0, max(0.0, Double(transferred) / Double(total))) : 1.0
+        let info = ActiveTransfer(
+            id: id,
+            direction: direction,
+            fileName: fileName,
+            transferredBytes: transferred,
+            totalBytes: total,
+            progress: ratio,
+            updatedAt: Date().timeIntervalSince1970
+        )
+        stateLock.lock()
+        activeTransfers[id] = info
+        stateLock.unlock()
+    }
+
+    private func removeActiveTransfer(id: String) {
+        stateLock.lock()
+        activeTransfers.removeValue(forKey: id)
+        stateLock.unlock()
+    }
+
+    // MARK: - Filename, MIME, and LAN IP Utilities
+
+    private func sanitizeFileName(_ raw: String) -> String {
+        let base = URL(fileURLWithPath: raw).lastPathComponent
+        let cleaned = base
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty || cleaned == "." || cleaned == ".." {
+            return "手机文件_\(Int(Date().timeIntervalSince1970))"
+        }
+        return cleaned
+    }
+
+    private func uniqueFileURL(in directory: URL, preferredName: String) -> URL {
+        let fm = FileManager.default
+        let candidate = directory.appendingPathComponent(preferredName)
+        if !fm.fileExists(atPath: candidate.path) {
+            return candidate
+        }
+        let ext = candidate.pathExtension
+        let stem = candidate.deletingPathExtension().lastPathComponent
+        var idx = 1
+        while idx < 10_000 {
+            let name = ext.isEmpty ? "\(stem) (\(idx))" : "\(stem) (\(idx)).\(ext)"
+            let next = directory.appendingPathComponent(name)
+            if !fm.fileExists(atPath: next.path) {
+                return next
+            }
+            idx += 1
+        }
+        return directory.appendingPathComponent("\(UUID().uuidString)_\(preferredName)")
+    }
+
+    private func mimeTypeForURL(_ url: URL) -> String {
+        let ext = url.pathExtension
+        if !ext.isEmpty, let ut = UTType(filenameExtension: ext), let mime = ut.preferredMIMEType {
+            return mime
+        }
+        return "application/octet-stream"
+    }
+
+    private func asciiFilenameFallback(_ name: String) -> String {
+        let allowed = name.unicodeScalars.filter { $0.isASCII && $0.value >= 32 && $0.value < 127 && $0 != "\"" && $0 != "\\" }
+        let str = String(String.UnicodeScalarView(allowed)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !str.isEmpty && !str.hasPrefix(".") {
+            return str
+        }
+        let ext = URL(fileURLWithPath: name).pathExtension
+        let asciiExt = String(ext.unicodeScalars.filter { $0.isASCII && CharacterSet.alphanumerics.contains($0) })
+        return asciiExt.isEmpty ? "download" : "download.\(asciiExt)"
+    }
+
+    private func encodeRFC5987(_ string: String) -> String {
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$&+-.^_`|~")
+        var result = ""
+        for byte in string.utf8 {
+            let scalar = UnicodeScalar(byte)
+            if unreserved.contains(scalar) {
+                result.append(Character(scalar))
+            } else {
+                result.append(String(format: "%%%02X", byte))
+            }
+        }
+        return result
+    }
+
+    /// Detects the active LAN IPv4 address (e.g. 192.168.x.x on en0/en1),
+    /// ignoring loopback, link-local, proxy TUN interfaces (utun / 198.18.x.x), AWDL, and bridges.
+    func detectBestLANIPv4() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+
+        var candidates: [(ip: String, score: Int)] = []
+        var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
+
+        while let current = ptr {
+            defer { ptr = current.pointee.ifa_next }
+
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0
+            let isRunning = (flags & IFF_RUNNING) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            guard isUp && isRunning && !isLoopback else { continue }
+
+            guard let addr = current.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let ifName = String(cString: current.pointee.ifa_name)
+
+            // Exclude virtual, tunnel, peer-to-peer, and bridge interfaces
+            let excludedPrefixes = ["lo", "utun", "awdl", "llw", "bridge", "ap", "gif", "stf", "anpi", "ipsec", "ppp", "vmnet", "vmenet"]
+            if excludedPrefixes.contains(where: { ifName.hasPrefix($0) }) {
+                continue
+            }
+
+            var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let res = getnameinfo(addr, socklen_t(addr.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST)
+            guard res == 0 else { continue }
+            let ip = String(cString: hostname)
+
+            // Skip loopback, link-local, and fake-IP / proxy benchmark ranges (198.18.0.0/15)
+            if ip.hasPrefix("127.") || ip.hasPrefix("169.254.") || ip.hasPrefix("198.18.") || ip.hasPrefix("198.19.") {
+                continue
+            }
+
+            let isPrivate = isRFC1918(ip)
+            var score = 0
+            if ifName == "en0" || ifName == "en1" {
+                score += isPrivate ? 100 : 60
+            } else if ifName.hasPrefix("en") {
+                score += isPrivate ? 80 : 40
+            } else {
+                score += isPrivate ? 30 : 10
+            }
+            // Slightly prefer 192.168.x.x / 10.x.x.x common home LAN subnets
+            if ip.hasPrefix("192.168.") || ip.hasPrefix("10.") {
+                score += 10
+            }
+
+            candidates.append((ip: ip, score: score))
+        }
+
+        return candidates.sorted(by: { $0.score > $1.score }).first?.ip
+    }
+
+    private func isRFC1918(_ ip: String) -> Bool {
+        if ip.hasPrefix("192.168.") || ip.hasPrefix("10.") { return true }
+        if ip.hasPrefix("172.") {
+            let parts = ip.split(separator: ".")
+            if parts.count == 4, let second = Int(parts[1]), second >= 16 && second <= 31 {
+                return true
+            }
+        }
+        return false
+    }
+
+    // MARK: - Embedded Mobile Web App (Zero-Install, iOS / Android / Desktop)
+
+    private static let mobileWebHTML: String = """
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>灵动岛快传</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --card: #151821;
+    --card-2: #1c202c;
+    --border: rgba(255,255,255,0.09);
+    --text: #f3f5f8;
+    --muted: #8b95a7;
+    --accent: #3b82f6;
+    --accent-2: #2563eb;
+    --green: #22c55e;
+    --purple: #a855f7;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    padding: 16px 14px 36px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 560px; margin: 0 auto; }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+    padding: 2px 4px;
+  }
+  .title-box { display: flex; align-items: center; gap: 8px; }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 10px rgba(34,197,94,0.75);
+  }
+  .dot.offline { background: var(--danger); box-shadow: none; }
+  h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: -0.2px; }
+  .dev-badge {
+    font-size: 12px; color: var(--muted);
+    background: var(--card); border: 1px solid var(--border);
+    padding: 4px 10px; border-radius: 999px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px;
+    margin-bottom: 14px;
+  }
+  .card-title {
+    font-size: 13px; font-weight: 600; color: var(--muted);
+    margin: 0 0 10px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .upload-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    width: 100%; padding: 20px 14px;
+    border: 1.5px dashed rgba(59,130,246,0.55);
+    border-radius: 14px;
+    background: rgba(59,130,246,0.10);
+    color: var(--text);
+    cursor: pointer;
+    transition: transform .12s, background .15s;
+  }
+  .upload-btn:active { transform: scale(0.985); background: rgba(59,130,246,0.18); }
+  .upload-btn .big { font-size: 16px; font-weight: 600; margin-top: 4px; }
+  .upload-btn .sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .progress-box {
+    display: none;
+    margin-top: 12px;
+    padding: 11px 12px;
+    border-radius: 12px;
+    background: var(--card-2);
+    border: 1px solid rgba(59,130,246,0.35);
+  }
+  .progress-top {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    font-size: 12.5px; margin-bottom: 7px;
+  }
+  .progress-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .progress-pct { color: #60a5fa; font-weight: 700; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .bar-bg { height: 7px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; }
+  .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #3b82f6, #60a5fa); transition: width .12s linear; }
+  .progress-foot {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-top: 7px; font-size: 11.5px; color: var(--muted);
+  }
+  .cancel-btn {
+    border: none; background: rgba(239,68,68,0.16); color: #f87171;
+    padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  }
+  .text-row { display: flex; gap: 8px; margin-top: 12px; align-items: stretch; }
+  textarea {
+    flex: 1; min-height: 44px; max-height: 120px; resize: vertical;
+    background: var(--card-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 12px; font-size: 14px; font-family: inherit; outline: none;
+  }
+  textarea:focus { border-color: rgba(59,130,246,0.65); }
+  .send-btn {
+    border: none; border-radius: 12px; padding: 0 16px;
+    background: var(--accent); color: #fff;
+    font-size: 14px; font-weight: 600; cursor: pointer; flex-shrink: 0;
+  }
+  .send-btn:active { background: var(--accent-2); }
+  .list { display: flex; flex-direction: column; gap: 9px; }
+  .item {
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 11px 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .item-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .item-info { min-width: 0; flex: 1; }
+  .item-name {
+    font-size: 14px; font-weight: 600; word-break: break-all;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .item-text {
+    font-size: 14px; color: #e5eaf3; white-space: pre-wrap; word-break: break-word;
+    max-height: 140px; overflow-y: auto;
+  }
+  .item-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; display: flex; gap: 8px; align-items: center; }
+  .tag {
+    font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+  }
+  .tag-mac { background: rgba(59,130,246,0.18); color: #60a5fa; }
+  .tag-phone { background: rgba(34,197,94,0.16); color: #4ade80; }
+  .tag-text { background: rgba(168,85,247,0.18); color: #c084fc; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .act-btn {
+    text-decoration: none; border: none; cursor: pointer;
+    padding: 7px 13px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .act-primary { background: var(--accent); color: #fff; }
+  .act-secondary { background: rgba(255,255,255,0.09); color: var(--text); }
+  .thumb {
+    width: 48px; height: 48px; border-radius: 9px; object-fit: cover;
+    background: rgba(255,255,255,0.05); flex-shrink: 0; border: 1px solid var(--border);
+  }
+  .empty { text-align: center; padding: 18px 8px; font-size: 13px; color: var(--muted); }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px);
+    background: rgba(24,28,38,0.96); color: #fff;
+    border: 1px solid rgba(255,255,255,0.15);
+    padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 500;
+    opacity: 0; pointer-events: none; transition: all .2s ease; z-index: 99;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="title-box">
+      <div id="statusDot" class="dot"></div>
+      <h1>灵动岛快传</h1>
+    </div>
+    <div id="deviceBadge" class="dev-badge">已连接 Mac</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>发给 Mac</span>
+      <span style="font-weight:400;font-size:11.5px;">原画质直传 · 支持多选</span>
+    </div>
+
+    <label class="upload-btn" for="fileInput">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="17 8 12 3 7 8"></polyline>
+        <line x1="12" y1="3" x2="12" y2="15"></line>
+      </svg>
+      <div class="big">选择照片 / 视频 / 任意文件</div>
+      <div class="sub">自动保存到 Mac「下载 / BoringNotch快传」</div>
+    </label>
+    <input id="fileInput" type="file" multiple style="display:none">
+
+    <div id="progressBox" class="progress-box">
+      <div class="progress-top">
+        <span id="progressName" class="progress-name">准备上传…</span>
+        <span id="progressPct" class="progress-pct">0%</span>
+      </div>
+      <div class="bar-bg"><div id="progressFill" class="bar-fill"></div></div>
+      <div class="progress-foot">
+        <span id="progressDetail">0 MB / 0 MB</span>
+        <button id="cancelBtn" class="cancel-btn" type="button">取消</button>
+      </div>
+    </div>
+
+    <div class="text-row">
+      <textarea id="textInput" rows="1" placeholder="输入文字或粘贴链接发给 Mac…"></textarea>
+      <button id="sendTextBtn" class="send-btn" type="button">发送</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>Mac 发来的内容</span>
+      <span id="macCount" style="font-weight:500;">0 条</span>
+    </div>
+    <div id="macList" class="list">
+      <div class="empty">把文件拖到 Mac 灵动岛「快传」里，这里会自动出现下载卡片</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>已发给 Mac</span>
+      <span id="phoneCount" style="font-weight:500;">0 条</span>
+    </div>
+    <div id="phoneList" class="list">
+      <div class="empty">还没有发给 Mac 的记录</div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+let lastRev = -1;
+let currentXHR = null;
+let uploadCancelled = false;
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function fmtSize(bytes) {
+  if (!bytes || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let v = bytes, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return v.toFixed(i === 0 ? 0 : (v >= 100 ? 0 : 1)) + ' ' + units[i];
+}
+
+function fmtTime(ts) {
+  const d = new Date(ts * 1000);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return hh + ':' + mm;
+}
+
+function extractURL(text) {
+  if (!text) return null;
+  const m = text.match(/https?:\\/\\/[^\\s]+/i);
+  return m ? m[0] : null;
+}
+
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(() => showToast('已复制到手机剪贴板')).catch(() => fallbackCopy(text));
+  } else {
+    fallbackCopy(text);
+  }
+}
+
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-9999px';
+  ta.style.left = '-9999px';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(ta);
+  showToast(ok ? '已复制到手机剪贴板' : '请长按文字手动复制');
+}
+
+function escHTML(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderLists(items) {
+  const fromMac = items.filter(x => x.kind === 'sharedFile' || x.kind === 'sentText');
+  const toMac = items.filter(x => x.kind === 'receivedFile' || x.kind === 'receivedText');
+
+  $('macCount').textContent = fromMac.length + ' 条';
+  $('phoneCount').textContent = toMac.length + ' 条';
+
+  if (fromMac.length === 0) {
+    $('macList').innerHTML = '<div class="empty">把文件拖到 Mac 灵动岛「快传」里，这里会自动出现下载卡片</div>';
+  } else {
+    $('macList').innerHTML = '';
+    fromMac.forEach(item => {
+      const card = document.createElement('div');
+      card.className = 'item';
+      if (item.kind === 'sharedFile') {
+        const dlUrl = '/api/download/' + encodeURIComponent(item.id);
+        const pvUrl = '/api/preview/' + encodeURIComponent(item.id);
+        card.innerHTML = `
+          <div class="item-row">
+            ${item.isImage ? `<a href="${pvUrl}" target="_blank"><img class="thumb" src="${pvUrl}" loading="lazy"></a>` : ''}
+            <div class="item-info">
+              <div class="item-name">${escHTML(item.title)}</div>
+              <div class="item-meta">
+                <span class="tag tag-mac">Mac 文件</span>
+                <span>${fmtSize(item.fileSize)}</span>
+                <span>${fmtTime(item.timestamp)}</span>
+              </div>
+            </div>
+          </div>
+          <div class="actions">
+            <a class="act-btn act-primary" href="${dlUrl}" download="${escHTML(item.title)}">下载保存</a>
+            ${item.isImage ? `<a class="act-btn act-secondary" href="${pvUrl}" target="_blank">原图预览</a>` : ''}
+          </div>
+        `;
+      } else {
+        const txt = item.text || item.title || '';
+        const link = extractURL(txt);
+        card.innerHTML = `
+          <div class="item-text">${escHTML(txt)}</div>
+          <div class="item-meta">
+            <span class="tag tag-text">Mac 文字</span>
+            <span>${fmtTime(item.timestamp)}</span>
+          </div>
+          <div class="actions"></div>
+        `;
+        const actions = card.querySelector('.actions');
+        const cp = document.createElement('button');
+        cp.className = 'act-btn act-primary';
+        cp.textContent = '复制文字';
+        cp.onclick = () => copyText(txt);
+        actions.appendChild(cp);
+        if (link) {
+          const a = document.createElement('a');
+          a.className = 'act-btn act-secondary';
+          a.href = link;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          a.textContent = '打开链接';
+          actions.appendChild(a);
+        }
+      }
+      $('macList').appendChild(card);
+    });
+  }
+
+  if (toMac.length === 0) {
+    $('phoneList').innerHTML = '<div class="empty">还没有发给 Mac 的记录</div>';
+  } else {
+    $('phoneList').innerHTML = '';
+    toMac.forEach(item => {
+      const card = document.createElement('div');
+      card.className = 'item';
+      if (item.kind === 'receivedFile') {
+        card.innerHTML = `
+          <div class="item-info">
+            <div class="item-name">${escHTML(item.title)}</div>
+            <div class="item-meta">
+              <span class="tag tag-phone">已存入 Mac</span>
+              <span>${fmtSize(item.fileSize)}</span>
+              <span>${fmtTime(item.timestamp)}</span>
+            </div>
+          </div>
+        `;
+      } else {
+        card.innerHTML = `
+          <div class="item-text">${escHTML(item.text || item.title || '')}</div>
+          <div class="item-meta">
+            <span class="tag tag-phone">已发文字</span>
+            <span>${fmtTime(item.timestamp)}</span>
+          </div>
+        `;
+      }
+      $('phoneList').appendChild(card);
+    });
+  }
+}
+
+async function pollState(force) {
+  if (document.hidden && !force) return;
+  try {
+    const url = force ? '/api/state' : ('/api/state?rev=' + lastRev);
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    $('statusDot').classList.remove('offline');
+    if (data.deviceName) $('deviceBadge').textContent = data.deviceName;
+    if (!data.unchanged) {
+      lastRev = data.revision;
+      renderLists(data.items || []);
+    }
+  } catch (e) {
+    $('statusDot').classList.add('offline');
+    $('deviceBadge').textContent = '连接已断开';
+  }
+}
+
+function uploadSingleFile(file, idx, totalCount) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    currentXHR = xhr;
+    const startTs = Date.now();
+    $('progressBox').style.display = 'block';
+    const prefix = totalCount > 1 ? `(${idx + 1}/${totalCount}) ` : '';
+    $('progressName').textContent = prefix + file.name;
+    $('progressPct').textContent = '0%';
+    $('progressFill').style.width = '0%';
+    $('progressDetail').textContent = '0 B / ' + fmtSize(file.size);
+
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
+      const elapsed = Math.max(0.1, (Date.now() - startTs) / 1000);
+      const speed = fmtSize(e.loaded / elapsed) + '/s';
+      $('progressPct').textContent = pct + '%';
+      $('progressFill').style.width = pct + '%';
+      $('progressDetail').textContent = `${fmtSize(e.loaded)} / ${fmtSize(e.total)} · ${speed}`;
+    };
+
+    xhr.onload = () => {
+      currentXHR = null;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        reject(new Error('HTTP ' + xhr.status));
+      }
+    };
+    xhr.onerror = () => { currentXHR = null; reject(new Error('网络错误')); };
+    xhr.onabort = () => { currentXHR = null; reject(new Error('已取消')); };
+
+    xhr.open('POST', '/api/upload?name=' + encodeURIComponent(file.name), true);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.send(file);
+  });
+}
+
+$('fileInput').addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (!files.length) return;
+  uploadCancelled = false;
+  let successCount = 0;
+  for (let i = 0; i < files.length; i++) {
+    if (uploadCancelled) break;
+    try {
+      await uploadSingleFile(files[i], i, files.length);
+      successCount++;
+      pollState(true);
+    } catch (err) {
+      if (uploadCancelled) {
+        showToast('已取消上传');
+      } else {
+        showToast('上传失败：' + err.message);
+      }
+      break;
+    }
+  }
+  $('progressBox').style.display = 'none';
+  if (successCount > 0 && !uploadCancelled) {
+    showToast(`已传送 ${successCount} 个文件到 Mac`);
+    pollState(true);
+  }
+});
+
+$('cancelBtn').addEventListener('click', () => {
+  uploadCancelled = true;
+  if (currentXHR) currentXHR.abort();
+});
+
+$('sendTextBtn').addEventListener('click', async () => {
+  const txt = $('textInput').value.trim();
+  if (!txt) { showToast('请先输入文字或链接'); return; }
+  $('sendTextBtn').disabled = true;
+  try {
+    const res = await fetch('/api/text', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ text: txt })
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    $('textInput').value = '';
+    showToast('已发送文字到 Mac');
+    pollState(true);
+  } catch (err) {
+    showToast('发送失败：' + err.message);
+  } finally {
+    $('sendTextBtn').disabled = false;
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) pollState(true);
+});
+
+pollState(true);
+setInterval(() => pollState(false), 1200);
+</script>
+</body>
+</html>
+"""
+}

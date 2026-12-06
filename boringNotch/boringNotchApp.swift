@@ -88,6 +88,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         PinnedImageManager.shared.closeAll()
         ImageToolsManager.shared.closeQRPopup()
         FileConverterManager.shared.cancelConversion()
+        QuickTransferManager.shared.stopServerSynchronously()
         cleanupDragDetectors()
         cleanupWindows()
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
@@ -226,7 +227,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleDragEntersNotchRegion(onScreen screen: NSScreen) {
         guard let uuid = screen.displayUUID else { return }
-        let targetView: NotchViews = (coordinator.currentView == .converter) ? .converter : .shelf
+        let targetView: NotchViews = (coordinator.currentView == .converter || coordinator.currentView == .transfer)
+            ? coordinator.currentView
+            : .shelf
         
         if Defaults[.showOnAllDisplays], let viewModel = viewModels[uuid] {
             viewModel.open()

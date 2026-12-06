@@ -429,6 +429,144 @@ final class XPCHelperClient: NSObject {
             return false
         }
     }
+
+    // MARK: - LAN Quick Transfer
+
+    nonisolated func startLanTransferServer(preferredPort: Int = 18765) async -> [String: String]? {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.startLanTransferServer(preferredPort) { info in
+                    continuation.resume(returning: info)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func stopLanTransferServer() async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.stopLanTransferServer { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func stopLanTransferServerSynchronously() {
+        let conn = NSXPCConnection(serviceName: serviceName)
+        conn.remoteObjectInterface = NSXPCInterface(with: (any BoringNotchXPCHelperProtocol).self)
+        conn.resume()
+        let semaphore = DispatchSemaphore(value: 0)
+        if let proxy = conn.synchronousRemoteObjectProxyWithErrorHandler({ _ in
+            semaphore.signal()
+        }) as? BoringNotchXPCHelperProtocol {
+            proxy.stopLanTransferServer { _ in
+                semaphore.signal()
+            }
+            _ = semaphore.wait(timeout: .now() + 1.5)
+        }
+        conn.invalidate()
+    }
+
+    nonisolated func getLanTransferState() async -> String? {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.getLanTransferState { json in
+                    continuation.resume(returning: json)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func lanTransferShareFiles(_ filePaths: [String]) async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferShareFiles(filePaths) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func lanTransferAddText(_ text: String) async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferAddText(text) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func lanTransferRemoveItem(_ itemId: String) async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferRemoveItem(itemId) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func lanTransferClearItems() async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferClearItems { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func getLanTransferSaveDirectory() async -> String? {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.getLanTransferSaveDirectory { path in
+                    continuation.resume(returning: path)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension Notification.Name {

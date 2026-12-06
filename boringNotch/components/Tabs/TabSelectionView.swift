@@ -22,7 +22,8 @@ let tabs = [
     TabModel(label: "翻译", icon: "globe", view: .translation),
     TabModel(label: "剪贴板", icon: "doc.on.clipboard.fill", view: .clipboard),
     TabModel(label: "计算", icon: "plus.forwardslash.minus", view: .calculator),
-    TabModel(label: "转换", icon: "arrow.triangle.2.circlepath", view: .converter)
+    TabModel(label: "转换", icon: "arrow.triangle.2.circlepath", view: .converter),
+    TabModel(label: "快传", icon: "wifi", view: .transfer)
 ]
 
 struct TabSelectionView: View {
@@ -30,16 +31,18 @@ struct TabSelectionView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @ObservedObject var screenshotManager = ScreenshotManager.shared
+    @ObservedObject var transferManager = QuickTransferManager.shared
     @Namespace var animation
     var body: some View {
-        HStack(spacing: showLabels ? 2 : 0) {
+        HStack(spacing: showLabels ? 1.5 : 0) {
             ForEach(tabs) { tab in
                     TabButton(
                         label: tab.label,
                         icon: tab.icon,
                         selected: coordinator.currentView == tab.view,
                         showLabel: showLabels,
-                        badgeCount: tab.view == .screenshots ? screenshotManager.items.count : 0
+                        badgeCount: tab.view == .screenshots ? screenshotManager.items.count : 0,
+                        isLiveIndicator: tab.view == .transfer && transferManager.isRunning
                     ) {
                         withAnimation(.smooth) {
                             coordinator.currentView = tab.view
@@ -59,7 +62,7 @@ struct TabSelectionView: View {
                                 .hidden()
                         }
                     }
-                    .conditionalModifier(tab.view == .shelf || tab.view == .converter) { view in
+                    .conditionalModifier(tab.view == .shelf || tab.view == .converter || tab.view == .transfer) { view in
                         view.onDrop(
                             of: [.fileURL, .url, .utf8PlainText, .plainText, .data],
                             delegate: TabSpringLoadDropDelegate(targetView: tab.view, vm: vm)
@@ -99,6 +102,8 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
             }
             if targetView == .converter {
                 _ = FileConverterManager.shared.handleDroppedProviders(providers)
+            } else if targetView == .transfer {
+                _ = QuickTransferManager.shared.handleDroppedProviders(providers)
             } else if targetView == .shelf {
                 ShelfStateViewModel.shared.load(providers)
             }

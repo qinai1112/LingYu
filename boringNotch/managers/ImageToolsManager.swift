@@ -620,7 +620,7 @@ final class ImageToolsManager: ObservableObject {
         SharingStateManager.shared.endInteraction()
     }
 
-    private static func generateQRCodeImage(from string: String) -> NSImage? {
+    static func generateQRCodeImage(from string: String) -> NSImage? {
         guard let data = string.data(using: .utf8), data.count <= 2200 else { return nil }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = data
