@@ -24,6 +24,7 @@ struct ContentView: View {
     @ObservedObject var volumeManager = VolumeManager.shared
     @ObservedObject var screenshotManager = ScreenshotManager.shared
     @ObservedObject var translationManager = TranslationManager.shared
+    @ObservedObject var calculatorManager = CalculatorManager.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
@@ -43,6 +44,14 @@ struct ContentView: View {
 
     private let extendedHoverPadding: CGFloat = 30
     private let zeroHeightHoverPadding: CGFloat = 10
+
+    private var shouldPreventAutoCloseForTranslation: Bool {
+        Defaults[.keepNotchOpenInTranslation] && coordinator.currentView == .translation
+    }
+
+    private var hasNotchKeyboardFocus: Bool {
+        translationManager.wantsKeyboardFocus || calculatorManager.wantsKeyboardFocus
+    }
 
     private var topCornerRadius: CGFloat {
        ((vm.notchState == .open) && Defaults[.cornerRadiusScaling])
@@ -150,13 +159,13 @@ struct ContentView: View {
                             }
                     }
                     .onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in
-                        if vm.notchState == .open && !isHovering && !vm.isBatteryPopoverActive {
+                        if vm.notchState == .open && !isHovering && !vm.isBatteryPopoverActive && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
                             hoverTask?.cancel()
                             hoverTask = Task {
                                 try? await Task.sleep(for: .milliseconds(100))
                                 guard !Task.isCancelled else { return }
                                 await MainActor.run {
-                                    if self.vm.notchState == .open && !self.isHovering && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose {
+                                    if self.vm.notchState == .open && !self.isHovering && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
                                         self.vm.close()
                                     }
                                 }
@@ -175,13 +184,13 @@ struct ContentView: View {
                         }
                     }
                     .onChange(of: vm.isBatteryPopoverActive) {
-                        if !vm.isBatteryPopoverActive && !isHovering && vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
+                        if !vm.isBatteryPopoverActive && !isHovering && vm.notchState == .open && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
                             hoverTask?.cancel()
                             hoverTask = Task {
                                 try? await Task.sleep(for: .milliseconds(100))
                                 guard !Task.isCancelled else { return }
                                 await MainActor.run {
-                                    if !self.vm.isBatteryPopoverActive && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
+                                    if !self.vm.isBatteryPopoverActive && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
                                         self.vm.close()
                                     }
                                 }
@@ -223,13 +232,27 @@ struct ContentView: View {
         .environmentObject(vm)
         .modifier(AppleTranslationNotchModifier())
         .onChange(of: translationManager.wantsKeyboardFocus) { _, focused in
-            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose {
+            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
                 hoverTask?.cancel()
                 hoverTask = Task {
                     try? await Task.sleep(for: .milliseconds(150))
                     guard !Task.isCancelled else { return }
                     await MainActor.run {
-                        if !self.translationManager.wantsKeyboardFocus && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
+                        if !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
+                            self.vm.close()
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: calculatorManager.wantsKeyboardFocus) { _, focused in
+            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
+                hoverTask?.cancel()
+                hoverTask = Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        if !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
                             self.vm.close()
                         }
                     }
@@ -264,7 +287,7 @@ struct ContentView: View {
                 }
 
                 vm.dropEvent = false
-                if !SharingStateManager.shared.preventNotchClose {
+                if !SharingStateManager.shared.preventNotchClose && !shouldPreventAutoCloseForTranslation {
                     vm.close()
                 }
             }
@@ -360,6 +383,8 @@ struct ContentView: View {
                         TranslationView()
                     case .clipboard:
                         ClipboardView()
+                    case .calculator:
+                        CalculatorView()
                     }
                 }
                 .transition(
@@ -564,7 +589,7 @@ struct ContentView: View {
                         self.isHovering = false
                     }
                     
-                    if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.translationManager.wantsKeyboardFocus {
+                    if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
                         self.vm.close()
                     }
                 }

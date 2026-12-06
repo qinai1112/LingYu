@@ -19,7 +19,8 @@ let tabs = [
     TabModel(label: "暂存架", icon: "tray.fill", view: .shelf),
     TabModel(label: "截图", icon: "camera.viewfinder", view: .screenshots),
     TabModel(label: "翻译", icon: "globe", view: .translation),
-    TabModel(label: "剪贴板", icon: "doc.on.clipboard.fill", view: .clipboard)
+    TabModel(label: "剪贴板", icon: "doc.on.clipboard.fill", view: .clipboard),
+    TabModel(label: "计算", icon: "plus.forwardslash.minus", view: .calculator)
 ]
 
 struct TabSelectionView: View {

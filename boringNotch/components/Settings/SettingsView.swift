@@ -1063,6 +1063,15 @@ struct TranslationSettings: View {
             }
 
             Section {
+                Defaults.Toggle(key: .keepNotchOpenInTranslation) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("停留在翻译页时不自动收起灵动岛")
+                        Text("焦点切到其他软件或鼠标移开后保持展开，方便对照查看译文（点右上角 ⌃ 按钮手动收起）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 KeyboardShortcuts.Recorder("划词 / 剪贴板翻译：", name: .translateSelection)
 
                 HStack {

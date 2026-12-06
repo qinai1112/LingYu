@@ -41,7 +41,7 @@ class BoringNotchWindow: NSPanel {
     }
     
     override var canBecomeKey: Bool {
-        TranslationManager.shared.wantsKeyboardFocus
+        TranslationManager.shared.wantsKeyboardFocus || CalculatorManager.shared.wantsKeyboardFocus
     }
     
     override var canBecomeMain: Bool {
@@ -54,5 +54,6 @@ class BoringNotchWindow: NSPanel {
             makeFirstResponder(nil)
         }
         TranslationManager.shared.releaseKeyboardFocus()
+        CalculatorManager.shared.releaseKeyboardFocus()
     }
 }

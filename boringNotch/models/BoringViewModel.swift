@@ -210,6 +210,7 @@ class BoringViewModel: NSObject, ObservableObject {
         self.edgeAutoOpenActive = false
         TranslationManager.shared.releaseKeyboardFocus()
         TranslationManager.shared.stopSpeaking()
+        CalculatorManager.shared.releaseKeyboardFocus()
 
         // Priority 1: keep the page active before closing when openLastTabByDefault is enabled
         if coordinator.openLastTabByDefault {

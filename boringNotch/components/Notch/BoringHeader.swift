@@ -68,6 +68,7 @@ struct BoringHeader: View {
                         }
                         Button(action: {
                             TranslationManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
+                            CalculatorManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             withAnimation(.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)) {
                                 vm.close()
                             }
@@ -88,6 +89,7 @@ struct BoringHeader: View {
                         if Defaults[.settingsIconInNotch] {
                             Button(action: {
                                 TranslationManager.shared.releaseKeyboardFocus()
+                                CalculatorManager.shared.releaseKeyboardFocus()
                                 DispatchQueue.main.async {
                                     SettingsWindowController.shared.showWindow()
                                 }
