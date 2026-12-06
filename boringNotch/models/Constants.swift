@@ -253,6 +253,10 @@ extension Defaults.Keys {
     static let translationAIBaseURL = Key<String>("translationAIBaseURL", default: "https://api.deepseek.com/v1")
     static let translationAIModel = Key<String>("translationAIModel", default: "deepseek-chat")
     static let translationAIAPIKey = Key<String>("translationAIAPIKey", default: "")
+    static let translationLastSourceText = Key<String>("translationLastSourceText", default: "")
+    static let translationLastTranslatedText = Key<String>("translationLastTranslatedText", default: "")
+    static let translationLastPairLabel = Key<String>("translationLastPairLabel", default: "英 → 中")
+    static let translationLastTargetIsChinese = Key<Bool>("translationLastTargetIsChinese", default: true)
     
     // MARK: Calendar
     static let calendarSelectionState = Key<CalendarSelectionState>("calendarSelectionState", default: .all)

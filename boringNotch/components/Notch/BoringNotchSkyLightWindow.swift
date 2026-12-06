@@ -111,4 +111,12 @@ class BoringNotchSkyLightWindow: NSPanel {
     
     override var canBecomeKey: Bool { TranslationManager.shared.wantsKeyboardFocus }
     override var canBecomeMain: Bool { false }
+
+    override func resignKey() {
+        super.resignKey()
+        if firstResponder is NSTextView {
+            makeFirstResponder(nil)
+        }
+        TranslationManager.shared.releaseKeyboardFocus()
+    }
 }

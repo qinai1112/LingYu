@@ -65,14 +65,38 @@ final class AppleTranslationSessionBridge: ObservableObject {
 final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     static let shared = TranslationManager()
 
-    @Published var sourceText: String = ""
-    @Published var translatedText: String = ""
+    @Published var sourceText: String = "" {
+        didSet {
+            if Defaults[.translationLastSourceText] != sourceText {
+                Defaults[.translationLastSourceText] = sourceText
+            }
+        }
+    }
+    @Published var translatedText: String = "" {
+        didSet {
+            if Defaults[.translationLastTranslatedText] != translatedText {
+                Defaults[.translationLastTranslatedText] = translatedText
+            }
+        }
+    }
     @Published var isTranslating: Bool = false
     @Published var isRecognizingOCR: Bool = false
     @Published var statusMessage: String? = nil
     @Published var errorMessage: String? = nil
-    @Published var resolvedPairLabel: String = "英 → 中"
-    @Published var targetIsChinese: Bool = true
+    @Published var resolvedPairLabel: String = "英 → 中" {
+        didSet {
+            if Defaults[.translationLastPairLabel] != resolvedPairLabel {
+                Defaults[.translationLastPairLabel] = resolvedPairLabel
+            }
+        }
+    }
+    @Published var targetIsChinese: Bool = true {
+        didSet {
+            if Defaults[.translationLastTargetIsChinese] != targetIsChinese {
+                Defaults[.translationLastTargetIsChinese] = targetIsChinese
+            }
+        }
+    }
     @Published var applePackStatus: AppleTranslationPackStatus = .unknown
     @Published var isDownloadingPack: Bool = false
     @Published var isSpeaking: Bool = false
@@ -89,6 +113,10 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
 
     private override init() {
         super.init()
+        self.sourceText = Defaults[.translationLastSourceText]
+        self.translatedText = Defaults[.translationLastTranslatedText]
+        self.resolvedPairLabel = Defaults[.translationLastPairLabel]
+        self.targetIsChinese = Defaults[.translationLastTargetIsChinese]
         synthesizer.delegate = self
         Task {
             await refreshApplePackStatus()
@@ -234,9 +262,24 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
         isRecognizingOCR = false
     }
 
-    func releaseKeyboardFocus() {
+    func releaseKeyboardFocus(reactivateFrontmostApp: Bool = false) {
+        var notchWasKey = false
+        for window in NSApp.windows where window is BoringNotchSkyLightWindow || window is BoringNotchWindow {
+            if window.isKeyWindow {
+                notchWasKey = true
+            }
+            if window.firstResponder is NSTextView {
+                window.makeFirstResponder(nil)
+            }
+        }
         if wantsKeyboardFocus {
             wantsKeyboardFocus = false
+        }
+        if reactivateFrontmostApp && notchWasKey {
+            if let frontApp = NSWorkspace.shared.frontmostApplication,
+               frontApp.bundleIdentifier != Bundle.main.bundleIdentifier {
+                frontApp.activate()
+            }
         }
     }
 

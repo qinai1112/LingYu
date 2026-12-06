@@ -47,4 +47,12 @@ class BoringNotchWindow: NSPanel {
     override var canBecomeMain: Bool {
         false
     }
+
+    override func resignKey() {
+        super.resignKey()
+        if firstResponder is NSTextView {
+            makeFirstResponder(nil)
+        }
+        TranslationManager.shared.releaseKeyboardFocus()
+    }
 }

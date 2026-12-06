@@ -57,8 +57,28 @@ struct BoringHeader: View {
                             }
                             .buttonStyle(PlainButtonStyle())
                         }
+                        Button(action: {
+                            TranslationManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
+                            withAnimation(.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)) {
+                                vm.close()
+                            }
+                        }) {
+                            Capsule()
+                                .fill(.black)
+                                .frame(width: 30, height: 30)
+                                .overlay {
+                                    Image(systemName: "chevron.up")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .padding()
+                                }
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .help("收起灵动岛")
+
                         if Defaults[.settingsIconInNotch] {
                             Button(action: {
+                                TranslationManager.shared.releaseKeyboardFocus()
                                 DispatchQueue.main.async {
                                     SettingsWindowController.shared.showWindow()
                                 }

@@ -99,8 +99,7 @@ struct TranslationView: View {
 
             if manager.wantsKeyboardFocus {
                 Button {
-                    manager.releaseKeyboardFocus()
-                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    manager.releaseKeyboardFocus(reactivateFrontmostApp: true)
                 } label: {
                     Text("完成输入")
                         .font(.system(size: 10.5, weight: .medium))
@@ -178,7 +177,7 @@ struct TranslationView: View {
                     manager.translateCurrentText()
                 },
                 onEscape: {
-                    manager.releaseKeyboardFocus()
+                    manager.releaseKeyboardFocus(reactivateFrontmostApp: true)
                 }
             )
             .padding(.horizontal, 6)
