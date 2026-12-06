@@ -1,0 +1,495 @@
+//
+//  FileConverterView.swift
+//  boringNotch
+//
+//  Seventh notch tab ("转换"): dual-pane universal file format converter.
+//  Left pane: drag & drop (or click to pick) source files.
+//  Right pane: context-aware target format buttons + live progress bar & completion actions.
+//
+
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct FileConverterView: View {
+    @EnvironmentObject var vm: BoringViewModel
+    @ObservedObject var manager = FileConverterManager.shared
+    @State private var isDropTargeted: Bool = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            topBar
+
+            HStack(spacing: 8) {
+                sourceDropPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                targetAndProgressPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            Task {
+                await manager.refreshFFmpegAvailability()
+            }
+        }
+    }
+
+    // MARK: - Top Bar
+
+    private var topBar: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: manager.inputURLs.isEmpty ? "arrow.triangle.2.circlepath" : manager.sourceKind.systemIcon)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color.effectiveAccent)
+                Text(manager.inputURLs.isEmpty ? "万能格式转换" : "\(manager.sourceKind.displayName) · \(manager.primaryExtensionUpper)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.white.opacity(0.11)))
+
+            if case .converting = manager.phase {
+                HStack(spacing: 4) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("\(Int(round(manager.progress * 100)))%")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.effectiveAccent)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Capsule().fill(Color.effectiveAccent.opacity(0.16)))
+            } else if case .completed = manager.phase {
+                Text("已保存至原文件同目录")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.green.opacity(0.9))
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if case .converting = manager.phase {
+                Button {
+                    manager.cancelConversion()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 9))
+                        Text("取消")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(.red.opacity(0.9))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.red.opacity(0.15)))
+                }
+                .buttonStyle(.plain)
+                .help("取消当前格式转换")
+            } else {
+                Button {
+                    manager.openFilePicker()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 10, weight: .medium))
+                        Text("选择文件")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                }
+                .buttonStyle(.plain)
+                .help("从访达选择要转换的文件（支持多选图片）")
+
+                if !manager.inputURLs.isEmpty {
+                    Button {
+                        manager.clearFiles()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.gray)
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空已选文件")
+                }
+            }
+        }
+        .frame(height: 22)
+    }
+
+    // MARK: - Left Pane: File Drop Zone
+
+    private var sourceDropPane: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isDropTargeted ? Color.effectiveAccent.opacity(0.16) : Color.white.opacity(0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            isDropTargeted ? Color.effectiveAccent : Color.white.opacity(manager.inputURLs.isEmpty ? 0.16 : 0.12),
+                            style: manager.inputURLs.isEmpty
+                                ? StrokeStyle(lineWidth: isDropTargeted ? 1.8 : 1.2, dash: [5])
+                                : StrokeStyle(lineWidth: isDropTargeted ? 1.8 : 1)
+                        )
+                )
+
+            if manager.inputURLs.isEmpty {
+                VStack(spacing: 5) {
+                    Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(isDropTargeted ? Color.effectiveAccent : .white.opacity(0.8))
+
+                    Text(isDropTargeted ? "松手放入文件" : "拖入文件到这里，或点击选择")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+
+                    Text("图片 · PDF · Word/文档 · 视频 · 音频")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.gray)
+                        .lineLimit(1)
+                }
+                .padding(8)
+            } else {
+                HStack(spacing: 10) {
+                    if let icon = manager.fileIconForPrimary() {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 44, height: 44)
+                    } else {
+                        Image(systemName: manager.sourceKind.systemIcon)
+                            .font(.system(size: 26))
+                            .foregroundStyle(Color.effectiveAccent)
+                            .frame(width: 44, height: 44)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(manager.primaryFileName)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.95))
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+
+                        HStack(spacing: 5) {
+                            Text(manager.primaryExtensionUpper)
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.effectiveAccent.opacity(0.85)))
+
+                            Text(manager.totalSourceSizeLabel)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.gray)
+                        }
+
+                        Text("拖入新文件可随时替换")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.gray.opacity(0.7))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onTapGesture {
+            if manager.inputURLs.isEmpty {
+                manager.openFilePicker()
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            vm.dropEvent = true
+            return manager.handleDroppedProviders(providers)
+        }
+    }
+
+    // MARK: - Right Pane: Target Formats / Live Progress / Result
+
+    private var targetAndProgressPane: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(rightBorderColor, lineWidth: 1)
+                )
+
+            switch manager.phase {
+            case .idle:
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("右侧将自动显示可转换的目标格式")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.82))
+                    Text("• 图片 ↔ PDF / JPG / PNG / HEIC / TIFF\n• PDF → 高清 PNG / JPG / TXT / Word\n• Word / MD / HTML / TXT → PDF 互转\n• 视频 ↔ MP4 / MOV / MKV / WebM / GIF / 音频")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.gray.opacity(0.85))
+                        .lineSpacing(2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+
+            case .ready:
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("选择目标格式（点击立即转换）")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.gray)
+                        Spacer()
+                        if !manager.ffmpegAvailable && (manager.sourceKind == .video || manager.sourceKind == .audio) {
+                            Text("仅基础格式")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+
+                    ScrollView {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 74, maximum: 110), spacing: 5)],
+                            spacing: 5
+                        ) {
+                            ForEach(manager.targetOptions) { option in
+                                Button {
+                                    manager.startConversion(to: option)
+                                } label: {
+                                    VStack(spacing: 1) {
+                                        Text(option.title)
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        if let sub = option.subtitle {
+                                            Text(sub)
+                                                .font(.system(size: 8.5))
+                                                .foregroundStyle(option.accent ? .white.opacity(0.85) : .gray)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .padding(.horizontal, 4)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(option.accent ? Color.effectiveAccent.opacity(0.75) : Color.white.opacity(0.09))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .strokeBorder(option.accent ? Color.white.opacity(0.28) : Color.white.opacity(0.12), lineWidth: 0.7)
+                                            )
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.never)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+
+            case .converting:
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(manager.primaryExtensionUpper) → \(manager.activeTargetTitle)")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("\(Int(round(manager.progress * 100)))%")
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.effectiveAccent)
+                    }
+
+                    // Live smooth progress bar
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.white.opacity(0.12))
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.effectiveAccent.opacity(0.85), Color.effectiveAccent],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: max(8, geo.size.width * CGFloat(manager.progress)))
+                        }
+                    }
+                    .frame(height: 8)
+
+                    Text(manager.stageText.isEmpty ? "正在转换中…" : manager.stageText)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.gray)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+
+            case .completed(let outputPath):
+                let summary = manager.outputSummary(for: outputPath)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.green)
+                        Text("转换完成")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text(summary.detail)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.gray)
+                    }
+
+                    Text(summary.name)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    HStack(spacing: 6) {
+                        Button {
+                            manager.revealOutputInFinder(outputPath)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 10))
+                                Text("访达查看")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.effectiveAccent))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            manager.openOutputFile(outputPath)
+                        } label: {
+                            Text("打开")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.9))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.white.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        Button {
+                            manager.returnToTargetSelection()
+                        } label: {
+                            Text("再转其他")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.gray)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.white.opacity(0.07)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+
+            case .failed(let message):
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.orange)
+                        Text("转换未完成")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+
+                    Text(message)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.orange.opacity(0.95))
+                        .lineLimit(2)
+
+                    Button {
+                        manager.returnToTargetSelection()
+                    } label: {
+                        Text("返回重选")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.white.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+            }
+        }
+    }
+
+    private var rightBorderColor: Color {
+        switch manager.phase {
+        case .converting: return Color.effectiveAccent.opacity(0.6)
+        case .completed: return Color.green.opacity(0.6)
+        case .failed: return Color.orange.opacity(0.55)
+        default: return Color.white.opacity(0.12)
+        }
+    }
+}
+
+// MARK: - Closed-Notch Live Conversion Progress Pill
+
+struct ConverterProgressBanner: View {
+    @EnvironmentObject var vm: BoringViewModel
+    @ObservedObject var manager = FileConverterManager.shared
+
+    private var pillHeight: CGFloat {
+        max(vm.effectiveClosedNotchHeight, 32)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.effectiveAccent)
+                Text("转 \(manager.activeTargetTitle)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.16))
+                    Capsule()
+                        .fill(Color.effectiveAccent)
+                        .frame(width: max(6, geo.size.width * CGFloat(manager.progress)))
+                }
+            }
+            .frame(width: 96, height: 5.5)
+
+            Text("\(Int(round(manager.progress * 100)))%")
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .frame(width: 34, alignment: .trailing)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: pillHeight, alignment: .center)
+    }
+}

@@ -445,4 +445,22 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         keyUp.post(tap: .cghidEventTap)
         reply(true)
     }
+
+    // MARK: - Universal File Format Conversion
+
+    @objc func isFFmpegAvailable(with reply: @escaping (Bool) -> Void) {
+        reply(FileConversionEngine.shared.findFFmpeg() != nil)
+    }
+
+    @objc func startFileConversion(_ jobId: String, inputPaths: [String], targetFormat: String, with reply: @escaping (Bool) -> Void) {
+        reply(FileConversionEngine.shared.startJob(jobId: jobId, inputPaths: inputPaths, targetFormat: targetFormat))
+    }
+
+    @objc func getFileConversionStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void) {
+        reply(FileConversionEngine.shared.statusSnapshot(jobId: jobId))
+    }
+
+    @objc func cancelFileConversion(_ jobId: String, with reply: @escaping (Bool) -> Void) {
+        reply(FileConversionEngine.shared.cancelJob(jobId: jobId))
+    }
 }

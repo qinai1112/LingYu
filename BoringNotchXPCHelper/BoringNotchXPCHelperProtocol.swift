@@ -29,6 +29,11 @@ import Foundation
     // Selected text / translation helpers (unsandboxed helper)
     func readFocusedSelectedText(with reply: @escaping (String?) -> Void)
     func simulateCommandC(with reply: @escaping (Bool) -> Void)
+    // Universal file format conversion (unsandboxed helper)
+    func isFFmpegAvailable(with reply: @escaping (Bool) -> Void)
+    func startFileConversion(_ jobId: String, inputPaths: [String], targetFormat: String, with reply: @escaping (Bool) -> Void)
+    func getFileConversionStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void)
+    func cancelFileConversion(_ jobId: String, with reply: @escaping (Bool) -> Void)
 }
 
 /*

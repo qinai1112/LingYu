@@ -31,6 +31,7 @@ public enum NotchViews: String {
     case translation
     case clipboard
     case calculator
+    case converter
 }
 
 enum SettingsEnum {

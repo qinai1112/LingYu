@@ -25,6 +25,7 @@ struct ContentView: View {
     @ObservedObject var screenshotManager = ScreenshotManager.shared
     @ObservedObject var translationManager = TranslationManager.shared
     @ObservedObject var calculatorManager = CalculatorManager.shared
+    @ObservedObject var converterManager = FileConverterManager.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
@@ -96,6 +97,8 @@ struct ContentView: View {
 
         if screenshotManager.isShowingIngestion && vm.notchState == .closed {
             chinWidth += 126
+        } else if case .converting = converterManager.phase, vm.notchState == .closed {
+            chinWidth += 90
         } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
             && vm.notchState == .closed && (musicManager.isPlaying || !musicManager.isPlayerIdle)
             && coordinator.musicLiveActivityEnabled && !vm.hideOnClosed
@@ -169,6 +172,8 @@ struct ContentView: View {
                         if screenshotManager.isShowingIngestion && vm.notchState == .closed {
                             screenshotManager.dismissIngestionImmediately()
                             coordinator.currentView = .screenshots
+                        } else if case .converting = converterManager.phase, vm.notchState == .closed {
+                            coordinator.currentView = .converter
                         }
                         doOpen()
                     }
@@ -338,6 +343,9 @@ struct ContentView: View {
                     if screenshotManager.isShowingIngestion && vm.notchState == .closed {
                         ScreenshotIngestionBanner()
                             .transition(.opacity)
+                    } else if case .converting = converterManager.phase, vm.notchState == .closed {
+                        ConverterProgressBanner()
+                            .transition(.opacity)
                     } else if coordinator.sneakPeek.show && Defaults[.inlineHUD] && (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery) && vm.notchState == .closed {
                           InlineHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon, hoverAnimation: $isHovering, gestureProgress: $gestureProgress)
                               .transition(.opacity)
@@ -411,6 +419,8 @@ struct ContentView: View {
                         ClipboardView()
                     case .calculator:
                         CalculatorView()
+                    case .converter:
+                        FileConverterView()
                     }
                 }
                 .transition(

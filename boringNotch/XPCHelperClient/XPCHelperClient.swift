@@ -367,6 +367,68 @@ final class XPCHelperClient: NSObject {
             return false
         }
     }
+
+    // MARK: - Universal File Format Conversion
+
+    nonisolated func isFFmpegAvailable() async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.isFFmpegAvailable { available in
+                    continuation.resume(returning: available)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func startFileConversion(jobId: String, inputPaths: [String], targetFormat: String) async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.startFileConversion(jobId, inputPaths: inputPaths, targetFormat: targetFormat) { started in
+                    continuation.resume(returning: started)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func getFileConversionStatus(jobId: String) async -> [String: String]? {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.getFileConversionStatus(jobId) { snapshot in
+                    continuation.resume(returning: snapshot)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func cancelFileConversion(jobId: String) async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.cancelFileConversion(jobId) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
 }
 
 extension Notification.Name {

@@ -32,7 +32,7 @@ struct TabButton: View {
                         .foregroundStyle(selected ? .white.opacity(0.9) : .gray)
                 }
             }
-            .padding(.horizontal, showLabel ? 8 : 10)
+            .padding(.horizontal, showLabel ? 7 : 10)
             .frame(height: 26)
             .contentShape(Capsule())
         }

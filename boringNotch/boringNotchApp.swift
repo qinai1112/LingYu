@@ -87,6 +87,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ClipboardManager.shared.stopMonitoring()
         PinnedImageManager.shared.closeAll()
         ImageToolsManager.shared.closeQRPopup()
+        FileConverterManager.shared.cancelConversion()
         cleanupDragDetectors()
         cleanupWindows()
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
