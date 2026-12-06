@@ -49,6 +49,15 @@ enum MediaControllerType: String, CaseIterable, Identifiable, Defaults.Serializa
     case youtubeMusic = "YouTube Music"
     
     var id: String { self.rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .nowPlaying: return "正在播放（所有应用）"
+        case .appleMusic: return "Apple Music"
+        case .spotify: return "Spotify"
+        case .youtubeMusic: return "YouTube Music"
+        }
+    }
 }
 
 // Sneak peek styles for selection in settings
@@ -57,6 +66,13 @@ enum SneakPeekStyle: String, CaseIterable, Identifiable, Defaults.Serializable {
     case inline = "Inline"
     
     var id: String { self.rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .standard: return "默认"
+        case .inline: return "内联"
+        }
+    }
 }
 
 // Action to perform when Option (⌥) is held while pressing media keys
@@ -66,6 +82,14 @@ enum OptionKeyAction: String, CaseIterable, Identifiable, Defaults.Serializable 
     case none = "No Action"
 
     var id: String { self.rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .openSettings: return "打开系统设置"
+        case .showHUD: return "显示 HUD 提示"
+        case .none: return "无操作"
+        }
+    }
 }
 
 extension Defaults.Keys {
@@ -139,8 +163,8 @@ extension Defaults.Keys {
     )
     
     // MARK: Battery
-    static let showPowerStatusNotifications = Key<Bool>("showPowerStatusNotifications", default: true)
-    static let showBatteryIndicator = Key<Bool>("showBatteryIndicator", default: true)
+    static let showPowerStatusNotifications = Key<Bool>("showPowerStatusNotifications", default: false)
+    static let showBatteryIndicator = Key<Bool>("showBatteryIndicator", default: false)
     static let showBatteryPercentage = Key<Bool>("showBatteryPercentage", default: true)
     static let showPowerStatusIcons = Key<Bool>("showPowerStatusIcons", default: true)
     

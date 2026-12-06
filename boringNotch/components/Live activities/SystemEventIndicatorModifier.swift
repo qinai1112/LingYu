@@ -68,7 +68,7 @@ struct SystemEventIndicatorModifier: View {
                         .frame(width: 35, alignment: .trailing)
                 }
             } else {
-                Text("Mic \(value > 0 ? "unmuted" : "muted")")
+                Text("麦克风\(value > 0 ? "已取消静音" : "已静音")")
                     .foregroundStyle(.gray)
                     .lineLimit(1)
                     .allowsTightening(true)

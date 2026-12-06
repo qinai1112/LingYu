@@ -48,7 +48,7 @@ struct BoringExtrasMenu : View {
                 }
             },
             icon: Image(.github),
-            title: "Checkout"
+            title: "查看项目"
         )
     }
     
@@ -78,7 +78,7 @@ struct BoringExtrasMenu : View {
                 }
             },
             icon: Image(systemName: "arrow.down.forward.and.arrow.up.backward"),
-            title: "Hide"
+            title: "隐藏"
         )
     }
     
@@ -92,7 +92,7 @@ struct BoringExtrasMenu : View {
                 }
             },
             icon: Image(systemName: "xmark"),
-            title: "Exit"
+            title: "退出"
         )
     }
 }

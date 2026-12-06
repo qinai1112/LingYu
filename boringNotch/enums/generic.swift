@@ -67,4 +67,12 @@ enum SliderColorEnum: String, CaseIterable, Defaults.Serializable {
     case white = "White"
     case albumArt = "Match album art"
     case accent = "Accent color"
+
+    var localizedTitle: String {
+        switch self {
+        case .white: return "白色"
+        case .albumArt: return "跟随专辑封面"
+        case .accent: return "跟随强调色"
+        }
+    }
 }

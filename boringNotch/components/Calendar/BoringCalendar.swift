@@ -253,7 +253,7 @@ struct EmptyEventsView: View {
             Image(systemName: "calendar.badge.checkmark")
                 .font(.title)
                 .foregroundColor(Color(white: 0.65))
-            Text(Calendar.current.isDateInToday(selectedDate) ? "No events today" : "No events")
+            Text(Calendar.current.isDateInToday(selectedDate) ? "今天没有日程" : "没有日程")
                 .font(.subheadline)
                 .foregroundColor(.white)
             Text("Enjoy your free time!")

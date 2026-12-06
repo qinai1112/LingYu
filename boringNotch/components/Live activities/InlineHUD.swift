@@ -86,7 +86,7 @@ struct InlineHUD: View {
                             }
                         })
                         if (type == .volume && value.isZero) {
-                            Text("muted")
+                            Text("已静音")
                                 .font(.caption)
                                 .fontWeight(.medium)
                                 .foregroundStyle(.gray)
@@ -140,13 +140,13 @@ struct InlineHUD: View {
     func Type2Name(_ type: SneakContentType) -> String {
         switch(type) {
             case .volume:
-                return "Volume"
+                return "音量"
             case .brightness:
-                return "Brightness"
+                return "亮度"
             case .backlight:
-                return "Backlight"
+                return "键盘背光"
             case .mic:
-                return "Mic"
+                return "麦克风"
             default:
                 return ""
         }

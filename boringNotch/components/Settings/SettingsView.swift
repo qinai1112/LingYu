@@ -42,9 +42,6 @@ struct SettingsView: View {
                 NavigationLink(value: "HUD") {
                     Label("HUDs", systemImage: "dial.medium.fill")
                 }
-                NavigationLink(value: "Battery") {
-                    Label("Battery", systemImage: "battery.100.bolt")
-                }
 //                NavigationLink(value: "Downloads") {
 //                    Label("Downloads", systemImage: "square.and.arrow.down")
 //                }
@@ -84,8 +81,6 @@ struct SettingsView: View {
                     CalendarSettings()
                 case "HUD":
                     HUD()
-                case "Battery":
-                    Charge()
                 case "Shelf":
                     Shelf()
                 case "Screenshots":
@@ -164,7 +159,7 @@ struct GeneralSettings: View {
                     Text("Show menu bar icon")
                 }
                 .tint(.effectiveAccent)
-                LaunchAtLogin.Toggle("Launch at login")
+                LaunchAtLogin.Toggle("开机自动启动")
                 Defaults.Toggle(key: .showOnAllDisplays) {
                     Text("Show on all displays")
                 }
@@ -302,7 +297,7 @@ struct GeneralSettings: View {
                         Spacer()
                         Text(
                             Defaults[.gestureSensitivity] == 100
-                                ? "High" : Defaults[.gestureSensitivity] == 200 ? "Medium" : "Low"
+                                ? "高" : Defaults[.gestureSensitivity] == 200 ? "中" : "低"
                         )
                         .foregroundStyle(.secondary)
                     }
@@ -516,7 +511,7 @@ struct HUD: View {
             Section {
                 Picker("Option key behaviour", selection: $optionKeyAction) {
                     ForEach(OptionKeyAction.allCases) { opt in
-                        Text(opt.rawValue).tag(opt)
+                        Text(opt.localizedTitle).tag(opt)
                     }
                 }
                 
@@ -611,7 +606,7 @@ struct Media: View {
             Section {
                 Picker("Music Source", selection: $mediaController) {
                     ForEach(availableMediaControllers) { controller in
-                        Text(controller.rawValue).tag(controller)
+                        Text(controller.localizedTitle).tag(controller)
                     }
                 }
                 .onChange(of: mediaController) { _, _ in
@@ -652,7 +647,7 @@ struct Media: View {
                 Toggle("Show sneak peek on playback changes", isOn: $enableSneakPeek)
                 Picker("Sneak Peek Style", selection: $sneakPeekStyles) {
                     ForEach(SneakPeekStyle.allCases) { style in
-                        Text(style.rawValue).tag(style)
+                        Text(style.localizedTitle).tag(style)
                     }
                 }
                 HStack {
@@ -858,7 +853,7 @@ struct About: View {
                             Text("(\(Bundle.main.buildVersionNumber ?? ""))")
                                 .foregroundStyle(.secondary)
                         }
-                        Text(Bundle.main.releaseVersionNumber ?? "unkown")
+                        Text(Bundle.main.releaseVersionNumber ?? "未知")
                             .foregroundStyle(.secondary)
                     }
                     .onTapGesture {
@@ -894,7 +889,7 @@ struct About: View {
             }
             VStack(spacing: 0) {
                 Divider()
-                Text("Made with 🫶🏻 by not so boring not.people")
+                Text("由 not so boring not.people 用心打造 🫶🏻")
                     .foregroundStyle(.secondary)
                     .padding(.top, 5)
                     .padding(.bottom, 7)
@@ -1037,7 +1032,7 @@ struct Shelf: View {
                             }
                             .frame(width: 16, height: 16)
                             .foregroundColor(.accentColor)
-                            Text(provider.id)
+                            Text(provider.id == "AirDrop" ? "隔空投送" : provider.id)
                         }
                         .tag(provider.id)
                     }
@@ -1058,7 +1053,7 @@ struct Shelf: View {
                         .frame(width: 16, height: 16)
                         .foregroundColor(.accentColor)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Currently selected: \(selectedProvider.id)")
+                            Text("当前选择：\(selectedProvider.id == "AirDrop" ? "隔空投送" : selectedProvider.id)")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             Text("Files dropped on the shelf will be shared via this service")
@@ -1262,7 +1257,7 @@ struct Appearance: View {
                 }
                 Picker("Slider color", selection: $sliderColor) {
                     ForEach(SliderColorEnum.allCases, id: \.self) { option in
-                        Text(option.rawValue)
+                        Text(option.localizedTitle)
                     }
                 }
             } header: {
@@ -1835,7 +1830,14 @@ func comingSoonTag() -> some View {
 }
 
 func customBadge(text: String) -> some View {
-    Text(text)
+    let displayText: String = {
+        switch text {
+        case "Beta": return "测试版"
+        case "Coming soon": return "即将推出"
+        default: return text
+        }
+    }()
+    return Text(displayText)
         .foregroundStyle(.secondary)
         .font(.footnote.bold())
         .padding(.vertical, 3)
