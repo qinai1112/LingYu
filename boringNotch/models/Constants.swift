@@ -197,7 +197,10 @@ extension Defaults.Keys {
     static let sneakPeekStyles = Key<SneakPeekStyle>("sneakPeekStyles", default: .standard)
     static let waitInterval = Key<Double>("waitInterval", default: 3)
     static let showShuffleAndRepeat = Key<Bool>("showShuffleAndRepeat", default: false)
-    static let enableLyrics = Key<Bool>("enableLyrics", default: false)
+    static let enableLyrics = Key<Bool>("enableLyrics", default: true)
+    static let showClosedNotchLyrics = Key<Bool>("showClosedNotchLyrics", default: true)
+    static let closedNotchLyricsWidth = Key<CGFloat>("closedNotchLyricsWidth", default: 340)
+    static let lyricsTimeOffset = Key<Double>("lyricsTimeOffset", default: 0.0)
     static let musicControlSlots = Key<[MusicControlButton]>(
         "musicControlSlots",
         default: MusicControlButton.defaultLayout

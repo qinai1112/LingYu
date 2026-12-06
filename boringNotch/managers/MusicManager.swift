@@ -54,6 +54,14 @@ class MusicManager: ObservableObject {
     @Published var canFavoriteTrack: Bool = false
     @Published var isFavoriteTrack: Bool = false
 
+    private struct CachedLyrics {
+        let plain: String
+        let synced: [(time: Double, text: String)]
+    }
+    private var lyricsCache: [String: CachedLyrics] = [:]
+    private var lyricsFetchTask: Task<Void, Never>?
+    private var lastFetchedLyricsKey: String = ""
+
     private var artworkData: Data? = nil
 
     // Store last values at the time artwork was changed
@@ -74,6 +82,32 @@ class MusicManager: ObservableObject {
         NotificationCenter.default.publisher(for: Notification.Name.mediaControllerChanged)
             .sink { [weak self] _ in
                 self?.setActiveControllerBasedOnPreference()
+            }
+            .store(in: &cancellables)
+
+        // Immediately fetch or clear lyrics when user toggles enableLyrics in Settings
+        Defaults.publisher(.enableLyrics)
+            .dropFirst()
+            .sink { [weak self] change in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if change.newValue {
+                        self.lastFetchedLyricsKey = ""
+                        self.fetchLyricsIfAvailable(
+                            bundleIdentifier: self.bundleIdentifier,
+                            title: self.songTitle,
+                            artist: self.artistName,
+                            duration: self.songDuration
+                        )
+                    } else {
+                        self.lyricsFetchTask?.cancel()
+                        self.lyricsFetchTask = nil
+                        self.lastFetchedLyricsKey = ""
+                        self.isFetchingLyrics = false
+                        self.currentLyrics = ""
+                        self.syncedLyrics = []
+                    }
+                }
             }
             .store(in: &cancellables)
 
@@ -98,6 +132,7 @@ class MusicManager: ObservableObject {
     
     public func destroy() {
         debounceIdleTask?.cancel()
+        lyricsFetchTask?.cancel()
         cancellables.removeAll()
         controllerCancellables.removeAll()
         flipWorkItem?.cancel()
@@ -232,8 +267,15 @@ class MusicManager: ObservableObject {
                 self.updateSneakPeek()
             }
 
-            // Fetch lyrics on content change
-            self.fetchLyricsIfAvailable(bundleIdentifier: state.bundleIdentifier, title: state.title, artist: state.artist)
+            // Fetch lyrics when track identity changes (or if not yet fetched for this track)
+            if titleChanged || artistChanged || bundleChanged || self.lastFetchedLyricsKey.isEmpty {
+                self.fetchLyricsIfAvailable(
+                    bundleIdentifier: state.bundleIdentifier,
+                    title: state.title,
+                    artist: state.artist,
+                    duration: state.duration
+                )
+            }
         }
 
         let timeChanged = state.currentTime != self.elapsedTime
@@ -340,170 +382,418 @@ class MusicManager: ObservableObject {
         setFavorite(false)
     }
 
-    // MARK: - Lyrics
-    private func fetchLyricsIfAvailable(bundleIdentifier: String?, title: String, artist: String) {
-        guard Defaults[.enableLyrics], !title.isEmpty else {
+    // MARK: - Lyrics (Dual Engine: LRCLIB + NetEase with Duration Matching)
+
+    private func fetchLyricsIfAvailable(bundleIdentifier: String?, title: String, artist: String, duration: TimeInterval = 0) {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard Defaults[.enableLyrics], !trimmedTitle.isEmpty, trimmedTitle != "I'm Handsome" else {
+            lyricsFetchTask?.cancel()
+            lyricsFetchTask = nil
+            lastFetchedLyricsKey = ""
             DispatchQueue.main.async {
                 self.isFetchingLyrics = false
                 self.currentLyrics = ""
+                self.syncedLyrics = []
             }
             return
         }
 
-        // Prefer native Apple Music lyrics when available
-        if let bundleIdentifier = bundleIdentifier, bundleIdentifier.contains("com.apple.Music") {
-            Task { @MainActor in
-                let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music")
-                guard !runningApps.isEmpty else {
-                    await self.fetchLyricsFromWeb(title: title, artist: artist)
-                    return
-                }
-
-                self.isFetchingLyrics = true
-                self.currentLyrics = ""
-                do {
-                    let script = """
-                    tell application \"Music\"
-                        if it is running then
-                            if player state is playing or player state is paused then
-                                try
-                                    set l to lyrics of current track
-                                    if l is missing value then
-                                        return \"\"
-                                    else
-                                        return l
-                                    end if
-                                on error
-                                    return \"\"
-                                end try
-                            else
-                                return \"\"
-                            end if
-                        else
-                            return \"\"
-                        end if
-                    end tell
-                    """
-                    if let result = try await AppleScriptHelper.execute(script), let lyricsString = result.stringValue, !lyricsString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.currentLyrics = lyricsString.trimmingCharacters(in: .whitespacesAndNewlines)
-                        self.isFetchingLyrics = false
-                        self.syncedLyrics = []
-                        return
-                    }
-                } catch {
-                    // fall through to web lookup
-                }
-                await self.fetchLyricsFromWeb(title: title, artist: artist)
-            }
-        } else {
-            Task { @MainActor in
-                self.isFetchingLyrics = true
-                self.currentLyrics = ""
-                await self.fetchLyricsFromWeb(title: title, artist: artist)
-            }
+        let trackKey = "\(trimmedTitle.lowercased())|\(trimmedArtist.lowercased())"
+        if trackKey == lastFetchedLyricsKey && (!syncedLyrics.isEmpty || !currentLyrics.isEmpty || isFetchingLyrics) {
+            return
         }
-    }
+        lastFetchedLyricsKey = trackKey
 
-    private func normalizedQuery(_ string: String) -> String {
-        string
-            .folding(options: .diacriticInsensitive, locale: .current)
-            .replacingOccurrences(of: "\u{FFFD}", with: "")
-    }
+        if let cached = lyricsCache[trackKey] {
+            lyricsFetchTask?.cancel()
+            DispatchQueue.main.async {
+                self.isFetchingLyrics = false
+                self.currentLyrics = cached.plain
+                self.syncedLyrics = cached.synced
+            }
+            return
+        }
 
-    @MainActor
-    private func fetchLyricsFromWeb(title: String, artist: String) async {
-        let cleanTitle = normalizedQuery(title)
-        let cleanArtist = normalizedQuery(artist)
-        guard let encodedTitle = cleanTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let encodedArtist = cleanArtist.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        lyricsFetchTask?.cancel()
+        let effectiveDuration = duration > 0 ? duration : self.songDuration
+
+        lyricsFetchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isFetchingLyrics = true
             self.currentLyrics = ""
-            self.isFetchingLyrics = false
-            return
-        }
+            self.syncedLyrics = []
 
-        // LRCLIB simple search (no auth): https://lrclib.net/api/search?track_name=...&artist_name=...
-        let urlString = "https://lrclib.net/api/search?track_name=\(encodedTitle)&artist_name=\(encodedArtist)"
-        guard let url = URL(string: urlString) else {
-            self.currentLyrics = ""
-            self.isFetchingLyrics = false
-            return
-        }
-        do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                self.currentLyrics = ""
+            let resolved = await self.fetchLyricsDualEngine(
+                title: trimmedTitle,
+                artist: trimmedArtist,
+                duration: effectiveDuration
+            )
+
+            guard !Task.isCancelled, self.lastFetchedLyricsKey == trackKey else { return }
+
+            if let resolved {
+                self.lyricsCache[trackKey] = resolved
+                self.currentLyrics = resolved.plain
+                self.syncedLyrics = resolved.synced
                 self.isFetchingLyrics = false
                 return
             }
-            if let jsonArray = try JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-               let first = jsonArray.first {
-                // Prefer plain lyrics (syncedLyrics may also be present)
-                let plain = (first["plainLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let synced = (first["syncedLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let resolved = plain.isEmpty ? synced : plain
-                self.currentLyrics = resolved
-                self.isFetchingLyrics = false
-                if !synced.isEmpty {
-                    self.syncedLyrics = self.parseLRC(synced)
-                } else {
+
+            // Last-resort fallback: Apple Music plain lyrics if playing from Apple Music
+            if let bundleIdentifier, bundleIdentifier.contains("com.apple.Music"),
+               !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty {
+                let script = """
+                tell application \"Music\"
+                    if it is running and (player state is playing or player state is paused) then
+                        try
+                            set l to lyrics of current track
+                            if l is missing value then return \"\"
+                            return l
+                        on error
+                            return \"\"
+                        end try
+                    end if
+                end tell
+                """
+                if let result = try? await AppleScriptHelper.execute(script),
+                   let str = result.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !str.isEmpty,
+                   !Task.isCancelled, self.lastFetchedLyricsKey == trackKey {
+                    let fallback = CachedLyrics(plain: str, synced: [])
+                    self.lyricsCache[trackKey] = fallback
+                    self.currentLyrics = str
                     self.syncedLyrics = []
+                    self.isFetchingLyrics = false
+                    return
                 }
-            } else {
-                self.currentLyrics = ""
-                self.isFetchingLyrics = false
-                self.syncedLyrics = []
             }
-        } catch {
+
+            guard !Task.isCancelled, self.lastFetchedLyricsKey == trackKey else { return }
             self.currentLyrics = ""
-            self.isFetchingLyrics = false
             self.syncedLyrics = []
+            self.isFetchingLyrics = false
         }
     }
 
-    // MARK: - Synced lyrics helpers
-    private func parseLRC(_ lrc: String) -> [(time: Double, text: String)] {
+    private struct LyricCandidate {
+        let plain: String
+        let synced: [(time: Double, text: String)]
+        let score: Double
+    }
+
+    private static func cleanedTitleForSearch(_ title: String) -> String {
+        var s = title
+        let patterns = [
+            #"\s*[\(\[（【](?:feat\.?|ft\.?|live|remaster(?:ed)?|version|ver\.?|explicit|official|纯享|现场|伴奏)[^\)\]）】]*[\)\]）】]"#,
+            #"\s*-\s*(?:remaster(?:ed)?|live|single|radio edit).*$"#
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                let range = NSRange(s.startIndex..., in: s)
+                s = regex.stringByReplacingMatches(in: s, range: range, withTemplate: "")
+            }
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func primaryArtistName(_ artist: String) -> String {
+        let separators = CharacterSet(charactersIn: "/,&、;")
+        return artist
+            .components(separatedBy: separators)
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? artist
+    }
+
+    private static func candidateMatchScore(
+        candTitle: String,
+        candArtist: String,
+        candDuration: Double?,
+        targetTitle: String,
+        targetArtist: String,
+        targetDuration: Double,
+        hasSynced: Bool
+    ) -> Double {
+        var score: Double = hasSynced ? 120 : 10
+        let ct = candTitle.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let tt = targetTitle.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let ca = candArtist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let ta = targetArtist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let taPrimary = primaryArtistName(ta)
+
+        if ct == tt {
+            score += 55
+        } else if ct.contains(tt) || tt.contains(ct) {
+            score += 28
+        }
+
+        if !ta.isEmpty {
+            if ca == ta || ca == taPrimary {
+                score += 55
+            } else if ca.contains(taPrimary) || ta.contains(ca) {
+                score += 32
+            } else {
+                score -= 25
+            }
+        }
+
+        if targetDuration > 10, let cd = candDuration, cd > 10 {
+            let diff = abs(cd - targetDuration)
+            if diff <= 2.5 {
+                score += 90
+            } else if diff <= 6.0 {
+                score += 45
+            } else if diff <= 12.0 {
+                score += 10
+            } else {
+                score -= 40
+            }
+        }
+
+        // Penalize cover/DJ/remix/karaoke unless explicitly in the playing title
+        let unwantedKeywords = ["dj", "remix", "翻唱", "伴奏", "instrumental", "karaoke", "治愈版", "钢琴版", "女生版", "男生版", "cover"]
+        for kw in unwantedKeywords {
+            if ct.contains(kw) && !tt.contains(kw) {
+                score -= 70
+            }
+        }
+
+        return score
+    }
+
+    private func fetchLyricsDualEngine(title: String, artist: String, duration: TimeInterval) async -> CachedLyrics? {
+        async let lrclibResult = Self.queryLRCLIB(title: title, artist: artist, duration: duration)
+        async let neteaseResult = Self.queryNetEase(title: title, artist: artist, duration: duration)
+
+        let candidates = await [lrclibResult, neteaseResult].compactMap { $0 }
+        guard let best = candidates.max(by: { $0.score < $1.score }) else {
+            return nil
+        }
+        return CachedLyrics(plain: best.plain, synced: best.synced)
+    }
+
+    private static func queryLRCLIB(title: String, artist: String, duration: TimeInterval) async -> LyricCandidate? {
+        let simpleTitle = cleanedTitleForSearch(title)
+        let mainArtist = primaryArtistName(artist)
+
+        var components = URLComponents(string: "https://lrclib.net/api/search")
+        var queryItems = [URLQueryItem(name: "track_name", value: simpleTitle.isEmpty ? title : simpleTitle)]
+        if !mainArtist.isEmpty {
+            queryItems.append(URLQueryItem(name: "artist_name", value: mainArtist))
+        }
+        components?.queryItems = queryItems
+
+        guard let url = components?.url else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 7
+        req.setValue("BoringNotch-Custom/1.0", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let jsonArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !jsonArray.isEmpty else {
+            return nil
+        }
+
+        var best: LyricCandidate?
+        for item in jsonArray.prefix(12) {
+            let syncedRaw = (item["syncedLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let plainRaw = (item["plainLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !syncedRaw.isEmpty || !plainRaw.isEmpty else { continue }
+
+            let parsed = syncedRaw.isEmpty ? [] : Self.parseLRC(syncedRaw)
+            let candTitle = (item["trackName"] as? String) ?? ""
+            let candArtist = (item["artistName"] as? String) ?? ""
+            let candDuration = item["duration"] as? Double
+
+            let score = candidateMatchScore(
+                candTitle: candTitle,
+                candArtist: candArtist,
+                candDuration: candDuration,
+                targetTitle: title,
+                targetArtist: artist,
+                targetDuration: duration,
+                hasSynced: !parsed.isEmpty
+            )
+
+            let candidate = LyricCandidate(
+                plain: plainRaw.isEmpty ? syncedRaw : plainRaw,
+                synced: parsed,
+                score: score
+            )
+            if best == nil || candidate.score > best!.score {
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    private static func queryNetEase(title: String, artist: String, duration: TimeInterval) async -> LyricCandidate? {
+        let simpleTitle = cleanedTitleForSearch(title)
+        let mainArtist = primaryArtistName(artist)
+        let keyword = mainArtist.isEmpty ? simpleTitle : "\(simpleTitle) \(mainArtist)"
+
+        var searchComp = URLComponents(string: "https://music.163.com/api/search/get/web")
+        searchComp?.queryItems = [
+            URLQueryItem(name: "s", value: keyword),
+            URLQueryItem(name: "type", value: "1"),
+            URLQueryItem(name: "limit", value: "6")
+        ]
+        guard let searchURL = searchComp?.url else { return nil }
+
+        var searchReq = URLRequest(url: searchURL)
+        searchReq.timeoutInterval = 7
+        searchReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        searchReq.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+
+        guard let (searchData, searchResp) = try? await URLSession.shared.data(for: searchReq),
+              let http = searchResp as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: searchData) as? [String: Any],
+              let resultObj = json["result"] as? [String: Any],
+              let songs = resultObj["songs"] as? [[String: Any]],
+              !songs.isEmpty else {
+            return nil
+        }
+
+        // Rank top songs before querying lyrics endpoint (minimize extra requests)
+        let rankedSongs: [(id: Int, score: Double)] = songs.compactMap { song in
+            guard let id = song["id"] as? Int else { return nil }
+            let sName = (song["name"] as? String) ?? ""
+            let artistsArr = (song["artists"] as? [[String: Any]]) ?? []
+            let aName = artistsArr.compactMap { $0["name"] as? String }.joined(separator: "/")
+            let durMs = song["duration"] as? Double
+            let durSec = durMs.map { $0 / 1000.0 }
+            let sc = candidateMatchScore(
+                candTitle: sName,
+                candArtist: aName,
+                candDuration: durSec,
+                targetTitle: title,
+                targetArtist: artist,
+                targetDuration: duration,
+                hasSynced: true
+            )
+            return (id: id, score: sc)
+        }.sorted { $0.score > $1.score }
+
+        for entry in rankedSongs.prefix(3) {
+            guard let lyricURL = URL(string: "https://music.163.com/api/song/lyric?id=\(entry.id)&lv=1&tv=-1") else { continue }
+            var lyricReq = URLRequest(url: lyricURL)
+            lyricReq.timeoutInterval = 6
+            lyricReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+            lyricReq.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+
+            guard let (lData, lResp) = try? await URLSession.shared.data(for: lyricReq),
+                  let lHttp = lResp as? HTTPURLResponse, lHttp.statusCode == 200,
+                  let lJson = try? JSONSerialization.jsonObject(with: lData) as? [String: Any],
+                  let lrcDict = lJson["lrc"] as? [String: Any],
+                  let rawLrc = lrcDict["lyric"] as? String,
+                  !rawLrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                continue
+            }
+
+            let parsed = Self.parseLRC(rawLrc)
+            if !parsed.isEmpty {
+                let plainText = parsed.map(\.text).joined(separator: "\n")
+                return LyricCandidate(plain: plainText, synced: parsed, score: entry.score)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Synced LRC Parser (supports [mm:ss], [mm:ss.xx], [mm:ss.xxx], multi-timestamps, [offset:])
+
+    static func parseLRC(_ lrc: String) -> [(time: Double, text: String)] {
         var result: [(Double, String)] = []
-        lrc.split(separator: "\n").forEach { lineSub in
-            let line = String(lineSub)
-            // Match [mm:ss.xx] or [m:ss]
-            let pattern = #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,2}))?\]"#
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+        var offsetSeconds: Double = 0.0
+
+        let timestampRegex = try? NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?\]"#)
+        let offsetRegex = try? NSRegularExpression(pattern: #"\[offset:\s*([+-]?\d+)\]"#, options: [.caseInsensitive])
+        let metaTagRegex = try? NSRegularExpression(pattern: #"^\[(ti|ar|al|by|re|ve|length|offset):.*\]$"#, options: [.caseInsensitive])
+
+        for lineSub in lrc.split(whereSeparator: \.isNewline) {
+            let line = String(lineSub).trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
             let nsLine = line as NSString
-            if let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) {
-                let minStr = nsLine.substring(with: match.range(at: 1))
-                let secStr = nsLine.substring(with: match.range(at: 2))
-                let csRange = match.range(at: 3)
-                let centiStr = csRange.location != NSNotFound ? nsLine.substring(with: csRange) : "0"
-                let minutes = Double(minStr) ?? 0
-                let seconds = Double(secStr) ?? 0
-                let centis = Double(centiStr) ?? 0
-                let time = minutes * 60 + seconds + centis / 100.0
-                let textStart = match.range.location + match.range.length
-                let text = nsLine.substring(from: textStart).trimmingCharacters(in: .whitespaces)
-                if !text.isEmpty {
-                    result.append((time, text))
+            let fullRange = NSRange(location: 0, length: nsLine.length)
+
+            if let offsetMatch = offsetRegex?.firstMatch(in: line, range: fullRange) {
+                let msStr = nsLine.substring(with: offsetMatch.range(at: 1))
+                if let ms = Double(msStr) {
+                    offsetSeconds = ms / 1000.0
                 }
+                continue
+            }
+
+            if metaTagRegex?.firstMatch(in: line, range: fullRange) != nil {
+                continue
+            }
+
+            guard let matches = timestampRegex?.matches(in: line, range: fullRange), !matches.isEmpty else {
+                continue
+            }
+
+            guard let lastMatch = matches.last else { continue }
+            let textStart = lastMatch.range.location + lastMatch.range.length
+            let text = nsLine.substring(from: textStart).trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty else { continue }
+
+            // Skip generic pure-instrumental placeholders
+            if text == "纯音乐，请欣赏" || text == "纯音乐,请欣赏" {
+                continue
+            }
+
+            for match in matches {
+                let minVal = Double(nsLine.substring(with: match.range(at: 1))) ?? 0
+                let secVal = Double(nsLine.substring(with: match.range(at: 2))) ?? 0
+                var fracSec = 0.0
+                let fracRange = match.range(at: 3)
+                if fracRange.location != NSNotFound {
+                    let fracStr = nsLine.substring(with: fracRange)
+                    let rawFrac = Double(fracStr) ?? 0
+                    switch fracStr.count {
+                    case 1: fracSec = rawFrac / 10.0
+                    case 2: fracSec = rawFrac / 100.0
+                    default: fracSec = rawFrac / 1000.0
+                    }
+                }
+                let t = max(0, minVal * 60.0 + secVal + fracSec - offsetSeconds)
+                result.append((t, text))
             }
         }
         return result.sorted { $0.0 < $1.0 }
     }
 
-    func lyricLine(at elapsed: Double) -> String {
-        guard !syncedLyrics.isEmpty else { return currentLyrics }
-        // Binary search for last line with time <= elapsed
+    func lyricState(at elapsed: Double) -> (current: String, next: String?) {
+        guard !syncedLyrics.isEmpty else {
+            return (current: currentLyrics, next: nil)
+        }
+        let adjusted = elapsed + Defaults[.lyricsTimeOffset]
+        if adjusted < syncedLyrics[0].time {
+            return (current: "", next: syncedLyrics[0].text)
+        }
         var low = 0
         var high = syncedLyrics.count - 1
         var idx = 0
         while low <= high {
             let mid = (low + high) / 2
-            if syncedLyrics[mid].time <= elapsed {
+            if syncedLyrics[mid].time <= adjusted {
                 idx = mid
                 low = mid + 1
             } else {
                 high = mid - 1
             }
         }
-        return syncedLyrics[idx].text
+        let nextLine = (idx + 1 < syncedLyrics.count) ? syncedLyrics[idx + 1].text : nil
+        return (current: syncedLyrics[idx].text, next: nextLine)
+    }
+
+    func lyricLine(at elapsed: Double) -> String {
+        let state = lyricState(at: elapsed)
+        if !state.current.isEmpty {
+            return state.current
+        }
+        return syncedLyrics.first?.text ?? currentLyrics
     }
 
     private func triggerFlipAnimation() {

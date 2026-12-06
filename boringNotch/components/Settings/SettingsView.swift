@@ -622,6 +622,9 @@ struct Media: View {
     @Default(.sneakPeekStyles) var sneakPeekStyles
 
     @Default(.enableLyrics) var enableLyrics
+    @Default(.showClosedNotchLyrics) var showClosedNotchLyrics
+    @Default(.closedNotchLyricsWidth) var closedNotchLyricsWidth
+    @Default(.lyricsTimeOffset) var lyricsTimeOffset
 
     var body: some View {
         Form {
@@ -701,16 +704,56 @@ struct Media: View {
             
             Section {
                 MusicSlotConfigurationView()
+            } header: {
+                Text("Media controls")
+            } footer: {
+                Text("Customize which controls appear in the music player. Volume expands when active.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
                 Defaults.Toggle(key: .enableLyrics) {
+                    Text("开启同步歌词（支持 Folia / 网易云等播放器）")
+                }
+
+                if enableLyrics {
+                    Defaults.Toggle(key: .showClosedNotchLyrics) {
+                        Text("灵动岛收起（最小化）时显示纯白实时歌词")
+                    }
+
+                    if showClosedNotchLyrics {
+                        Picker("收起态歌词条宽度", selection: $closedNotchLyricsWidth) {
+                            Text("紧凑").tag(CGFloat(260))
+                            Text("标准（推荐）").tag(CGFloat(340))
+                            Text("宽屏").tag(CGFloat(430))
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
                     HStack {
-                        Text("Show lyrics below artist name")
-                        customBadge(text: "Beta")
+                        Stepper(value: $lyricsTimeOffset, in: -2.0...2.0, step: 0.1) {
+                            HStack {
+                                Text("歌词时间轴微调")
+                                Spacer()
+                                Text(String(format: "%+.1f 秒", lyricsTimeOffset))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        if abs(lyricsTimeOffset) >= 0.05 {
+                            Button("归零") {
+                                lyricsTimeOffset = 0.0
+                            }
+                            .controlSize(.small)
+                        }
                     }
                 }
             } header: {
-                Text("Media controls")
-            }  footer: {
-                Text("Customize which controls appear in the music player. Volume expands when active.")
+                Text("实时同步歌词")
+            } footer: {
+                Text("自动通过 LRCLIB + 网易云双源按歌曲时长匹配原版时间轴歌词（外文歌仅显示原文）。遇到个别歌曲歌词略快或略慢，可用时间微调快速校准。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

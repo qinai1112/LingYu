@@ -38,6 +38,10 @@ struct ContentView: View {
     @Default(.useMusicVisualizer) var useMusicVisualizer
 
     @Default(.showNotHumanFace) var showNotHumanFace
+    @Default(.enableLyrics) var enableLyrics
+    @Default(.showClosedNotchLyrics) var showClosedNotchLyrics
+    @Default(.closedNotchLyricsWidth) var closedNotchLyricsWidth
+    @Default(.lyricsTimeOffset) var lyricsTimeOffset
 
     // Shared interactive spring for movement/resizing to avoid conflicting animations
     private let animationSpring = Animation.interactiveSpring(response: 0.38, dampingFraction: 0.8, blendDuration: 0)
@@ -51,6 +55,25 @@ struct ContentView: View {
 
     private var hasNotchKeyboardFocus: Bool {
         translationManager.wantsKeyboardFocus || calculatorManager.wantsKeyboardFocus
+    }
+
+    private var hasHardwareNotch: Bool {
+        (NSScreen.screen(withUUID: coordinator.selectedScreenUUID)?.safeAreaInsets.top ?? 0) > 0
+    }
+
+    private var effectiveClosedLyricsWidth: CGFloat {
+        min(450, max(220, closedNotchLyricsWidth))
+    }
+
+    private var shouldShowClosedNotchLyrics: Bool {
+        !hasHardwareNotch
+        && vm.notchState == .closed
+        && musicManager.isPlaying
+        && !vm.hideOnClosed
+        && enableLyrics
+        && showClosedNotchLyrics
+        && !musicManager.syncedLyrics.isEmpty
+        && !(coordinator.expandingView.show && coordinator.expandingView.type == .music && Defaults[.sneakPeekStyles] == .inline)
     }
 
     private var topCornerRadius: CGFloat {
@@ -78,6 +101,9 @@ struct ContentView: View {
             && coordinator.musicLiveActivityEnabled && !vm.hideOnClosed
         {
             chinWidth += (2 * max(0, vm.effectiveClosedNotchHeight - 12) + 20)
+            if shouldShowClosedNotchLyrics {
+                chinWidth += max(0, effectiveClosedLyricsWidth - vm.closedNotchSize.width)
+            }
         } else if !coordinator.expandingView.show && vm.notchState == .closed
             && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace]
             && !vm.hideOnClosed
@@ -440,38 +466,48 @@ struct ContentView: View {
             Rectangle()
                 .fill(.black)
                 .overlay(
-                    HStack(alignment: .top) {
+                    Group {
                         if coordinator.expandingView.show
                             && coordinator.expandingView.type == .music
+                            && Defaults[.sneakPeekStyles] == .inline
                         {
-                            MarqueeText(
-                                .constant(musicManager.songTitle),
-                                textColor: Defaults[.coloredSpectrogram]
-                                    ? Color(nsColor: musicManager.avgColor) : Color.gray,
-                                minDuration: 0.4,
-                                frameWidth: 100
-                            )
-                            .opacity(
-                                (coordinator.expandingView.show
-                                    && Defaults[.sneakPeekStyles] == .inline)
-                                    ? 1 : 0
-                            )
-                            Spacer(minLength: vm.closedNotchSize.width)
-                            // Song Artist
-                            Text(musicManager.artistName)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .foregroundStyle(
-                                    Defaults[.coloredSpectrogram]
-                                        ? Color(nsColor: musicManager.avgColor)
-                                        : Color.gray
+                            HStack(alignment: .center) {
+                                MarqueeText(
+                                    .constant(musicManager.songTitle),
+                                    textColor: Defaults[.coloredSpectrogram]
+                                        ? Color(nsColor: musicManager.avgColor) : Color.gray,
+                                    minDuration: 0.4,
+                                    frameWidth: 100
                                 )
-                                .opacity(
-                                    (coordinator.expandingView.show
-                                        && coordinator.expandingView.type == .music
-                                        && Defaults[.sneakPeekStyles] == .inline)
-                                        ? 1 : 0
-                                )
+                                Spacer(minLength: vm.closedNotchSize.width)
+                                Text(musicManager.artistName)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .foregroundStyle(
+                                        Defaults[.coloredSpectrogram]
+                                            ? Color(nsColor: musicManager.avgColor)
+                                            : Color.gray
+                                    )
+                            }
+                        } else if shouldShowClosedNotchLyrics {
+                            TimelineView(.animation(minimumInterval: 0.2)) { timeline in
+                                let _ = lyricsTimeOffset
+                                let elapsed = musicManager.estimatedPlaybackPosition(at: timeline.date)
+                                let state = musicManager.lyricState(at: elapsed)
+                                let isIntro = state.current.isEmpty
+                                let displayLine = isIntro ? "♪ \(musicManager.songTitle)" : state.current
+
+                                Text(displayLine)
+                                    .font(.system(size: isIntro ? 11.5 : 12.5, weight: isIntro ? .regular : .medium))
+                                    .foregroundStyle(isIntro ? Color.white.opacity(0.75) : Color.white)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.84)
+                                    .truncationMode(.tail)
+                                    .frame(width: max(120, effectiveClosedLyricsWidth - 16), alignment: .center)
+                                    .id(displayLine)
+                                    .transition(.opacity)
+                                    .animation(.easeInOut(duration: 0.2), value: displayLine)
+                            }
                         }
                     }
                 )
@@ -480,9 +516,12 @@ struct ContentView: View {
                         && coordinator.expandingView.type == .music
                         && Defaults[.sneakPeekStyles] == .inline)
                         ? 380
-                        : vm.closedNotchSize.width
-                            + -cornerRadiusInsets.closed.top
+                        : (shouldShowClosedNotchLyrics
+                            ? effectiveClosedLyricsWidth
+                            : vm.closedNotchSize.width + -cornerRadiusInsets.closed.top)
                 )
+                .animation(.spring(response: 0.38, dampingFraction: 0.85), value: shouldShowClosedNotchLyrics)
+                .animation(.spring(response: 0.38, dampingFraction: 0.85), value: effectiveClosedLyricsWidth)
 
             HStack {
                 if useMusicVisualizer {

@@ -154,36 +154,42 @@ struct MusicControlsView: View {
             )
             .fontWeight(.medium)
             if Defaults[.enableLyrics] {
-                TimelineView(.animation(minimumInterval: 0.25)) { timeline in
-                    let currentElapsed: Double = {
-                        guard musicManager.isPlaying else { return musicManager.elapsedTime }
-                        let delta = timeline.date.timeIntervalSince(musicManager.timestampDate)
-                        let progressed = musicManager.elapsedTime + (delta * musicManager.playbackRate)
-                        return min(max(progressed, 0), musicManager.songDuration)
-                    }()
-                    let line: String = {
-                        if musicManager.isFetchingLyrics { return "正在加载歌词…" }
+                TimelineView(.animation(minimumInterval: 0.2)) { timeline in
+                    let currentElapsed = musicManager.estimatedPlaybackPosition(at: timeline.date)
+                    let state = musicManager.lyricState(at: currentElapsed)
+                    let currentLine: String = {
+                        if musicManager.isFetchingLyrics { return "正在匹配歌词…" }
                         if !musicManager.syncedLyrics.isEmpty {
-                            return musicManager.lyricLine(at: currentElapsed)
+                            return state.current.isEmpty ? "♪ \(musicManager.songTitle)" : state.current
                         }
                         let trimmed = musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return trimmed.isEmpty ? "未找到歌词" : trimmed.replacingOccurrences(of: "\n", with: " ")
+                        return trimmed.isEmpty ? "" : trimmed.replacingOccurrences(of: "\n", with: " ")
                     }()
-                    let isPersian = line.unicodeScalars.contains { scalar in
-                        let v = scalar.value
-                        return v >= 0x0600 && v <= 0x06FF
+                    let nextLine = musicManager.isFetchingLyrics ? nil : state.next
+
+                    if !currentLine.isEmpty {
+                        VStack(alignment: .leading, spacing: 1) {
+                            MarqueeText(
+                                .constant(currentLine),
+                                font: .system(size: 12.5, weight: .medium),
+                                nsFont: .subheadline,
+                                textColor: musicManager.isFetchingLyrics ? .gray.opacity(0.75) : .white,
+                                frameWidth: width
+                            )
+                            .lineLimit(1)
+
+                            if let nextLine, !nextLine.isEmpty {
+                                Text(nextLine)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.gray.opacity(0.68))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(width: width, alignment: .leading)
+                            }
+                        }
+                        .opacity(musicManager.isPlaying ? 1 : 0.6)
+                        .transition(.opacity)
                     }
-                    MarqueeText(
-                        .constant(line),
-                        font: .subheadline,
-                        nsFont: .subheadline,
-                        textColor: musicManager.isFetchingLyrics ? .gray.opacity(0.7) : .gray,
-                        frameWidth: width
-                    )
-                    .font(isPersian ? .custom("Vazirmatn-Regular", size: NSFont.preferredFont(forTextStyle: .subheadline).pointSize) : .subheadline)
-                    .lineLimit(1)
-                    .opacity(musicManager.isPlaying ? 1 : 0)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
         }
