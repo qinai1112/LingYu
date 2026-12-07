@@ -1,199 +1,118 @@
-<h1 align="center">
-  <br>
-  <a href="http://theboring.name"><img src="https://framerusercontent.com/images/RFK4vs0kn8pRMuOO58JeyoemXA.png?scale-down-to=256" alt="Boring Notch" width="150"></a>
-  <br>
-  Boring Notch
-  <br>
-</h1>
+<p align="center">
+  <img src="docs/lingyu-icon.png" alt="灵屿 LingYu" width="128" height="128" />
+</p>
 
+<h1 align="center">灵屿 (LingYu)</h1>
 
 <p align="center">
-  <a title="Crowdin" target="_blank" href="https://crowdin.com/project/boring-notch"><img src="https://badges.crowdin.net/boring-notch/localized.svg"></a>
-  <img src="https://github.com/TheBoredTeam/boring.notch/actions/workflows/cicd.yml/badge.svg" alt="TheBoringNotch Build & Test" style="margin-right: 10px;" />
-  <a href="https://discord.gg/c8JXA7qrPm">
-    <img src="https://dcbadge.limes.pink/api/server/https://discord.gg/c8JXA7qrPm?style=flat" alt="Discord Badge" />
+  <strong>跨平台顶部灵动岛效率中心 · 集音乐歌词、显示器硬控、局域网快传与跨机键鼠共享于一体</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/qinai1112/boring.notch/releases/latest">
+    <img src="https://img.shields.io/github/v/release/qinai1112/boring.notch?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=22c55e&style=flat-square" alt="Latest Release" />
   </a>
-  <a href="https://www.ko-fi.com/alexander5015">
-    <img src="https://srv-cdn.himpfen.io/badges/kofi/kofi-flat.svg" alt="Ko-Fi" />
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20(14%2B)-000000?style=flat-square&logo=apple" alt="macOS Apple Silicon" />
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078D6?style=flat-square&logo=windows11" alt="Windows 10/11 x64" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="GPL-3.0" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/14815?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-14815" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/14815" alt="TheBoredTeam%2Fboring.notch |    Trendshift" width="250" height="55"/></a>
-</p>
-<!--Welcome to **Boring.Notch**, the coolest way to make your MacBook's notch the star of the show! Forget about those boring status bars—our notch turns into a dynamic music control center, complete with a snazzy visualizer and all the music controls you need. It's like having a mini concert right at the top of your screen! -->
-
-Say hello to **Boring Notch**, the coolest way to make your MacBook’s notch the star of the show! Say goodbye to boring status bars: with Boring Notch, your notch transforms into a dynamic music control center, complete with a vibrant visualizer and all the essential music controls you need. But that’s just the start! Boring Notch also offers calendar integration, a handy file shelf with AirDrop support, a complete MacOS HUD replacement and more!
-
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/2d5f69c1-6e7b-4bc2-a6f1-bb9e27cf88a8" alt="Demo GIF" />
+  <a href="https://github.com/qinai1112/boring.notch/releases/latest"><strong>立即下载最新版本 (Releases)</strong></a>
+  ·
+  <a href="#首次安装与打开必看">首次打开防拦截指南</a>
+  ·
+  <a href="#跨机键鼠使用说明">跨机键鼠上手说明</a>
 </p>
 
-<!--https://github.com/user-attachments/assets/19b87973-4b3a-4853-b532-7e82d1d6b040-->
 ---
-<!--## Table of Contents
-- [Installation](#installation)
-- [Usage](#usage)
-- [Roadmap](#-roadmap)
-- [Building from Source](#building-from-source)
-- [Contributing](#-contributing)
-- [Join our Discord Server](#join-our-discord-server)
-- [Star History](#star-history)
-- [Buy us a coffee!](#buy-us-a-coffee)
-- [Acknowledgments](#-acknowledgments)-->
 
-## Installation
+## 快速下载
 
-**System Requirements:**
-- macOS **14 Sonoma** or later
-- Apple Silicon or Intel Mac
+前往 [**Releases 最新版本页面**](https://github.com/qinai1112/boring.notch/releases/latest) 选择对应系统下载：
+
+| 平台 | 推荐安装包 | 系统要求 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **macOS** | `LingYu-macOS-arm64.dmg` | Apple Silicon（M1 / M2 / M3 / M4）<br>macOS 14.0 及以上 | 拖入「应用程序」文件夹即可使用 |
+| **Windows（推荐）** | `LingYu-Windows-x64-Setup.exe` | Windows 10 / 11（64 位） | 自带 `.NET 8` 运行时；自动配置防火墙与锁屏键鼠服务 |
+| **Windows（便携版）** | `LingYu-Windows-x64-Portable.zip` | Windows 10 / 11（64 位） | 解压即用，无需安装（不支持 Windows 锁屏界面控制） |
 
 ---
 
-### Option 1: Download and Install Manually
+## 核心功能一览
 
-<a href="https://github.com/TheBoredTeam/boring.notch/releases/latest/download/boringNotch.dmg" target="_self"><img width="200" src="https://github.com/user-attachments/assets/e3179be1-8416-4b8a-b417-743e1ecc67d6" alt="Download for macOS" /></a>
+### 1. 跨设备局域网键鼠共享（LingYu KVM）
+- **Mac ↔ Windows 双向互控**：无需额外硬件 KVM 切换器，同一局域网下自动发现并配对（6 位核对码 + HMAC-SHA256 加密鉴权），一套键鼠丝滑控制两台电脑。
+- **跟手低延迟**：采用 125Hz 归一化绝对坐标 + 高优先级 UDP 通道，无飞鼠、无双重指针加速；支持原生双击/三击、跨平台 `Command ↔ Ctrl` 自动映射与滚轮方向自适应。
+- **单显示器智能切源联动**：开启「联动」后，点 **接管** 自动把外接显示器切换到对方画面；在任意一端点 **释放 / 归还** 或 **连按 3 次 `Esc`** 自动切回原电脑画面。单独点击信号源按钮（`HDMI 1` / `DP`）则仅切换画面，绝不误触发接管。
+- **跨机文本剪贴板同步**：互控期间复制的文字自动同步到另一台电脑。
+- **Windows 锁屏与游戏友好**：Windows 安装版内置系统服务，支持直接在 Windows 锁屏与 UAC 界面输入操作；日常空闲或被控时零全局钩子，不影响网游反作弊环境。
 
-Once downloaded, open the `.dmg` and move **Boring Notch** to your `/Applications` folder.
+### 2. 局域网极速快传（手机 ↔ Mac ↔ Windows）
+- **电脑互传自动发现**：同一局域网内打开快传后自动发现彼此，拖拽文件或输入文字即可点对点直传，接收文件默认保存在 `下载 / 灵屿快传`。
+- **手机扫码免装 App**：手机微信或浏览器扫码即可与电脑双向互传文件、链接与文字，全程走本地局域网，不经云端中转、不限文件大小。
 
-> [!IMPORTANT]
-> We don't have an Apple Developer account (yet 👀), so macOS will warn you that Boring Notch is from an unidentified developer on first launch. This is expected behavior.
->
-> You'll need to bypass this before the app will open. You only need to do this once. Use one of the methods below.
+### 3. 灵动岛音乐、实时歌词与媒体台硬控
+- **顶部灵动岛 & 实时歌词**：播放控制、音频频谱可视化，以及折叠态动态歌词显示（支持网易云音乐、QQ 音乐、Apple Music、Spotify 等）。
+- **外接显示器 DDC/CI 硬控**：直接调节外接屏亮度、对比度、显示器自带音量、护眼色温、防休眠，以及一键切换 `HDMI 1` / `HDMI 2` / `DP` / `USB-C` 信号源。
+- **音频输出快捷切换**：在媒体台一键切换扬声器、耳机等音频设备。
+
+### 4. 轻量效率工具箱
+- **文件暂存架（Shelf）**：顺手把文件拖到顶部暂存，切窗口后再拖出。
+- **剪贴板历史 / 快捷翻译 / 计算器 / 图片处理**：随时呼出，用完自动收起。
+- **截图与录屏（Windows 端内置 GPU 硬件录屏）**：支持区域截图、系统内录/麦克风录屏、点击波纹特效与内置视频裁剪器。
 
 ---
 
-#### Recommended: Terminal (Always Works)
+## 首次安装与打开必看
 
-This is the quickest and easiest method. It only requires a single command and works consistently for all users. System Settings can sometimes fail and won't work for non-admin users.
+由于本项目为开源个人编译分发，未购买付费的 Apple 开发者公证与商业 Windows 代码签名证书，**首次打开时系统会弹出安全提醒**，按以下一步即可正常使用：
 
-After moving Boring Notch to your Applications folder, run:
+### macOS 首次打开
+1. 打开 `LingYu-macOS-arm64.dmg`，将 **灵屿** 拖入 **应用程序** 文件夹。
+2. 如打开时提示 **“已损坏，无法打开”** 或 **“无法验证开发者”**，打开「终端（Terminal）」粘贴运行以下一行命令后重新打开即可：
+   ```bash
+   xattr -cr /Applications/LingYu.app
+   ```
+3. 如使用 **跨机键鼠、划词翻译或快捷键调外接屏音量**，请前往：
+   **系统设置 → 隐私与安全性 → 辅助功能**，添加并开启 **灵屿**。
+   > 小提示：日后覆盖更新新版 macOS 应用时，如辅助功能失效，请先在列表选中「灵屿」点左下角 **`-`** 删除旧记录，再点 **`+`** 重新添加 `/Applications/LingYu.app` 并重启灵屿。
 
-```bash
-xattr -dr com.apple.quarantine "/Applications/Boring Notch.app"
+### Windows 首次打开
+1. 双击 `LingYu-Windows-x64-Setup.exe`，如出现蓝色提示 **“Windows 已保护你的电脑”**，点击 **「更多信息」→「仍要运行」**。
+2. 安装程序默认安装至 `%LocalAppData%\LingYu\LingYu.exe`，并自动配置局域网防火墙与锁屏服务。
+3. 如使用便携版 ZIP，首次开启局域网快传或跨机键鼠时，请在 Windows 防火墙弹窗中勾选专用网络并点击 **「允许访问」**。
+
+---
+
+## 跨机键鼠使用说明
+
+1. **同一局域网配对**：确保 Mac 与 Windows 连在同一个路由器下并打开「灵屿」，点击顶部或媒体台中的 **配对**，在对方屏幕确认 6 位核对码即可建立长期信任。
+2. **设置显示器信号源**（仅单显示器共用场景需要）：
+   - 在外接显示器的物理 OSD 菜单中开启 **DDC/CI**。
+   - 在两端「设置 → 跨机键鼠」中分别选择各自的 **本机信号源** 与 **目标电脑信号源**（例如 Mac 接 `HDMI 1`、Windows 接 `DP`）。
+   - 如果你是 **双显示器用户**，只需关闭「联动」开关即可实现纯键鼠无缝切换。
+3. **紧急逃生快捷键**：在任意主控端 **0.9 秒内连按 3 次 `Esc`**，随时强制归还本机键鼠并切回原信号源。
+
+---
+
+## 仓库结构
+
+```text
+.
+├── boringNotch/             # macOS 原生 SwiftUI 灵动岛主程序
+├── BoringNotchXPCHelper/    # macOS XPC 助手（DDC/CI 硬控、局域网快传服务等）
+├── windows/
+│   ├── BoringNotchWin/      # Windows 原生 .NET 8 WPF 灵动岛主程序与锁屏 KVM 服务
+│   └── installer/           # Windows 中文 Inno Setup 安装包脚本
+└── .github/workflows/       # macOS arm64 与 Windows x64 云端自动构建工作流
 ```
 
-Then open the app normally.
-
 ---
 
-#### Alternative: System Settings
+## 致谢与开源协议
 
-> [!NOTE]
-> This method doesn't work for all users. If this doesn't work, use the Terminal method above.
-
-1. Try to open the app — you'll see a security warning.
-2. Click **OK** to dismiss it.
-3. Open **System Settings** > **Privacy & Security**.
-4. Scroll to the bottom and click **Open Anyway** next to the Boring Notch warning.
-5. Confirm if prompted.
-
----
-
-### Option 2: Install via Homebrew
-
-You can also install using [Homebrew](https://brew.sh). The Homebrew installation automatically bypasses the macOS security warning described above.
-
-```bash
-brew install --cask TheBoredTeam/boring-notch/boring-notch
-```
-
-## Usage
-
-- Launch the app, and voilà—your notch is now the coolest part of your screen.
-- Hover over the notch to see it expand and reveal all its secrets.
-- Use the controls to manage your music like a rockstar.
-- Click the star in your menu bar to customize your notch to your heart's content.
-
-## 📋 Roadmap
-- [x] Playback live activity 🎧
-- [x] Calendar integration 📆
-- [x] Reminders integration ☑️
-- [x] Mirror 📷
-- [x] Charging indicator and current percentage 🔋
-- [x] Customizable gesture control 👆🏻
-- [x] Shelf functionality with AirDrop 📚
-- [x] Notch sizing customization, finetuning on different display sizes 🖥️
-- [x] System HUD replacements (volume, brightness, backlight) 🎚️💡⌨️
-- [ ] Bluetooth Live Activity (connect/disconnect for bluetooth devices) 
-- [ ] Weather integration ⛅️
-- [ ] Customizable Layout options 🛠️
-- [ ] Lock Screen Widgets 🔒
-- [ ] Extension system 🧩
-- [ ] Notifications (under consideration) 🔔
-<!-- - [ ] Clipboard history manager 📌 `Extension` -->
-<!-- - [ ] Download indicator of different browsers (Safari, Chromium browsers, Firefox) 🌍 `Extension`-->
-<!-- - [ ] Customizable function buttons 🎛️ -->
-<!-- - [ ] App switcher 🪄 -->
-
-<!-- ## 🧩 Extensions
-> [!NOTE]
-> We’re hard at work on some awesome extensions! Stay tuned, and we’ll keep you updated as soon as they’re released. -->
-
-## Building from Source
-
-### Prerequisites
-
-- **macOS 15.6 or later**
-- **Xcode 26 or later**
-
-### Installation
-
-1. **Clone the Repository**:
-   ```bash
-   git clone https://github.com/TheBoredTeam/boring.notch.git
-   cd boring.notch
-   ```
-
-2. **Open the Project in Xcode**:
-   ```bash
-   open boringNotch.xcodeproj
-   ```
-
-3. **Build and Run**:
-    - Click the "Run" button or press `Cmd + R`. Watch the magic unfold!
-
-## 🤝 Contributing
-
-We’re all about good vibes and awesome contributions! Read [CONTRIBUTING.md](CONTRIBUTING.md) to learn how you can join the fun!
-
-## Join our Discord Server
-
-<a href="https://discord.gg/GvYcYpAKTu" target="_blank"><img src="https://iili.io/28m3GHv.png" alt="Join The Boring Server!" style="height: 60px !important;width: 217px !important;" ></a>
-
-## Star History
-<!-- BROKEN: GitHub now restricts the stargazer API for privacy reasons
-<a href="https://www.star-history.com/#TheBoredTeam/boring.notch&Timeline">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=TheBoredTeam/boring.notch&type=Timeline&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=TheBoredTeam/boring.notch&type=Timeline" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=TheBoredTeam/boring.notch&type=Timeline" />
- </picture>
-</a>
--->
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TheBoredTeam/org-star-chart-updater/main/projects/boring.notch/chart-dark.svg">
-   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/TheBoredTeam/org-star-chart-updater/main/projects/boring.notch/chart-light.svg">
-   <img src="https://raw.githubusercontent.com/TheBoredTeam/org-star-chart-updater/main/projects/boring.notch/chart-light.svg" alt="TheBoredTeam/boring.notch GitHub star history">
- </picture>
-
-## Support us on Ko-fi!
-<!-- <a href="https://www.buymeacoffee.com/jfxh67wvfxq" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-red.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a> -->
-<a href="https://www.ko-fi.com/alexander5015" target="_blank"><img src="https://github.com/user-attachments/assets//a76175ef-7e93-475a-8b67-4922ba5964c2" alt="Support us on Ko-fi" style="height: 70px !important;width: 346px !important;" ></a>
-
-## 🎉 Acknowledgments
-
-We would like to express our gratitude to the authors and maintainers of the open-source projects that made this possible. 
-
-## Notable Projects
-- **[MediaRemoteAdapter](https://github.com/ungive/mediaremote-adapter)** –  An open-source project that allowed us to use the Now Playing source in macOS 15.4+
-- **[NotchDrop](https://github.com/Lakr233/NotchDrop)** – An open-source project that has been instrumental in developing the first version of the "Shelf" feature in Boring Notch.
-
-For a full list of licenses and attributions, please see the [Third-Party Licenses](./THIRD_PARTY_LICENSES.md) file.
-
-### Icon credits: [@maxtron95](https://github.com/maxtron95)
-### Website credits: [@himanshhhhuv](https://github.com/himanshhhhuv)
-
-- **SwiftUI**: For making us look like coding wizards.
-- **You**: For being awesome and checking out **boring.notch**!
-
+- macOS 端基于优秀开源项目 [TheBoredTeam/boring.notch](https://github.com/TheBoredTeam/boring.notch) 进行深度中文定制、双端重塑与功能扩展。
+- 本项目遵循 [**GNU General Public License v3.0 (GPL-3.0)**](LICENSE) 开源协议。
