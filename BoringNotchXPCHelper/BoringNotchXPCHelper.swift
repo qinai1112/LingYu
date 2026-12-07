@@ -509,6 +509,24 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         reply(LanTransferServer.shared.ensureSaveDirectoryPath())
     }
 
+    @objc func lanTransferProbePeers(with reply: @escaping (Bool) -> Void) {
+        reply(LanTransferServer.shared.probePeersNow())
+    }
+
+    @objc func lanTransferSendFilesToPeer(_ baseURL: String, peerName: String, filePaths: [String], with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ok = LanTransferServer.shared.sendFilesToPeer(baseURL: baseURL, peerName: peerName, filePaths: filePaths)
+            reply(ok)
+        }
+    }
+
+    @objc func lanTransferSendTextToPeer(_ baseURL: String, peerName: String, text: String, with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ok = LanTransferServer.shared.sendTextToPeer(baseURL: baseURL, peerName: peerName, text: text)
+            reply(ok)
+        }
+    }
+
     // MARK: - Screen Recording Trim & Demo Export
 
     @objc func startVideoTrimExport(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void) {

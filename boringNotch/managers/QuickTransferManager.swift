@@ -15,6 +15,21 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct QuickTransferPeer: Identifiable, Codable, Equatable {
+    let peerId: String
+    let deviceName: String
+    let platform: String
+    let ip: String
+    let port: Int
+    let lastSeen: Double
+
+    var id: String { peerId }
+    var baseURL: String { "http://\(ip):\(port)" }
+    var platformBadge: String {
+        platform.lowercased() == "windows" ? "Win" : "Mac"
+    }
+}
+
 struct QuickTransferItem: Identifiable, Codable, Equatable {
     let id: String
     /// "receivedFile" | "sharedFile" | "receivedText" | "sentText"
@@ -23,6 +38,8 @@ struct QuickTransferItem: Identifiable, Codable, Equatable {
     let filePath: String?
     let fileSize: Int64
     let text: String?
+    let senderName: String?
+    let senderPlatform: String?
     let timestamp: Double
 
     var isFile: Bool {
@@ -90,6 +107,7 @@ private struct LanTransferSnapshotPayload: Codable {
     let revision: Int
     let activeTransfer: QuickTransferProgress?
     let items: [QuickTransferItem]
+    let peers: [QuickTransferPeer]?
 }
 
 @MainActor
@@ -106,6 +124,7 @@ final class QuickTransferManager: ObservableObject {
     @Published private(set) var saveDirPath: String = ""
     @Published private(set) var qrImage: NSImage? = nil
     @Published private(set) var items: [QuickTransferItem] = []
+    @Published private(set) var peers: [QuickTransferPeer] = []
     @Published private(set) var activeTransfer: QuickTransferProgress? = nil
 
     @Published private(set) var statusBanner: String? = nil
@@ -200,6 +219,7 @@ final class QuickTransferManager: ObservableObject {
             self.serverURL = ""
             self.serverPort = 0
             self.qrImage = nil
+            self.peers = []
             self.showStatus("服务已关闭 · 零资源占用")
         }
     }
@@ -256,14 +276,15 @@ final class QuickTransferManager: ObservableObject {
 
         activeTransfer = snapshot.activeTransfer
 
-        // Detect newly arrived phone items to trigger closed-notch banner toast
+        // Detect newly arrived items to trigger closed-notch banner toast
         if hasSeededSeenIds {
-            let newFromPhone = snapshot.items.filter { $0.isFromPhone && !seenItemIds.contains($0.id) }
-            if let newest = newFromPhone.first {
+            let newIncoming = snapshot.items.filter { $0.isFromPhone && !seenItemIds.contains($0.id) }
+            if let newest = newIncoming.first {
+                let fromPrefix = (newest.senderName?.isEmpty == false) ? "来自 \(newest.senderName!)：" : ""
                 if newest.kind == "receivedFile" {
-                    showClosedToast("已接收：\(newest.title)")
+                    showClosedToast(fromPrefix.isEmpty ? "已接收：\(newest.title)" : "收到\(fromPrefix)\(newest.title)")
                 } else {
-                    showClosedToast("收到手机文字")
+                    showClosedToast(fromPrefix.isEmpty ? "收到手机文字" : "收到来自 \(newest.senderName!) 的文字")
                 }
             }
         } else {
@@ -271,6 +292,11 @@ final class QuickTransferManager: ObservableObject {
         }
         for item in snapshot.items {
             seenItemIds.insert(item.id)
+        }
+
+        let newPeers = snapshot.peers ?? []
+        if peers != newPeers {
+            peers = newPeers
         }
 
         if items != snapshot.items {
@@ -362,6 +388,91 @@ final class QuickTransferManager: ObservableObject {
         }
     }
 
+    func probePeers() {
+        guard isRunning else { return }
+        Task { @MainActor [weak self] in
+            _ = await XPCHelperClient.shared.lanTransferProbePeers()
+            try? await Task.sleep(for: .milliseconds(260))
+            await self?.refreshStateOnce()
+        }
+    }
+
+    func openFilePicker(for peer: QuickTransferPeer) {
+        SharingStateManager.shared.beginInteraction()
+        let panel = NSOpenPanel()
+        panel.title = "选择文件免扫码直传给 \(peer.deviceName)"
+        panel.prompt = "直传到 \(peer.deviceName)"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+
+        NSApp.activate(ignoringOtherApps: true)
+        let response = panel.runModal()
+        SharingStateManager.shared.endInteraction()
+
+        if response == .OK && !panel.urls.isEmpty {
+            sendFiles(panel.urls, to: peer)
+        }
+    }
+
+    func sendFiles(_ urls: [URL], to peer: QuickTransferPeer) {
+        let paths = urls.map(\.path)
+        guard !paths.isEmpty else { return }
+        showStatus("正在直传到 \(peer.deviceName)…")
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let ok = await XPCHelperClient.shared.lanTransferSendFilesToPeer(
+                baseURL: peer.baseURL,
+                peerName: peer.deviceName,
+                filePaths: paths
+            )
+            await self.refreshStateOnce()
+            if ok {
+                self.showStatus("已直传 \(paths.count) 个文件到 \(peer.deviceName)")
+            } else {
+                self.showStatus("直传到 \(peer.deviceName) 失败，请检查对方快传是否开启", isError: true)
+            }
+        }
+    }
+
+    func handleDroppedProviders(_ providers: [NSItemProvider], forPeer peer: QuickTransferPeer) -> Bool {
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        if !fileProviders.isEmpty {
+            Task { @MainActor [weak self] in
+                var urls: [URL] = []
+                for provider in fileProviders {
+                    if let url = await Self.extractFileURL(from: provider) {
+                        urls.append(url)
+                    }
+                }
+                if !urls.isEmpty {
+                    self?.sendFiles(urls, to: peer)
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    func sendText(_ text: String, to peer: QuickTransferPeer) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let ok = await XPCHelperClient.shared.lanTransferSendTextToPeer(
+                baseURL: peer.baseURL,
+                peerName: peer.deviceName,
+                text: trimmed
+            )
+            await self.refreshStateOnce()
+            if ok {
+                self.showStatus("已发送文字到 \(peer.deviceName)")
+            } else {
+                self.showStatus("发送文字到 \(peer.deviceName) 失败", isError: true)
+            }
+        }
+    }
+
     func sendClipboardText() {
         guard let str = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !str.isEmpty else {
@@ -391,9 +502,22 @@ final class QuickTransferManager: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 let ok = await XPCHelperClient.shared.lanTransferAddText(trimmed)
-                if ok {
+                var sentPeerName: String? = nil
+                if let firstPeer = self.peers.first {
+                    let peerOk = await XPCHelperClient.shared.lanTransferSendTextToPeer(
+                        baseURL: firstPeer.baseURL,
+                        peerName: firstPeer.deviceName,
+                        text: trimmed
+                    )
+                    if peerOk { sentPeerName = firstPeer.deviceName }
+                }
+                if ok || sentPeerName != nil {
                     await self.refreshStateOnce()
-                    self.showStatus(autoStarted ? "已开启快传并发送文字" : "已发送文字到手机网页")
+                    if let name = sentPeerName {
+                        self.showStatus("已直传文字到 \(name)")
+                    } else {
+                        self.showStatus(autoStarted ? "已开启快传并发送文字" : "已发送文字到手机网页")
+                    }
                 }
             }
         }

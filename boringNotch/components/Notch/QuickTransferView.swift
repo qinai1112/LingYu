@@ -40,6 +40,9 @@ struct QuickTransferView: View {
             vm.dropEvent = true
             return manager.handleDroppedProviders(providers)
         }
+        .onAppear {
+            manager.probePeers()
+        }
         .onDisappear {
             manager.releaseKeyboardFocus()
         }
@@ -267,86 +270,146 @@ struct QuickTransferView: View {
     }
 
     private var activeQRAndDropPane: some View {
-        HStack(spacing: 8) {
-            // Left sub-column: crisp QR code (tap to pop up large floating QR)
-            VStack(spacing: 3) {
-                if let qr = manager.qrImage {
-                    Button {
-                        manager.showLargeQRPopup()
-                    } label: {
-                        Image(nsImage: qr)
-                            .interpolation(.none)
-                            .resizable()
-                            .aspectRatio(1, contentMode: .fit)
-                            .frame(width: 82, height: 82)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7)
-                            )
+        VStack(spacing: 5) {
+            if !manager.peers.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(manager.peers) { peer in
+                            Button {
+                                manager.openFilePicker(for: peer)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                    Text("直传 \(peer.deviceName)")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .lineLimit(1)
+                                    Text(peer.platformBadge)
+                                        .font(.system(size: 8, weight: .bold))
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 0.5)
+                                        .background(Capsule().fill(Color.black.opacity(0.28)))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.cyan.opacity(0.26))
+                                        .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.55), lineWidth: 0.7))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .help("点击选文件（或直接拖文件到此按钮）免扫码直传给 \(peer.deviceName)")
+                            .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                                vm.dropEvent = true
+                                return manager.handleDroppedProviders(providers, forPeer: peer)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .help("点击弹出放大二维码，方便远距离扫码")
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: 82, height: 82)
                 }
-
-                Text("点码放大 · 扫码连")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.gray)
-                    .lineLimit(1)
+                .scrollIndicators(.never)
+                .frame(height: 20)
             }
 
-            // Right sub-column: Mac -> Phone drop zone + file picker
-            VStack(spacing: 5) {
-                Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "square.and.arrow.up")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(isDropTargeted ? Color.effectiveAccent : .white.opacity(0.85))
+            HStack(spacing: 8) {
+                // Left sub-column: crisp QR code (tap to pop up large floating QR)
+                VStack(spacing: 2) {
+                    if let qr = manager.qrImage {
+                        let qrDim: CGFloat = manager.peers.isEmpty ? 82 : 66
+                        Button {
+                            manager.showLargeQRPopup()
+                        } label: {
+                            Image(nsImage: qr)
+                                .interpolation(.none)
+                                .resizable()
+                                .aspectRatio(1, contentMode: .fit)
+                                .frame(width: qrDim, height: qrDim)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("点击弹出放大二维码，方便远距离扫码")
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 66, height: 66)
+                    }
 
-                Text(isDropTargeted ? "松手发给手机" : "拖文件发给手机")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1)
+                    Text("点码放大 · 扫码连")
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(.gray)
+                        .lineLimit(1)
+                }
 
-                Text("手机网页实时下载")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.gray)
-                    .lineLimit(1)
+                // Right sub-column: Mac -> Phone / Peer drop zone + file picker
+                VStack(spacing: 4) {
+                    Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "square.and.arrow.up")
+                        .font(.system(size: manager.peers.isEmpty ? 16 : 13, weight: .medium))
+                        .foregroundStyle(isDropTargeted ? Color.effectiveAccent : .white.opacity(0.85))
 
-                Button {
-                    manager.openFilePicker()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "plus.circle.fill")
+                    Text(isDropTargeted ? "松手发给手机" : "拖文件发给手机")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+
+                    if manager.peers.isEmpty {
+                        Text("手机网页实时下载")
                             .font(.system(size: 9.5))
-                        Text("选择文件")
-                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.gray)
+                            .lineLimit(1)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
-                    .background(Capsule().fill(Color.effectiveAccent.opacity(0.85)))
+
+                    HStack(spacing: 4) {
+                        Button {
+                            manager.openFilePicker()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.system(size: 9.5))
+                                Text("选文件")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.effectiveAccent.opacity(0.85)))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            manager.probePeers()
+                        } label: {
+                            Image(systemName: "antenna.radiowaves.left.and.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.cyan)
+                                .frame(width: 22, height: 20)
+                                .background(Capsule().fill(Color.cyan.opacity(0.16)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("扫描局域网内在线的 Windows / Mac 灵动岛")
+                    }
+                    .padding(.top, 1)
                 }
-                .buttonStyle(.plain)
-                .padding(.top, 1)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isDropTargeted ? Color.effectiveAccent.opacity(0.16) : Color.white.opacity(0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(
-                                isDropTargeted ? Color.effectiveAccent : Color.white.opacity(0.14),
-                                style: StrokeStyle(lineWidth: 1, dash: [4])
-                            )
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .onTapGesture {
-                manager.openFilePicker()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(isDropTargeted ? Color.effectiveAccent.opacity(0.16) : Color.white.opacity(0.04))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(
+                                    isDropTargeted ? Color.effectiveAccent : Color.white.opacity(0.14),
+                                    style: StrokeStyle(lineWidth: 1, dash: [4])
+                                )
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .onTapGesture {
+                    manager.openFilePicker()
+                }
             }
         }
         .padding(7)
@@ -688,10 +751,16 @@ struct QuickTransferView: View {
 
     private func badgeLabel(for item: QuickTransferItem) -> String {
         switch item.kind {
-        case "receivedFile": return "手机发来"
-        case "sharedFile": return "手机可下"
-        case "receivedText": return "手机文字"
-        default: return "已发手机"
+        case "receivedFile":
+            if let sender = item.senderName, !sender.isEmpty { return "来自 \(sender)" }
+            return "手机发来"
+        case "sharedFile":
+            return item.title.contains(" → ") ? "已直传" : "手机可下"
+        case "receivedText":
+            if let sender = item.senderName, !sender.isEmpty { return "来自 \(sender)" }
+            return "手机文字"
+        default:
+            return item.title.contains(" → ") ? "已直传" : "已发手机"
         }
     }
 

@@ -28,6 +28,8 @@ final class LanTransferServer {
         let filePath: String?
         let fileSize: Int64
         let text: String?
+        let senderName: String?
+        let senderPlatform: String?
         let timestamp: Double
     }
 
@@ -51,6 +53,7 @@ final class LanTransferServer {
         let revision: Int
         let activeTransfer: ActiveTransfer?
         let items: [TransferItem]
+        let peers: [LanPeerDiscovery.Peer]
     }
 
     private struct WebItem: Codable {
@@ -149,6 +152,8 @@ final class LanTransferServer {
                 currentPort = Int(boundPort)
                 revision += 1
                 stateLock.unlock()
+
+                LanPeerDiscovery.shared.start(localIP: detectedIP, httpPort: Int(boundPort))
 
                 return [
                     "ok": "1",
@@ -267,6 +272,7 @@ final class LanTransferServer {
         activeConnections.removeAll()
         stateLock.unlock()
 
+        LanPeerDiscovery.shared.stop()
         failedListener.cancel()
         for c in conns { c.cancel() }
     }
@@ -282,6 +288,7 @@ final class LanTransferServer {
         activeConnections.removeAll()
         stateLock.unlock()
 
+        LanPeerDiscovery.shared.stop()
         currentListener?.stateUpdateHandler = nil
         currentListener?.newConnectionHandler = nil
         currentListener?.cancel()
@@ -313,7 +320,8 @@ final class LanTransferServer {
             saveDir: saveDirectoryURL.path,
             revision: rev,
             activeTransfer: active,
-            items: currentItems
+            items: currentItems,
+            peers: running ? LanPeerDiscovery.shared.currentPeers() : []
         )
 
         guard let data = try? JSONEncoder().encode(snapshot) else { return nil }
@@ -338,6 +346,8 @@ final class LanTransferServer {
                 filePath: path,
                 fileSize: size,
                 text: nil,
+                senderName: nil,
+                senderPlatform: nil,
                 timestamp: Date().timeIntervalSince1970
             )
             added.append(item)
@@ -370,6 +380,8 @@ final class LanTransferServer {
             filePath: nil,
             fileSize: Int64(trimmed.utf8.count),
             text: trimmed,
+            senderName: nil,
+            senderPlatform: nil,
             timestamp: Date().timeIntervalSince1970
         )
 
@@ -401,6 +413,166 @@ final class LanTransferServer {
         revision += 1
         stateLock.unlock()
         return true
+    }
+
+    // MARK: - Direct Peer Push (Mac -> Windows / Mac, zero QR needed)
+
+    func probePeersNow() -> Bool {
+        stateLock.lock()
+        let running = isRunning
+        stateLock.unlock()
+        if running {
+            LanPeerDiscovery.shared.probeNow()
+        }
+        return running
+    }
+
+    func sendFilesToPeer(baseURL: String, peerName: String, filePaths: [String]) -> Bool {
+        let fm = FileManager.default
+        let validPaths = filePaths.filter { path in
+            var isDir: ObjCBool = false
+            return fm.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
+        }
+        guard !validPaths.isEmpty else { return false }
+
+        let senderEncoded = encodeRFC5987(LanPeerDiscovery.shared.localDeviceName)
+        var sentAny = false
+
+        for path in validPaths {
+            let fileURL = URL(fileURLWithPath: path)
+            let fileName = fileURL.lastPathComponent
+            let attrs = try? fm.attributesOfItem(atPath: path)
+            let totalSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            let encodedName = encodeRFC5987(fileName)
+
+            guard let targetURL = URL(string: "\(baseURL)/api/upload?name=\(encodedName)") else {
+                continue
+            }
+
+            let transferId = UUID().uuidString
+            updateActiveTransfer(id: transferId, direction: "download", fileName: fileName, transferred: 0, total: totalSize)
+
+            var request = URLRequest(url: targetURL)
+            request.httpMethod = "POST"
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            request.setValue("\(totalSize)", forHTTPHeaderField: "Content-Length")
+            request.setValue(encodedName, forHTTPHeaderField: "X-File-Name")
+            request.setValue(senderEncoded, forHTTPHeaderField: "X-Sender-Name")
+            request.setValue("macOS", forHTTPHeaderField: "X-Sender-Platform")
+
+            let sem = DispatchSemaphore(value: 0)
+            var uploadOk = false
+
+            let delegate = PeerUploadProgressDelegate(onProgress: { [weak self] sent, expected in
+                let total = expected > 0 ? expected : totalSize
+                self?.updateActiveTransfer(id: transferId, direction: "download", fileName: fileName, transferred: sent, total: total)
+            })
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 30
+            config.timeoutIntervalForResource = 3600
+            let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+
+            let task = session.uploadTask(with: request, fromFile: fileURL) { _, response, error in
+                if error == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                    uploadOk = true
+                }
+                sem.signal()
+            }
+            task.resume()
+            _ = sem.wait(timeout: .now() + 3600)
+            session.finishTasksAndInvalidate()
+            removeActiveTransfer(id: transferId)
+
+            if uploadOk {
+                sentAny = true
+                let item = TransferItem(
+                    id: UUID().uuidString,
+                    kind: "sharedFile",
+                    title: "\(fileName) → \(peerName)",
+                    filePath: path,
+                    fileSize: totalSize,
+                    text: nil,
+                    senderName: nil,
+                    senderPlatform: nil,
+                    timestamp: Date().timeIntervalSince1970
+                )
+                stateLock.lock()
+                items.insert(item, at: 0)
+                if items.count > Self.maxHistoryItems {
+                    items = Array(items.prefix(Self.maxHistoryItems))
+                }
+                revision += 1
+                stateLock.unlock()
+            }
+        }
+
+        return sentAny
+    }
+
+    func sendTextToPeer(baseURL: String, peerName: String, text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let targetURL = URL(string: "\(baseURL)/api/text") else { return false }
+
+        struct OutgoingText: Codable {
+            let text: String
+            let sender: String
+            let platform: String
+        }
+        let sender = LanPeerDiscovery.shared.localDeviceName
+        guard let body = try? JSONEncoder().encode(OutgoingText(text: trimmed, sender: sender, platform: "macOS")) else {
+            return false
+        }
+
+        var request = URLRequest(url: targetURL)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.setValue(encodeRFC5987(sender), forHTTPHeaderField: "X-Sender-Name")
+        request.setValue("macOS", forHTTPHeaderField: "X-Sender-Platform")
+
+        let sem = DispatchSemaphore(value: 0)
+        var ok = false
+        let task = URLSession.shared.dataTask(with: request) { _, response, error in
+            if error == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                ok = true
+            }
+            sem.signal()
+        }
+        task.resume()
+        _ = sem.wait(timeout: .now() + 10)
+
+        if ok {
+            let titlePreview = String(trimmed.replacingOccurrences(of: "\n", with: " ").prefix(52))
+            let item = TransferItem(
+                id: UUID().uuidString,
+                kind: "sentText",
+                title: "\(titlePreview) → \(peerName)",
+                filePath: nil,
+                fileSize: Int64(trimmed.utf8.count),
+                text: trimmed,
+                senderName: nil,
+                senderPlatform: nil,
+                timestamp: Date().timeIntervalSince1970
+            )
+            stateLock.lock()
+            items.insert(item, at: 0)
+            if items.count > Self.maxHistoryItems {
+                items = Array(items.prefix(Self.maxHistoryItems))
+            }
+            revision += 1
+            stateLock.unlock()
+        }
+        return ok
+    }
+
+    private final class PeerUploadProgressDelegate: NSObject, URLSessionTaskDelegate {
+        let onProgress: (Int64, Int64) -> Void
+        init(onProgress: @escaping (Int64, Int64) -> Void) {
+            self.onProgress = onProgress
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+            onProgress(totalBytesSent, totalBytesExpectedToSend)
+        }
     }
 
     // MARK: - Connection Handling
@@ -507,7 +679,7 @@ final class LanTransferServer {
 
         // Handle CORS preflight cleanly
         if method == "OPTIONS" {
-            let head = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-File-Name\r\nConnection: close\r\n\r\n"
+            let head = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-File-Name, X-Sender-Name, X-Sender-Platform\r\nConnection: close\r\n\r\n"
             connection.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] _ in
                 self?.closeConnection(connection)
             })
@@ -515,6 +687,24 @@ final class LanTransferServer {
         }
 
         // Route dispatch
+        if method == "GET" && path == "/api/ping" {
+            struct PingResp: Codable {
+                let ok: Bool
+                let deviceName: String
+                let platform: String
+                let peerId: String
+            }
+            let ping = PingResp(
+                ok: true,
+                deviceName: LanPeerDiscovery.shared.localDeviceName,
+                platform: "macOS",
+                peerId: LanPeerDiscovery.shared.localPeerId
+            )
+            let data = (try? JSONEncoder().encode(ping)) ?? Data("{\"ok\":true,\"platform\":\"macOS\"}".utf8)
+            sendSimpleResponse(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: data)
+            return
+        }
+
         if method == "GET" && (path == "/" || path == "/index.html") {
             sendSimpleResponse(
                 connection: connection,
@@ -620,10 +810,18 @@ final class LanTransferServer {
                 return
             }
 
-            struct TextReq: Decodable { let text: String }
+            struct TextReq: Decodable {
+                let text: String
+                let sender: String?
+                let platform: String?
+            }
             let rawText: String
+            var senderName = headers["x-sender-name"]?.removingPercentEncoding
+            var senderPlatform = headers["x-sender-platform"]
             if let decoded = try? JSONDecoder().decode(TextReq.self, from: bodyData) {
                 rawText = decoded.text
+                if senderName == nil || senderName?.isEmpty == true { senderName = decoded.sender }
+                if senderPlatform == nil || senderPlatform?.isEmpty == true { senderPlatform = decoded.platform }
             } else if let plain = String(data: bodyData, encoding: .utf8) {
                 rawText = plain
             } else {
@@ -645,6 +843,8 @@ final class LanTransferServer {
                 filePath: nil,
                 fileSize: Int64(trimmed.utf8.count),
                 text: trimmed,
+                senderName: senderName,
+                senderPlatform: senderPlatform,
                 timestamp: Date().timeIntervalSince1970
             )
 
@@ -701,6 +901,8 @@ final class LanTransferServer {
 
         let queryName = queryItems.first(where: { $0.name == "name" })?.value
         let headerName = headers["x-file-name"]?.removingPercentEncoding
+        let senderName = headers["x-sender-name"]?.removingPercentEncoding
+        let senderPlatform = headers["x-sender-platform"]
         let rawName = queryName ?? headerName ?? "手机文件_\(Int(Date().timeIntervalSince1970))"
         let safeFileName = sanitizeFileName(rawName)
 
@@ -741,9 +943,9 @@ final class LanTransferServer {
             self.updateActiveTransfer(id: transferId, direction: "upload", fileName: safeFileName, transferred: received, total: contentLength)
 
             if received >= contentLength {
-                self.finishUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: safeFileName, fileSize: received, transferId: transferId)
+                self.finishUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: safeFileName, fileSize: received, transferId: transferId, senderName: senderName, senderPlatform: senderPlatform)
             } else {
-                self.streamNextUploadChunk(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: safeFileName, transferId: transferId, receivedSoFar: received, totalLength: contentLength)
+                self.streamNextUploadChunk(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: safeFileName, transferId: transferId, receivedSoFar: received, totalLength: contentLength, senderName: senderName, senderPlatform: senderPlatform)
             }
         }
     }
@@ -756,7 +958,9 @@ final class LanTransferServer {
         preferredName: String,
         transferId: String,
         receivedSoFar: Int64,
-        totalLength: Int64
+        totalLength: Int64,
+        senderName: String?,
+        senderPlatform: String?
     ) {
         let remaining = totalLength - receivedSoFar
         let maxRead = Int(min(Int64(Self.chunkSize), remaining))
@@ -787,12 +991,12 @@ final class LanTransferServer {
                 self.updateActiveTransfer(id: transferId, direction: "upload", fileName: preferredName, transferred: received, total: totalLength)
 
                 if received >= totalLength {
-                    self.finishUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: preferredName, fileSize: received, transferId: transferId)
+                    self.finishUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: preferredName, fileSize: received, transferId: transferId, senderName: senderName, senderPlatform: senderPlatform)
                 } else if isComplete {
                     // Client disconnected prematurely before full Content-Length arrived
                     self.abortUpload(connection: connection, fileHandle: fileHandle, tempURL: tempURL, transferId: transferId)
                 } else {
-                    self.streamNextUploadChunk(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: preferredName, transferId: transferId, receivedSoFar: received, totalLength: totalLength)
+                    self.streamNextUploadChunk(connection: connection, fileHandle: fileHandle, tempURL: tempURL, dirURL: dirURL, preferredName: preferredName, transferId: transferId, receivedSoFar: received, totalLength: totalLength, senderName: senderName, senderPlatform: senderPlatform)
                 }
             }
         }
@@ -805,7 +1009,9 @@ final class LanTransferServer {
         dirURL: URL,
         preferredName: String,
         fileSize: Int64,
-        transferId: String
+        transferId: String,
+        senderName: String?,
+        senderPlatform: String?
     ) {
         try? fileHandle.close()
         removeActiveTransfer(id: transferId)
@@ -826,6 +1032,8 @@ final class LanTransferServer {
             filePath: finalURL.path,
             fileSize: fileSize,
             text: nil,
+            senderName: senderName,
+            senderPlatform: senderPlatform,
             timestamp: Date().timeIntervalSince1970
         )
 

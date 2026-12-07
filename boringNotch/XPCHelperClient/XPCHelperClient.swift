@@ -568,6 +568,51 @@ final class XPCHelperClient: NSObject {
         }
     }
 
+    nonisolated func lanTransferProbePeers() async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferProbePeers { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func lanTransferSendFilesToPeer(baseURL: String, peerName: String, filePaths: [String]) async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferSendFilesToPeer(baseURL, peerName: peerName, filePaths: filePaths) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func lanTransferSendTextToPeer(baseURL: String, peerName: String, text: String) async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferSendTextToPeer(baseURL, peerName: peerName, text: text) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
     // MARK: - Screen Recording Trim & Demo Export
 
     nonisolated func startVideoTrimExport(jobId: String, optionsJSON: String) async -> Bool {
