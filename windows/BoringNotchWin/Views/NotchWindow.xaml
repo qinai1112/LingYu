@@ -59,7 +59,7 @@
                             </Border>
                         </Grid>
 
-                        <TextBlock x:Name="ClosedBannerText" Grid.Column="1" Text="灵屿"
+                        <TextBlock x:Name="ClosedBannerText" Grid.Column="1" Text=""
                                    Foreground="#FFFFFFFF" FontFamily="{StaticResource NotchFont}"
                                    FontSize="11.5" FontWeight="Medium"
                                    VerticalAlignment="Center" HorizontalAlignment="Center"
@@ -73,6 +73,12 @@
                                     <Path Data="{StaticResource IconStop}" Fill="White" Stretch="Uniform" Width="7" Height="7" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="停止" VerticalAlignment="Center"/>
                                 </StackPanel>
+                            </Button>
+
+                            <Button x:Name="ClosedKvmBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7.5,0" FontSize="9.5"
+                                    Margin="6,0,0,0" Background="#C022C55E" Foreground="White" FontWeight="SemiBold"
+                                    Visibility="Collapsed" Click="OnClosedKvmBtnClick" ToolTip="点击归还或释放跨机键鼠控制（也可连按 3 次 Esc）">
+                                <TextBlock x:Name="ClosedKvmBtnText" Text="归还" VerticalAlignment="Center"/>
                             </Button>
 
                             <Path x:Name="ClosedRightBadge"
@@ -175,8 +181,28 @@
                             </Button>
                         </StackPanel>
 
-                        <!-- Right 3 Circular Controls (exact macOS BoringHeader pure-black circular SF icons) -->
+                        <!-- Right Controls (1:1 macOS BoringHeader: KVM + MediaDeck + Collapse + Settings) -->
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid x:Name="KvmHeaderHost" Margin="0,0,3,0" Visibility="Collapsed">
+                                <Button x:Name="KvmHeaderBtn" Style="{StaticResource NotchCircleButton}" MinWidth="28" Height="28"
+                                        Padding="0" Background="Transparent" Click="OnKvmHeaderClick"
+                                        ToolTip="跨机键鼠：点击切换控制本机或局域网配对设备">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse x:Name="KvmHeaderActiveDot" Width="6" Height="6" Fill="#FF22C55E" Margin="0,0,4,0"
+                                                 VerticalAlignment="Center" Visibility="Collapsed"/>
+                                        <Path x:Name="KvmHeaderIcon" Data="{StaticResource IconKeyboard}"
+                                              Stroke="#F0FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="13" Height="10.5"
+                                              VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="KvmHeaderLabel" Text="" FontFamily="{StaticResource NotchFont}"
+                                                   FontSize="9.5" FontWeight="SemiBold" Foreground="White"
+                                                   VerticalAlignment="Center" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Button>
+                                <Ellipse x:Name="KvmHeaderOnlineDot" Width="5.5" Height="5.5" Fill="#FF22C55E"
+                                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2.5,2.5,0"
+                                         IsHitTestVisible="False" Visibility="Collapsed"/>
+                            </Grid>
+
                             <Grid>
                                 <Button x:Name="MediaDeckBtn" Style="{StaticResource NotchCircleButton}" Width="28" Height="28"
                                         Background="Transparent" Click="OnMediaDeckToggleClick" ToolTip="外接屏与音频控制台">

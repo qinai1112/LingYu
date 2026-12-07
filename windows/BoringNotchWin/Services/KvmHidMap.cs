@@ -1,0 +1,129 @@
+using System.Collections.Generic;
+
+namespace BoringNotchWin.Services
+{
+    /// <summary>
+    /// Bidirectional USB HID Keyboard/Keypad Page (0x07) <-> Win32 Virtual-Key (VK) mapping,
+    /// symmetric with macOS KvmHidMap in KvmManager.swift.
+    /// </summary>
+    internal static class KvmHidMap
+    {
+        public static readonly Dictionary<int, ushort> VkToHid = new()
+        {
+            // Letters A-Z (VK 0x41..0x5A -> HID 0x04..0x1D)
+            [0x41] = 0x04, [0x42] = 0x05, [0x43] = 0x06, [0x44] = 0x07, [0x45] = 0x08,
+            [0x46] = 0x09, [0x47] = 0x0A, [0x48] = 0x0B, [0x49] = 0x0C, [0x4A] = 0x0D,
+            [0x4B] = 0x0E, [0x4C] = 0x0F, [0x4D] = 0x10, [0x4E] = 0x11, [0x4F] = 0x12,
+            [0x50] = 0x13, [0x51] = 0x14, [0x52] = 0x15, [0x53] = 0x16, [0x54] = 0x17,
+            [0x55] = 0x18, [0x56] = 0x19, [0x57] = 0x1A, [0x58] = 0x1B, [0x59] = 0x1C,
+            [0x5A] = 0x1D,
+
+            // Top row digits 1..9, 0
+            [0x31] = 0x1E, [0x32] = 0x1F, [0x33] = 0x20, [0x34] = 0x21, [0x35] = 0x22,
+            [0x36] = 0x23, [0x37] = 0x24, [0x38] = 0x25, [0x39] = 0x26, [0x30] = 0x27,
+
+            // Control & punctuation
+            [0x0D] = 0x28, // Return
+            [0x1B] = 0x29, // Escape
+            [0x08] = 0x2A, // Backspace
+            [0x09] = 0x2B, // Tab
+            [0x20] = 0x2C, // Space
+            [0xBD] = 0x2D, // - _
+            [0xBB] = 0x2E, // = +
+            [0xDB] = 0x2F, // [ {
+            [0xDD] = 0x30, // ] }
+            [0xDC] = 0x31, // \ |
+            [0xBA] = 0x33, // ; :
+            [0xDE] = 0x34, // ' "
+            [0xC0] = 0x35, // ` ~
+            [0xBC] = 0x36, // , <
+            [0xBE] = 0x37, // . >
+            [0xBF] = 0x38, // / ?
+            [0x14] = 0x39, // CapsLock
+
+            // F1..F12
+            [0x70] = 0x3A, [0x71] = 0x3B, [0x72] = 0x3C, [0x73] = 0x3D,
+            [0x74] = 0x3E, [0x75] = 0x3F, [0x76] = 0x40, [0x77] = 0x41,
+            [0x78] = 0x42, [0x79] = 0x43, [0x7A] = 0x44, [0x7B] = 0x45,
+
+            // Navigation
+            [0x2C] = 0x46, // PrintScreen
+            [0x91] = 0x47, // ScrollLock
+            [0x13] = 0x48, // Pause
+            [0x2D] = 0x49, // Insert
+            [0x24] = 0x4A, // Home
+            [0x21] = 0x4B, // PageUp
+            [0x2E] = 0x4C, // Delete
+            [0x23] = 0x4D, // End
+            [0x22] = 0x4E, // PageDown
+            [0x27] = 0x4F, // Right
+            [0x25] = 0x50, // Left
+            [0x28] = 0x51, // Down
+            [0x26] = 0x52, // Up
+
+            // Numpad
+            [0x90] = 0x53, // NumLock
+            [0x6F] = 0x54, // KP /
+            [0x6A] = 0x55, // KP *
+            [0x6D] = 0x56, // KP -
+            [0x6B] = 0x57, // KP +
+            [0x61] = 0x59, // KP 1
+            [0x62] = 0x5A, // KP 2
+            [0x63] = 0x5B, // KP 3
+            [0x64] = 0x5C, // KP 4
+            [0x65] = 0x5D, // KP 5
+            [0x66] = 0x5E, // KP 6
+            [0x67] = 0x5F, // KP 7
+            [0x68] = 0x60, // KP 8
+            [0x69] = 0x61, // KP 9
+            [0x60] = 0x62, // KP 0
+            [0x6E] = 0x63, // KP .
+
+            // Modifiers (left & right distinct)
+            [0xA2] = 0xE0, // LControl
+            [0x11] = 0xE0, // Generic Control -> LControl
+            [0xA0] = 0xE1, // LShift
+            [0x10] = 0xE1, // Generic Shift -> LShift
+            [0xA4] = 0xE2, // LAlt
+            [0x12] = 0xE2, // Generic Alt -> LAlt
+            [0x5B] = 0xE3, // LWin
+            [0xA3] = 0xE4, // RControl
+            [0xA1] = 0xE5, // RShift
+            [0xA5] = 0xE6, // RAlt
+            [0x5C] = 0xE7  // RWin
+        };
+
+        public static readonly Dictionary<ushort, int> HidToVk = BuildReverse();
+
+        private static Dictionary<ushort, int> BuildReverse()
+        {
+            var rev = new Dictionary<ushort, int>();
+            foreach (var kv in VkToHid)
+            {
+                // Prefer specific left/right modifier VKs over generic 0x10/0x11/0x12
+                if (kv.Key is 0x10 or 0x11 or 0x12) continue;
+                rev[kv.Value] = kv.Key;
+            }
+            rev[0x58] = 0x0D; // KP Enter -> Return (with extended flag)
+            return rev;
+        }
+
+        public static ushort RemapHidCrossPlatform(ushort hid, bool mapCmdToCtrl)
+        {
+            if (!mapCmdToCtrl) return hid;
+            return hid switch
+            {
+                0xE3 => 0xE0, // Win/Cmd -> Ctrl
+                0xE0 => 0xE3, // Ctrl -> Cmd
+                0xE7 => 0xE4,
+                0xE4 => 0xE7,
+                _ => hid
+            };
+        }
+
+        public static bool IsExtendedHidKey(ushort hid) => hid is
+            0x49 or 0x4A or 0x4B or 0x4C or 0x4D or 0x4E or
+            0x4F or 0x50 or 0x51 or 0x52 or
+            0x54 or 0x58 or 0xE4 or 0xE6 or 0xE3 or 0xE7;
+    }
+}

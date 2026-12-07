@@ -373,8 +373,8 @@ namespace BoringNotchWin.Services
                 try
                 {
                     client.NoDelay = true;
-                    client.SendBufferSize = 1024 * 1024;
-                    client.ReceiveBufferSize = 1024 * 1024;
+                    client.SendBufferSize = 2 * 1024 * 1024;
+                    client.ReceiveBufferSize = 2 * 1024 * 1024;
                     using var stream = client.GetStream();
 
                     var headerRead = await ReadHttpHeadersAsync(stream, ct);

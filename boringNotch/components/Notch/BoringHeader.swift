@@ -12,6 +12,8 @@ struct BoringHeader: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @ObservedObject var mediaDeck = MediaDeckManager.shared
+    @ObservedObject var kvm = KvmManager.shared
+    @Default(.kvmEnabled) var kvmEnabled
     @StateObject var tvm = ShelfStateViewModel.shared
 
     private var hasHardwareNotch: Bool {
@@ -67,6 +69,54 @@ struct BoringHeader: View {
                             }
                             .buttonStyle(PlainButtonStyle())
                         }
+                        if kvmEnabled && (kvm.isActiveSession || kvm.primaryTargetPeer != nil || !kvm.discoveredPeers.isEmpty) {
+                            Button(action: {
+                                kvm.togglePrimaryControl()
+                            }) {
+                                if kvm.isActiveSession {
+                                    HStack(spacing: 4) {
+                                        Circle()
+                                            .fill(kvm.isControllingRemote ? Color.green : Color.cyan)
+                                            .frame(width: 6, height: 6)
+                                        Text(kvm.isControllingRemote ? "正控对方" : "被控中")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundColor(.white)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 26)
+                                    .background(
+                                        Capsule().fill(kvm.isControllingRemote ? Color.green.opacity(0.32) : Color.cyan.opacity(0.28))
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            kvm.isControllingRemote ? Color.green.opacity(0.65) : Color.cyan.opacity(0.6),
+                                            lineWidth: 0.7
+                                        )
+                                    )
+                                } else {
+                                    let peerOnline = kvm.primaryTargetPeer.map { kvm.isPeerOnline($0.peerId) } ?? false
+                                    Capsule()
+                                        .fill(.black)
+                                        .frame(width: 28, height: 28)
+                                        .overlay {
+                                            Image(systemName: "keyboard")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundColor(peerOnline ? .green : .white.opacity(0.85))
+                                        }
+                                        .overlay(alignment: .topTrailing) {
+                                            if peerOnline {
+                                                Circle()
+                                                    .fill(Color.green)
+                                                    .frame(width: 5.5, height: 5.5)
+                                                    .offset(x: -3, y: 3)
+                                            }
+                                        }
+                                }
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .help(kvm.isControllingRemote ? "点击立即归还本机键鼠控制（也可连按 3 次 Esc）" : (kvm.isBeingControlled ? "当前正被对方键鼠控制 · 点击请求释放" : "一键切换键鼠控制局域网设备"))
+                        }
+
                         Button(action: {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()

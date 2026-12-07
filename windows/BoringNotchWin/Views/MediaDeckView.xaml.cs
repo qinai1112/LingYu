@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -56,6 +57,7 @@ namespace BoringNotchWin.Views
             {
                 if ((bool)e.NewValue)
                 {
+                    RenderKvmStrip();
                     await RefreshAllAsync();
                     _refreshTimer.Start();
                 }
@@ -64,6 +66,9 @@ namespace BoringNotchWin.Views
                     _refreshTimer.Stop();
                 }
             };
+
+            KvmService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderKvmStrip);
+            RenderKvmStrip();
         }
 
         public async Task RefreshAllAsync()
@@ -143,11 +148,96 @@ namespace BoringNotchWin.Views
                 int code = opt.VcpCode;
                 btn.Click += (_, _) =>
                 {
+                    KvmService.Shared.HandleDisplayInputSelected(code);
                     DisplayControlService.Shared.SetInputSource(code);
                     RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
                 };
                 InputButtonsPanel.Children.Add(btn);
             }
+            RenderKvmStrip();
+        }
+
+        private void RenderKvmStrip()
+        {
+            var kvm = KvmService.Shared;
+            var cfg = kvm.Config;
+            KvmStripRow.Visibility = cfg.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (!cfg.Enabled) return;
+
+            var target = kvm.PrimaryTargetPeer;
+            bool targetOnline = target != null && kvm.IsPeerOnline(target.PeerId);
+            var unpaired = kvm.DiscoveredPeers.FirstOrDefault(p => !kvm.IsPeerTrusted(p.PeerId));
+
+            // Status dot & short text
+            if (kvm.State == KvmSessionState.ControllingRemote)
+            {
+                KvmStatusDot.Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94));
+                KvmStatusText.Text = $"正控 {kvm.ActivePeerName}";
+            }
+            else if (kvm.State == KvmSessionState.WaitingBoot)
+            {
+                KvmStatusDot.Fill = new SolidColorBrush(Color.FromRgb(250, 204, 21));
+                KvmStatusText.Text = $"等待 {kvm.ActivePeerName} 上线…";
+            }
+            else if (kvm.State == KvmSessionState.ControlledByRemote)
+            {
+                KvmStatusDot.Fill = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+                KvmStatusText.Text = $"{kvm.ActivePeerName} 控中";
+            }
+            else if (target != null)
+            {
+                KvmStatusDot.Fill = new SolidColorBrush(targetOnline ? Color.FromRgb(34, 197, 94) : Color.FromRgb(142, 142, 147));
+                KvmStatusText.Text = targetOnline ? $"键鼠 · {target.DeviceName}" : $"{target.DeviceName} (离线)";
+            }
+            else if (unpaired != null)
+            {
+                KvmStatusDot.Fill = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                KvmStatusText.Text = $"发现 {unpaired.DeviceName}";
+            }
+            else
+            {
+                KvmStatusDot.Fill = new SolidColorBrush(Color.FromArgb(110, 255, 255, 255));
+                KvmStatusText.Text = "跨机键鼠 · 待发现";
+            }
+
+            // Action button
+            if (unpaired != null && target == null && !kvm.IsActiveSession)
+            {
+                KvmActionBtn.Visibility = Visibility.Visible;
+                KvmActionBtn.Content = "配对";
+                KvmActionBtn.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
+                KvmActionBtn.Background = new SolidColorBrush(Color.FromArgb(46, 245, 158, 11));
+            }
+            else if (target != null || kvm.IsActiveSession)
+            {
+                KvmActionBtn.Visibility = Visibility.Visible;
+                KvmActionBtn.Content = kvm.IsControllingRemote ? "归还" : (kvm.IsBeingControlled ? "释放" : "接管");
+                KvmActionBtn.Foreground = new SolidColorBrush(kvm.IsActiveSession ? Colors.White : Color.FromRgb(74, 222, 128));
+                KvmActionBtn.Background = new SolidColorBrush(kvm.IsActiveSession ? Color.FromArgb(190, 34, 197, 94) : Color.FromArgb(46, 34, 197, 94));
+            }
+            else
+            {
+                KvmActionBtn.Visibility = Visibility.Collapsed;
+            }
+
+            // Display-switch link pill
+            bool linked = cfg.LinkDisplaySwitch;
+            KvmLinkToggleBtn.Background = new SolidColorBrush(linked ? Color.FromArgb(46, 56, 189, 248) : Color.FromArgb(16, 255, 255, 255));
+            KvmLinkToggleBtn.Foreground = new SolidColorBrush(linked ? Color.FromRgb(56, 189, 248) : Color.FromRgb(142, 142, 147));
+            KvmLinkIcon.Stroke = new SolidColorBrush(linked ? Color.FromRgb(56, 189, 248) : Color.FromRgb(142, 142, 147));
+        }
+
+        private void OnKvmActionClick(object sender, RoutedEventArgs e)
+        {
+            KvmService.Shared.TogglePrimaryControl();
+        }
+
+        private void OnKvmLinkToggleClick(object sender, RoutedEventArgs e)
+        {
+            var cfg = KvmService.Shared.Config;
+            cfg.LinkDisplaySwitch = !cfg.LinkDisplaySwitch;
+            KvmService.Shared.SaveConfigAndNotify();
+            RenderKvmStrip();
         }
 
         private void RenderAudioState(AudioState a)

@@ -465,25 +465,44 @@ final class LanTransferServer {
             let sem = DispatchSemaphore(value: 0)
             var uploadOk = false
 
-            let delegate = PeerUploadProgressDelegate(onProgress: { [weak self] sent, expected in
-                let total = expected > 0 ? expected : totalSize
-                self?.updateActiveTransfer(id: transferId, direction: "download", fileName: fileName, transferred: sent, total: total)
-            })
-            let config = URLSessionConfiguration.ephemeral
-            config.connectionProxyDictionary = [:] // Force direct LAN socket, bypassing VPN/HTTP system proxies
-            config.timeoutIntervalForRequest = 30
-            config.timeoutIntervalForResource = 3600
-            let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+            // Fast-path: raw POSIX TCP streaming bound directly to physical LAN interface (en0/en1),
+            // bypassing VPN/TUN (Shadowrocket utun) & system HTTP proxies with a 2 MB socket buffer.
+            if let host = targetURL.host,
+               let portVal = targetURL.port ?? (targetURL.scheme == "http" ? 80 : nil),
+               let directOk = uploadFileDirectLAN(
+                    host: host,
+                    port: UInt16(portVal),
+                    requestPath: "/api/upload?name=\(encodedName)",
+                    fileURL: fileURL,
+                    totalSize: totalSize,
+                    encodedName: encodedName,
+                    senderEncoded: senderEncoded,
+                    onProgress: { [weak self] sent in
+                        self?.updateActiveTransfer(id: transferId, direction: "download", fileName: fileName, transferred: sent, total: totalSize)
+                    }
+               ) {
+                uploadOk = directOk
+            } else {
+                let delegate = PeerUploadProgressDelegate(onProgress: { [weak self] sent, expected in
+                    let total = expected > 0 ? expected : totalSize
+                    self?.updateActiveTransfer(id: transferId, direction: "download", fileName: fileName, transferred: sent, total: total)
+                })
+                let config = URLSessionConfiguration.ephemeral
+                config.connectionProxyDictionary = Self.disabledProxyDictionary
+                config.timeoutIntervalForRequest = 30
+                config.timeoutIntervalForResource = 3600
+                let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
 
-            let task = session.uploadTask(with: request, fromFile: fileURL) { _, response, error in
-                if error == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                    uploadOk = true
+                let task = session.uploadTask(with: request, fromFile: fileURL) { _, response, error in
+                    if error == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                        uploadOk = true
+                    }
+                    sem.signal()
                 }
-                sem.signal()
+                task.resume()
+                _ = sem.wait(timeout: .now() + 3600)
+                session.finishTasksAndInvalidate()
             }
-            task.resume()
-            _ = sem.wait(timeout: .now() + 3600)
-            session.finishTasksAndInvalidate()
             removeActiveTransfer(id: transferId)
 
             if uploadOk {
@@ -536,7 +555,7 @@ final class LanTransferServer {
         let sem = DispatchSemaphore(value: 0)
         var ok = false
         let config = URLSessionConfiguration.ephemeral
-        config.connectionProxyDictionary = [:] // Bypass system HTTP/SOCKS VPN proxy for direct LAN push
+        config.connectionProxyDictionary = Self.disabledProxyDictionary
         config.timeoutIntervalForRequest = 10
         let session = URLSession(configuration: config)
         let task = session.dataTask(with: request) { _, response, error in
@@ -571,6 +590,131 @@ final class LanTransferServer {
             stateLock.unlock()
         }
         return ok
+    }
+
+    private static var disabledProxyDictionary: [AnyHashable: Any] {
+        [
+            "HTTPEnable": 0,
+            "HTTPSEnable": 0,
+            "SOCKSEnable": 0,
+            "ProxyAutoConfigEnable": 0,
+            "ProxyAutoDiscoveryEnable": 0
+        ]
+    }
+
+    /// Direct kernel-bound TCP upload streaming over physical LAN (en0/en1) with 2 MB socket buffer & TCP_NODELAY.
+    /// Returns nil only if `host` is not a direct IPv4 literal (caller falls back to URLSession).
+    private func uploadFileDirectLAN(
+        host: String,
+        port: UInt16,
+        requestPath: String,
+        fileURL: URL,
+        totalSize: Int64,
+        encodedName: String,
+        senderEncoded: String,
+        onProgress: (Int64) -> Void
+    ) -> Bool? {
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        guard host.withCString({ inet_pton(AF_INET, $0, &addr.sin_addr) }) == 1 else {
+            return nil
+        }
+
+        guard let fh = try? FileHandle(forReadingFrom: fileURL) else {
+            return false
+        }
+        defer { try? fh.close() }
+
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
+
+        var sndBuf: Int32 = 2 * 1024 * 1024
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndBuf, socklen_t(MemoryLayout<Int32>.size))
+
+        var timeout = timeval(tv_sec: 30, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+
+        // Bind strictly to physical LAN interface (en0/en1) when peer is private RFC1918 IPv4 -> 100% immune to VPN/TUN
+        if isRFC1918(host), let bestIf = detectBestLANInterface() {
+            var ifIdx = if_nametoindex(bestIf.ifName)
+            if ifIdx > 0 {
+                setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &ifIdx, socklen_t(MemoryLayout<UInt32>.size))
+            }
+        }
+
+        let connOk = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                Darwin.connect(fd, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+            }
+        }
+        guard connOk else { return false }
+
+        let header =
+            "POST \(requestPath) HTTP/1.1\r\n" +
+            "Host: \(host):\(port)\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            "Content-Length: \(totalSize)\r\n" +
+            "X-File-Name: \(encodedName)\r\n" +
+            "X-Sender-Name: \(senderEncoded)\r\n" +
+            "X-Sender-Platform: macOS\r\n" +
+            "Connection: close\r\n\r\n"
+
+        guard sendAll(fd: fd, data: Data(header.utf8)) else { return false }
+
+        var sentTotal: Int64 = 0
+        var lastNotify = CFAbsoluteTimeGetCurrent()
+        while sentTotal < totalSize {
+            let chunk: Data
+            do {
+                guard let readData = try fh.read(upToCount: Self.chunkSize), !readData.isEmpty else {
+                    break
+                }
+                chunk = readData
+            } catch {
+                return false
+            }
+            guard sendAll(fd: fd, data: chunk) else { return false }
+            sentTotal += Int64(chunk.count)
+
+            let now = CFAbsoluteTimeGetCurrent()
+            if now - lastNotify >= 0.12 || sentTotal >= totalSize {
+                lastNotify = now
+                onProgress(sentTotal)
+            }
+        }
+
+        var respBuf = [UInt8](repeating: 0, count: 1024)
+        let n = Darwin.recv(fd, &respBuf, respBuf.count, 0)
+        guard n > 0 else { return false }
+        let respText = String(decoding: respBuf[0..<n], as: UTF8.self)
+        return respText.hasPrefix("HTTP/1.1 200") || respText.hasPrefix("HTTP/1.0 200") || respText.contains(" 200 ")
+    }
+
+    private func sendAll(fd: Int32, data: Data) -> Bool {
+        return data.withUnsafeBytes { rawBuf -> Bool in
+            guard let base = rawBuf.baseAddress else { return true }
+            var offset = 0
+            let total = rawBuf.count
+            while offset < total {
+                let n = Darwin.send(fd, base.advanced(by: offset), total - offset, 0)
+                if n > 0 {
+                    offset += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    return false
+                }
+            }
+            return true
+        }
     }
 
     private final class PeerUploadProgressDelegate: NSObject, URLSessionTaskDelegate {
@@ -1387,11 +1531,15 @@ final class LanTransferServer {
     /// Detects the active LAN IPv4 address (e.g. 192.168.x.x on en0/en1),
     /// ignoring loopback, link-local, proxy TUN interfaces (utun / 198.18.x.x), AWDL, and bridges.
     func detectBestLANIPv4() -> String? {
+        detectBestLANInterface()?.ip
+    }
+
+    func detectBestLANInterface() -> (ip: String, ifName: String)? {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
 
-        var candidates: [(ip: String, score: Int)] = []
+        var candidates: [(ip: String, ifName: String, score: Int)] = []
         var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
 
         while let current = ptr {
@@ -1436,10 +1584,11 @@ final class LanTransferServer {
                 score += 10
             }
 
-            candidates.append((ip: ip, score: score))
+            candidates.append((ip: ip, ifName: ifName, score: score))
         }
 
-        return candidates.sorted(by: { $0.score > $1.score }).first?.ip
+        guard let best = candidates.sorted(by: { $0.score > $1.score }).first else { return nil }
+        return (best.ip, best.ifName)
     }
 
     private func isRFC1918(_ ip: String) -> Bool {

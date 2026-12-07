@@ -91,6 +91,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ImageToolsManager.shared.closeQRPopup()
         FileConverterManager.shared.cancelConversion()
         QuickTransferManager.shared.stopServerSynchronously()
+        KvmManager.shared.stopSynchronously()
         MediaDeckManager.shared.cleanupSynchronouslyOnTerminate()
         cleanupDragDetectors()
         cleanupWindows()
@@ -520,6 +521,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupDragDetectors()
         ScreenshotManager.shared.start()
         ClipboardManager.shared.startMonitoring()
+        KvmManager.shared.startIfEnabled()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                KvmManager.shared.notifyShutdownToRemoteIfControlled()
+                KvmManager.shared.stopSynchronously()
+            }
+        }
 
         if coordinator.firstLaunch {
             DispatchQueue.main.async {

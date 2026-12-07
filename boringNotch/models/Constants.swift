@@ -277,6 +277,16 @@ extension Defaults.Keys {
     static let enableClipboardHistory = Key<Bool>("enableClipboardHistory", default: true)
     static let clipboardHistoryMaxCount = Key<Int>("clipboardHistoryMaxCount", default: 50)
 
+    // MARK: Cross-Device Software KVM (LINGYU_KVM_V1)
+    static let kvmEnabled = Key<Bool>("kvmEnabled", default: true)
+    static let kvmLinkDisplaySwitch = Key<Bool>("kvmLinkDisplaySwitch", default: true)
+    static let kvmLocalInputSource = Key<Int>("kvmLocalInputSource", default: 0x11) // Default HDMI 1 on Mac
+    static let kvmSyncClipboard = Key<Bool>("kvmSyncClipboard", default: true)
+    static let kvmMapCmdToCtrl = Key<Bool>("kvmMapCmdToCtrl", default: true)
+    static let kvmInvertScroll = Key<Bool>("kvmInvertScroll", default: true)
+    static let kvmTrustedPeersJSON = Key<String>("kvmTrustedPeersJSON", default: "{}")
+    static let kvmPreferredPeerId = Key<String>("kvmPreferredPeerId", default: "")
+
     // MARK: Calculator & Converter
     static let calculatorLastInput = Key<String>("calculatorLastInput", default: "")
     static let calculatorCachedRatesJSON = Key<String>("calculatorCachedRatesJSON", default: "")

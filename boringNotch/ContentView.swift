@@ -28,6 +28,7 @@ struct ContentView: View {
     @ObservedObject var calculatorManager = CalculatorManager.shared
     @ObservedObject var converterManager = FileConverterManager.shared
     @ObservedObject var transferManager = QuickTransferManager.shared
+    @ObservedObject var kvmManager = KvmManager.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
@@ -101,6 +102,8 @@ struct ContentView: View {
 
         if recorderManager.isActiveRecording && vm.notchState == .closed {
             chinWidth += 110
+        } else if (kvmManager.isActiveSession || kvmManager.statusBanner != nil) && vm.notchState == .closed {
+            chinWidth += 136
         } else if recorderManager.isShowingSavedBanner && vm.notchState == .closed {
             chinWidth += 116
         } else if screenshotManager.isShowingIngestion && vm.notchState == .closed {
@@ -380,6 +383,9 @@ struct ContentView: View {
                     if recorderManager.isActiveRecording && vm.notchState == .closed {
                         RecordingLiveBanner()
                             .transition(.opacity)
+                    } else if (kvmManager.isActiveSession || kvmManager.statusBanner != nil) && vm.notchState == .closed {
+                        KvmLiveBanner()
+                            .transition(.opacity)
                     } else if recorderManager.isShowingSavedBanner && vm.notchState == .closed {
                         RecordingSavedBanner()
                             .transition(.opacity)
@@ -484,6 +490,49 @@ struct ContentView: View {
             }
         }
         .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], delegate: GeneralDropTargetDelegate(isTargeted: $vm.generalDropTargeting))
+    }
+
+    @ViewBuilder
+    func KvmLiveBanner() -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(kvmManager.isControllingRemote ? Color.green : Color.cyan)
+                .frame(width: 7, height: 7)
+
+            let title: String = {
+                if let banner = kvmManager.statusBanner, !banner.isEmpty {
+                    return banner
+                }
+                switch kvmManager.phase {
+                case .controlling(_, let name): return "正控 \(name)"
+                case .waitingBoot(let name): return "等待 \(name) 上线…"
+                case .controlledBy(_, let name): return "\(name) 控制中"
+                case .idle: return ""
+                }
+            }()
+
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if kvmManager.isActiveSession {
+                Button {
+                    kvmManager.togglePrimaryControl()
+                } label: {
+                    Text(kvmManager.isControllingRemote ? "归还" : "释放")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.green.opacity(0.75)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: vm.effectiveClosedNotchHeight, alignment: .center)
     }
 
     @ViewBuilder

@@ -100,6 +100,7 @@
 		A1B2C3D42F00002400AA0001 /* VideoDemoComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00002300AA0001 /* VideoDemoComposition.swift */; };
 		A1B2C3D42F00002600AA0001 /* VideoEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00002500AA0001 /* VideoEditorView.swift */; };
 		A1B2C3D42F00002800AA0001 /* MediaDeckManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00002700AA0001 /* MediaDeckManager.swift */; };
+		A1B2C3D42F00003200AA0001 /* KvmManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00003100AA0001 /* KvmManager.swift */; };
 		A1B2C3D42F00002A00AA0001 /* MediaDeckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00002900AA0001 /* MediaDeckView.swift */; };
 		1471A8592C6281BD0058408D /* BoringNotchWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1471A8582C6281BD0058408D /* BoringNotchWindow.swift */; };
 		149E0B972C737D00006418B1 /* WebcamManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149E0B962C737D00006418B1 /* WebcamManager.swift */; };
@@ -289,6 +290,7 @@
 		A1B2C3D42F00002300AA0001 /* VideoDemoComposition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoDemoComposition.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00002500AA0001 /* VideoEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoEditorView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00002700AA0001 /* MediaDeckManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaDeckManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00003100AA0001 /* KvmManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KvmManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00002900AA0001 /* MediaDeckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaDeckView.swift; sourceTree = "<group>"; };
 		1471A8582C6281BD0058408D /* BoringNotchWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoringNotchWindow.swift; sourceTree = "<group>"; };
 		149E0B962C737D00006418B1 /* WebcamManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebcamManager.swift; sourceTree = "<group>"; };
@@ -567,6 +569,7 @@
 				A1B2C3D42F00001D00AA0001 /* ScreenRecorderManager.swift */,
 				A1B2C3D42F00001F00AA0001 /* VideoEditorWindowManager.swift */,
 				A1B2C3D42F00002700AA0001 /* MediaDeckManager.swift */,
+				A1B2C3D42F00003100AA0001 /* KvmManager.swift */,
 				149E0B962C737D00006418B1 /* WebcamManager.swift */,
 				14C08BB52C8DE42D000F8AA0 /* CalendarManager.swift */,
 				B1F0A0012E60000100000001 /* BrightnessManager.swift */,
@@ -1036,6 +1039,7 @@
 				A1B2C3D42F00002400AA0001 /* VideoDemoComposition.swift in Sources */,
 				A1B2C3D42F00002600AA0001 /* VideoEditorView.swift in Sources */,
 				A1B2C3D42F00002800AA0001 /* MediaDeckManager.swift in Sources */,
+				A1B2C3D42F00003200AA0001 /* KvmManager.swift in Sources */,
 				A1B2C3D42F00002A00AA0001 /* MediaDeckView.swift in Sources */,
 				B1B112932C6A577E00093D8F /* MouseTracker.swift in Sources */,
 				B1C448962C9712C4001F0858 /* ActionBar.swift in Sources */,
@@ -1133,7 +1137,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = BoringNotchXPCHelper;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch.BoringNotchXPCHelper;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -1158,7 +1162,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = BoringNotchXPCHelper;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch.BoringNotchXPCHelper;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -1333,7 +1337,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch;
 				PRODUCT_NAME = LingYu;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1387,7 +1391,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch;
 				PRODUCT_NAME = LingYu;
 				PROVISIONING_PROFILE_SPECIFIER = "";

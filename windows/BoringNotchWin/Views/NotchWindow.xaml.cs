@@ -128,6 +128,8 @@ namespace BoringNotchWin.Views
             ScreenRecorderService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             LanTransferService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
             LanTransferService.Shared.IncomingToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
+            KvmService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
+            KvmService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplySettingsFromCurrent);
         }
 
@@ -211,6 +213,7 @@ namespace BoringNotchWin.Views
             if (msg == Win32Native.WM_CLIPBOARDUPDATE)
             {
                 ClipboardService.Shared.OnClipboardUpdated();
+                KvmService.Shared.OnLocalClipboardUpdated();
                 return IntPtr.Zero;
             }
 
@@ -607,6 +610,43 @@ namespace BoringNotchWin.Views
             CaptureRecLiveDot.Visibility = ScreenRecorderService.Shared.IsRecording ? Visibility.Visible : Visibility.Collapsed;
             var disp = DisplayControlService.Shared.GetStateSnapshot();
             MediaDeckActiveDot.Visibility = (disp.NightModeEnabled || disp.KeepAwakeEnabled) ? Visibility.Visible : Visibility.Collapsed;
+
+            // Header KVM quick switch / live status pill
+            var kvm = KvmService.Shared;
+            bool showKvmBtn = kvm.Config.Enabled && (kvm.IsActiveSession || kvm.PrimaryTargetPeer != null || kvm.DiscoveredPeers.Count > 0);
+            KvmHeaderHost.Visibility = showKvmBtn ? Visibility.Visible : Visibility.Collapsed;
+            if (showKvmBtn)
+            {
+                if (kvm.IsActiveSession)
+                {
+                    bool controlling = kvm.IsControllingRemote;
+                    KvmHeaderIcon.Visibility = Visibility.Collapsed;
+                    KvmHeaderOnlineDot.Visibility = Visibility.Collapsed;
+                    KvmHeaderActiveDot.Visibility = Visibility.Visible;
+                    KvmHeaderActiveDot.Fill = new SolidColorBrush(controlling ? Color.FromRgb(34, 197, 94) : Color.FromRgb(56, 189, 248));
+                    KvmHeaderLabel.Visibility = Visibility.Visible;
+                    KvmHeaderLabel.Text = controlling ? "正控对方" : "被控中";
+                    KvmHeaderBtn.Padding = new Thickness(8, 0, 8, 0);
+                    KvmHeaderBtn.Background = new SolidColorBrush(controlling ? Color.FromArgb(82, 34, 197, 94) : Color.FromArgb(72, 56, 189, 248));
+                    KvmHeaderBtn.ToolTip = controlling ? "点击立即归还本机键鼠（也可连按 3 次 Esc）" : "当前正被对方键鼠控制 · 点击请求释放";
+                }
+                else
+                {
+                    var primary = kvm.PrimaryTargetPeer;
+                    bool online = primary != null && kvm.IsPeerOnline(primary.PeerId);
+                    KvmHeaderIcon.Visibility = Visibility.Visible;
+                    KvmHeaderIcon.Stroke = new SolidColorBrush(online ? Color.FromRgb(74, 222, 128) : Color.FromArgb(225, 255, 255, 255));
+                    KvmHeaderOnlineDot.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
+                    KvmHeaderActiveDot.Visibility = Visibility.Collapsed;
+                    KvmHeaderLabel.Visibility = Visibility.Collapsed;
+                    KvmHeaderBtn.Padding = new Thickness(0);
+                    KvmHeaderBtn.Background = Brushes.Transparent;
+                    KvmHeaderBtn.ToolTip = primary != null
+                        ? $"点击用本机键鼠控制「{primary.DeviceName}」"
+                        : "点击配对局域网跨机键鼠设备";
+                }
+            }
+
             UpdateClosedBanner();
         }
 
@@ -625,10 +665,37 @@ namespace BoringNotchWin.Views
                 ClosedBannerText.Text = rec.IsFinalizing ? "正在保存录屏…" : $"录屏中 · {rec.FormattedElapsed}";
                 ClosedRightBadge.Visibility = Visibility.Collapsed;
                 ClosedStopRecBtn.Visibility = rec.IsRecording ? Visibility.Visible : Visibility.Collapsed;
+                ClosedKvmBtn.Visibility = Visibility.Collapsed;
                 if (!_isExpanded) ApplyCollapsedAppearance();
                 return;
             }
             ClosedStopRecBtn.Visibility = Visibility.Collapsed;
+
+            var kvm = KvmService.Shared;
+            if (kvm.IsActiveSession)
+            {
+                bool controlling = kvm.IsControllingRemote;
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Visible;
+                ClosedStatusDot.Fill = new SolidColorBrush(controlling ? Color.FromRgb(34, 197, 94) : Color.FromRgb(56, 189, 248));
+                ClosedBannerText.Text = kvm.State switch
+                {
+                    KvmSessionState.ControllingRemote => $"正控 {kvm.ActivePeerName}",
+                    KvmSessionState.WaitingBoot => $"等待 {kvm.ActivePeerName} 上线…",
+                    KvmSessionState.ControlledByRemote => $"{kvm.ActivePeerName} 控中",
+                    _ => ""
+                };
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                ClosedKvmBtn.Visibility = Visibility.Visible;
+                ClosedKvmBtnText.Text = controlling ? "归还" : "释放";
+                ClosedKvmBtn.Background = new SolidColorBrush(controlling ? Color.FromArgb(196, 34, 197, 94) : Color.FromArgb(180, 56, 189, 248));
+                if (!_isExpanded && !SettingsService.Shared.Current.PeekModeEnabled)
+                {
+                    AnimateIslandSize(Math.Max(CollapsedPillWidth, 276), pillH, radius);
+                }
+                return;
+            }
+            ClosedKvmBtn.Visibility = Visibility.Collapsed;
 
             if (!string.IsNullOrEmpty(_activeToastMessage))
             {
@@ -679,11 +746,9 @@ namespace BoringNotchWin.Views
             }
 
             ClosedArtHost.Visibility = Visibility.Collapsed;
-            ClosedStatusDot.Visibility = Visibility.Visible;
-            ClosedStatusDot.Fill = new SolidColorBrush(LanTransferService.Shared.IsRunning
-                ? Color.FromRgb(34, 197, 94)
-                : accent);
-            ClosedBannerText.Text = LanTransferService.Shared.IsRunning ? "灵屿 · 快传在线" : "灵屿";
+            ClosedStatusDot.Visibility = LanTransferService.Shared.IsRunning ? Visibility.Visible : Visibility.Collapsed;
+            ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94));
+            ClosedBannerText.Text = "";
             ClosedRightBadge.Visibility = Visibility.Collapsed;
 
             if (!_isExpanded && !s.PeekModeEnabled)
@@ -914,6 +979,17 @@ namespace BoringNotchWin.Views
         private void OnMediaDeckToggleClick(object sender, RoutedEventArgs e)
         {
             SelectTab(_currentTab == NotchTab.MediaDeck ? _lastNonDeckTab : NotchTab.MediaDeck);
+        }
+
+        private void OnKvmHeaderClick(object sender, RoutedEventArgs e)
+        {
+            KvmService.Shared.TogglePrimaryControl();
+        }
+
+        private void OnClosedKvmBtnClick(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            KvmService.Shared.TogglePrimaryControl();
         }
 
         private void OnCollapseClick(object sender, RoutedEventArgs e) => SetExpanded(false);

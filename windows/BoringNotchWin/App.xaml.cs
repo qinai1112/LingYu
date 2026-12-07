@@ -86,6 +86,13 @@ namespace BoringNotchWin
                 try { LanTransferService.Shared.StartServer(out _); } catch { }
             }
 
+            try { KvmService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("KvmServiceStart", ex); }
+
+            SessionEnding += (_, _) =>
+            {
+                try { KvmService.Shared.NotifyShutdown(); } catch { }
+            };
+
             _ = Task.Run(async () =>
             {
                 try { await MusicService.Shared.StartAsync(); }
@@ -158,6 +165,7 @@ namespace BoringNotchWin
 
         protected override void OnExit(ExitEventArgs e)
         {
+            try { KvmService.Shared.Stop(); } catch { }
             try { ScreenRecorderService.Shared.Dispose(); } catch { }
             try { ScreenshotService.Shared.CloseAllPins(); } catch { }
             try { TranslationService.Shared.Dispose(); } catch { }

@@ -57,6 +57,9 @@ struct SettingsView: View {
                 NavigationLink(value: "Clipboard") {
                     Label("剪贴板", systemImage: "doc.on.clipboard")
                 }
+                NavigationLink(value: "KVM") {
+                    Label("跨机键鼠", systemImage: "keyboard")
+                }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
@@ -95,6 +98,8 @@ struct SettingsView: View {
                     TranslationSettings()
                 case "Clipboard":
                     ClipboardSettings()
+                case "KVM":
+                    KvmSettings()
                 case "Shortcuts":
                     Shortcuts()
                 case "Extensions":
@@ -2234,6 +2239,153 @@ func warningBadge(_ text: String, _ description: String) -> some View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+        }
+    }
+}
+
+struct KvmSettings: View {
+    @ObservedObject var kvm = KvmManager.shared
+    @Default(.kvmEnabled) var kvmEnabled
+    @Default(.kvmLinkDisplaySwitch) var kvmLinkDisplaySwitch
+    @Default(.kvmLocalInputSource) var kvmLocalInputSource
+    @Default(.kvmSyncClipboard) var kvmSyncClipboard
+    @Default(.kvmMapCmdToCtrl) var kvmMapCmdToCtrl
+    @Default(.kvmInvertScroll) var kvmInvertScroll
+    @Default(.kvmPreferredPeerId) var kvmPreferredPeerId
+
+    var body: some View {
+        Form {
+            Section(header: Text("跨机键鼠共享 (LingYu KVM)"), footer: Text("通过局域网 UDP 实时队列 + TCP 可靠加密通道，一套键鼠双向控制 Mac 与 Windows。连按 3 次 Esc 随时可强制归还本机控制权。")) {
+                Toggle("开启跨机键鼠服务（局域网发现与互控）", isOn: $kvmEnabled)
+                    .onChange(of: kvmEnabled) { _, _ in
+                        kvm.startIfEnabled()
+                    }
+
+                Toggle("切换显示器信号源时自动联动切换键鼠", isOn: $kvmLinkDisplaySwitch)
+
+                Picker("本机对应的显示器信号源", selection: $kvmLocalInputSource) {
+                    ForEach(DisplayInputSource.allCases) { src in
+                        Text(src.label).tag(src.rawValue)
+                    }
+                }
+                .onChange(of: kvmLocalInputSource) { _, _ in
+                    kvm.syncConfigToEngine()
+                }
+            }
+
+            Section(header: Text("跨平台操控习惯")) {
+                Toggle("跨机自动同步文本剪贴板", isOn: $kvmSyncClipboard)
+                    .onChange(of: kvmSyncClipboard) { _, _ in kvm.syncConfigToEngine() }
+                Toggle("跨平台自动映射 Command ↔ Ctrl", isOn: $kvmMapCmdToCtrl)
+                    .onChange(of: kvmMapCmdToCtrl) { _, _ in kvm.syncConfigToEngine() }
+                Toggle("跨平台自动适配滚轮方向", isOn: $kvmInvertScroll)
+                    .onChange(of: kvmInvertScroll) { _, _ in kvm.syncConfigToEngine() }
+            }
+
+            Section(header: HStack {
+                Text("局域网设备与信任配对")
+                Spacer()
+                Button("重新扫描") {
+                    kvm.refreshPeersNow()
+                }
+                .controlSize(.small)
+            }) {
+                if !kvm.isAccessibilityGranted {
+                    HStack {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                        Text("需要 macOS 辅助功能权限才能拦截与注入键鼠事件")
+                            .font(.callout)
+                        Spacer()
+                        Button("前往授权") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                if kvm.discoveredPeers.isEmpty && kvm.trustedPeers.isEmpty {
+                    Text("暂未发现其他灵屿设备，请确保 Windows 端已启动灵屿 v4.0 且处于同一局域网。")
+                        .foregroundStyle(.secondary)
+                        .font(.callout)
+                }
+
+                ForEach(kvm.discoveredPeers) { peer in
+                    let trusted = kvm.trustedPeers.first(where: { $0.peerId == peer.peerId })
+                    HStack {
+                        Circle().fill(Color.green).frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(peer.deviceName).fontWeight(.medium)
+                                Text(peer.platform)
+                                    .font(.caption2)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.secondary.opacity(0.18)))
+                                if peer.lockScreenCapable {
+                                    Text("支持锁屏输入")
+                                        .font(.caption2)
+                                        .foregroundStyle(.green)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(Color.green.opacity(0.15)))
+                                }
+                            }
+                            Text(peer.ip).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let trusted {
+                            Button(kvm.isControllingRemote && kvm.activePeerDisplayName == peer.deviceName ? "归还本机" : "接管键鼠") {
+                                if kvm.isControllingRemote {
+                                    kvm.stopControllingRemote()
+                                } else {
+                                    kvm.startControlling(trustedPeer: trusted)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        } else {
+                            Button("配对") {
+                                kvm.pairWithPeer(peer)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                if !kvm.trustedPeers.isEmpty {
+                    ForEach(kvm.trustedPeers) { peer in
+                        HStack {
+                            Image(systemName: "checkmark.shield.fill")
+                                .foregroundStyle(.green)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(peer.deviceName)\(peer.peerId == kvmPreferredPeerId ? "（默认联动目标）" : "")")
+                                    .font(.callout)
+                                Text("上次地址：\(peer.lastIP) · \(kvm.isPeerOnline(peer.peerId) ? "在线" : "离线（切信号源可静默等待开机）")")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if peer.peerId != kvmPreferredPeerId {
+                                Button("设为默认") {
+                                    kvmPreferredPeerId = peer.peerId
+                                }
+                                .controlSize(.small)
+                            }
+                            Button("取消信任", role: .destructive) {
+                                kvm.removeTrustedPeer(peer.peerId)
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            kvm.refreshPeersNow()
         }
     }
 }

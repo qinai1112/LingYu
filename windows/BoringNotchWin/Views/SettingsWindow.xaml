@@ -70,7 +70,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <TextBlock DockPanel.Dock="Bottom" Text="v3.0 · 灵屿全功能终版" FontFamily="{StaticResource NotchFont}"
+                <TextBlock DockPanel.Dock="Bottom" Text="v4.0 · 灵屿跨机键鼠完整版" FontFamily="{StaticResource NotchFont}"
                            FontSize="9.5" Foreground="#66FFFFFF" Margin="8,8,0,0"/>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -136,6 +136,14 @@
                                 <Path Data="{StaticResource IconClipboard}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                       Stretch="Uniform" Width="12" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="剪贴板" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavKvm" Style="{StaticResource NotchSidebarButton}" Tag="Kvm" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconLink}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.8" Stretch="Uniform" Width="13" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="跨机键鼠" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
 
@@ -694,6 +702,101 @@
                     </Border>
                 </StackPanel>
 
+                <!-- 8.5. CROSS-DEVICE KVM -->
+                <StackPanel x:Name="SectionKvm" Visibility="Collapsed">
+                    <TextBlock Text="跨机键鼠 (LingYu KVM)" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="局域网双向键鼠控制与信号源联动" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="开启跨机键鼠服务" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="局域网 UDP 高优鼠标流 + TCP 加密可靠键鼠通道，支持双端互为主控" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="KvmEnabledCheck" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="OnKvmSettingChanged" Unchecked="OnKvmSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="切换显示器信号源时自动联动键鼠" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="在视听台点击 HDMI 1 / DP 切换信号源时，自动归还或转交键鼠控制权" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="KvmLinkDisplayCheck" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="OnKvmSettingChanged" Unchecked="OnKvmSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,160,0">
+                                    <TextBlock Text="本机对应的显示器输入源" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="用于判断何时切回本机画面、何时切换至另一台电脑" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="KvmLocalInputCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnKvmSettingChanged">
+                                    <ComboBoxItem Content="DP（Windows 默认）" Tag="15"/>
+                                    <ComboBoxItem Content="HDMI 1" Tag="17"/>
+                                    <ComboBoxItem Content="HDMI 2" Tag="18"/>
+                                </ComboBox>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="跨平台操控习惯" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="跨机自动同步文本剪贴板" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="跨机操控期间复制文字自动同步到对方剪贴板，直接粘贴" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="KvmSyncClipboardCheck" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="OnKvmSettingChanged" Unchecked="OnKvmSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="跨平台自动映射 Ctrl ↔ Command" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="Windows 控 Mac 时 Ctrl+C/V 自动映射为 Cmd+C/V，肌肉记忆无缝统一" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="KvmMapCmdCheck" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="OnKvmSettingChanged" Unchecked="OnKvmSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="跨平台自动适配滚轮方向" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="自动翻转 macOS 与 Windows 滚轮习惯差异" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="KvmInvertScrollCheck" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="OnKvmSettingChanged" Unchecked="OnKvmSettingChanged"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="锁屏输密码与 UAC 守护服务" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <Grid>
+                            <StackPanel Margin="0,0,150,0">
+                                <TextBlock x:Name="KvmLockServiceTitle" Text="锁屏键鼠守护服务状态检测中…" Style="{StaticResource RowTitle}"/>
+                                <TextBlock x:Name="KvmLockServiceSubtitle" Text="安装系统服务后，Windows 开机到达锁屏输密码界面即可直接用 Mac 键鼠登录；平时零游戏钩子，完全兼容反作弊。" Style="{StaticResource RowSubtitle}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <Button x:Name="KvmInstallServiceBtn" Content="安装并启动锁屏服务" Style="{StaticResource NotchPillButton}"
+                                    Height="28" Padding="12,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    Background="#2838BDF8" Foreground="#FF38BDF8" FontWeight="SemiBold"
+                                    Click="OnInstallKvmServiceClick"/>
+                        </Grid>
+                    </Border>
+
+                    <Grid Margin="0,12,0,6">
+                        <TextBlock Text="局域网设备与信任配对" Style="{StaticResource GroupCaption}" Margin="0"/>
+                        <Button Content="重新扫描" Style="{StaticResource NotchPillButton}" Height="22" Padding="10,0" FontSize="10"
+                                HorizontalAlignment="Right" Click="OnRefreshKvmPeersClick"/>
+                    </Grid>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel x:Name="KvmPeersContainer"/>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingsCard}" Background="#1022C55E" BorderBrush="#2822C55E">
+                        <TextBlock Text="安全与游戏兼容说明：被 Mac 控制或平时闲置时，Windows 端零全局键鼠钩子，打英雄联盟等网游可直接用 Windows 原生键鼠无任何干扰；极端情况下连按 3 次 Esc 随时可强制归还本机控制权。"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="10.8" Foreground="#D8FFFFFF" TextWrapping="Wrap"/>
+                    </Border>
+                </StackPanel>
+
                 <!-- 9. SHORTCUTS -->
                 <StackPanel x:Name="SectionShortcuts" Visibility="Collapsed">
                     <TextBlock Text="快捷键" Style="{StaticResource SectionHeading}"/>
@@ -741,9 +844,9 @@
                         <StackPanel HorizontalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="64" Height="64" Margin="0,4,0,10"/>
                             <TextBlock Text="灵屿 · LingYu" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Windows 桌面灵动岛 · v3.0 完整终版" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                            <TextBlock Text="Windows 桌面灵动岛 · v4.0 跨机键鼠完整版" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
                                        Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Center" Margin="0,3,0,10"/>
-                            <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;跨平台局域网快传协议：BORING_NOTCH_PEER_V1 · 支持 AMD / NVIDIA / Intel 全显卡"
+                            <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;局域网协议：BORING_NOTCH_PEER_V1 &amp; LINGYU_KVM_V1 · 支持锁屏输入与全显卡硬编录屏"
                                        FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#A0FFFFFF"
                                        TextAlignment="Center" LineHeight="18" TextWrapping="Wrap" Margin="0,0,0,14"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">

@@ -10,10 +10,14 @@
 //
 
 import AppKit
+import Defaults
 import SwiftUI
 
 struct MediaDeckView: View {
     @ObservedObject var manager = MediaDeckManager.shared
+    @ObservedObject var kvm = KvmManager.shared
+    @Default(.kvmEnabled) var kvmEnabled
+    @Default(.kvmLinkDisplaySwitch) var kvmLinkDisplaySwitch
 
     var body: some View {
         HStack(spacing: 10) {
@@ -171,6 +175,79 @@ struct MediaDeckView: View {
             }
 
             Spacer(minLength: 0)
+
+            // Cross-Device KVM Quick Control Strip
+            if kvmEnabled {
+                HStack(spacing: 5) {
+                    let target = kvm.primaryTargetPeer
+                    let online = target.map { kvm.isPeerOnline($0.peerId) } ?? false
+                    let firstUnpaired = kvm.discoveredPeers.first { !kvm.isPeerTrusted($0.peerId) }
+
+                    Circle()
+                        .fill(
+                            kvm.isControllingRemote ? Color.green :
+                            (kvm.isBeingControlled ? Color.cyan :
+                             (online ? Color.green.opacity(0.85) : (firstUnpaired != nil ? Color.orange : Color.gray.opacity(0.45))))
+                        )
+                        .frame(width: 6, height: 6)
+
+                    Text(kvmStatusShortLabel(target: target, unpaired: firstUnpaired))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 2)
+
+                    if let unpaired = firstUnpaired, target == nil {
+                        Button {
+                            kvm.pairWithPeer(unpaired)
+                        } label: {
+                            Text("配对")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(Color.orange.opacity(0.18)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("与 \(unpaired.deviceName) 配对建立跨机键鼠连接")
+                    } else if target != nil || kvm.isActiveSession {
+                        Button {
+                            kvm.togglePrimaryControl()
+                        } label: {
+                            Text(kvm.isControllingRemote ? "归还" : (kvm.isBeingControlled ? "释放" : "接管"))
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(kvm.isActiveSession ? .white : .green)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    Capsule().fill(kvm.isActiveSession ? Color.green.opacity(0.75) : Color.green.opacity(0.18))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(kvm.isControllingRemote ? "立即归还本机键鼠（也可连按 3 次 Esc）" : "用本机键鼠控制对方电脑")
+                    }
+
+                    // Auto-link display switch toggle
+                    Button {
+                        kvmLinkDisplaySwitch.toggle()
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: kvmLinkDisplaySwitch ? "link" : "link.badge.plus")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text("联动")
+                                .font(.system(size: 8.5, weight: .semibold))
+                        }
+                        .foregroundStyle(kvmLinkDisplaySwitch ? .cyan : .gray)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(kvmLinkDisplaySwitch ? Color.cyan.opacity(0.18) : Color.white.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(kvmLinkDisplaySwitch ? "切信号源时自动联动切换键鼠（点击关闭）" : "开启：切显示器信号源时自动切换键鼠")
+                }
+            }
 
             // Input Source Switcher (VCP 0x60)
             HStack(spacing: 5) {
@@ -359,6 +436,26 @@ struct MediaDeckView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private func kvmStatusShortLabel(target: KvmTrustedPeer?, unpaired: KvmDiscoveredPeer?) -> String {
+        switch kvm.phase {
+        case .controlling(_, let name):
+            return "正控 \(name)"
+        case .waitingBoot(let name):
+            return "等待 \(name) 上线…"
+        case .controlledBy(_, let name):
+            return "\(name) 控中"
+        case .idle:
+            if let target {
+                let online = kvm.isPeerOnline(target.peerId)
+                return online ? "键鼠 · \(target.deviceName)" : "\(target.deviceName) (离线)"
+            }
+            if let unpaired {
+                return "发现 \(unpaired.deviceName)"
+            }
+            return "跨机键鼠 · 待发现"
+        }
     }
 
     private var masterSpeakerIcon: String {
