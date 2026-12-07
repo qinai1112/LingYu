@@ -1,0 +1,49 @@
+<UserControl x:Class="BoringNotchWin.Views.ClipboardTabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="4,2,4,2">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="26"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Search & Actions -->
+        <Grid Grid.Row="0" Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="210"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <TextBox x:Name="SearchBox" Grid.Column="0" Style="{StaticResource NotchTextBox}"
+                     Height="24" FontSize="10.5"
+                     GotKeyboardFocus="OnSearchFocus"
+                     TextChanged="OnSearchTextChanged"
+                     ToolTip="搜索剪贴板文字历史"/>
+
+            <TextBlock x:Name="SearchPlaceholder" Grid.Column="0" Text="🔍 搜索剪贴板历史…"
+                       FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                       Foreground="{StaticResource NotchTextMutedBrush}"
+                       VerticalAlignment="Center" Margin="9,0,0,0" IsHitTestVisible="False"/>
+
+            <TextBlock x:Name="StatusText" Grid.Column="1" Text="自动记录复制的文字与图片"
+                       FontFamily="{StaticResource NotchFont}" FontSize="10"
+                       Foreground="{StaticResource NotchTextMutedBrush}"
+                       VerticalAlignment="Center" Margin="10,0,6,0" TextTrimming="CharacterEllipsis"/>
+
+            <Button Grid.Column="2" Content="清空未置顶" Style="{StaticResource NotchPillButton}"
+                    Padding="8,2" FontSize="10" Click="OnClearUnpinnedClick"/>
+        </Grid>
+
+        <!-- History Cards -->
+        <Grid Grid.Row="1">
+            <TextBlock x:Name="EmptyText" Text="暂无剪贴板记录 · 复制文字或图片后自动出现在这里"
+                       FontFamily="{StaticResource NotchFont}" FontSize="11"
+                       Foreground="{StaticResource NotchTextMutedBrush}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <ScrollViewer x:Name="EntriesScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                <StackPanel x:Name="EntriesPanel"/>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -1,0 +1,163 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using BoringNotchWin.Models;
+using Microsoft.Win32;
+
+namespace BoringNotchWin.Services
+{
+    public sealed class SettingsService
+    {
+        public static SettingsService Shared { get; } = new SettingsService();
+
+        private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string RunValueName = "BoringNotchWin";
+
+        private readonly string _settingsPath;
+        private readonly JsonSerializerOptions _jsonOptions = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNameCaseInsensitive = true
+        };
+
+        public AppSettings Current { get; private set; }
+        public event Action? SettingsChanged;
+
+        private SettingsService()
+        {
+            string appData = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "BoringNotch");
+            Directory.CreateDirectory(appData);
+            _settingsPath = Path.Combine(appData, "settings.json");
+
+            Current = LoadOrCreate();
+        }
+
+        private AppSettings LoadOrCreate()
+        {
+            AppSettings? loaded = null;
+            try
+            {
+                if (File.Exists(_settingsPath))
+                {
+                    string json = File.ReadAllText(_settingsPath);
+                    loaded = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions);
+                }
+            }
+            catch
+            {
+                loaded = null;
+            }
+
+            var settings = loaded ?? new AppSettings();
+            bool dirty = loaded == null;
+
+            if (string.IsNullOrWhiteSpace(settings.PeerId))
+            {
+                settings.PeerId = Guid.NewGuid().ToString("D");
+                dirty = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.DeviceName))
+            {
+                string host = Environment.MachineName;
+                settings.DeviceName = string.IsNullOrWhiteSpace(host) ? "Windows PC" : host;
+                dirty = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.TransferSaveDirectory))
+            {
+                settings.TransferSaveDirectory = GetDefaultTransferDirectory();
+                dirty = true;
+            }
+
+            if (dirty)
+            {
+                SaveInternal(settings);
+            }
+
+            return settings;
+        }
+
+        public static string GetDefaultTransferDirectory()
+        {
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string downloads = Path.Combine(profile, "Downloads");
+            if (!Directory.Exists(downloads))
+            {
+                downloads = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            }
+            return Path.Combine(downloads, "BoringNotch快传");
+        }
+
+        public string EnsureTransferSaveDirectory()
+        {
+            string dir = string.IsNullOrWhiteSpace(Current.TransferSaveDirectory)
+                ? GetDefaultTransferDirectory()
+                : Current.TransferSaveDirectory;
+            try
+            {
+                Directory.CreateDirectory(dir);
+            }
+            catch
+            {
+                dir = GetDefaultTransferDirectory();
+                Directory.CreateDirectory(dir);
+            }
+            return dir;
+        }
+
+        public void Save()
+        {
+            SaveInternal(Current);
+            ApplyStartWithWindows(Current.StartWithWindows);
+            SettingsChanged?.Invoke();
+        }
+
+        private void SaveInternal(AppSettings settings)
+        {
+            try
+            {
+                string? parent = Path.GetDirectoryName(_settingsPath);
+                if (!string.IsNullOrEmpty(parent))
+                {
+                    Directory.CreateDirectory(parent);
+                }
+                string json = JsonSerializer.Serialize(settings, _jsonOptions);
+                File.WriteAllText(_settingsPath, json);
+            }
+            catch
+            {
+                // Non-fatal
+            }
+        }
+
+        public void ApplyStartWithWindows(bool enable)
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+                if (key == null) return;
+
+                if (enable)
+                {
+                    string? exePath = Process.GetCurrentProcess().MainModule?.FileName;
+                    if (!string.IsNullOrWhiteSpace(exePath))
+                    {
+                        key.SetValue(RunValueName, $"\"{exePath}\"");
+                    }
+                }
+                else
+                {
+                    key.DeleteValue(RunValueName, throwOnMissingValue: false);
+                }
+            }
+            catch
+            {
+                // Ignore registry errors on restricted systems
+            }
+        }
+    }
+}

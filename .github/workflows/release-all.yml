@@ -1,0 +1,118 @@
+name: Release Dual-Platform (macOS arm64 + Windows x64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+      title:
+        description: 'Release title'
+        required: false
+        default: 'Boring Notch 双端发布'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS (arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve Swift packages
+        run: xcodebuild -resolvePackageDependencies -project boringNotch.xcodeproj -scheme boringNotch
+      - name: Build macOS Release arm64
+        run: |
+          xcodebuild build \
+            -project boringNotch.xcodeproj \
+            -scheme boringNotch \
+            -configuration Release \
+            -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_IDENTITY="-"
+      - name: Re-sign and Package macOS ZIP
+        run: |
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release/Boring Notch.app"
+          mkdir -p "$RUNNER_TEMP/ent"
+          codesign -d --entitlements :- "$APP_PATH" > "$RUNNER_TEMP/ent/app.entitlements" 2>/dev/null
+          codesign -d --entitlements :- "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc" > "$RUNNER_TEMP/ent/xpc.entitlements" 2>/dev/null
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Lottie.framework"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
+          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework"
+          codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/xpc.entitlements" "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc"
+          codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/app.entitlements" "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/BoringNotch-macOS-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: ${{ runner.temp }}/BoringNotch-macOS-arm64.zip
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish Windows Portable
+        run: |
+          dotnet publish windows/BoringNotchWin/BoringNotchWin.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=false `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o "${{ runner.temp }}\BoringNotch-Windows-x64"
+      - name: Package Portable ZIP + Inno Setup Installer
+        shell: pwsh
+        run: |
+          $outDir = "${{ runner.temp }}\BoringNotch-Windows-x64"
+          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\release-win" | Out-Null
+          Compress-Archive -Path "$outDir\*" -DestinationPath "${{ runner.temp }}\release-win\BoringNotch-Windows-x64-Portable.zip" -Force
+          $iss = "windows\installer\BoringNotchWin.iss"
+          if (Test-Path $iss) {
+            $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $isccPath) {
+              & $isccPath "/DSourceDir=$outDir" "/DOutputDir=${{ runner.temp }}\release-win" $iss
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: ${{ runner.temp }}\release-win\*
+
+  publish-release:
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          TITLE="${{ github.event.inputs.title || format('Boring Notch {0}', github.event.inputs.tag || github.ref_name) }}"
+          NOTES="## Boring Notch 双端安装包\n\n- **macOS (Apple Silicon arm64)**：下载 \`BoringNotch-macOS-arm64.zip\` 解压拖入应用程序文件夹。\n- **Windows 11/10 (x64 绿色便携版)**：下载 \`BoringNotch-Windows-x64-Portable.zip\` 解压双击 \`BoringNotchWin.exe\` 即可运行（免安装、无需配置环境）。\n- **Windows 11/10 (x64 安装版)**：下载 \`BoringNotch-Windows-x64-Setup.exe\` 一键安装。"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/release-macos/* artifacts/release-windows/* --clobber
+          else
+            gh release create "$TAG" artifacts/release-macos/* artifacts/release-windows/* --title "$TITLE" --notes "$(echo -e "$NOTES")"
+          fi

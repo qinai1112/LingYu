@@ -1,0 +1,116 @@
+<Window x:Class="BoringNotchWin.Views.NotchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:BoringNotchWin.Views"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        Width="680"
+        Height="236">
+    <!-- Null background on root Grid ensures pixels outside IslandShell are 100% click-through! -->
+    <Grid Background="{x:Null}">
+        <Border x:Name="IslandShell"
+                Width="252"
+                Height="30"
+                VerticalAlignment="Top"
+                HorizontalAlignment="Center"
+                Background="{StaticResource NotchBackgroundBrush}"
+                BorderBrush="#26FFFFFF"
+                BorderThickness="1"
+                CornerRadius="0,0,15,15"
+                ClipToBounds="True"
+                AllowDrop="True"
+                MouseEnter="OnIslandMouseEnter"
+                MouseLeave="OnIslandMouseLeave"
+                MouseLeftButtonUp="OnIslandMouseLeftButtonUp"
+                DragEnter="OnIslandDragEnter">
+            <Border.Effect>
+                <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="4" Opacity="0.62"/>
+            </Border.Effect>
+
+            <Grid>
+                <!-- COLLAPSED STATE -->
+                <Grid x:Name="CollapsedHost" Visibility="Visible">
+                    <!-- Peek Trigger Micro-Bar -->
+                    <Border x:Name="PeekBar" Width="88" Height="4" CornerRadius="2" Background="#88FFFFFF"
+                            VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"/>
+
+                    <!-- Normal Closed Pill (Music Lyrics / Incoming Transfer Toast / Idle Dot) -->
+                    <Grid x:Name="ClosedPillContent" Margin="10,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Ellipse x:Name="ClosedStatusDot" Grid.Column="0" Width="7" Height="7" Fill="#FF38BDF8"
+                                 VerticalAlignment="Center" Margin="0,0,7,0"/>
+
+                        <TextBlock x:Name="ClosedBannerText" Grid.Column="1" Text="Boring Notch"
+                                   Foreground="#FFFFFFFF" FontFamily="{StaticResource NotchFont}"
+                                   FontSize="11.5" FontWeight="Medium"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+
+                        <TextBlock x:Name="ClosedRightBadge" Grid.Column="2" Text="♪"
+                                   Foreground="#99FFFFFF" FontSize="11"
+                                   VerticalAlignment="Center" Margin="7,0,0,0" Visibility="Collapsed"/>
+                    </Grid>
+                </Grid>
+
+                <!-- EXPANDED STATE -->
+                <Grid x:Name="ExpandedHost" Visibility="Collapsed" Margin="10,6,10,8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="28"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Header: 8 Chinese Tabs + MediaDeck + Collapse + Settings -->
+                    <Grid Grid.Row="0" Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel x:Name="TabsBar" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="TabHome" Content="首页" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Home"/>
+                            <Button x:Name="TabShelf" Content="暂存架" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Shelf"/>
+                            <Button x:Name="TabCapture" Content="截录" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Capture"/>
+                            <Button x:Name="TabTranslate" Content="翻译" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Translate"/>
+                            <Button x:Name="TabClipboard" Content="剪贴板" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Clipboard"/>
+                            <Button x:Name="TabCalc" Content="计算" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Calculator"/>
+                            <Button x:Name="TabConvert" Content="转换" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Convert"/>
+                            <Button x:Name="TabTransfer" Content="快传" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Transfer"/>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="MediaDeckBtn" Content="🎛" Style="{StaticResource NotchCircleButton}" Width="26" Height="26"
+                                    Click="OnMediaDeckToggleClick" ToolTip="外接屏与音频控制台"/>
+                            <Button Content="⌃" Style="{StaticResource NotchCircleButton}" Width="26" Height="26" Margin="4,0,0,0"
+                                    Click="OnCollapseClick" ToolTip="收起灵动岛"/>
+                            <Button Content="⚙" Style="{StaticResource NotchCircleButton}" Width="26" Height="26" Margin="4,0,0,0"
+                                    Click="OnSettingsClick" ToolTip="偏好设置"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Tab Body Host -->
+                    <Grid Grid.Row="1">
+                        <views:HomeTabView x:Name="HomeView" Visibility="Visible"/>
+                        <views:ShelfTabView x:Name="ShelfView" Visibility="Collapsed"/>
+                        <views:PlaceholderTabView x:Name="CaptureView" Visibility="Collapsed"/>
+                        <views:PlaceholderTabView x:Name="TranslateView" Visibility="Collapsed"/>
+                        <views:ClipboardTabView x:Name="ClipboardView" Visibility="Collapsed"/>
+                        <views:CalculatorTabView x:Name="CalculatorView" Visibility="Collapsed"/>
+                        <views:PlaceholderTabView x:Name="ConvertView" Visibility="Collapsed"/>
+                        <views:QuickTransferTabView x:Name="TransferView" Visibility="Collapsed"/>
+                        <views:MediaDeckView x:Name="MediaDeckView" Visibility="Collapsed"/>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

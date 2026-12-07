@@ -1,0 +1,81 @@
+<Window x:Class="BoringNotchWin.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Boring Notch 偏好设置"
+        Width="440"
+        Height="430"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Background="#FF0D0F14"
+        Foreground="{StaticResource NotchTextPrimaryBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="18,14">
+        <StackPanel>
+            <TextBlock Text="Boring Notch Windows 版设置" FontFamily="{StaticResource NotchFont}" FontSize="16" FontWeight="Bold"
+                       Foreground="White" Margin="0,0,0,14"/>
+
+            <!-- Appearance & Position -->
+            <TextBlock Text="灵动岛形态与避让" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
+                       Foreground="#FF38BDF8" Margin="0,0,0,8"/>
+
+            <Grid Margin="0,0,0,10">
+                <TextBlock Text="顶部停靠位置（防遮挡 Edge 标签页）" VerticalAlignment="Center" FontFamily="{StaticResource NotchFont}" FontSize="12"/>
+                <ComboBox x:Name="DockCombo" Width="130" HorizontalAlignment="Right" Height="26" SelectionChanged="OnSettingChanged">
+                    <ComboBoxItem Content="顶部居中"/>
+                    <ComboBoxItem Content="顶部靠左"/>
+                    <ComboBoxItem Content="顶部靠右"/>
+                </ComboBox>
+            </Grid>
+
+            <CheckBox x:Name="PeekModeCheck" Content="收起时切换为 6px 顶部隐形微条（悬停滑出）"
+                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+            <CheckBox x:Name="AutoHideFullscreenCheck" Content="全屏游戏 / 全屏看视频时自动彻底隐藏（不抢焦点、防干扰）"
+                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+            <CheckBox x:Name="HoverToOpenCheck" Content="鼠标悬停到收起态药丸时自动展开"
+                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+            <CheckBox x:Name="ShowClosedLyricsCheck" Content="收起态显示纯白高对比实时同步歌词"
+                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                      Margin="0,0,0,14" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+            <!-- LAN Transfer & General -->
+            <TextBlock Text="跨设备快传与系统" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
+                       Foreground="#FF38BDF8" Margin="0,0,0,8"/>
+
+            <Grid Margin="0,0,0,10">
+                <TextBlock Text="本机设备名称（局域网展示给 Mac/手机）" VerticalAlignment="Center" FontFamily="{StaticResource NotchFont}" FontSize="12"/>
+                <TextBox x:Name="DeviceNameBox" Style="{StaticResource NotchTextBox}" Width="160" Height="26" HorizontalAlignment="Right"
+                         LostFocus="OnDeviceNameLostFocus"/>
+            </Grid>
+
+            <CheckBox x:Name="BgLanReceiveCheck" Content="启动时静默开启局域网快传（随时免扫码接收来自 Mac 的文件）"
+                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+            <CheckBox x:Name="StartWithWindowsCheck" Content="开机自动启动 Boring Notch"
+                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                      Margin="0,0,0,12" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SaveDirText" Grid.Column="0" Text="" FontFamily="Consolas, Microsoft YaHei UI" FontSize="10.5"
+                           Foreground="{StaticResource NotchTextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="打开接收目录" Style="{StaticResource NotchPillButton}" Padding="10,4" Margin="8,0,0,0"
+                        Click="OnOpenTransferDirClick"/>
+            </Grid>
+
+            <Border Background="#12FFFFFF" CornerRadius="10" Padding="10,8">
+                <TextBlock Text="Boring Notch Windows v1.0 · 纯原生 .NET 8 WPF 轻量实现&#x0a;协议：BORING_NOTCH_PEER_V1 · 支持 AMD / NVIDIA / Intel 全显卡"
+                           FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                           Foreground="{StaticResource NotchTextSecondaryBrush}" TextWrapping="Wrap"/>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

@@ -9,6 +9,10 @@ on:
       - 'README.md'
       - 'CONTRIBUTING.md'
       - 'LICENSE'
+      - 'windows/**'
+      - 'docs/**'
+      - '.github/workflows/windows-build.yml'
+      - '.github/workflows/release-all.yml'
 
 concurrency:
   group: custom-build-${{ github.ref }}

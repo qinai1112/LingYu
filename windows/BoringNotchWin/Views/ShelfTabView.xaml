@@ -1,0 +1,53 @@
+<UserControl x:Class="BoringNotchWin.Views.ShelfTabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             AllowDrop="True"
+             DragOver="OnDragOver"
+             DragLeave="OnDragLeave"
+             Drop="OnDrop">
+    <Grid Margin="4,2,4,2">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="24"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Top Action Bar -->
+        <Grid Grid.Row="0" Margin="0,0,0,4">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="CountText" Text="暂存架 · 拖拽文件至此临时存放"
+                           FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                           Foreground="{StaticResource NotchTextSecondaryBrush}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="StatusHintText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10"
+                           Foreground="#FF4ADE80" Margin="8,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="SendPeerBtn" Content="⚡ 发给附近设备" Style="{StaticResource NotchPillButton}"
+                        Padding="8,2" FontSize="10" Margin="0,0,4,0" Visibility="Collapsed"
+                        Background="#2E38BDF8" Foreground="#FFBAE6FD" Click="OnSendToPeerClick"
+                        ToolTip="免扫码直传暂存架里的全部文件给附近灵动岛"/>
+                <Button Content="+ 添加文件" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
+                        Click="OnAddFilesClick"/>
+                <Button x:Name="ClearBtn" Content="清空" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
+                        Margin="4,0,0,0" Visibility="Collapsed" Click="OnClearClick" ToolTip="仅移除暂存列表，不删除原文件"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Drop Zone & File Cards -->
+        <Border x:Name="DropContainer" Grid.Row="1" Background="#0DFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="12" Padding="6">
+            <Grid>
+                <StackPanel x:Name="EmptyPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock Text="📂 拖拽任意文件到这里暂存" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                               Foreground="{StaticResource NotchTextSecondaryBrush}" HorizontalAlignment="Center"/>
+                    <TextBlock Text="支持拖出到任意软件 · 可一键局域网直传给 Mac / 手机 · 绝不删除原文件"
+                               FontFamily="{StaticResource NotchFont}" FontSize="10"
+                               Foreground="{StaticResource NotchTextMutedBrush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                </StackPanel>
+
+                <ScrollViewer x:Name="ItemsScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                    <StackPanel x:Name="ItemsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

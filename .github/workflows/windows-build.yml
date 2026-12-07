@@ -1,0 +1,93 @@
+name: Custom Cloud Build (Windows x64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows-build.yml'
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Boring Notch Windows (win-x64 Portable)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore windows/BoringNotchWin/BoringNotchWin.csproj -r win-x64
+
+      - name: Publish Self-Contained Portable Build (win-x64)
+        run: |
+          dotnet publish windows/BoringNotchWin/BoringNotchWin.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=false `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o "${{ runner.temp }}\BoringNotch-Windows-x64"
+
+      - name: Verify executable and package Portable ZIP
+        shell: pwsh
+        run: |
+          $outDir = "${{ runner.temp }}\BoringNotch-Windows-x64"
+          $exe = Join-Path $outDir "BoringNotchWin.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error "BoringNotchWin.exe not found!"
+            exit 1
+          }
+          $zipPath = "${{ runner.temp }}\BoringNotch-Windows-x64-Portable.zip"
+          Compress-Archive -Path "$outDir\*" -DestinationPath $zipPath -Force
+          Get-Item $zipPath | Select-Object Name, Length
+
+      - name: Build Optional Inno Setup Installer
+        shell: pwsh
+        run: |
+          $iss = "windows\installer\BoringNotchWin.iss"
+          if (Test-Path $iss) {
+            $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+            if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+              $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            } elseif ($iscc) {
+              $isccPath = $iscc.Source
+            }
+            if ($isccPath) {
+              & $isccPath "/DSourceDir=${{ runner.temp }}\BoringNotch-Windows-x64" "/DOutputDir=${{ runner.temp }}\installer-out" $iss
+              Get-ChildItem "${{ runner.temp }}\installer-out" | Select-Object Name, Length
+            } else {
+              Write-Warning "Inno Setup compiler not found; skipping Setup.exe"
+            }
+          }
+
+      - name: Upload Windows Portable Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoringNotch-Windows-x64-Portable
+          path: ${{ runner.temp }}\BoringNotch-Windows-x64-Portable.zip
+          retention-days: 14
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: BoringNotch-Windows-x64-Setup
+          path: ${{ runner.temp }}\installer-out\*.exe
+          if-no-files-found: ignore
+          retention-days: 14
