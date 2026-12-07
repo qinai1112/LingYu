@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -91,3 +91,17 @@ jobs:
           path: ${{ runner.temp }}\installer-out\*.exe
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Sync Latest GitHub Release Assets
+        if: success() && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = gh release list --limit 1 --json tagName --jq '.[0].tagName'
+          if (-not $tag) { exit 0 }
+          Write-Host "Syncing Windows assets to latest release: $tag"
+          $zip = "${{ runner.temp }}\BoringNotch-Windows-x64-Portable.zip"
+          $exe = "${{ runner.temp }}\installer-out\BoringNotch-Windows-x64-Setup.exe"
+          if (Test-Path $exe) { gh release upload $tag $exe --clobber }
+          if (Test-Path $zip) { gh release upload $tag $zip --clobber }
