@@ -500,4 +500,25 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
     @objc func getLanTransferSaveDirectory(with reply: @escaping (String?) -> Void) {
         reply(LanTransferServer.shared.ensureSaveDirectoryPath())
     }
+
+    // MARK: - Screen Recording Trim & Demo Export
+
+    @objc func startVideoTrimExport(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void) {
+        reply(VideoTrimExportEngine.shared.startJob(jobId: jobId, optionsJSON: optionsJSON))
+    }
+
+    @objc func getVideoTrimExportStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void) {
+        reply(VideoTrimExportEngine.shared.statusSnapshot(jobId: jobId))
+    }
+
+    @objc func cancelVideoTrimExport(_ jobId: String, with reply: @escaping (Bool) -> Void) {
+        reply(VideoTrimExportEngine.shared.cancelJob(jobId: jobId))
+    }
+
+    @objc func saveRecordingToDesktop(_ sourcePath: String, suggestedName: String, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let saved = VideoTrimExportEngine.shared.copyFileToDesktop(sourcePath: sourcePath, suggestedName: suggestedName)
+            reply(saved)
+        }
+    }
 }

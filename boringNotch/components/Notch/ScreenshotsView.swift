@@ -16,6 +16,7 @@ struct ScreenshotsView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var manager = ScreenshotManager.shared
     @ObservedObject var pinnedManager = PinnedImageManager.shared
+    @Default(.captureTabSubMode) private var subModeRaw
     @State private var quickLookURL: URL?
 
     private var allURLs: [URL] {
@@ -23,6 +24,14 @@ struct ScreenshotsView: View {
     }
 
     var body: some View {
+        if subModeRaw == "recording" {
+            ScreenRecordingPanelView(subMode: $subModeRaw)
+        } else {
+            screenshotsBody
+        }
+    }
+
+    private var screenshotsBody: some View {
         VStack(spacing: 8) {
             topBar
 
@@ -61,7 +70,9 @@ struct ScreenshotsView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
+            CaptureSubModePill(subMode: $subModeRaw)
+
             Button {
                 manager.setCaptureEnabled(!manager.isCapturing)
             } label: {
@@ -70,7 +81,7 @@ struct ScreenshotsView: View {
                         .fill(manager.isCapturing ? Color.green : Color.gray.opacity(0.6))
                         .frame(width: 6, height: 6)
                         .shadow(color: manager.isCapturing ? .green.opacity(0.8) : .clear, radius: 3)
-                    Text(manager.isCapturing ? "接管截图中" : "点击开启接管")
+                    Text(manager.isCapturing ? "接管中" : "开启接管")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(manager.isCapturing ? .white.opacity(0.9) : .gray)
                 }

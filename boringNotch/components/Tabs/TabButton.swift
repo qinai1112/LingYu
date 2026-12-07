@@ -14,6 +14,7 @@ struct TabButton: View {
     var showLabel: Bool = false
     var badgeCount: Int = 0
     var isLiveIndicator: Bool = false
+    var liveIndicatorColor: Color = .green
     let onClick: () -> Void
     
     var body: some View {
@@ -29,7 +30,7 @@ struct TabButton: View {
                 }
                 if isLiveIndicator {
                     Circle()
-                        .fill(Color.green)
+                        .fill(liveIndicatorColor)
                         .frame(width: 5, height: 5)
                 }
                 if badgeCount > 0 {

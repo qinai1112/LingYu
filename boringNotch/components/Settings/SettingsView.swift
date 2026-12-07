@@ -49,7 +49,7 @@ struct SettingsView: View {
                     Label("Shelf", systemImage: "books.vertical")
                 }
                 NavigationLink(value: "Screenshots") {
-                    Label("截图", systemImage: "camera.viewfinder")
+                    Label("截录", systemImage: "camera.viewfinder")
                 }
                 NavigationLink(value: "Translation") {
                     Label("翻译", systemImage: "globe")
@@ -1222,11 +1222,20 @@ struct ClipboardSettings: View {
 
 struct ScreenshotsSettings: View {
     @ObservedObject var manager = ScreenshotManager.shared
+    @ObservedObject var recorder = ScreenRecorderManager.shared
     @Default(.enableScreenshotCapture) var enableScreenshotCapture
     @Default(.screenshotShowIngestionAnimation) var screenshotShowIngestionAnimation
     @Default(.screenshotAutoCopy) var screenshotAutoCopy
     @Default(.screenshotRemoveAfterDrag) var screenshotRemoveAfterDrag
     @Default(.screenshotMaxCount) var screenshotMaxCount
+    @Default(.recordingFPS) var recordingFPS
+    @Default(.recordingResolutionMaxHeight) var recordingResolutionMaxHeight
+    @Default(.recordingCaptureSystemAudio) var recordingCaptureSystemAudio
+    @Default(.recordingCaptureMicrophone) var recordingCaptureMicrophone
+    @Default(.recordingClickHighlight) var recordingClickHighlight
+    @Default(.recordingCountdownSeconds) var recordingCountdownSeconds
+    @Default(.recordingAutoOpenEditor) var recordingAutoOpenEditor
+    @Default(.recordingMaxCount) var recordingMaxCount
 
     var body: some View {
         Form {
@@ -1254,31 +1263,84 @@ struct ScreenshotsSettings: View {
             } header: {
                 Text("截图吸入设置")
             } footer: {
-                Text("开启后，使用 ⌘⇧3 / ⌘⇧4 / ⌘⇧5 截图将跳过右下角浮窗与桌面，直接被吸入灵动岛「截图」分区；关闭此开关或退出 Boring Notch 时会自动还原系统原本的截图设置。")
+                Text("开启后，使用 ⌘⇧3 / ⌘⇧4 / ⌘⇧5 截图将跳过右下角浮窗与桌面，直接被吸入灵动岛「截录」分区；关闭此开关或退出 Boring Notch 时会自动还原系统原本的截图设置。")
+            }
+
+            Section {
+                KeyboardShortcuts.Recorder("开始 / 停止录屏：", name: .toggleScreenRecording)
+
+                Picker("默认录屏帧率", selection: $recordingFPS) {
+                    Text("144 fps（高刷推荐）").tag(144)
+                    Text("60 fps（流畅均衡）").tag(60)
+                    Text("30 fps（轻量省空间）").tag(30)
+                }
+
+                Picker("默认录屏分辨率", selection: $recordingResolutionMaxHeight) {
+                    Text("原屏分辨率").tag(0)
+                    Text("最高 1080p").tag(1080)
+                }
+
+                Picker("开录倒计时", selection: $recordingCountdownSeconds) {
+                    Text("无倒计时（立即开录）").tag(0)
+                    Text("3 秒倒计时").tag(3)
+                }
+
+                Defaults.Toggle(key: .recordingCaptureSystemAudio) {
+                    Text("默认内录系统声音（ScreenCaptureKit 原生免驱动）")
+                }
+                Defaults.Toggle(key: .recordingCaptureMicrophone) {
+                    Text("默认同时录制麦克风")
+                }
+                Defaults.Toggle(key: .recordingClickHighlight) {
+                    Text("默认开启鼠标点击高亮波纹")
+                }
+                Defaults.Toggle(key: .recordingAutoOpenEditor) {
+                    Text("停止录屏后自动弹出「演示精剪浮窗」")
+                }
+
+                Stepper(value: $recordingMaxCount, in: 5...50, step: 5) {
+                    HStack {
+                        Text("最多自动保留原片数量")
+                        Spacer()
+                        Text("\(recordingMaxCount) 条")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("原生录屏设置")
+            } footer: {
+                Text("默认停止录制后静默收进灵动岛「截录 → 录屏」卡片条；精剪导出文件默认保存在原片同目录且永不覆盖原片。超出保留上限时仅自动清理旧原片，不删已导出的精剪成品。")
             }
 
             Section {
                 HStack {
-                    Text("当前已暂存截图")
+                    Text("当前已暂存截图 / 录屏")
                     Spacer()
-                    Text("\(manager.items.count) 张")
+                    Text("\(manager.items.count) 张 · \(recorder.items.count) 条")
                         .foregroundStyle(.secondary)
                 }
                 HStack {
                     Button("打开截图目录") {
                         manager.openScreenshotsFolder()
                     }
+                    Button("打开录屏目录") {
+                        recorder.openRecordingsFolder()
+                    }
                     Spacer()
-                    Button("清空全部截图", role: .destructive) {
+                    Button("清空截图", role: .destructive) {
                         manager.clearAll()
                     }
                     .disabled(manager.items.isEmpty)
+                    Button("清空录屏", role: .destructive) {
+                        recorder.clearAll()
+                    }
+                    .disabled(recorder.items.isEmpty)
                 }
             } header: {
                 Text("存储管理")
             }
         }
-        .navigationTitle("截图")
+        .navigationTitle("截录")
     }
 }
 
@@ -2113,6 +2175,7 @@ struct Shortcuts: View {
             Section {
                 KeyboardShortcuts.Recorder("Toggle Notch Open:", name: .toggleNotchOpen)
                 KeyboardShortcuts.Recorder("划词 / 剪贴板翻译：", name: .translateSelection)
+                KeyboardShortcuts.Recorder("开始 / 停止录屏：", name: .toggleScreenRecording)
             }
         }
         .accentColor(.effectiveAccent)

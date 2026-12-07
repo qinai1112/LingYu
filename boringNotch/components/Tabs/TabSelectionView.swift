@@ -18,7 +18,7 @@ struct TabModel: Identifiable {
 let tabs = [
     TabModel(label: "首页", icon: "house.fill", view: .home),
     TabModel(label: "暂存架", icon: "tray.fill", view: .shelf),
-    TabModel(label: "截图", icon: "camera.viewfinder", view: .screenshots),
+    TabModel(label: "截录", icon: "camera.viewfinder", view: .screenshots),
     TabModel(label: "翻译", icon: "globe", view: .translation),
     TabModel(label: "剪贴板", icon: "doc.on.clipboard.fill", view: .clipboard),
     TabModel(label: "计算", icon: "plus.forwardslash.minus", view: .calculator),
@@ -31,6 +31,7 @@ struct TabSelectionView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @ObservedObject var screenshotManager = ScreenshotManager.shared
+    @ObservedObject var recorderManager = ScreenRecorderManager.shared
     @ObservedObject var transferManager = QuickTransferManager.shared
     @Namespace var animation
     var body: some View {
@@ -41,8 +42,9 @@ struct TabSelectionView: View {
                         icon: tab.icon,
                         selected: coordinator.currentView == tab.view,
                         showLabel: showLabels,
-                        badgeCount: tab.view == .screenshots ? screenshotManager.items.count : 0,
-                        isLiveIndicator: tab.view == .transfer && transferManager.isRunning
+                        badgeCount: tab.view == .screenshots ? (screenshotManager.items.count + recorderManager.items.count) : 0,
+                        isLiveIndicator: (tab.view == .transfer && transferManager.isRunning) || (tab.view == .screenshots && recorderManager.isActiveRecording),
+                        liveIndicatorColor: tab.view == .screenshots ? .red : .green
                     ) {
                         withAnimation(.smooth) {
                             coordinator.currentView = tab.view

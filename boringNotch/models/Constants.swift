@@ -250,6 +250,17 @@ extension Defaults.Keys {
     static let screenshotRemoveAfterDrag = Key<Bool>("screenshotRemoveAfterDrag", default: false)
     static let screenshotMaxCount = Key<Int>("screenshotMaxCount", default: 50)
 
+    // MARK: Screen Recording
+    static let recordingFPS = Key<Int>("recordingFPS", default: 144)
+    static let recordingResolutionMaxHeight = Key<Int>("recordingResolutionMaxHeight", default: 0) // 0 = 原画, 1080 = 1080p
+    static let recordingCaptureSystemAudio = Key<Bool>("recordingCaptureSystemAudio", default: true)
+    static let recordingCaptureMicrophone = Key<Bool>("recordingCaptureMicrophone", default: false)
+    static let recordingClickHighlight = Key<Bool>("recordingClickHighlight", default: false)
+    static let recordingCountdownSeconds = Key<Int>("recordingCountdownSeconds", default: 0)
+    static let recordingAutoOpenEditor = Key<Bool>("recordingAutoOpenEditor", default: false)
+    static let recordingMaxCount = Key<Int>("recordingMaxCount", default: 10)
+    static let captureTabSubMode = Key<String>("captureTabSubMode", default: "screenshots")
+
     // MARK: Translation
     static let translationEngine = Key<TranslationEngine>("translationEngine", default: .appleNative)
     static let translationDirection = Key<TranslationDirection>("translationDirection", default: .auto)

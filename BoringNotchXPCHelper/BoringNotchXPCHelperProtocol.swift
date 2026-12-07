@@ -43,6 +43,11 @@ import Foundation
     func lanTransferRemoveItem(_ itemId: String, with reply: @escaping (Bool) -> Void)
     func lanTransferClearItems(with reply: @escaping (Bool) -> Void)
     func getLanTransferSaveDirectory(with reply: @escaping (String?) -> Void)
+    // Screen recording trim & demo export (unsandboxed FFmpeg / VideoToolbox)
+    func startVideoTrimExport(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void)
+    func getVideoTrimExportStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void)
+    func cancelVideoTrimExport(_ jobId: String, with reply: @escaping (Bool) -> Void)
+    func saveRecordingToDesktop(_ sourcePath: String, suggestedName: String, with reply: @escaping (String?) -> Void)
 }
 
 /*

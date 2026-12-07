@@ -23,6 +23,7 @@ struct ContentView: View {
     @ObservedObject var brightnessManager = BrightnessManager.shared
     @ObservedObject var volumeManager = VolumeManager.shared
     @ObservedObject var screenshotManager = ScreenshotManager.shared
+    @ObservedObject var recorderManager = ScreenRecorderManager.shared
     @ObservedObject var translationManager = TranslationManager.shared
     @ObservedObject var calculatorManager = CalculatorManager.shared
     @ObservedObject var converterManager = FileConverterManager.shared
@@ -98,7 +99,11 @@ struct ContentView: View {
     private var computedChinWidth: CGFloat {
         var chinWidth: CGFloat = vm.closedNotchSize.width
 
-        if screenshotManager.isShowingIngestion && vm.notchState == .closed {
+        if recorderManager.isActiveRecording && vm.notchState == .closed {
+            chinWidth += 110
+        } else if recorderManager.isShowingSavedBanner && vm.notchState == .closed {
+            chinWidth += 116
+        } else if screenshotManager.isShowingIngestion && vm.notchState == .closed {
             chinWidth += 126
         } else if case .converting = converterManager.phase, vm.notchState == .closed {
             chinWidth += 90
@@ -174,8 +179,16 @@ struct ContentView: View {
                         handleHover(hovering)
                     }
                     .onTapGesture {
-                        if screenshotManager.isShowingIngestion && vm.notchState == .closed {
+                        if recorderManager.isActiveRecording && vm.notchState == .closed {
+                            Defaults[.captureTabSubMode] = "recording"
+                            coordinator.currentView = .screenshots
+                        } else if recorderManager.isShowingSavedBanner && vm.notchState == .closed {
+                            recorderManager.dismissSavedBanner()
+                            Defaults[.captureTabSubMode] = "recording"
+                            coordinator.currentView = .screenshots
+                        } else if screenshotManager.isShowingIngestion && vm.notchState == .closed {
                             screenshotManager.dismissIngestionImmediately()
+                            Defaults[.captureTabSubMode] = "screenshots"
                             coordinator.currentView = .screenshots
                         } else if case .converting = converterManager.phase, vm.notchState == .closed {
                             coordinator.currentView = .converter
@@ -314,6 +327,7 @@ struct ContentView: View {
         .onChange(of: screenshotManager.latestIngestedItem) { _, newItem in
             if newItem != nil && vm.notchState == .open {
                 withAnimation(.smooth) {
+                    Defaults[.captureTabSubMode] = "screenshots"
                     coordinator.currentView = .screenshots
                 }
             }
@@ -363,7 +377,13 @@ struct ContentView: View {
                     .padding(.top, 40)
                     Spacer()
                 } else {
-                    if screenshotManager.isShowingIngestion && vm.notchState == .closed {
+                    if recorderManager.isActiveRecording && vm.notchState == .closed {
+                        RecordingLiveBanner()
+                            .transition(.opacity)
+                    } else if recorderManager.isShowingSavedBanner && vm.notchState == .closed {
+                        RecordingSavedBanner()
+                            .transition(.opacity)
+                    } else if screenshotManager.isShowingIngestion && vm.notchState == .closed {
                         ScreenshotIngestionBanner()
                             .transition(.opacity)
                     } else if case .converting = converterManager.phase, vm.notchState == .closed {
@@ -647,6 +667,7 @@ struct ContentView: View {
             
             guard vm.notchState == .closed,
                   !coordinator.sneakPeek.show,
+                  !recorderManager.isActiveRecording,
                   Defaults[.openNotchOnHover] else { return }
             
             hoverTask = Task {

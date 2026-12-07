@@ -83,6 +83,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             screenUnlockedObserver = nil
         }
         MusicManager.shared.destroy()
+        ScreenRecorderManager.shared.stopSynchronouslyOnTerminate()
+        VideoEditorWindowManager.shared.closeIfOpen()
         ScreenshotManager.shared.stopAndRestoreSynchronously()
         ClipboardManager.shared.stopMonitoring()
         PinnedImageManager.shared.closeAll()
@@ -371,6 +373,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name.closeNotchForRecording, object: nil, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.closeNotchTask?.cancel()
+                self.closeNotchTask = nil
+                if Defaults[.showOnAllDisplays] {
+                    for screenVM in self.viewModels.values where screenVM.notchState == .open {
+                        screenVM.close()
+                    }
+                } else if self.vm.notchState == .open {
+                    self.vm.close()
+                }
+            }
+        }
+
         // Use closure-based observers for DistributedNotificationCenter and keep tokens for removal
         screenLockedObserver = DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name(rawValue: "com.apple.screenIsLocked"),
@@ -478,6 +497,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                         viewModel.open()
                     }
                 }
+            }
+        }
+
+        KeyboardShortcuts.onKeyDown(for: .toggleScreenRecording) {
+            Task { @MainActor in
+                ScreenRecorderManager.shared.toggleFromShortcut()
             }
         }
 

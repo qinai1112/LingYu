@@ -567,6 +567,68 @@ final class XPCHelperClient: NSObject {
             return nil
         }
     }
+
+    // MARK: - Screen Recording Trim & Demo Export
+
+    nonisolated func startVideoTrimExport(jobId: String, optionsJSON: String) async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.startVideoTrimExport(jobId, optionsJSON: optionsJSON) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func getVideoTrimExportStatus(jobId: String) async -> [String: String]? {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.getVideoTrimExportStatus(jobId) { status in
+                    continuation.resume(returning: status)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func cancelVideoTrimExport(jobId: String) async -> Bool {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.cancelVideoTrimExport(jobId) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func saveRecordingToDesktop(sourcePath: String, suggestedName: String) async -> String? {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.saveRecordingToDesktop(sourcePath, suggestedName: suggestedName) { path in
+                    continuation.resume(returning: path)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension Notification.Name {
