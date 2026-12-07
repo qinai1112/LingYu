@@ -18,7 +18,7 @@
             Padding="18">
         <StackPanel HorizontalAlignment="Center">
             <TextBlock x:Name="TitleBlock"
-                       Text="手机扫码"
+                       Text="跨设备扫码"
                        Foreground="{StaticResource NotchTextPrimaryBrush}"
                        FontFamily="{StaticResource NotchFont}"
                        FontSize="13"

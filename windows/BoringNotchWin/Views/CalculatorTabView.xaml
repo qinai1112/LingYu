@@ -1,29 +1,42 @@
 <UserControl x:Class="BoringNotchWin.Views.CalculatorTabView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 1:1 macOS CalculatorView aesthetic: Segmented mode pill + rounded dual-column panes + dark NotchComboBox -->
     <Grid Margin="4,2,4,2">
         <Grid.RowDefinitions>
             <RowDefinition Height="24"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Sub-mode pills -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
-            <Button x:Name="ModeExprBtn" Content="表达式计算" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10" Click="OnModeExprClick"/>
-            <Button x:Name="ModeUnitBtn" Content="单位 / 汇率 / 网速" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10" Margin="4,0,0,0" Click="OnModeUnitClick"/>
-            <Button x:Name="ModeBaseBtn" Content="进制换算" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10" Margin="4,0,0,0" Click="OnModeBaseClick"/>
-            <Button x:Name="ModeWordBtn" Content="字数统计" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10" Margin="4,0,0,0" Click="OnModeWordClick"/>
-        </StackPanel>
+        <!-- Row 0: Mac-style Segmented Mode Pill Container + Paste Action -->
+        <Grid Grid.Row="0" Margin="0,0,0,5">
+            <Border HorizontalAlignment="Left" Background="#10FFFFFF" CornerRadius="10" Padding="2" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="ModeExprBtn" Content="表达式计算" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Click="OnModeExprClick"/>
+                    <Button x:Name="ModeUnitBtn" Content="单位 / 汇率 / 网速" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnModeUnitClick"/>
+                    <Button x:Name="ModeBaseBtn" Content="进制换算" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnModeBaseClick"/>
+                    <Button x:Name="ModeWordBtn" Content="字数统计" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnModeWordClick"/>
+                </StackPanel>
+            </Border>
 
-        <!-- Panel 1: Expression Calculator -->
+            <Button HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource NotchPillButton}"
+                    Padding="7,2" FontSize="10" Click="OnPasteExprClick" ToolTip="粘贴剪贴板内容并立即计算">
+                <StackPanel Orientation="Horizontal">
+                    <Path Data="{StaticResource IconClipboard}" Fill="#D8FFFFFF" Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="粘贴" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- Panel 1: Expression Calculator (Mac Dual-Column Rounded Cards) -->
         <Grid x:Name="ExprPanel" Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="10"/>
-                <ColumnDefinition Width="190"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="206"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Background="#0EFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="11" Padding="9,7">
+            <Border Grid.Column="0" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="10,8">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -31,34 +44,47 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <TextBox x:Name="ExprInput" Grid.Row="0" Style="{StaticResource NotchTextBox}" Height="28" FontSize="13" FontFamily="Consolas, Microsoft YaHei UI"
-                             GotKeyboardFocus="OnInputFocus" TextChanged="OnExprChanged" KeyDown="OnExprKeyDown"
-                             ToolTip="支持 + - * / ^ % ( ) sqrt sin cos pi 等，按回车记录并复制"/>
-                    <TextBlock x:Name="ExprHint" Grid.Row="0" Text="输入算式，如 (144 * 16) / 9 + sqrt(256)"
-                               Foreground="{StaticResource NotchTextMutedBrush}" FontFamily="{StaticResource NotchFont}" FontSize="11"
-                               VerticalAlignment="Center" Margin="9,0,0,0" IsHitTestVisible="False"/>
+                    <Grid Grid.Row="0">
+                        <TextBox x:Name="ExprInput" Style="{StaticResource NotchTextBox}" Height="28" FontSize="13" FontFamily="Consolas, Microsoft YaHei UI"
+                                 GotKeyboardFocus="OnInputFocus" TextChanged="OnExprChanged" KeyDown="OnExprKeyDown"
+                                 ToolTip="支持 + - * / ^ % ( ) sqrt sin cos pi 等，按回车记录并复制"/>
+                        <TextBlock x:Name="ExprHint" Text="输入算式，如 (144 * 16) / 9 + sqrt(256)"
+                                   Foreground="{StaticResource NotchTextMutedBrush}" FontFamily="{StaticResource NotchFont}" FontSize="11"
+                                   VerticalAlignment="Center" Margin="10,0,0,0" IsHitTestVisible="False"/>
+                    </Grid>
 
-                    <StackPanel Grid.Row="1" VerticalAlignment="Center" Orientation="Horizontal">
-                        <TextBlock Text="=" FontSize="18" Foreground="#FF38BDF8" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <StackPanel Grid.Row="1" VerticalAlignment="Center" Orientation="Horizontal" Cursor="Hand"
+                                MouseLeftButtonUp="OnResultAreaClick" ToolTip="点击结果即可一键复制">
+                        <TextBlock Text="=" FontSize="18" Foreground="#FF38BDF8" Margin="0,0,7,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="ExprResultText" Text="0" FontSize="22" FontWeight="Bold" FontFamily="Consolas"
                                    Foreground="{StaticResource NotchTextPrimaryBrush}" VerticalAlignment="Center"/>
                     </StackPanel>
 
                     <Grid Grid.Row="2">
-                        <TextBlock x:Name="ExprStatusText" Text="回车复制结果" FontSize="9.5" Foreground="{StaticResource NotchTextMutedBrush}" VerticalAlignment="Center"/>
-                        <Button Content="复制结果" Style="{StaticResource NotchPillButton}" HorizontalAlignment="Right" Padding="8,2" FontSize="10" Click="OnCopyExprResultClick"/>
+                        <TextBlock x:Name="ExprStatusText" Text="回车复制结果" FontSize="9.5" Foreground="#8E8E93" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource NotchPillButton}" HorizontalAlignment="Right" Padding="8,2" FontSize="10" Click="OnCopyExprResultClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconCopy}" Stroke="#E8FFFFFF" StrokeThickness="1.8"
+                                      Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="复制结果" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </Grid>
                 </Grid>
             </Border>
 
-            <Border Grid.Column="2" Background="#0EFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="11" Padding="7,5">
+            <Border Grid.Column="2" Background="#0DFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="12" Padding="8,6">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Grid.Row="0" Text="历史记录" FontFamily="{StaticResource NotchFont}" FontSize="10"
-                               Foreground="{StaticResource NotchTextSecondaryBrush}" Margin="0,0,0,3"/>
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,4">
+                        <Path Data="{StaticResource IconClock}" Stroke="#8E8E93" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="10" Height="10" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="历史记录" FontFamily="{StaticResource NotchFont}" FontSize="10"
+                                   Foreground="#8E8E93" VerticalAlignment="Center"/>
+                    </StackPanel>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="CalcHistoryPanel"/>
                     </ScrollViewer>
@@ -66,67 +92,81 @@
             </Border>
         </Grid>
 
-        <!-- Panel 2: Unit / Speed / Currency Converter -->
+        <!-- Panel 2: Unit / Speed / Currency Converter (uses Dark NotchComboBox!) -->
         <Grid x:Name="UnitPanel" Grid.Row="1" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
-            <WrapPanel x:Name="UnitCategoryPanel" Grid.Row="0" Margin="0,0,0,6"/>
-            <Border Grid.Row="1" Background="#0EFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="11" Padding="10,8">
+            <Border Grid.Row="0" HorizontalAlignment="Left" Background="#10FFFFFF" CornerRadius="10" Padding="2" Margin="0,0,0,7">
+                <StackPanel x:Name="UnitCategoryPanel" Orientation="Horizontal"/>
+            </Border>
+            <Border Grid.Row="1" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="11,8">
                 <Grid VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="130"/>
-                        <ColumnDefinition Width="120"/>
+                        <ColumnDefinition Width="122"/>
+                        <ColumnDefinition Width="126"/>
                         <ColumnDefinition Width="34"/>
-                        <ColumnDefinition Width="120"/>
+                        <ColumnDefinition Width="126"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
                     <TextBox x:Name="UnitValueInput" Grid.Column="0" Style="{StaticResource NotchTextBox}" Height="28" Text="100"
                              FontFamily="Consolas" FontSize="13" GotKeyboardFocus="OnInputFocus" TextChanged="OnUnitValueChanged"/>
-                    <ComboBox x:Name="UnitFromCombo" Grid.Column="1" Height="28" Margin="6,0,0,0" SelectionChanged="OnUnitSelectionChanged"/>
-                    <Button Grid.Column="2" Content="⇄" Style="{StaticResource NotchCircleButton}" HorizontalAlignment="Center" Click="OnSwapUnitsClick"/>
-                    <ComboBox x:Name="UnitToCombo" Grid.Column="3" Height="28" Margin="0,0,8,0" SelectionChanged="OnUnitSelectionChanged"/>
+                    <ComboBox x:Name="UnitFromCombo" Grid.Column="1" Style="{StaticResource NotchComboBox}" Height="28" Margin="6,0,0,0" SelectionChanged="OnUnitSelectionChanged"/>
+                    <Button Grid.Column="2" Style="{StaticResource NotchCircleButton}" Width="24" Height="24" HorizontalAlignment="Center" Click="OnSwapUnitsClick" ToolTip="互换单位">
+                        <Path Data="{StaticResource IconSwap}" Stroke="#E8FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="11" Height="11"/>
+                    </Button>
+                    <ComboBox x:Name="UnitToCombo" Grid.Column="3" Style="{StaticResource NotchComboBox}" Height="28" Margin="0,0,8,0" SelectionChanged="OnUnitSelectionChanged"/>
                     <StackPanel Grid.Column="4" VerticalAlignment="Center" Orientation="Horizontal" HorizontalAlignment="Right">
-                        <TextBlock x:Name="UnitResultText" Text="0" FontFamily="Consolas" FontSize="16" FontWeight="Bold"
-                                   Foreground="#FF38BDF8" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <Button Content="复制" Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10" Click="OnCopyUnitResultClick"/>
+                        <TextBlock x:Name="UnitResultText" Text="0" FontFamily="Consolas" FontSize="15.5" FontWeight="Bold"
+                                   Foreground="#FF38BDF8" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                        <Button Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10" Click="OnCopyUnitResultClick" ToolTip="复制换算结果">
+                            <Path Data="{StaticResource IconCopy}" Stroke="#E8FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="10" Height="10"/>
+                        </Button>
                     </StackPanel>
                 </Grid>
             </Border>
         </Grid>
 
         <!-- Panel 3: Base Converter -->
-        <Border x:Name="BasePanel" Grid.Row="1" Visibility="Collapsed" Background="#0EFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="11" Padding="10,8">
+        <Border x:Name="BasePanel" Grid.Row="1" Visibility="Collapsed" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="11,8">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-                    <TextBlock Text="十进制输入：" Foreground="{StaticResource NotchTextSecondaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="11" VerticalAlignment="Center"/>
+                    <TextBlock Text="数值输入：" Foreground="{StaticResource NotchTextSecondaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="11" VerticalAlignment="Center"/>
                     <TextBox x:Name="BaseDecInput" Style="{StaticResource NotchTextBox}" Width="180" Height="26" Text="255"
                              FontFamily="Consolas" GotKeyboardFocus="OnInputFocus" TextChanged="OnBaseInputChanged"/>
-                    <TextBlock Text="（支持 0x 十六进制或 0b 二进制前缀）" Foreground="{StaticResource NotchTextMutedBrush}" FontFamily="{StaticResource NotchFont}" FontSize="10" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="支持十进制、0x 十六进制、0b 二进制" Foreground="#8E8E93" FontFamily="{StaticResource NotchFont}" FontSize="10" Margin="9,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
                 <UniformGrid Grid.Row="1" Columns="4">
-                    <StackPanel Margin="4">
-                        <TextBlock Text="二进制 (BIN)" FontSize="9.5" Foreground="{StaticResource NotchTextMutedBrush}"/>
-                        <TextBlock x:Name="BaseBinText" Text="11111111" FontFamily="Consolas" FontSize="12" Foreground="#FF38BDF8" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                    </StackPanel>
-                    <StackPanel Margin="4">
-                        <TextBlock Text="八进制 (OCT)" FontSize="9.5" Foreground="{StaticResource NotchTextMutedBrush}"/>
-                        <TextBlock x:Name="BaseOctText" Text="377" FontFamily="Consolas" FontSize="12" Foreground="#FFFACC15" Margin="0,3,0,0"/>
-                    </StackPanel>
-                    <StackPanel Margin="4">
-                        <TextBlock Text="十进制 (DEC)" FontSize="9.5" Foreground="{StaticResource NotchTextMutedBrush}"/>
-                        <TextBlock x:Name="BaseDecText" Text="255" FontFamily="Consolas" FontSize="12" Foreground="#FFFFFFFF" Margin="0,3,0,0"/>
-                    </StackPanel>
-                    <StackPanel Margin="4">
-                        <TextBlock Text="十六进制 (HEX)" FontSize="9.5" Foreground="{StaticResource NotchTextMutedBrush}"/>
-                        <TextBlock x:Name="BaseHexText" Text="0xFF" FontFamily="Consolas" FontSize="12" Foreground="#FF4ADE80" Margin="0,3,0,0"/>
-                    </StackPanel>
+                    <Border Background="#0CFFFFFF" CornerRadius="9" Padding="8,6" Margin="0,0,5,0">
+                        <StackPanel>
+                            <TextBlock Text="二进制 (BIN)" FontSize="9.5" Foreground="#8E8E93"/>
+                            <TextBlock x:Name="BaseBinText" Text="11111111" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold" Foreground="#FF38BDF8" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#0CFFFFFF" CornerRadius="9" Padding="8,6" Margin="0,0,5,0">
+                        <StackPanel>
+                            <TextBlock Text="八进制 (OCT)" FontSize="9.5" Foreground="#8E8E93"/>
+                            <TextBlock x:Name="BaseOctText" Text="377" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold" Foreground="#FFFACC15" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#0CFFFFFF" CornerRadius="9" Padding="8,6" Margin="0,0,5,0">
+                        <StackPanel>
+                            <TextBlock Text="十进制 (DEC)" FontSize="9.5" Foreground="#8E8E93"/>
+                            <TextBlock x:Name="BaseDecText" Text="255" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold" Foreground="#FFFFFFFF" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#0CFFFFFF" CornerRadius="9" Padding="8,6">
+                        <StackPanel>
+                            <TextBlock Text="十六进制 (HEX)" FontSize="9.5" Foreground="#8E8E93"/>
+                            <TextBlock x:Name="BaseHexText" Text="0xFF" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold" Foreground="#FF4ADE80" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
                 </UniformGrid>
             </Grid>
         </Border>
@@ -135,17 +175,17 @@
         <Grid x:Name="WordPanel" Grid.Row="1" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="10"/>
-                <ColumnDefinition Width="170"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="174"/>
             </Grid.ColumnDefinitions>
             <TextBox x:Name="WordInput" Grid.Column="0" Style="{StaticResource NotchTextBox}" AcceptsReturn="True" TextWrapping="Wrap"
-                     VerticalContentAlignment="Top" Padding="8,6" GotKeyboardFocus="OnInputFocus" TextChanged="OnWordTextChanged"/>
-            <Border Grid.Column="2" Background="#0EFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="11" Padding="10,7">
+                     VerticalContentAlignment="Top" Padding="9,7" GotKeyboardFocus="OnInputFocus" TextChanged="OnWordTextChanged"/>
+            <Border Grid.Column="2" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="11,8">
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="WordTotalText" Text="总字符：0" FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#FFFFFFFF" Margin="0,1"/>
-                    <TextBlock x:Name="WordNonSpaceText" Text="不含空格：0" FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#FF38BDF8" Margin="0,1"/>
-                    <TextBlock x:Name="WordCjkText" Text="中文字数：0" FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#FF4ADE80" Margin="0,1"/>
-                    <TextBlock x:Name="WordCountText" Text="词数 / 行数：0 / 0" FontFamily="{StaticResource NotchFont}" FontSize="10.5" Foreground="{StaticResource NotchTextSecondaryBrush}" Margin="0,1"/>
+                    <TextBlock x:Name="WordTotalText" Text="总字符：0" FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#FFFFFFFF" Margin="0,2"/>
+                    <TextBlock x:Name="WordNonSpaceText" Text="不含空格：0" FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#FF38BDF8" Margin="0,2"/>
+                    <TextBlock x:Name="WordCjkText" Text="中文字数：0" FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#FF4ADE80" Margin="0,2"/>
+                    <TextBlock x:Name="WordCountText" Text="词数 / 行数：0 / 0" FontFamily="{StaticResource NotchFont}" FontSize="10.5" Foreground="{StaticResource NotchTextSecondaryBrush}" Margin="0,2"/>
                 </StackPanel>
             </Border>
         </Grid>

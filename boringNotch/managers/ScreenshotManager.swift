@@ -36,6 +36,7 @@ final class ScreenshotManager: ObservableObject {
 
     @Published private(set) var items: [ScreenshotItem] = []
     @Published private(set) var isCapturing: Bool = false
+    @Published private(set) var isTakingScreenshot: Bool = false
     @Published var latestIngestedItem: ScreenshotItem?
     @Published var latestIngestedThumbnail: NSImage?
     @Published var ingestionPhase: ScreenshotIngestionPhase = .idle
@@ -92,6 +93,65 @@ final class ScreenshotManager: ObservableObject {
 
     func setCaptureEnabled(_ enabled: Bool) {
         Defaults[.enableScreenshotCapture] = enabled
+    }
+
+    /// Triggers macOS native interactive crosshair screenshot (`screencapture -i`),
+    /// collapses the notch cleanly first, and ingests the captured PNG directly into the notch
+    /// without cluttering the Desktop (works whether system screenshot capture is ON or OFF).
+    func startInteractiveScreenshot() {
+        guard !isTakingScreenshot else { return }
+        isTakingScreenshot = true
+
+        // Collapse notch cleanly before showing crosshair
+        NotificationCenter.default.post(name: .closeNotchForRecording, object: nil)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isTakingScreenshot = false }
+
+            // Allow notch collapse animation to finish so it never covers the top area
+            try? await Task.sleep(for: .milliseconds(260))
+
+            guard let data = await XPCHelperClient.shared.captureInteractiveScreenshot(),
+                  !data.isEmpty else {
+                return
+            }
+
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH.mm.ss"
+            let fileName = "截屏 \(df.string(from: Date())).png"
+
+            guard let savedURL = self.saveLocally(fileName: fileName, data: data) else {
+                return
+            }
+
+            let item = ScreenshotItem(
+                id: savedURL.lastPathComponent,
+                url: savedURL,
+                fileName: savedURL.lastPathComponent,
+                createdAt: Date()
+            )
+
+            let thumb = await self.generateThumbnail(for: savedURL, maxPixelSize: 420)
+            if let thumb {
+                self.thumbnailCache[savedURL] = thumb
+            }
+
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                self.items.removeAll { $0.id == item.id }
+                self.items.insert(item, at: 0)
+            }
+
+            self.enforceMaxCount()
+
+            if Defaults[.screenshotAutoCopy] {
+                self.copyToClipboard(item)
+            }
+
+            if Defaults[.screenshotShowIngestionAnimation] {
+                self.triggerIngestionAnimation(for: item, thumbnail: thumb)
+            }
+        }
     }
 
     private func applyCaptureSetting(_ enabled: Bool) async {

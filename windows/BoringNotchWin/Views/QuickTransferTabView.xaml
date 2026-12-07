@@ -5,51 +5,73 @@
              DragOver="OnDragOver"
              DragLeave="OnDragLeave"
              Drop="OnDrop">
+    <!-- 1:1 macOS QuickTransferView aesthetic: zero emojis, crisp vector icons, dashed drop pane, smooth pills -->
     <Grid Margin="4,2,4,2">
         <Grid.RowDefinitions>
             <RowDefinition Height="24"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Top Bar (Master ON/OFF + URL + Quick Actions + 📁 Folder Button) -->
+        <!-- Row 0: Top Bar (Master ON/OFF + URL + Quick Actions + Folder & Clear Circles) -->
         <Grid Grid.Row="0" Margin="0,0,0,5">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="ToggleServerBtn" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10.5"
                         Click="OnToggleServerClick" ToolTip="开启/关闭局域网快传服务（关闭后零端口监听、零占用）">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="StatusDot" Width="6.5" Height="6.5" Fill="#88FFFFFF" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="ToggleServerText" Text="开启快传" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="ToggleServerText" Text="开启快传" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Border x:Name="CloseBadge" Background="#52000000" CornerRadius="7" Padding="5,0.5" Margin="5,0,0,0" Visibility="Collapsed">
+                            <TextBlock Text="关闭" FontSize="9" FontWeight="SemiBold" Foreground="#DBFFFFFF"/>
+                        </Border>
                     </StackPanel>
                 </Button>
 
                 <Button x:Name="UrlCopyBtn" Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
                         Margin="6,0,0,0" Visibility="Collapsed" Click="OnCopyUrlClick" ToolTip="点击复制局域网网址">
-                    <TextBlock x:Name="UrlCopyText" Text="192.168.1.x:18765" FontFamily="Consolas"/>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="UrlCopyText" Text="192.168.1.x:18765" FontFamily="Consolas" VerticalAlignment="Center"/>
+                        <Path Data="{StaticResource IconCopy}" Stroke="#8E8E93" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="9" Height="9" Margin="4.5,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
                 </Button>
 
-                <TextBlock x:Name="TopHintText" Text="默认关闭 · 支持 Mac ↔ Win 免扫码直传与手机扫码"
+                <TextBlock x:Name="TopHintText" Text="默认关闭 · 零资源占用"
                            FontFamily="{StaticResource NotchFont}" FontSize="10"
-                           Foreground="{StaticResource NotchTextMutedBrush}" VerticalAlignment="Center" Margin="7,0,0,0"
-                           MaxWidth="220" TextTrimming="CharacterEllipsis"/>
+                           Foreground="#8E8E93" VerticalAlignment="Center" Margin="7,0,0,0"
+                           MaxWidth="210" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button Content="发剪贴板" Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
-                        Click="OnSendClipboardClick" ToolTip="一键发送当前剪贴板文字"/>
-                <Button x:Name="ComposeToggleBtn" Content="发文字" Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
-                        Margin="4,0,0,0" Click="OnToggleComposeClick" ToolTip="输入文字或链接发送"/>
+                <Button Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
+                        Click="OnSendClipboardClick" ToolTip="一键发送当前剪贴板文字给附近设备或快传网页">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconClipboard}" Fill="#E0FFFFFF" Stretch="Uniform" Width="9" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="发剪贴板" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="ComposeToggleBtn" Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
+                        Margin="4,0,0,0" Click="OnToggleComposeClick" ToolTip="输入文字或链接发送">
+                    <StackPanel Orientation="Horizontal">
+                        <Path x:Name="ComposeToggleIcon" Data="{StaticResource IconMessage}" Stroke="#E0FFFFFF" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="10" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ComposeToggleText" Text="发文字" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
                 <Button Style="{StaticResource NotchCircleButton}" Width="22" Height="22"
                         Margin="4,0,0,0" Click="OnOpenFolderClick" ToolTip="打开快传接收文件夹（Downloads\BoringNotch快传）">
                     <Path Data="{StaticResource IconFolder}" Stroke="#E8FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="11" Height="10"/>
                 </Button>
+
                 <Button x:Name="ClearListBtn" Style="{StaticResource NotchCircleButton}" Width="22" Height="22"
                         Margin="3,0,0,0" Visibility="Collapsed" Click="OnClearListClick" ToolTip="清空列表记录（不删除磁盘文件）">
-                    <Path Data="{StaticResource IconTrash}" Stroke="#99FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="10" Height="11"/>
+                    <Path Data="{StaticResource IconTrash}" Stroke="#8E8E93" StrokeThickness="1.8" Stretch="Uniform" Width="10" Height="11"/>
                 </Button>
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Dual Pane -->
+        <!-- Row 1: Dual Pane (1:1 Mac QuickTransferView) -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="252"/>
@@ -57,24 +79,28 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Left Pane: Peer Direct-Send + QR / Drop Zone / Composer -->
-            <Border x:Name="LeftDropPane" Grid.Column="0" Background="#0EFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="11" Padding="8,6">
+            <!-- Left Pane: Peer Direct-Send + QR / Dashed Drop Zone / Composer -->
+            <Border x:Name="LeftDropPane" Grid.Column="0" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="7,6">
                 <Grid>
                     <!-- Off State -->
                     <StackPanel x:Name="OffPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Path Data="{StaticResource IconWifi}" Stroke="#BBFFFFFF" StrokeThickness="1.8"
-                              Stretch="Uniform" Width="22" Height="18" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                        <Path Data="{StaticResource IconWifi}" Stroke="#C4FFFFFF" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="21" Height="17" HorizontalAlignment="Center" Margin="0,0,0,5"/>
                         <TextBlock Text="局域网跨设备快传" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
                                    Foreground="{StaticResource NotchTextPrimaryBrush}" HorizontalAlignment="Center"/>
                         <TextBlock Text="Mac ↔ Windows 免扫码直传 · 手机扫码互传"
                                    FontFamily="{StaticResource NotchFont}" FontSize="9.5"
-                                   Foreground="{StaticResource NotchTextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,7"/>
-                        <Button Content="开启快传服务" Style="{StaticResource NotchPillButton}"
-                                Background="#FF38BDF8" Foreground="#FF04131D" FontWeight="Bold"
-                                Padding="14,4" HorizontalAlignment="Center" Click="OnToggleServerClick"/>
+                                   Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,2,0,7"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <Button Content="开启服务" Style="{StaticResource NotchPillButton}"
+                                    Background="#FF38BDF8" Foreground="#FF04131D" FontWeight="Bold"
+                                    Padding="12,3.5" Click="OnToggleServerClick"/>
+                            <Button Content="选文件快传" Style="{StaticResource NotchPillButton}"
+                                    Padding="9,3.5" Margin="5,0,0,0" Click="OnPickFilesClick"/>
+                        </StackPanel>
                     </StackPanel>
 
-                    <!-- Running State: QR + Peers + File Pick -->
+                    <!-- Running State: Peers + QR + Dashed Drop Box -->
                     <Grid x:Name="RunningPane" Visibility="Collapsed">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -86,32 +112,47 @@
                             <StackPanel x:Name="PeersStripPanel" Orientation="Horizontal"/>
                         </ScrollViewer>
 
-                        <!-- QR + Drop Actions -->
+                        <!-- QR + Dashed Drop Sub-Column -->
                         <Grid Grid.Row="1">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="74"/>
-                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="72"/>
+                                <ColumnDefinition Width="7"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
 
-                            <Border Grid.Column="0" Background="White" CornerRadius="7" Padding="3" Width="72" Height="72"
-                                    VerticalAlignment="Center" Cursor="Hand" MouseLeftButtonUp="OnQrClick" ToolTip="点击放大二维码">
-                                <Image x:Name="QrCodeImage" Stretch="Uniform"/>
-                            </Border>
-
-                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                <TextBlock x:Name="DropPromptText" Text="拖入文件自动共享"
-                                           FontFamily="{StaticResource NotchFont}" FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{StaticResource NotchTextPrimaryBrush}"/>
-                                <TextBlock Text="有附近灵动岛时点击上方设备名即可免扫码直传"
-                                           FontFamily="{StaticResource NotchFont}" FontSize="9.5"
-                                           Foreground="{StaticResource NotchTextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,6"/>
-                                <StackPanel Orientation="Horizontal">
-                                    <Button Content="选择文件" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10" Click="OnPickFilesClick"/>
-                                    <Button Content="扫附近" Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10" Margin="4,0,0,0"
-                                            Click="OnRefreshPeersClick" ToolTip="重新探测局域网内的 Mac / Windows 灵动岛"/>
-                                </StackPanel>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <Border Background="White" CornerRadius="8" Padding="3" Width="68" Height="68"
+                                        Cursor="Hand" MouseLeftButtonUp="OnQrClick" ToolTip="点击弹出放大二维码">
+                                    <Image x:Name="QrCodeImage" Stretch="Uniform"/>
+                                </Border>
+                                <TextBlock Text="点码放大" FontFamily="{StaticResource NotchFont}" FontSize="8.5"
+                                           Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,2,0,0"/>
                             </StackPanel>
+
+                            <Grid Grid.Column="2" Cursor="Hand" MouseLeftButtonUp="OnDropZoneClick">
+                                <Rectangle x:Name="InnerDropDashed" RadiusX="9" RadiusY="9"
+                                           Fill="#0AFFFFFF" Stroke="#24FFFFFF" StrokeThickness="1" StrokeDashArray="4 3"/>
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="6,4">
+                                    <Path Data="{StaticResource IconUpload}" Stroke="#D8FFFFFF" StrokeThickness="1.8"
+                                          Stretch="Uniform" Width="13" Height="13" HorizontalAlignment="Center" Margin="0,0,0,3"/>
+                                    <TextBlock x:Name="DropPromptText" Text="拖文件跨设备共享"
+                                               FontFamily="{StaticResource NotchFont}" FontSize="10.5" FontWeight="SemiBold"
+                                               Foreground="#EBFFFFFF" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,5,0,0">
+                                        <Button Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0"
+                                                Background="#D838BDF8" Foreground="#FF04131D" FontWeight="SemiBold"
+                                                Click="OnPickFilesClick">
+                                            <TextBlock Text="选文件" FontSize="9.5"/>
+                                        </Button>
+                                        <Button Style="{StaticResource NotchSegmentButton}" Height="20" Width="22" Padding="0"
+                                                Margin="4,0,0,0" Background="#2838BDF8"
+                                                Click="OnRefreshPeersClick" ToolTip="扫描局域网内在线的 Mac / Windows 灵动岛">
+                                            <Path Data="{StaticResource IconRefresh}" Stroke="#FF38BDF8" StrokeThickness="2"
+                                                  Stretch="Uniform" Width="9.5" Height="9.5"/>
+                                        </Button>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
                         </Grid>
                     </Grid>
 
@@ -122,43 +163,55 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <TextBox x:Name="DraftTextBox" Grid.Row="0" Style="{StaticResource NotchTextBox}" AcceptsReturn="True" TextWrapping="Wrap"
-                                 VerticalContentAlignment="Top" Padding="6,4" FontSize="11" GotKeyboardFocus="OnComposerFocus"/>
+                                 VerticalContentAlignment="Top" Padding="7,5" FontSize="11" GotKeyboardFocus="OnComposerFocus"/>
                         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,5,0,0">
                             <Button Content="取消" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10" Click="OnToggleComposeClick"/>
-                            <Button Content="发送" Style="{StaticResource NotchPillButton}" Padding="10,2" FontSize="10" Margin="5,0,0,0"
-                                    Background="#FF38BDF8" Foreground="#FF04131D" FontWeight="Bold" Click="OnSendDraftTextClick"/>
+                            <Button Style="{StaticResource NotchPillButton}" Padding="10,2" FontSize="10" Margin="5,0,0,0"
+                                    Background="#FF38BDF8" Foreground="#FF04131D" FontWeight="Bold" Click="OnSendDraftTextClick">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconSend}" Stroke="#FF04131D" StrokeThickness="2"
+                                          Stretch="Uniform" Width="9" Height="9" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="立即发送" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </Grid>
                 </Grid>
             </Border>
 
             <!-- Right Pane: Live Progress + Bidirectional History -->
-            <Border Grid.Column="2" Background="#0EFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="11" Padding="7,5">
+            <Border Grid.Column="2" Background="#11FFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="12" Padding="7,6">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <!-- Live Transfer Progress Bar -->
-                    <Border x:Name="ProgressCard" Grid.Row="0" Background="#1E38BDF8" CornerRadius="8" Padding="7,4" Margin="0,0,0,5" Visibility="Collapsed">
+                    <!-- Live Transfer Progress Card (Custom Rounded Pill Track, no Win32 green ProgressBar) -->
+                    <Border x:Name="ProgressCard" Grid.Row="0" Background="#52000000" BorderBrush="#6638BDF8" BorderThickness="0.8"
+                            CornerRadius="9" Padding="8,6" Margin="0,0,0,6" Visibility="Collapsed">
                         <StackPanel>
                             <Grid>
-                                <TextBlock x:Name="ProgressFileText" Text="传输中…" FontFamily="{StaticResource NotchFont}" FontSize="10"
-                                           Foreground="White" TextTrimming="CharacterEllipsis" MaxWidth="220"/>
-                                <TextBlock x:Name="ProgressPctText" Text="0%" FontFamily="Consolas" FontSize="10"
+                                <TextBlock x:Name="ProgressFileText" Text="传输中…" FontFamily="{StaticResource NotchFont}" FontSize="10.5" FontWeight="Medium"
+                                           Foreground="White" TextTrimming="CharacterEllipsis" MaxWidth="230"/>
+                                <TextBlock x:Name="ProgressPctText" Text="0%" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold"
                                            Foreground="#FF7DD3FC" HorizontalAlignment="Right"/>
                             </Grid>
-                            <ProgressBar x:Name="ProgressBarCtrl" Height="4" Minimum="0" Maximum="100" Value="0"
-                                         Foreground="#FF38BDF8" Background="#26FFFFFF" BorderThickness="0" Margin="0,4,0,0"/>
+                            <Border x:Name="ProgressTrack" Height="5" CornerRadius="2.5" Background="#24FFFFFF" Margin="0,5,0,3" ClipToBounds="True">
+                                <Border x:Name="ProgressFill" Height="5" CornerRadius="2.5" Background="#FF38BDF8" HorizontalAlignment="Left" Width="0"/>
+                            </Border>
+                            <TextBlock x:Name="ProgressSizeText" Text="" FontFamily="Consolas" FontSize="9" Foreground="#8E8E93"/>
                         </StackPanel>
                     </Border>
 
-                    <!-- Empty Hint / History List -->
-                    <TextBlock x:Name="EmptyHistoryText" Grid.Row="1" Text="暂无收发记录 · 接收文件将自动保存到 BoringNotch快传 文件夹"
-                               FontFamily="{StaticResource NotchFont}" FontSize="10"
-                               Foreground="{StaticResource NotchTextMutedBrush}"
-                               HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
+                    <!-- Empty Guide / History List -->
+                    <StackPanel x:Name="EmptyHistoryText" Grid.Row="1" VerticalAlignment="Center" Margin="6,0">
+                        <TextBlock Text="收发记录将实时显示在这里" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="#D8FFFFFF" Margin="0,0,0,5"/>
+                        <TextBlock Text="• Mac ↔ Windows 均开启快传后自动发现，拖入文件即免扫码直传&#x0a;• 手机或其他设备扫码打开网页，即可免装互传原图/视频/文字&#x0a;• 收到文件自动存入 Downloads\BoringNotch快传，右上角文件夹直达"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="9.8" LineHeight="15"
+                                   Foreground="#8E8E93" TextWrapping="Wrap"/>
+                    </StackPanel>
 
                     <ScrollViewer x:Name="HistoryScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                         <StackPanel x:Name="HistoryPanel"/>

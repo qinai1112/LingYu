@@ -2,15 +2,16 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:BoringNotchWin.Controls">
+    <!-- 1:1 macOS MediaDeckView layout & visual proportions -->
     <Grid Margin="4,2,4,2">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="248"/>
+            <ColumnDefinition Width="252"/>
             <ColumnDefinition Width="1"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- Left Pane: External Display DDC/CI + Night Eye-Care + Keep-Awake (1:1 macOS MediaDeck) -->
-        <Grid Grid.Column="0" Margin="2,2,10,2">
+        <!-- Left Pane: External Display DDC/CI + Night Eye-Care + Keep-Awake -->
+        <Grid Grid.Column="0" Margin="2,3,10,3">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -20,7 +21,7 @@
             </Grid.RowDefinitions>
 
             <!-- Header -->
-            <Grid Grid.Row="0" Margin="0,0,0,8">
+            <Grid Grid.Row="0" Margin="0,0,0,9">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
@@ -32,27 +33,27 @@
                                Foreground="{StaticResource NotchTextPrimaryBrush}"
                                FontFamily="{StaticResource NotchFont}" FontSize="11" FontWeight="SemiBold"
                                MaxWidth="94" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                    <Border x:Name="DdcBadgeBorder" CornerRadius="999" Padding="5,1" Margin="5,0,0,0" Background="#2822C55E">
+                    <Border x:Name="DdcBadgeBorder" CornerRadius="7" Padding="5,1" Margin="5,0,0,0" Background="#2822C55E" VerticalAlignment="Center">
                         <TextBlock x:Name="DdcBadgeText" Text="DDC" FontSize="8.5" FontWeight="Bold" Foreground="#FF4ADE80"/>
                     </Border>
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="NightToggleBtn" Style="{StaticResource NotchPillButton}" Padding="6,2.5" FontSize="9.5"
-                            Click="OnNightToggleClick" ToolTip="开启/关闭夜间护眼（SDR/HDR 均有效）">
+                    <Button x:Name="NightToggleBtn" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="6,0" FontSize="9.5"
+                            Background="#12FFFFFF" Click="OnNightToggleClick" ToolTip="开启/关闭夜间护眼（SDR/HDR 均有效）">
                         <StackPanel Orientation="Horizontal">
                             <Path x:Name="NightIconPath" Data="{StaticResource IconMoon}" Fill="#99FFFFFF"
                                   Stretch="Uniform" Width="10" Height="10" VerticalAlignment="Center"/>
                             <TextBlock x:Name="NightBtnLabel" Text="" Margin="3,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="NightCycleBtn" Style="{StaticResource NotchPillButton}" Padding="5,2.5"
-                            Margin="3,0,0,0" Visibility="Collapsed" Click="OnNightCycleClick" ToolTip="切换护眼档位：暖护眼 / 深夜暗 / 纯暗光">
+                    <Button x:Name="NightCycleBtn" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="5,0"
+                            Margin="3,0,0,0" Background="#24F59E0B" Visibility="Collapsed" Click="OnNightCycleClick" ToolTip="切换护眼档位：暖护眼 / 深夜暗 / 纯暗光">
                         <Path Data="{StaticResource IconRefresh}" Stroke="#FFF59E0B" StrokeThickness="2"
                               Stretch="Uniform" Width="9.5" Height="9.5"/>
                     </Button>
-                    <Button x:Name="KeepAwakeBtn" Style="{StaticResource NotchPillButton}" Padding="6,2.5"
-                            Margin="3,0,0,0" Click="OnKeepAwakeClick" ToolTip="一键防休眠（保持屏幕常亮）">
+                    <Button x:Name="KeepAwakeBtn" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="6,0"
+                            Margin="3,0,0,0" Background="#12FFFFFF" Click="OnKeepAwakeClick" ToolTip="一键防休眠（保持屏幕常亮）">
                         <Path x:Name="KeepAwakeIconPath" Data="{StaticResource IconCoffee}" Stroke="#99FFFFFF" StrokeThickness="1.8"
                               Stretch="Uniform" Width="11" Height="10"/>
                     </Button>
@@ -69,9 +70,9 @@
                 <Path Grid.Column="0" Data="{StaticResource IconSun}" Stroke="#FFFACC15" StrokeThickness="1.8"
                       Stretch="Uniform" Width="12" Height="12" VerticalAlignment="Center"/>
                 <controls:SlimSlider x:Name="BrightnessSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="70"
-                                     FillBrush="#FFFACC15" Margin="4,0"/>
+                                     ShowThumb="True" FillBrush="#FFFACC15" Margin="4,0"/>
                 <TextBlock x:Name="BrightnessValueText" Grid.Column="2" Text="70%" FontFamily="Consolas" FontSize="10.5"
-                           Foreground="{StaticResource NotchTextPrimaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                           Foreground="#DBFFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
 
             <!-- Contrast -->
@@ -84,9 +85,9 @@
                 <Path Grid.Column="0" Data="{StaticResource IconContrast}" Stroke="#FF38BDF8" StrokeThickness="1.7"
                       Stretch="Uniform" Width="11.5" Height="11.5" VerticalAlignment="Center"/>
                 <controls:SlimSlider x:Name="ContrastSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="50"
-                                     FillBrush="#FF38BDF8" Margin="4,0"/>
+                                     ShowThumb="True" FillBrush="#FF38BDF8" Margin="4,0"/>
                 <TextBlock x:Name="ContrastValueText" Grid.Column="2" Text="50%" FontFamily="Consolas" FontSize="10.5"
-                           Foreground="{StaticResource NotchTextPrimaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                           Foreground="#DBFFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
 
             <!-- Input Source Switcher -->
@@ -109,10 +110,11 @@
         <Border Grid.Column="1" Background="#1AFFFFFF" Margin="0,4"/>
 
         <!-- Right Pane: Output Device Pills + Master Volume + WASAPI Per-App Volume -->
-        <Grid Grid.Column="2" Margin="10,2,2,2">
+        <Grid Grid.Column="2" Margin="10,3,2,3">
             <Grid.RowDefinitions>
                 <RowDefinition Height="24"/>
-                <RowDefinition Height="22"/>
+                <RowDefinition Height="24"/>
+                <RowDefinition Height="1"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
@@ -122,27 +124,30 @@
             </ScrollViewer>
 
             <!-- Row 1: Master Volume -->
-            <Grid Grid.Row="1" Margin="0,4,0,2">
+            <Grid Grid.Row="1" Margin="0,2,0,3">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="22"/>
+                    <ColumnDefinition Width="20"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="42"/>
                 </Grid.ColumnDefinitions>
-                <Button x:Name="MasterMuteBtn" Grid.Column="0" Style="{StaticResource NotchPillButton}"
-                        Padding="0" Width="20" Height="18" Background="Transparent" Click="OnMasterMuteClick" ToolTip="静音 / 取消静音">
+                <Button x:Name="MasterMuteBtn" Grid.Column="0" Style="{StaticResource NotchCircleButton}"
+                        Width="20" Height="20" Background="Transparent" Click="OnMasterMuteClick" ToolTip="静音 / 取消静音">
                     <Path x:Name="MasterVolumeIcon" Data="{StaticResource IconVolume}" Stroke="#F0FFFFFF" StrokeThickness="1.8"
-                          Stretch="Uniform" Width="13" Height="11"/>
+                          Stretch="Uniform" Width="12.5" Height="11"/>
                 </Button>
                 <controls:SlimSlider x:Name="MasterVolumeSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="50"
-                                     FillBrush="#F2FFFFFF" Margin="4,0"/>
+                                     ShowThumb="True" FillBrush="#F2FFFFFF" Margin="5,0"/>
                 <TextBlock x:Name="MasterVolumeText" Grid.Column="2" Text="50%" FontFamily="Consolas" FontSize="10.5"
-                           Foreground="{StaticResource NotchTextPrimaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                           Foreground="#DBFFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
 
-            <!-- Row 2: Per-App Volume Mixer (WASAPI 0%–100%) -->
-            <Grid Grid.Row="2" Margin="0,4,0,0">
-                <TextBlock x:Name="EmptyAppsHint" Text="暂无正在发声的应用（打开游戏或音乐后自动显示分应用音量）"
-                           FontFamily="{StaticResource NotchFont}" FontSize="10" Foreground="{StaticResource NotchTextMutedBrush}"
+            <!-- Subtle Horizontal Divider (exact Mac MediaDeckView separator) -->
+            <Border Grid.Row="2" Background="#14FFFFFF"/>
+
+            <!-- Row 3: Per-App Volume Mixer (WASAPI 0%–100%) -->
+            <Grid Grid.Row="3" Margin="0,5,0,0">
+                <TextBlock x:Name="EmptyAppsHint" Text="暂无发声应用 · 打开游戏或音乐后自动出现独立音量条"
+                           FontFamily="{StaticResource NotchFont}" FontSize="10.5" Foreground="{StaticResource NotchTextMutedBrush}"
                            VerticalAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
                 <ScrollViewer x:Name="AppSessionsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                     <StackPanel x:Name="AppSessionsPanel"/>

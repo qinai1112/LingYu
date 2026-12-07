@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,6 +13,7 @@ namespace BoringNotchWin.Views
         public event Action? RequestKeyboardActivation;
 
         private bool _initialized;
+        private int _activeMode;
         private string _activeUnitCategory = "长度";
         private string _lastExprResult = "0";
         private string _lastUnitResult = "0";
@@ -29,6 +29,7 @@ namespace BoringNotchWin.Views
 
         private void SwitchSubMode(int mode)
         {
+            _activeMode = mode;
             ExprPanel.Visibility = mode == 0 ? Visibility.Visible : Visibility.Collapsed;
             UnitPanel.Visibility = mode == 1 ? Visibility.Visible : Visibility.Collapsed;
             BasePanel.Visibility = mode == 2 ? Visibility.Visible : Visibility.Collapsed;
@@ -38,8 +39,9 @@ namespace BoringNotchWin.Views
             for (int i = 0; i < btns.Length; i++)
             {
                 bool active = i == mode;
-                btns[i].Background = new SolidColorBrush(active ? Color.FromArgb(62, 56, 189, 248) : Color.FromArgb(20, 255, 255, 255));
-                btns[i].Foreground = new SolidColorBrush(active ? Colors.White : Color.FromArgb(185, 255, 255, 255));
+                btns[i].Background = new SolidColorBrush(active ? Color.FromArgb(44, 255, 255, 255) : Colors.Transparent);
+                btns[i].Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(142, 142, 147));
+                btns[i].FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
         }
 
@@ -52,10 +54,11 @@ namespace BoringNotchWin.Views
                 var btn = new Button
                 {
                     Content = cat,
-                    Style = (Style)FindResource("NotchPillButton"),
-                    Padding = new Thickness(8, 2, 8, 2),
+                    Style = (Style)FindResource("NotchSegmentButton"),
+                    Height = 19,
+                    Padding = new Thickness(8, 0, 8, 0),
                     FontSize = 10,
-                    Margin = new Thickness(0, 0, 4, 2)
+                    Margin = new Thickness(0, 0, 1, 0)
                 };
                 btn.Click += (_, _) => SelectUnitCategory(captured);
                 UnitCategoryPanel.Children.Add(btn);
@@ -71,7 +74,9 @@ namespace BoringNotchWin.Views
                 if (child is Button b)
                 {
                     bool active = string.Equals(b.Content?.ToString(), category, StringComparison.Ordinal);
-                    b.Background = new SolidColorBrush(active ? Color.FromArgb(64, 56, 189, 248) : Color.FromArgb(18, 255, 255, 255));
+                    b.Background = new SolidColorBrush(active ? Color.FromArgb(44, 255, 255, 255) : Colors.Transparent);
+                    b.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(142, 142, 147));
+                    b.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
                 }
             }
 
@@ -165,7 +170,7 @@ namespace BoringNotchWin.Views
                 {
                     CalculatorService.Shared.RecordHistory(ExprInput.Text, res);
                     try { Clipboard.SetText(res); } catch { }
-                    ExprStatusText.Text = "✓ 已复制并存入历史";
+                    ExprStatusText.Text = "已复制并存入历史";
                     RenderCalcHistory();
                 }
             }
@@ -176,23 +181,56 @@ namespace BoringNotchWin.Views
             CalcHistoryPanel.Children.Clear();
             foreach (var h in CalculatorService.Shared.History)
             {
-                var btn = new Button
+                var row = new Border
                 {
-                    Content = $"{h.Expression} = {h.Result}",
-                    Style = (Style)FindResource("NotchTabButton"),
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    FontSize = 10,
-                    Padding = new Thickness(5, 2, 5, 2),
+                    CornerRadius = new CornerRadius(8),
+                    Background = new SolidColorBrush(Color.FromArgb(14, 255, 255, 255)),
+                    Padding = new Thickness(7, 4, 7, 4),
+                    Margin = new Thickness(0, 0, 0, 4),
+                    Cursor = Cursors.Hand,
                     ToolTip = "点击复制结果"
                 };
+                row.Child = new TextBlock
+                {
+                    Text = $"{h.Expression} = {h.Result}",
+                    FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(Color.FromArgb(228, 255, 255, 255)),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
                 string val = h.Result;
-                btn.Click += (_, _) =>
+                row.MouseLeftButtonUp += (_, _) =>
                 {
                     try { Clipboard.SetText(val); } catch { }
-                    ExprStatusText.Text = $"✓ 已复制 {val}";
+                    ExprStatusText.Text = $"已复制 {val}";
                 };
-                CalcHistoryPanel.Children.Add(btn);
+                CalcHistoryPanel.Children.Add(row);
             }
+        }
+
+        private void OnPasteExprClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (!Clipboard.ContainsText()) return;
+                string txt = Clipboard.GetText()?.Trim() ?? "";
+                if (string.IsNullOrEmpty(txt)) return;
+                if (_activeMode == 3)
+                {
+                    WordInput.Text = txt;
+                }
+                else
+                {
+                    SwitchSubMode(0);
+                    ExprInput.Text = txt;
+                }
+            }
+            catch { }
+        }
+
+        private void OnResultAreaClick(object sender, MouseButtonEventArgs e)
+        {
+            try { Clipboard.SetText(_lastExprResult); ExprStatusText.Text = "已复制结果"; } catch { }
         }
 
         private void OnModeExprClick(object sender, RoutedEventArgs e) => SwitchSubMode(0);
@@ -203,7 +241,7 @@ namespace BoringNotchWin.Views
         private void OnInputFocus(object sender, KeyboardFocusChangedEventArgs e) => RequestKeyboardActivation?.Invoke();
         private void OnCopyExprResultClick(object sender, RoutedEventArgs e)
         {
-            try { Clipboard.SetText(_lastExprResult); ExprStatusText.Text = "✓ 已复制结果"; } catch { }
+            try { Clipboard.SetText(_lastExprResult); ExprStatusText.Text = "已复制结果"; } catch { }
         }
         private void OnUnitValueChanged(object sender, TextChangedEventArgs e) => UpdateUnitResult();
         private void OnUnitSelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateUnitResult();

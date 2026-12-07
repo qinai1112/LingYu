@@ -1,10 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using BoringNotchWin.Controls;
 using BoringNotchWin.Models;
@@ -110,15 +110,15 @@ namespace BoringNotchWin.Views
             // Night & KeepAwake visual states
             NightBtnLabel.Text = DisplayState.NightPresetLabel(d.NightPreset);
             NightBtnLabel.Visibility = d.NightModeEnabled ? Visibility.Visible : Visibility.Collapsed;
-            NightIconPath.Fill = new SolidColorBrush(d.NightModeEnabled ? Color.FromRgb(251, 191, 36) : Color.FromArgb(165, 255, 255, 255));
+            NightIconPath.Fill = new SolidColorBrush(d.NightModeEnabled ? Color.FromRgb(251, 191, 36) : Color.FromRgb(142, 142, 147));
             NightToggleBtn.Background = new SolidColorBrush(d.NightModeEnabled ? Color.FromArgb(46, 245, 158, 11) : Color.FromArgb(18, 255, 255, 255));
             NightToggleBtn.Foreground = new SolidColorBrush(d.NightModeEnabled ? Color.FromRgb(251, 191, 36) : Color.FromArgb(190, 255, 255, 255));
             NightCycleBtn.Visibility = d.NightModeEnabled ? Visibility.Visible : Visibility.Collapsed;
 
             KeepAwakeBtn.Background = new SolidColorBrush(d.KeepAwakeEnabled ? Color.FromArgb(46, 250, 204, 21) : Color.FromArgb(18, 255, 255, 255));
-            KeepAwakeIconPath.Stroke = new SolidColorBrush(d.KeepAwakeEnabled ? Color.FromRgb(253, 224, 71) : Color.FromArgb(165, 255, 255, 255));
+            KeepAwakeIconPath.Stroke = new SolidColorBrush(d.KeepAwakeEnabled ? Color.FromRgb(253, 224, 71) : Color.FromRgb(142, 142, 147));
 
-            // Input Source Buttons
+            // Input Source Buttons (matches macOS MediaDeckView cyan border on active)
             InputSourceRow.Opacity = d.SupportsDdc ? 1.0 : 0.4;
             InputButtonsPanel.Children.Clear();
             foreach (var opt in DisplayState.StandardInputs)
@@ -127,13 +127,17 @@ namespace BoringNotchWin.Views
                 var btn = new Button
                 {
                     Content = opt.Label,
-                    Style = (Style)FindResource("NotchPillButton"),
-                    Padding = new Thickness(7, 2, 7, 2),
+                    Style = (Style)FindResource("NotchSegmentButton"),
+                    Height = 21,
+                    Padding = new Thickness(7, 0, 7, 0),
                     FontSize = 9.5,
                     Margin = new Thickness(3, 0, 0, 0),
                     IsEnabled = d.SupportsDdc,
                     Background = new SolidColorBrush(active ? Color.FromArgb(72, 56, 189, 248) : Color.FromArgb(18, 255, 255, 255)),
-                    Foreground = new SolidColorBrush(active ? Colors.White : Color.FromArgb(165, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(active ? Color.FromArgb(150, 56, 189, 248) : Colors.Transparent),
+                    BorderThickness = new Thickness(active ? 0.8 : 0),
+                    Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(142, 142, 147)),
+                    FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
                     ToolTip = $"切换显示器信号源到 {opt.Label}"
                 };
                 int code = opt.VcpCode;
@@ -148,7 +152,7 @@ namespace BoringNotchWin.Views
 
         private void RenderAudioState(AudioState a)
         {
-            // Output Device Pills (clean Mac style without emoji)
+            // Output Device Pills (exact macOS MediaDeckView pills with subtle active border)
             OutputDevicesPanel.Children.Clear();
             foreach (var dev in a.Devices)
             {
@@ -156,11 +160,14 @@ namespace BoringNotchWin.Views
                 {
                     Content = dev.ShortName,
                     Style = (Style)FindResource("NotchPillButton"),
-                    Padding = new Thickness(9, 2.5, 9, 2.5),
+                    MinHeight = 21,
+                    Padding = new Thickness(9, 2, 9, 2),
                     FontSize = 10,
                     Margin = new Thickness(0, 0, 5, 0),
-                    Background = new SolidColorBrush(dev.IsDefault ? Color.FromArgb(50, 255, 255, 255) : Color.FromArgb(15, 255, 255, 255)),
-                    Foreground = new SolidColorBrush(dev.IsDefault ? Colors.White : Color.FromArgb(165, 255, 255, 255)),
+                    Background = new SolidColorBrush(dev.IsDefault ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(15, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(dev.IsDefault ? Color.FromArgb(72, 255, 255, 255) : Colors.Transparent),
+                    BorderThickness = new Thickness(dev.IsDefault ? 0.7 : 0),
+                    Foreground = new SolidColorBrush(dev.IsDefault ? Colors.White : Color.FromRgb(142, 142, 147)),
                     FontWeight = dev.IsDefault ? FontWeights.SemiBold : FontWeights.Normal,
                     ToolTip = $"切换默认输出到：{dev.Name}"
                 };
@@ -200,45 +207,45 @@ namespace BoringNotchWin.Views
 
             foreach (var session in a.AppSessions)
             {
-                var row = new Grid { Margin = new Thickness(0, 1.5, 4, 1.5), Height = 22 };
+                var row = new Grid { Margin = new Thickness(0, 1.5, 4, 1.5), Height = 21 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(84) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(80) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
 
-                // App icon or mute toggle
+                // App icon (rounded 3.5px like macOS AppVolumeRow, zero emoji fallback)
                 if (session.Icon != null)
                 {
-                    var img = new Image
+                    var iconFrame = new Border
                     {
-                        Source = session.Icon,
-                        Width = 14,
-                        Height = 14,
+                        Width = 15,
+                        Height = 15,
+                        CornerRadius = new CornerRadius(3.5),
+                        ClipToBounds = true,
                         VerticalAlignment = VerticalAlignment.Center,
-                        Cursor = Cursors.Hand,
+                        HorizontalAlignment = HorizontalAlignment.Left,
                         Opacity = session.IsMuted ? 0.35 : 1.0,
-                        ToolTip = "点击静音 / 取消静音此应用"
+                        Child = new Image { Source = session.Icon, Stretch = Stretch.Uniform }
                     };
-                    string key = session.Key;
-                    img.MouseLeftButtonUp += async (_, _) =>
-                    {
-                        AudioControlService.Shared.ToggleAppMute(key);
-                        await RefreshAllAsync();
-                    };
-                    Grid.SetColumn(img, 0);
-                    row.Children.Add(img);
+                    Grid.SetColumn(iconFrame, 0);
+                    row.Children.Add(iconFrame);
                 }
                 else
                 {
-                    var dot = new TextBlock
+                    var notePath = new Path
                     {
-                        Text = session.IsMuted ? "🔇" : "♪",
-                        FontSize = 10,
-                        Foreground = new SolidColorBrush(session.IsMuted ? Color.FromRgb(239, 68, 68) : Color.FromRgb(56, 189, 248)),
-                        VerticalAlignment = VerticalAlignment.Center
+                        Data = (Geometry)FindResource("IconMusicNote"),
+                        Stroke = new SolidColorBrush(session.IsMuted ? Color.FromRgb(142, 142, 147) : Color.FromRgb(56, 189, 248)),
+                        StrokeThickness = 1.8,
+                        Stretch = Stretch.Uniform,
+                        Width = 11,
+                        Height = 11,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Left
                     };
-                    Grid.SetColumn(dot, 0);
-                    row.Children.Add(dot);
+                    Grid.SetColumn(notePath, 0);
+                    row.Children.Add(notePath);
                 }
 
                 var nameTxt = new TextBlock
@@ -246,7 +253,8 @@ namespace BoringNotchWin.Views
                     Text = session.AppName,
                     FontFamily = (FontFamily)FindResource("NotchFont"),
                     FontSize = 10.5,
-                    Foreground = new SolidColorBrush(session.IsMuted ? Color.FromArgb(110, 255, 255, 255) : Color.FromArgb(230, 255, 255, 255)),
+                    Foreground = new SolidColorBrush(session.IsMuted ? Color.FromRgb(142, 142, 147) : Color.FromArgb(232, 255, 255, 255)),
+                    FontWeight = session.VolumePercent < 100 && !session.IsMuted ? FontWeights.SemiBold : FontWeights.Normal,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(2, 0, 6, 0),
@@ -255,16 +263,19 @@ namespace BoringNotchWin.Views
                 Grid.SetColumn(nameTxt, 1);
                 row.Children.Add(nameTxt);
 
+                bool adjusted = session.VolumePercent < 100 && !session.IsMuted;
                 var pctTxt = new TextBlock
                 {
-                    Text = session.IsMuted ? "静音" : $"{session.VolumePercent}%",
+                    Text = session.IsMuted ? "0%" : $"{session.VolumePercent}%",
                     FontFamily = new FontFamily("Consolas"),
                     FontSize = 10,
-                    Foreground = new SolidColorBrush(session.IsMuted ? Color.FromRgb(248, 113, 113) : Color.FromArgb(200, 255, 255, 255)),
+                    Foreground = new SolidColorBrush(session.IsMuted
+                        ? Color.FromRgb(142, 142, 147)
+                        : (adjusted ? Color.FromRgb(56, 189, 248) : Color.FromArgb(180, 255, 255, 255))),
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Center,
                     Cursor = Cursors.Hand,
-                    ToolTip = "双击重置为 100%"
+                    ToolTip = "双击恢复 100%"
                 };
 
                 var slider = new SlimSlider
@@ -272,8 +283,11 @@ namespace BoringNotchWin.Views
                     Minimum = 0,
                     Maximum = 100,
                     Value = session.IsMuted ? 0 : session.VolumePercent,
-                    FillBrush = new SolidColorBrush(session.IsMuted ? Color.FromRgb(148, 163, 184) : Color.FromRgb(56, 189, 248)),
-                    Height = 14
+                    ShowThumb = true,
+                    FillBrush = new SolidColorBrush(session.IsMuted
+                        ? Color.FromRgb(142, 142, 147)
+                        : (adjusted ? Color.FromRgb(56, 189, 248) : Color.FromArgb(215, 255, 255, 255))),
+                    Height = 15
                 };
 
                 string appKey = session.Key;
@@ -295,10 +309,37 @@ namespace BoringNotchWin.Views
                     }
                 };
 
+                // Right-side dedicated mute toggle vector button (1:1 macOS AppVolumeRow)
+                var muteBtn = new Button
+                {
+                    Style = (Style)FindResource("NotchCircleButton"),
+                    Width = 18,
+                    Height = 18,
+                    Background = Brushes.Transparent,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    ToolTip = session.IsMuted ? "取消静音" : "仅静音此应用",
+                    Content = new Path
+                    {
+                        Data = (Geometry)FindResource(session.IsMuted ? "IconMute" : "IconVolume"),
+                        Stroke = new SolidColorBrush(session.IsMuted ? Color.FromRgb(239, 68, 68) : Color.FromRgb(142, 142, 147)),
+                        StrokeThickness = 1.8,
+                        Stretch = Stretch.Uniform,
+                        Width = 10.5,
+                        Height = 9.5
+                    }
+                };
+                muteBtn.Click += async (_, _) =>
+                {
+                    AudioControlService.Shared.ToggleAppMute(appKey);
+                    await RefreshAllAsync();
+                };
+
                 Grid.SetColumn(slider, 2);
                 Grid.SetColumn(pctTxt, 3);
+                Grid.SetColumn(muteBtn, 4);
                 row.Children.Add(slider);
                 row.Children.Add(pctTxt);
+                row.Children.Add(muteBtn);
                 AppSessionsPanel.Children.Add(row);
             }
         }

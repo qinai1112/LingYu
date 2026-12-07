@@ -140,7 +140,53 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     }
 
     func seek(to time: Double) async {
-        MRMediaRemoteSetElapsedTimeFunction(time)
+        let clampedTime = max(0, playbackState.duration > 0 ? min(time, playbackState.duration) : time)
+
+        // Primary on macOS 15.4+ / 26.x: invoke entitled mediaremote-adapter.pl seek <microseconds>
+        let adapterOK = await runAdapterSeek(seconds: clampedTime)
+        if !adapterOK {
+            // Fallback 1: direct AppleScript for Apple Music / Spotify when active
+            let bundleID = playbackState.bundleIdentifier
+            if bundleID == "com.apple.Music",
+               !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty {
+                try? await AppleScriptHelper.executeVoid("tell application \"Music\" to set player position to \(clampedTime)")
+            } else if bundleID == "com.spotify.client",
+                      !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty {
+                try? await AppleScriptHelper.executeVoid("tell application \"Spotify\" to set player position to \(clampedTime)")
+            } else {
+                // Fallback 2: direct MediaRemote private C symbol
+                MRMediaRemoteSetElapsedTimeFunction(clampedTime)
+            }
+        }
+
+        // Optimistically update local state so slider & lyrics jump smoothly without snap-back
+        var updated = self.playbackState
+        updated.currentTime = clampedTime
+        updated.lastUpdated = Date()
+        self.playbackState = updated
+    }
+
+    private func runAdapterSeek(seconds: Double) async -> Bool {
+        guard let scriptURL = Bundle.main.url(forResource: "mediaremote-adapter", withExtension: "pl"),
+              let frameworkPath = Bundle.main.privateFrameworksPath?.appending("/MediaRemoteAdapter.framework") else {
+            return false
+        }
+        let micros = Int64((seconds * 1_000_000.0).rounded())
+
+        return await Task.detached(priority: .userInitiated) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+            proc.arguments = [scriptURL.path, frameworkPath, "seek", String(micros)]
+            proc.standardOutput = Pipe()
+            proc.standardError = Pipe()
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                return proc.terminationStatus == 0
+            } catch {
+                return false
+            }
+        }.value
     }
 
     func isActive() -> Bool {

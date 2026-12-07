@@ -957,8 +957,13 @@ class MusicManager: ObservableObject {
     }
 
     func seek(to position: TimeInterval) {
+        let clamped = max(0, songDuration > 0 ? min(position, songDuration) : position)
+        DispatchQueue.main.async {
+            self.elapsedTime = clamped
+            self.timestampDate = Date()
+        }
         Task {
-            await activeController?.seek(to: position)
+            await activeController?.seek(to: clamped)
         }
     }
     func skip(seconds: TimeInterval) {

@@ -336,6 +336,22 @@ final class XPCHelperClient: NSObject {
         }
     }
 
+    nonisolated func captureInteractiveScreenshot() async -> Data? {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            let result: NSData? = try await service.withContinuation { service, continuation in
+                service.captureInteractiveScreenshot { data in
+                    continuation.resume(returning: data)
+                }
+            }
+            return result as Data?
+        } catch {
+            return nil
+        }
+    }
+
     // MARK: - Selected Text Grabbing
 
     nonisolated func readFocusedSelectedText() async -> String? {

@@ -61,6 +61,7 @@ namespace BoringNotchWin.Models
         public double PositionSeconds { get; set; }
         public double DurationSeconds { get; set; }
         public bool HasExactTimeline { get; set; }
+        public bool CanSeek { get; set; }
         public ImageSource? AlbumArt { get; set; }
         public ImageSource? AppIcon { get; set; }
         public Color AccentColor { get; set; } = Color.FromRgb(56, 189, 248);
@@ -230,7 +231,7 @@ namespace BoringNotchWin.Models
             {
                 if (!IsIncoming) return "本机";
                 if (!string.IsNullOrWhiteSpace(SenderName)) return $"来自 {SenderName}";
-                return "来自手机";
+                return "网页发来";
             }
         }
     }

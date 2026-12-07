@@ -1,10 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using BoringNotchWin.Models;
 using BoringNotchWin.Services;
 using Microsoft.Win32;
@@ -65,12 +65,14 @@ namespace BoringNotchWin.Views
 
             if (fileCount > 0 && peer != null)
             {
-                SendPeerBtn.Content = $"⚡ 直传给 {peer.DeviceName}";
+                SendPeerIcon.Data = (Geometry)FindResource("IconBolt");
+                SendPeerText.Text = $"直传 {peer.DeviceName}";
                 SendPeerBtn.Visibility = Visibility.Visible;
             }
             else if (fileCount > 0)
             {
-                SendPeerBtn.Content = "📡 发到快传";
+                SendPeerIcon.Data = (Geometry)FindResource("IconWifi");
+                SendPeerText.Text = "发到快传";
                 SendPeerBtn.Visibility = Visibility.Visible;
             }
             else
@@ -83,16 +85,27 @@ namespace BoringNotchWin.Views
         {
             var card = new Border
             {
-                Width = 114,
+                Width = 112,
                 Height = 96,
-                Margin = new Thickness(0, 0, 7, 0),
-                CornerRadius = new CornerRadius(10),
-                Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+                Margin = new Thickness(0, 0, 8, 0),
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(7, 6, 7, 6),
                 Cursor = Cursors.Hand,
-                ToolTip = $"{item.FilePath}\n按住拖动可拖出到其他应用，双击定位原文件"
+                ToolTip = $"{item.FilePath}\n按住拖动可拖出到其他应用，双击在资源管理器中定位"
+            };
+
+            card.MouseEnter += (_, _) =>
+            {
+                card.Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
+                card.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 255, 255, 255));
+            };
+            card.MouseLeave += (_, _) =>
+            {
+                card.Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255));
+                card.BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
             };
 
             var grid = new Grid();
@@ -100,25 +113,28 @@ namespace BoringNotchWin.Views
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // Top row: icon + remove button
             var topGrid = new Grid();
             if (item.Icon != null)
             {
                 topGrid.Children.Add(new Image
                 {
                     Source = item.Icon,
-                    Width = 28,
-                    Height = 28,
+                    Width = 30,
+                    Height = 30,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 });
             }
             else
             {
-                topGrid.Children.Add(new TextBlock
+                topGrid.Children.Add(new Path
                 {
-                    Text = item.IsDirectory ? "📁" : "📄",
-                    FontSize = 22,
+                    Data = (Geometry)FindResource(item.IsDirectory ? "IconFolder" : "IconFile"),
+                    Stroke = new SolidColorBrush(item.IsDirectory ? Color.FromRgb(56, 189, 248) : Color.FromArgb(200, 255, 255, 255)),
+                    StrokeThickness = 1.7,
+                    Stretch = Stretch.Uniform,
+                    Width = 24,
+                    Height = 24,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 });
@@ -126,15 +142,23 @@ namespace BoringNotchWin.Views
 
             var removeBtn = new Button
             {
-                Content = "×",
-                Width = 16,
-                Height = 16,
-                FontSize = 10,
-                Padding = new Thickness(0),
+                Width = 17,
+                Height = 17,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
+                Background = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(55, 255, 255, 255)),
                 Style = (Style)FindResource("NotchCircleButton"),
-                ToolTip = "移出暂存架"
+                ToolTip = "移出暂存架",
+                Content = new Path
+                {
+                    Data = (Geometry)FindResource("IconClose"),
+                    Stroke = Brushes.White,
+                    StrokeThickness = 2.2,
+                    Stretch = Stretch.Uniform,
+                    Width = 7.5,
+                    Height = 7.5
+                }
             };
             string id = item.Id;
             removeBtn.Click += (_, ev) =>
@@ -165,7 +189,7 @@ namespace BoringNotchWin.Views
                 Text = item.FormattedSize,
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 9,
-                Foreground = new SolidColorBrush(Color.FromArgb(145, 255, 255, 255)),
+                Foreground = new SolidColorBrush(Color.FromRgb(142, 142, 147)),
                 TextAlignment = TextAlignment.Center
             };
             Grid.SetRow(sizeBlock, 2);
@@ -207,8 +231,8 @@ namespace BoringNotchWin.Views
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 e.Effects = DragDropEffects.Copy;
-                DropContainer.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248));
-                DropContainer.Background = new SolidColorBrush(Color.FromArgb(35, 56, 189, 248));
+                DropDashedRect.Stroke = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+                DropDashedRect.Fill = new SolidColorBrush(Color.FromArgb(30, 56, 189, 248));
             }
             else
             {
@@ -237,8 +261,8 @@ namespace BoringNotchWin.Views
 
         private void ResetDropHighlight()
         {
-            DropContainer.BorderBrush = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
-            DropContainer.Background = new SolidColorBrush(Color.FromArgb(13, 255, 255, 255));
+            DropDashedRect.Stroke = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255));
+            DropDashedRect.Fill = new SolidColorBrush(Color.FromArgb(8, 255, 255, 255));
         }
 
         private void OnAddFilesClick(object sender, RoutedEventArgs e)

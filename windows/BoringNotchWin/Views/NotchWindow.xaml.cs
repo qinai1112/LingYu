@@ -15,10 +15,10 @@ namespace BoringNotchWin.Views
 {
     public partial class NotchWindow : Window
     {
-        private const double ExpandedWidth = 676;
-        private const double ExpandedHeight = 204;
-        private const double CollapsedPillWidth = 248;
-        private const double CollapsedLyricsWidth = 356;
+        private const double ExpandedWidth = 684;
+        private const double ExpandedHeight = 208;
+        private const double CollapsedPillWidth = 250;
+        private const double CollapsedLyricsWidth = 360;
         private const double CollapsedPillHeight = 32;
         private const double PeekWidth = 116;
         private const double PeekHeight = 8;
@@ -116,6 +116,9 @@ namespace BoringNotchWin.Views
                 UpdateClosedBanner();
             });
         }
+
+        private static bool IsDropTargetTab(NotchTab tab) =>
+            tab == NotchTab.Shelf || tab == NotchTab.Convert || tab == NotchTab.Transfer;
 
         private void OnSourceInitialized(object? sender, EventArgs e)
         {
@@ -225,7 +228,7 @@ namespace BoringNotchWin.Views
                 CollapsedHost.Visibility = Visibility.Collapsed;
                 ExpandedHost.Visibility = Visibility.Visible;
                 UpdateIndicators();
-                AnimateIslandSize(ExpandedWidth, ExpandedHeight, 24);
+                AnimateIslandSize(ExpandedWidth, ExpandedHeight, 22);
             }
             else
             {
@@ -415,17 +418,20 @@ namespace BoringNotchWin.Views
             foreach (var (t, btn) in tabButtons)
             {
                 bool active = t == tab;
-                btn.Background = new SolidColorBrush(active ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
-                btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromArgb(148, 255, 255, 255));
+                // Matches macOS secondarySystemFill (#28FFFFFF) + crisp pure white active label
+                btn.Background = new SolidColorBrush(active ? Color.FromArgb(42, 255, 255, 255) : Colors.Transparent);
+                btn.BorderBrush = Brushes.Transparent;
+                btn.BorderThickness = new Thickness(0);
+                btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(142, 142, 147));
                 btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
 
             bool deckActive = tab == NotchTab.MediaDeck;
-            MediaDeckBtn.Background = new SolidColorBrush(deckActive ? Color.FromArgb(52, 255, 255, 255) : Color.FromArgb(20, 255, 255, 255));
-            MediaDeckIcon.Stroke = new SolidColorBrush(deckActive ? Color.FromRgb(56, 189, 248) : Color.FromArgb(240, 255, 255, 255));
+            MediaDeckBtn.Background = new SolidColorBrush(deckActive ? Color.FromArgb(51, 255, 255, 255) : Colors.Transparent);
+            MediaDeckIcon.Stroke = new SolidColorBrush(deckActive ? Color.FromRgb(56, 189, 248) : Color.FromArgb(245, 255, 255, 255));
         }
 
-        // MARK: - Hover & Spring-Loaded Drag-and-Drop (1:1 macOS TabSpringLoadDropDelegate)
+        // MARK: - Hover & Spring-Loaded Drag-and-Drop (ONLY Shelf / Convert / Transfer, 1:1 macOS)
 
         private void OnIslandMouseEnter(object sender, MouseEventArgs e)
         {
@@ -462,7 +468,7 @@ namespace BoringNotchWin.Views
                 if (!_isExpanded)
                 {
                     SetExpanded(true);
-                    if (_currentTab != NotchTab.Transfer && _currentTab != NotchTab.Shelf && _currentTab != NotchTab.Convert)
+                    if (!IsDropTargetTab(_currentTab))
                     {
                         SelectTab(NotchTab.Shelf);
                     }
@@ -494,36 +500,63 @@ namespace BoringNotchWin.Views
             if (!e.Data.GetDataPresent(DataFormats.FileDrop) && !e.Data.GetDataPresent(DataFormats.UnicodeText))
                 return;
 
+            if (sender is not Button btn || btn.Tag is not string tag ||
+                !Enum.TryParse<NotchTab>(tag, out var targetTab) || !IsDropTargetTab(targetTab))
+            {
+                e.Effects = DragDropEffects.None;
+                return;
+            }
+
             _isDragOverNotch = true;
             _hoverCloseTimer.Stop();
             if (!_isExpanded) SetExpanded(true);
 
-            if (sender is Button btn && btn.Tag is string tag && Enum.TryParse<NotchTab>(tag, out var targetTab))
+            if (_currentTab != targetTab)
             {
-                if (_currentTab != targetTab)
-                {
-                    SelectTab(targetTab);
-                }
+                SelectTab(targetTab);
             }
+
+            btn.BorderBrush = new SolidColorBrush(Color.FromArgb(145, 56, 189, 248));
+            btn.BorderThickness = new Thickness(1);
             e.Effects = DragDropEffects.Copy;
             e.Handled = true;
         }
 
         private void OnTabDragOver(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText))
+            if (sender is Button btn && btn.Tag is string tag &&
+                Enum.TryParse<NotchTab>(tag, out var targetTab) && IsDropTargetTab(targetTab) &&
+                (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText)))
             {
                 e.Effects = DragDropEffects.Copy;
                 e.Handled = true;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
+        }
+
+        private void OnTabDragLeave(object sender, DragEventArgs e)
+        {
+            if (sender is Button btn)
+            {
+                btn.BorderBrush = Brushes.Transparent;
+                btn.BorderThickness = new Thickness(0);
             }
         }
 
         private async void OnTabDrop(object sender, DragEventArgs e)
         {
             _isDragOverNotch = false;
-            if (sender is not Button btn || btn.Tag is not string tag || !Enum.TryParse<NotchTab>(tag, out var targetTab))
+            if (sender is not Button btn || btn.Tag is not string tag ||
+                !Enum.TryParse<NotchTab>(tag, out var targetTab) || !IsDropTargetTab(targetTab))
+            {
                 return;
+            }
 
+            btn.BorderBrush = Brushes.Transparent;
+            btn.BorderThickness = new Thickness(0);
             SelectTab(targetTab);
 
             if (e.Data.GetDataPresent(DataFormats.FileDrop) &&

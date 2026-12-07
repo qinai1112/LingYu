@@ -39,6 +39,8 @@ namespace BoringNotchWin.Services
         private double _estimatedPosition;
         private DateTime _lastTickUtc = DateTime.UtcNow;
         private bool _usingFallbackWindowPlayer;
+        private DateTime _seekHoldUntilUtc = DateTime.MinValue;
+        private double _seekHoldPosition;
 
         public MusicTrackInfo CurrentTrack { get; private set; } = new MusicTrackInfo();
         public event Action<MusicTrackInfo>? TrackUpdated;
@@ -62,6 +64,16 @@ namespace BoringNotchWin.Services
                     _cachedAccent = ExtractAccentColor(bmp);
                     CurrentTrack.AlbumArt = bmp;
                     CurrentTrack.AccentColor = _cachedAccent;
+                    TrackUpdated?.Invoke(CurrentTrack);
+                }
+            };
+
+            LyricsService.Shared.FallbackDurationLoaded += (trackKey, durSec) =>
+            {
+                if (string.Equals(CurrentTrack.TrackKey, trackKey, StringComparison.Ordinal) &&
+                    CurrentTrack.DurationSeconds <= 1 && durSec > 1)
+                {
+                    CurrentTrack.DurationSeconds = durSec;
                     TrackUpdated?.Invoke(CurrentTrack);
                 }
             };
@@ -120,7 +132,7 @@ namespace BoringNotchWin.Services
                     }
                 }
 
-                // Attach cached NetEase fallback cover if SMTC/window lacked artwork
+                // Attach cached NetEase fallback cover / duration if SMTC/window lacked them
                 if (next.HasTrack && next.AlbumArt == null)
                 {
                     var fallback = LyricsService.Shared.GetCachedFallbackCover(next.TrackKey);
@@ -128,6 +140,14 @@ namespace BoringNotchWin.Services
                     {
                         next.AlbumArt = fallback;
                         next.AccentColor = ExtractAccentColor(fallback);
+                    }
+                }
+                if (next.HasTrack && next.DurationSeconds <= 1)
+                {
+                    double fallbackDur = LyricsService.Shared.GetCachedFallbackDuration(next.TrackKey);
+                    if (fallbackDur > 1)
+                    {
+                        next.DurationSeconds = fallbackDur;
                     }
                 }
 
@@ -167,13 +187,23 @@ namespace BoringNotchWin.Services
 
             var playback = session.GetPlaybackInfo();
             bool isPlaying = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            bool canSeek = playback?.Controls?.IsPlaybackPositionEnabled == true;
 
             var timeline = session.GetTimelineProperties();
-            double duration = timeline != null ? Math.Max(0, timeline.EndTime.TotalSeconds) : 0;
-            double pos = timeline != null ? Math.Max(0, timeline.Position.TotalSeconds) : 0;
+            double startSec = timeline != null ? Math.Max(0, timeline.StartTime.TotalSeconds) : 0;
+            double endSec = timeline != null ? Math.Max(0, timeline.EndTime.TotalSeconds) : 0;
+            double duration = endSec > startSec ? (endSec - startSec) : endSec;
+            double pos = timeline != null ? Math.Max(0, timeline.Position.TotalSeconds - startSec) : 0;
             bool hasExactTimeline = false;
 
-            if (timeline != null && duration > 1.0)
+            if (DateTime.UtcNow < _seekHoldUntilUtc)
+            {
+                if (isPlaying) _seekHoldPosition += dt;
+                pos = duration > 1 ? Math.Clamp(_seekHoldPosition, 0, duration) : Math.Max(0, _seekHoldPosition);
+                _estimatedPosition = pos;
+                hasExactTimeline = duration > 1;
+            }
+            else if (timeline != null && duration > 1.0)
             {
                 hasExactTimeline = true;
                 if (isPlaying && timeline.LastUpdatedTime.Year > 2000)
@@ -226,6 +256,7 @@ namespace BoringNotchWin.Services
                 PositionSeconds = pos,
                 DurationSeconds = duration,
                 HasExactTimeline = hasExactTimeline,
+                CanSeek = canSeek,
                 AlbumArt = art,
                 AppIcon = appIcon,
                 AccentColor = accent
@@ -528,19 +559,58 @@ namespace BoringNotchWin.Services
             Win32Native.SendMediaKey(Win32Native.VK_MEDIA_PREV_TRACK);
         }
 
-        public async Task SeekAsync(double seconds)
+        public async Task<(bool Success, string? Message)> SeekAsync(double seconds)
         {
             try
             {
+                double clamped = Math.Max(0, CurrentTrack.DurationSeconds > 1
+                    ? Math.Min(seconds, CurrentTrack.DurationSeconds)
+                    : seconds);
+
                 if (_activeSession != null && !_usingFallbackWindowPlayer)
                 {
-                    long ticks = TimeSpan.FromSeconds(Math.Max(0, seconds)).Ticks;
-                    await _activeSession.TryChangePlaybackPositionAsync(ticks);
-                    _estimatedPosition = seconds;
-                    _ = RefreshOnceAsync();
+                    var timeline = _activeSession.GetTimelineProperties();
+                    long startTicks = timeline?.StartTime.Ticks ?? 0;
+                    long targetTicks = startTicks + TimeSpan.FromSeconds(clamped).Ticks;
+
+                    if (timeline != null && timeline.MaxSeekTime > timeline.MinSeekTime)
+                    {
+                        targetTicks = Math.Clamp(targetTicks, timeline.MinSeekTime.Ticks, timeline.MaxSeekTime.Ticks);
+                    }
+
+                    bool ok = await _activeSession.TryChangePlaybackPositionAsync(targetTicks);
+
+                    // Some Electron players (e.g. Chromium/NetEase) expect 0-based ticks regardless of StartTime
+                    if (!ok && startTicks != 0)
+                    {
+                        long zeroBasedTicks = TimeSpan.FromSeconds(clamped).Ticks;
+                        ok = await _activeSession.TryChangePlaybackPositionAsync(zeroBasedTicks);
+                    }
+
+                    if (ok)
+                    {
+                        _estimatedPosition = clamped;
+                        _seekHoldPosition = clamped;
+                        _seekHoldUntilUtc = DateTime.UtcNow.AddSeconds(1.5);
+                        CurrentTrack.PositionSeconds = clamped;
+                        TrackUpdated?.Invoke(CurrentTrack);
+                        _ = Task.Run(async () =>
+                        {
+                            await Task.Delay(260);
+                            await RefreshOnceAsync();
+                        });
+                        return (true, null);
+                    }
+
+                    return (false, $"{CurrentTrack.SourceApp} 暂不支持系统进度跳转");
                 }
+
+                return (false, "当前播放器未接入系统进度控制");
             }
-            catch { }
+            catch
+            {
+                return (false, "进度跳转未生效");
+            }
         }
 
         public void Dispose()

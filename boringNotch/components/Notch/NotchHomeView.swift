@@ -531,7 +531,10 @@ struct MusicSliderView: View {
             .font(.caption)
         }
         .onChange(of: currentDate) {
-           guard !dragging, timestampDate.timeIntervalSince(lastDragged) > -1 else { return }
+            guard !dragging else { return }
+            if currentDate.timeIntervalSince(lastDragged) < 0.85 && timestampDate <= lastDragged {
+                return
+            }
             sliderValue = MusicManager.shared.estimatedPlaybackPosition(at: currentDate)
         }
     }
@@ -561,9 +564,9 @@ struct CustomSlider: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width
+            let width = max(1, geometry.size.width)
             let height = CGFloat(dragging ? 9 : 5)
-            let rangeSpan = range.upperBound - range.lowerBound
+            let rangeSpan = max(0, range.upperBound - range.lowerBound)
 
             let progress = rangeSpan == .zero ? 0 : (value - range.lowerBound) / rangeSpan
             let filledTrackWidth = min(max(progress, 0), 1) * width

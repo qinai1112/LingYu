@@ -37,12 +37,14 @@ namespace BoringNotchWin.Services
 
         private readonly ConcurrentDictionary<string, List<LyricLine>> _cache = new();
         private readonly ConcurrentDictionary<string, ImageSource?> _coverCache = new();
+        private readonly ConcurrentDictionary<string, double> _durationCache = new();
         private CancellationTokenSource? _activeFetchCts;
         private string _currentTrackKey = "";
         private List<LyricLine> _currentLines = new();
 
         public event Action<List<LyricLine>>? LyricsLoaded;
         public event Action<string, ImageSource>? FallbackCoverLoaded;
+        public event Action<string, double>? FallbackDurationLoaded;
 
         static LyricsService()
         {
@@ -54,6 +56,11 @@ namespace BoringNotchWin.Services
         public ImageSource? GetCachedFallbackCover(string trackKey)
         {
             return _coverCache.TryGetValue(trackKey, out var bmp) ? bmp : null;
+        }
+
+        public double GetCachedFallbackDuration(string trackKey)
+        {
+            return _durationCache.TryGetValue(trackKey, out var sec) ? sec : 0;
         }
 
         public void RequestLyricsForTrack(MusicTrackInfo track, bool needsFallbackCover = false)
@@ -140,32 +147,41 @@ namespace BoringNotchWin.Services
             bool preferChineseSource = ContainsChineseOnly($"{title} {artist}");
             List<LyricLine>? lines = null;
             string? coverUrl = null;
+            double fallbackDuration = 0;
 
             if (preferChineseSource)
             {
-                // Chinese songs: prefer NetEase first (authentic Simplified Chinese + album cover)
+                // Chinese songs: prefer NetEase first (authentic Simplified Chinese + album cover + duration)
                 var ne = await TryFetchFromNetEaseAsync(title, artist, ct);
                 lines = ne.Lines;
                 coverUrl = ne.CoverUrl;
+                fallbackDuration = ne.DurationSeconds;
 
                 if ((lines == null || lines.Count == 0) && !ct.IsCancellationRequested)
                 {
-                    lines = await TryFetchFromLrcLibAsync(title, artist, album, duration, ct);
+                    lines = await TryFetchFromLrcLibAsync(title, artist, album, duration > 1 ? duration : fallbackDuration, ct);
                 }
             }
             else
             {
                 // Foreign tracks: try LRCLIB first (pure original), then NetEase original lrc (lv=1, tv=0)
                 lines = await TryFetchFromLrcLibAsync(title, artist, album, duration, ct);
-                if ((lines == null || lines.Count == 0 || needsFallbackCover) && !ct.IsCancellationRequested)
+                if ((lines == null || lines.Count == 0 || needsFallbackCover || duration <= 1) && !ct.IsCancellationRequested)
                 {
                     var ne = await TryFetchFromNetEaseAsync(title, artist, ct);
                     if (lines == null || lines.Count == 0) lines = ne.Lines;
                     coverUrl = ne.CoverUrl;
+                    fallbackDuration = ne.DurationSeconds;
                 }
             }
 
             if (ct.IsCancellationRequested) return;
+
+            if (fallbackDuration > 1)
+            {
+                _durationCache[key] = fallbackDuration;
+                FallbackDurationLoaded?.Invoke(key, fallbackDuration);
+            }
 
             lines ??= new List<LyricLine>();
             NormalizeChineseLinesToSimplified(lines);
@@ -331,7 +347,7 @@ namespace BoringNotchWin.Services
             return null;
         }
 
-        private static async Task<(List<LyricLine>? Lines, string? CoverUrl)> TryFetchFromNetEaseAsync(
+        private static async Task<(List<LyricLine>? Lines, string? CoverUrl, double DurationSeconds)> TryFetchFromNetEaseAsync(
             string title, string artist, CancellationToken ct, bool fetchLyrics = true)
         {
             try
@@ -342,7 +358,7 @@ namespace BoringNotchWin.Services
                 searchReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
 
                 using var searchResp = await Http.SendAsync(searchReq, ct);
-                if (!searchResp.IsSuccessStatusCode) return (null, null);
+                if (!searchResp.IsSuccessStatusCode) return (null, null, 0);
 
                 string searchJson = await searchResp.Content.ReadAsStringAsync(ct);
                 using var searchDoc = JsonDocument.Parse(searchJson);
@@ -350,16 +366,21 @@ namespace BoringNotchWin.Services
                     !resEl.TryGetProperty("songs", out var songsEl) ||
                     songsEl.ValueKind != JsonValueKind.Array)
                 {
-                    return (null, null);
+                    return (null, null, 0);
                 }
 
                 long songId = 0;
                 string? coverUrl = null;
+                double durationSeconds = 0;
                 foreach (var song in songsEl.EnumerateArray())
                 {
                     if (song.TryGetProperty("id", out var idEl) && idEl.TryGetInt64(out long id))
                     {
                         songId = id;
+                        if (song.TryGetProperty("duration", out var durEl) && durEl.TryGetDouble(out double durMs) && durMs > 1000)
+                        {
+                            durationSeconds = durMs / 1000.0;
+                        }
                         if (song.TryGetProperty("album", out var albEl))
                         {
                             if (albEl.TryGetProperty("picUrl", out var picEl) && picEl.ValueKind == JsonValueKind.String)
@@ -377,7 +398,7 @@ namespace BoringNotchWin.Services
                         break;
                     }
                 }
-                if (songId <= 0) return (null, null);
+                if (songId <= 0) return (null, null, 0);
 
                 // If search API didn't include picUrl, fetch song detail to grab official album picUrl
                 if (string.IsNullOrWhiteSpace(coverUrl))
@@ -385,7 +406,7 @@ namespace BoringNotchWin.Services
                     coverUrl = await TryFetchNetEaseSongCoverAsync(songId, ct);
                 }
 
-                if (!fetchLyrics) return (null, coverUrl);
+                if (!fetchLyrics) return (null, coverUrl, durationSeconds);
 
                 // Request original lrc only (lv=1, tv=0)
                 string lyricUrl = $"https://music.163.com/api/song/lyric?id={songId}&lv=1&kv=-1&tv=0";
@@ -393,7 +414,7 @@ namespace BoringNotchWin.Services
                 lrcReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
 
                 using var lrcResp = await Http.SendAsync(lrcReq, ct);
-                if (!lrcResp.IsSuccessStatusCode) return (null, coverUrl);
+                if (!lrcResp.IsSuccessStatusCode) return (null, coverUrl, durationSeconds);
 
                 string lrcJson = await lrcResp.Content.ReadAsStringAsync(ct);
                 using var lrcDoc = JsonDocument.Parse(lrcJson);
@@ -402,13 +423,13 @@ namespace BoringNotchWin.Services
                     textEl.ValueKind == JsonValueKind.String)
                 {
                     string raw = textEl.GetString() ?? "";
-                    return (ParseLrc(raw), coverUrl);
+                    return (ParseLrc(raw), coverUrl, durationSeconds);
                 }
-                return (null, coverUrl);
+                return (null, coverUrl, durationSeconds);
             }
             catch
             {
-                return (null, null);
+                return (null, null, 0);
             }
         }
 

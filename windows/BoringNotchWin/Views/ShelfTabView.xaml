@@ -5,6 +5,7 @@
              DragOver="OnDragOver"
              DragLeave="OnDragLeave"
              Drop="OnDrop">
+    <!-- 1:1 macOS ShelfView dashed drop-zone aesthetic -->
     <Grid Margin="4,2,4,2">
         <Grid.RowDefinitions>
             <RowDefinition Height="24"/>
@@ -12,7 +13,7 @@
         </Grid.RowDefinitions>
 
         <!-- Top Action Bar -->
-        <Grid Grid.Row="0" Margin="0,0,0,4">
+        <Grid Grid.Row="0" Margin="0,0,0,5">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="CountText" Text="暂存架 · 拖拽文件至此临时存放"
                            FontFamily="{StaticResource NotchFont}" FontSize="10.5"
@@ -22,25 +23,51 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button x:Name="SendPeerBtn" Content="⚡ 发给附近设备" Style="{StaticResource NotchPillButton}"
+                <Button x:Name="SendPeerBtn" Style="{StaticResource NotchPillButton}"
                         Padding="8,2" FontSize="10" Margin="0,0,4,0" Visibility="Collapsed"
-                        Background="#2E38BDF8" Foreground="#FFBAE6FD" Click="OnSendToPeerClick"
-                        ToolTip="免扫码直传暂存架里的全部文件给附近灵动岛"/>
-                <Button Content="+ 添加文件" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
-                        Click="OnAddFilesClick"/>
-                <Button x:Name="ClearBtn" Content="清空" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
-                        Margin="4,0,0,0" Visibility="Collapsed" Click="OnClearClick" ToolTip="仅移除暂存列表，不删除原文件"/>
+                        Background="#3D38BDF8" BorderBrush="#8C38BDF8" BorderThickness="0.7"
+                        Foreground="#FFFFFFFF" Click="OnSendToPeerClick"
+                        ToolTip="免扫码直传暂存架里的全部文件给附近灵动岛">
+                    <StackPanel Orientation="Horizontal">
+                        <Path x:Name="SendPeerIcon" Data="{StaticResource IconBolt}" Fill="#FFFFFFFF"
+                              Stretch="Uniform" Width="8.5" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="SendPeerText" Text="直传附近设备" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
+                        Click="OnAddFilesClick">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconPlus}" Stroke="#E8FFFFFF" StrokeThickness="2"
+                              Stretch="Uniform" Width="9" Height="9" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="添加文件" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="ClearBtn" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
+                        Margin="4,0,0,0" Visibility="Collapsed"
+                        Background="#24EF4444" Foreground="#F0F87171" Click="OnClearClick"
+                        ToolTip="仅移除暂存列表，不删除原文件">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconTrash}" Stroke="#F0F87171" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="清空" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </StackPanel>
         </Grid>
 
-        <!-- Drop Zone & File Cards -->
-        <Border x:Name="DropContainer" Grid.Row="1" Background="#0DFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="12" Padding="6">
-            <Grid>
+        <!-- Mac-style Dashed Drop Zone & File Cards -->
+        <Grid Grid.Row="1">
+            <Rectangle x:Name="DropDashedRect" RadiusX="14" RadiusY="14"
+                       Fill="#08FFFFFF" Stroke="#22FFFFFF" StrokeThickness="1.5" StrokeDashArray="5 4"/>
+
+            <Grid Margin="8,6">
                 <StackPanel x:Name="EmptyPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Path Data="{StaticResource IconShelf}" Fill="#66FFFFFF" Stretch="Uniform" Width="24" Height="20"
+                    <Path Data="{StaticResource IconShelf}" Fill="#88FFFFFF" Stretch="Uniform" Width="24" Height="20"
                           HorizontalAlignment="Center" Margin="0,0,0,6"/>
-                    <TextBlock Text="拖拽任意文件到这里暂存" FontFamily="{StaticResource NotchFont}" FontSize="12"
-                               Foreground="{StaticResource NotchTextSecondaryBrush}" HorizontalAlignment="Center"/>
+                    <TextBlock Text="拖拽任意文件到这里暂存" FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="Medium"
+                               Foreground="#CCFFFFFF" HorizontalAlignment="Center"/>
                     <TextBlock Text="支持拖出到任意软件 · 可一键局域网直传给 Mac / 手机 · 绝不删除原文件"
                                FontFamily="{StaticResource NotchFont}" FontSize="10"
                                Foreground="{StaticResource NotchTextMutedBrush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
@@ -50,6 +77,6 @@
                     <StackPanel x:Name="ItemsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
                 </ScrollViewer>
             </Grid>
-        </Border>
+        </Grid>
     </Grid>
 </UserControl>

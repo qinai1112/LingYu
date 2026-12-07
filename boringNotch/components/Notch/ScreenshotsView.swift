@@ -176,6 +176,25 @@ struct ScreenshotsView: View {
                 .buttonStyle(.plain)
                 .help("清空全部截图")
             }
+
+            // Primary Start Screenshot button (mirrors 录屏's "开始录制" button)
+            Button {
+                manager.startInteractiveScreenshot()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "camera.viewfinder")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(manager.isTakingScreenshot ? "截屏中…" : "开始截屏")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(Color.effectiveAccent.opacity(manager.isTakingScreenshot ? 0.55 : 0.90)))
+            }
+            .buttonStyle(.plain)
+            .disabled(manager.isTakingScreenshot)
+            .help("手动框选截屏（拖选区域 · 按空格截窗口 · 按 Esc 取消 · 自动吸入灵动岛不堆桌面）")
         }
         .frame(height: 22)
     }
@@ -186,11 +205,11 @@ struct ScreenshotsView: View {
                 .font(.system(size: 24, weight: .light))
                 .foregroundStyle(.white.opacity(0.75))
 
-            Text(manager.isCapturing ? "截图后会自动吸入这里" : "开启上方「接管截图」后，截图将自动吸入这里")
+            Text(manager.isCapturing ? "点击右上角「开始截屏」，或按快捷键截图自动吸入这里" : "点击右上角「开始截屏」，或开启「接管」自动吸入系统截图")
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundStyle(.white.opacity(0.85))
 
-            Text("使用 ⌘⇧3 / ⌘⇧4 / ⌘⇧5 截图 · 不堆桌面 · 直接拖放或一键复制")
+            Text("支持直接点击截屏或 ⌘⇧3 / ⌘⇧4 / ⌘⇧5 · 不堆桌面 · 直接拖放或一键复制")
                 .font(.system(size: 10.5))
                 .foregroundStyle(.gray)
         }

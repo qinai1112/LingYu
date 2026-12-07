@@ -1,50 +1,85 @@
 <UserControl x:Class="BoringNotchWin.Views.ClipboardTabView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 1:1 macOS ClipboardView: Segmented filter bar + horizontal 164x104 card gallery -->
     <Grid Margin="4,2,4,2">
         <Grid.RowDefinitions>
-            <RowDefinition Height="26"/>
+            <RowDefinition Height="24"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Search & Actions -->
-        <Grid Grid.Row="0" Margin="0,0,0,4">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="210"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
+        <!-- Row 0: Filter Segmented Control + Compact Search + Actions -->
+        <Grid Grid.Row="0" Margin="0,0,0,5">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Mac-style Segmented Filter Pill Container -->
+                <Border Background="#10FFFFFF" CornerRadius="10" Padding="2">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="FilterAllBtn" Content="全部" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Click="OnFilterAllClick"/>
+                        <Button x:Name="FilterPinnedBtn" Content="收藏" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnFilterPinnedClick"/>
+                        <Button x:Name="FilterImagesBtn" Content="图片" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnFilterImagesClick"/>
+                    </StackPanel>
+                </Border>
 
-            <TextBox x:Name="SearchBox" Grid.Column="0" Style="{StaticResource NotchTextBox}"
-                     Height="24" FontSize="10.5"
-                     GotKeyboardFocus="OnSearchFocus"
-                     TextChanged="OnSearchTextChanged"
-                     ToolTip="搜索剪贴板文字历史"/>
+                <!-- Compact Search Input -->
+                <Grid Width="136" Margin="6,0,0,0" VerticalAlignment="Center">
+                    <TextBox x:Name="SearchBox" Style="{StaticResource NotchTextBox}"
+                             Height="22" FontSize="10" Padding="20,1,6,1"
+                             GotKeyboardFocus="OnSearchFocus"
+                             TextChanged="OnSearchTextChanged"
+                             ToolTip="搜索剪贴板文字历史"/>
+                    <Path Data="{StaticResource IconSearch}" Stroke="#68FFFFFF" StrokeThickness="1.8"
+                          Stretch="Uniform" Width="9.5" Height="9.5" HorizontalAlignment="Left" VerticalAlignment="Center"
+                          Margin="7,0,0,0" IsHitTestVisible="False"/>
+                    <TextBlock x:Name="SearchPlaceholder" Text="搜索…" FontFamily="{StaticResource NotchFont}" FontSize="10"
+                               Foreground="{StaticResource NotchTextMutedBrush}" VerticalAlignment="Center" Margin="22,0,0,0" IsHitTestVisible="False"/>
+                </Grid>
 
-            <StackPanel x:Name="SearchPlaceholder" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="9,0,0,0" IsHitTestVisible="False">
-                <Path Data="{StaticResource IconSearch}" Stroke="#66FFFFFF" StrokeThickness="2" Stretch="Uniform" Width="10" Height="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                <TextBlock Text="搜索剪贴板历史…"
-                           FontFamily="{StaticResource NotchFont}" FontSize="10.5"
-                           Foreground="{StaticResource NotchTextMutedBrush}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="CountLabel" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                           Foreground="#8E8E93" VerticalAlignment="Center" Margin="7,0,0,0"/>
+                <TextBlock x:Name="StatusText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10"
+                           Foreground="#FF4ADE80" VerticalAlignment="Center" Margin="7,0,0,0"/>
             </StackPanel>
 
-            <TextBlock x:Name="StatusText" Grid.Column="1" Text="自动记录复制的文字与图片"
-                       FontFamily="{StaticResource NotchFont}" FontSize="10"
-                       Foreground="{StaticResource NotchTextMutedBrush}"
-                       VerticalAlignment="Center" Margin="10,0,6,0" TextTrimming="CharacterEllipsis"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
+                        Click="OnCurrentQrClick" ToolTip="将当前系统剪贴板文字/链接生成二维码">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconQr}" Stroke="#E8FFFFFF" StrokeThickness="1.7"
+                              Stretch="Uniform" Width="10" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="转二维码" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
 
-            <Button Grid.Column="2" Content="清空未置顶" Style="{StaticResource NotchPillButton}"
-                    Padding="8,2" FontSize="10" Click="OnClearUnpinnedClick"/>
+                <Button x:Name="ClearUnpinnedBtn" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
+                        Margin="4,0,0,0" Background="#24EF4444" Foreground="#F0F87171"
+                        Visibility="Collapsed" Click="OnClearUnpinnedClick" ToolTip="清空未收藏的剪贴板记录（保留已收藏项）">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconTrash}" Stroke="#F0F87171" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="清空" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
         </Grid>
 
-        <!-- History Cards -->
+        <!-- Row 1: Horizontal Card Gallery (1:1 Mac ClipboardView) -->
         <Grid Grid.Row="1">
-            <TextBlock x:Name="EmptyText" Text="暂无剪贴板记录 · 复制文字或图片后自动出现在这里"
-                       FontFamily="{StaticResource NotchFont}" FontSize="11"
-                       Foreground="{StaticResource NotchTextMutedBrush}"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            <ScrollViewer x:Name="EntriesScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                <StackPanel x:Name="EntriesPanel"/>
+            <!-- Mac-style Dashed Empty State -->
+            <Grid x:Name="EmptyStateHost">
+                <Rectangle RadiusX="14" RadiusY="14" Fill="#06FFFFFF" Stroke="#1CFFFFFF" StrokeThickness="1.5" StrokeDashArray="5 4"/>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Path x:Name="EmptyIcon" Data="{StaticResource IconClipboard}" Fill="#80FFFFFF"
+                          Stretch="Uniform" Width="22" Height="22" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="EmptyTitleText" Text="剪贴板历史还是空的" FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="Medium"
+                               Foreground="#CCFFFFFF" HorizontalAlignment="Center"/>
+                    <TextBlock Text="自动记录复制的文字、链接与图片 · 点击卡片即刻复制"
+                               FontFamily="{StaticResource NotchFont}" FontSize="10"
+                               Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Grid>
+
+            <ScrollViewer x:Name="EntriesScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                <StackPanel x:Name="EntriesPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
             </ScrollViewer>
         </Grid>
     </Grid>

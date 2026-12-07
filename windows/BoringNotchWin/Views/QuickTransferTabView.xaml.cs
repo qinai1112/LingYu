@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using BoringNotchWin.Controls;
 using BoringNotchWin.Models;
 using BoringNotchWin.Services;
@@ -33,9 +35,12 @@ namespace BoringNotchWin.Views
             var svc = LanTransferService.Shared;
             bool running = svc.IsRunning;
 
-            StatusDot.Fill = new SolidColorBrush(running ? Color.FromRgb(34, 197, 94) : Color.FromArgb(140, 255, 255, 255));
-            ToggleServerText.Text = running ? "已开启 · 关闭" : "开启快传";
-            ToggleServerBtn.Background = new SolidColorBrush(running ? Color.FromArgb(56, 34, 197, 94) : Color.FromArgb(165, 56, 189, 248));
+            StatusDot.Fill = new SolidColorBrush(running ? Color.FromRgb(34, 197, 94) : Color.FromArgb(145, 255, 255, 255));
+            ToggleServerText.Text = running ? "已开启" : "开启快传";
+            CloseBadge.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+            ToggleServerBtn.Background = new SolidColorBrush(running ? Color.FromArgb(62, 34, 197, 94) : Color.FromArgb(175, 56, 189, 248));
+            ToggleServerBtn.BorderBrush = new SolidColorBrush(running ? Color.FromArgb(140, 34, 197, 94) : Color.FromArgb(46, 255, 255, 255));
+            ToggleServerBtn.BorderThickness = new Thickness(0.7);
             ToggleServerBtn.Foreground = new SolidColorBrush(running ? Colors.White : Color.FromRgb(4, 19, 29));
 
             if (running && !string.IsNullOrEmpty(svc.ServerUrl))
@@ -61,21 +66,27 @@ namespace BoringNotchWin.Views
                 OffPlaceholder.Visibility = Visibility.Collapsed;
                 RunningPane.Visibility = Visibility.Collapsed;
                 ComposePane.Visibility = Visibility.Visible;
-                ComposeToggleBtn.Content = "返回";
+                ComposeToggleText.Text = "二维码";
+                ComposeToggleIcon.Data = (Geometry)FindResource("IconQr");
+                ComposeToggleBtn.Background = new SolidColorBrush(Color.FromArgb(48, 56, 189, 248));
             }
             else if (running)
             {
                 OffPlaceholder.Visibility = Visibility.Collapsed;
                 RunningPane.Visibility = Visibility.Visible;
                 ComposePane.Visibility = Visibility.Collapsed;
-                ComposeToggleBtn.Content = "发文字";
+                ComposeToggleText.Text = "发文字";
+                ComposeToggleIcon.Data = (Geometry)FindResource("IconMessage");
+                ComposeToggleBtn.Background = (Brush)FindResource("NotchSurfaceBrush");
             }
             else
             {
                 OffPlaceholder.Visibility = Visibility.Visible;
                 RunningPane.Visibility = Visibility.Collapsed;
                 ComposePane.Visibility = Visibility.Collapsed;
-                ComposeToggleBtn.Content = "发文字";
+                ComposeToggleText.Text = "发文字";
+                ComposeToggleIcon.Data = (Geometry)FindResource("IconMessage");
+                ComposeToggleBtn.Background = (Brush)FindResource("NotchSurfaceBrush");
             }
 
             RenderPeers(svc.DiscoveredPeers);
@@ -83,17 +94,20 @@ namespace BoringNotchWin.Views
             RenderHistory(svc.GetItemsSnapshot());
         }
 
-        private void RenderPeers(System.Collections.Generic.List<DiscoveredPeer> peers)
+        private void RenderPeers(List<DiscoveredPeer> peers)
         {
             PeersStripPanel.Children.Clear();
+            var primary = peers.FirstOrDefault();
+            DropPromptText.Text = primary != null ? $"拖文件直传 {primary.DeviceName}" : "拖文件跨设备共享";
+
             if (peers.Count == 0)
             {
                 PeersStripPanel.Children.Add(new TextBlock
                 {
-                    Text = "🔍 未发现附近灵动岛（开启 Mac/Win 端快传即自动出现）",
+                    Text = "开启附近 Mac / Win 灵动岛快传后自动直连",
                     FontFamily = (FontFamily)FindResource("NotchFont"),
                     FontSize = 9.5,
-                    Foreground = new SolidColorBrush(Color.FromArgb(135, 255, 255, 255)),
+                    Foreground = new SolidColorBrush(Color.FromRgb(142, 142, 147)),
                     VerticalAlignment = VerticalAlignment.Center
                 });
                 return;
@@ -102,15 +116,50 @@ namespace BoringNotchWin.Views
             foreach (var peer in peers)
             {
                 var p = peer;
+                var contentStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                contentStack.Children.Add(new Path
+                {
+                    Data = (Geometry)FindResource("IconBolt"),
+                    Fill = Brushes.White,
+                    Stretch = Stretch.Uniform,
+                    Width = 8.5,
+                    Height = 9.5,
+                    Margin = new Thickness(0, 0, 3, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                contentStack.Children.Add(new TextBlock
+                {
+                    Text = $"直传 {p.DeviceName}",
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                contentStack.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(72, 0, 0, 0)),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(4, 0.5, 4, 0.5),
+                    Margin = new Thickness(4, 0, 0, 0),
+                    Child = new TextBlock
+                    {
+                        Text = p.PlatformBadge,
+                        FontSize = 8,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = Brushes.White
+                    }
+                });
+
                 var btn = new Button
                 {
-                    Content = $"⚡ 发给 {p.DeviceName} ({p.PlatformBadge})",
-                    Style = (Style)FindResource("NotchPillButton"),
-                    Padding = new Thickness(7, 2, 7, 2),
-                    FontSize = 9.5,
+                    Content = contentStack,
+                    Style = (Style)FindResource("NotchSegmentButton"),
+                    Height = 20,
+                    Padding = new Thickness(7, 0, 7, 0),
                     Margin = new Thickness(0, 0, 5, 0),
-                    Background = new SolidColorBrush(Color.FromArgb(52, 56, 189, 248)),
-                    Foreground = new SolidColorBrush(Color.FromRgb(186, 230, 253)),
+                    Background = new SolidColorBrush(Color.FromArgb(66, 56, 189, 248)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(140, 56, 189, 248)),
+                    BorderThickness = new Thickness(0.7),
                     ToolTip = $"点击选择文件免扫码直传到 {p.DeviceName} ({p.Ip})"
                 };
                 btn.Click += async (_, _) =>
@@ -135,13 +184,23 @@ namespace BoringNotchWin.Views
                 return;
             }
             ProgressCard.Visibility = Visibility.Visible;
-            string dirLabel = prog.Direction == "upload" ? "接收中" : "直传中";
-            ProgressFileText.Text = $"{dirLabel}：{prog.FileName}";
-            ProgressPctText.Text = $"{prog.Percent}% ({prog.SizeSummary})";
-            ProgressBarCtrl.Value = prog.Percent;
+            bool isIncoming = prog.Direction == "upload";
+            var accent = isIncoming ? Color.FromRgb(34, 197, 94) : Color.FromRgb(56, 189, 248);
+
+            ProgressCard.BorderBrush = new SolidColorBrush(Color.FromArgb(110, accent.R, accent.G, accent.B));
+            ProgressFill.Background = new SolidColorBrush(accent);
+            ProgressPctText.Foreground = new SolidColorBrush(accent);
+
+            string dirLabel = isIncoming ? "快传接收" : "快传发送";
+            ProgressFileText.Text = $"{dirLabel} · {prog.FileName}";
+            ProgressPctText.Text = $"{prog.Percent}%";
+            ProgressSizeText.Text = prog.SizeSummary;
+
+            double trackW = ProgressTrack.ActualWidth > 10 ? ProgressTrack.ActualWidth : 340;
+            ProgressFill.Width = Math.Max(6, trackW * prog.Progress);
         }
 
-        private void RenderHistory(System.Collections.Generic.List<TransferItemModel> items)
+        private void RenderHistory(List<TransferItemModel> items)
         {
             ClearListBtn.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (items.Count == 0)
@@ -158,47 +217,130 @@ namespace BoringNotchWin.Views
             foreach (var item in items)
             {
                 var captured = item;
+                var badgeColor = item.Kind switch
+                {
+                    "receivedFile" => Color.FromRgb(34, 197, 94),
+                    "sharedFile" => Color.FromRgb(56, 189, 248),
+                    "receivedText" => Color.FromRgb(192, 132, 252),
+                    _ => Color.FromRgb(34, 211, 238)
+                };
+
                 var card = new Border
                 {
-                    Margin = new Thickness(0, 0, 3, 4),
-                    Padding = new Thickness(7, 5, 7, 5),
-                    CornerRadius = new CornerRadius(8),
-                    Background = new SolidColorBrush(item.IsIncoming ? Color.FromArgb(24, 34, 197, 94) : Color.FromArgb(16, 255, 255, 255)),
-                    BorderBrush = new SolidColorBrush(item.IsIncoming ? Color.FromArgb(46, 34, 197, 94) : Color.FromArgb(22, 255, 255, 255)),
-                    BorderThickness = new Thickness(1),
+                    Margin = new Thickness(0, 0, 2, 5),
+                    Padding = new Thickness(8, 5.5, 8, 5.5),
+                    CornerRadius = new CornerRadius(9),
+                    Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
+                    BorderThickness = new Thickness(0.7),
                     Cursor = Cursors.Hand
                 };
 
                 var grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var textStack = new StackPanel();
-                textStack.Children.Add(new TextBlock
+                // Left circular vector icon badge (1:1 Mac historyRow)
+                string iconKey = item.Kind switch
                 {
-                    Text = (item.IsFile ? "📄 " : "💬 ") + item.Title,
+                    "receivedFile" => "IconDownload",
+                    "sharedFile" => "IconUpload",
+                    "receivedText" => "IconMessage",
+                    _ => "IconSend"
+                };
+                var iconBadge = new Border
+                {
+                    Width = 23,
+                    Height = 23,
+                    CornerRadius = new CornerRadius(11.5),
+                    Background = new SolidColorBrush(Color.FromArgb(42, badgeColor.R, badgeColor.G, badgeColor.B)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Child = new Path
+                    {
+                        Data = (Geometry)FindResource(iconKey),
+                        Stroke = new SolidColorBrush(badgeColor),
+                        StrokeThickness = 1.9,
+                        Stretch = Stretch.Uniform,
+                        Width = 11.5,
+                        Height = 11.5,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                Grid.SetColumn(iconBadge, 0);
+                grid.Children.Add(iconBadge);
+
+                // Middle info stack
+                var midStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 6, 0) };
+                midStack.Children.Add(new TextBlock
+                {
+                    Text = item.Title,
                     FontFamily = (FontFamily)FindResource("NotchFont"),
-                    FontSize = 10.5,
-                    Foreground = new SolidColorBrush(Color.FromArgb(240, 255, 255, 255)),
+                    FontSize = 10.8,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = new SolidColorBrush(Color.FromArgb(238, 255, 255, 255)),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
-                textStack.Children.Add(new TextBlock
-                {
-                    Text = $"{item.SourceTag} · {item.FormattedTime}" + (item.IsFile ? $" · {item.FormattedSize}" : ""),
-                    FontFamily = (FontFamily)FindResource("NotchFont"),
-                    FontSize = 9,
-                    Foreground = new SolidColorBrush(Color.FromArgb(145, 255, 255, 255))
-                });
-                Grid.SetColumn(textStack, 0);
-                grid.Children.Add(textStack);
 
+                var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+                metaRow.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(Color.FromArgb(40, badgeColor.R, badgeColor.G, badgeColor.B)),
+                    Padding = new Thickness(5, 0.5, 5, 0.5),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    Child = new TextBlock
+                    {
+                        Text = item.SourceTag,
+                        FontFamily = (FontFamily)FindResource("NotchFont"),
+                        FontSize = 8.8,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(badgeColor)
+                    }
+                });
+                if (item.IsFile)
+                {
+                    metaRow.Children.Add(new TextBlock
+                    {
+                        Text = item.FormattedSize,
+                        FontFamily = new FontFamily("Consolas"),
+                        FontSize = 9.2,
+                        Foreground = new SolidColorBrush(Color.FromRgb(142, 142, 147)),
+                        Margin = new Thickness(0, 0, 5, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                metaRow.Children.Add(new TextBlock
+                {
+                    Text = item.FormattedTime,
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 9.2,
+                    Foreground = new SolidColorBrush(Color.FromArgb(160, 142, 142, 147)),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                midStack.Children.Add(metaRow);
+                Grid.SetColumn(midStack, 1);
+                grid.Children.Add(midStack);
+
+                // Right circular action button (Folder or Copy, 1:1 Mac!)
                 var actBtn = new Button
                 {
-                    Content = item.IsFile ? "定位" : "复制",
-                    Style = (Style)FindResource("NotchPillButton"),
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 9.5,
-                    VerticalAlignment = VerticalAlignment.Center
+                    Style = (Style)FindResource("NotchCircleButton"),
+                    Width = 22,
+                    Height = 22,
+                    Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+                    ToolTip = item.IsFile ? "在资源管理器中显示" : "复制文字",
+                    Content = new Path
+                    {
+                        Data = (Geometry)FindResource(item.IsFile ? "IconFolder" : "IconCopy"),
+                        Stroke = new SolidColorBrush(Color.FromArgb(230, 255, 255, 255)),
+                        StrokeThickness = 1.8,
+                        Stretch = Stretch.Uniform,
+                        Width = 10.5,
+                        Height = 10
+                    }
                 };
                 actBtn.Click += (_, ev) =>
                 {
@@ -212,7 +354,7 @@ namespace BoringNotchWin.Views
                         try { Clipboard.SetText(captured.Text); } catch { }
                     }
                 };
-                Grid.SetColumn(actBtn, 1);
+                Grid.SetColumn(actBtn, 2);
                 grid.Children.Add(actBtn);
 
                 card.Child = grid;
@@ -264,8 +406,17 @@ namespace BoringNotchWin.Views
         {
             string url = LanTransferService.Shared.ServerUrl;
             if (string.IsNullOrEmpty(url)) return;
-            var popup = new QrPopupWindow("手机扫码快传", url, url);
+            var popup = new QrPopupWindow("跨设备扫码快传", url, url);
             popup.Show();
+        }
+
+        private async void OnDropZoneClick(object sender, MouseButtonEventArgs e)
+        {
+            var dlg = new OpenFileDialog { Title = "选择要共享/发送的文件", Multiselect = true };
+            if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
+            {
+                await HandleIncomingLocalFilesAsync(dlg.FileNames);
+            }
         }
 
         private async void OnSendClipboardClick(object sender, RoutedEventArgs e)
@@ -334,6 +485,7 @@ namespace BoringNotchWin.Views
 
         private async void OnPickFilesClick(object sender, RoutedEventArgs e)
         {
+            e.Handled = true;
             var dlg = new OpenFileDialog { Title = "选择要共享/发送的文件", Multiselect = true };
             if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
             {
@@ -370,6 +522,8 @@ namespace BoringNotchWin.Views
             {
                 e.Effects = DragDropEffects.Copy;
                 LeftDropPane.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+                LeftDropPane.Background = new SolidColorBrush(Color.FromArgb(26, 56, 189, 248));
+                InnerDropDashed.Stroke = new SolidColorBrush(Color.FromRgb(56, 189, 248));
             }
             else
             {
@@ -380,18 +534,25 @@ namespace BoringNotchWin.Views
 
         private void OnDragLeave(object sender, DragEventArgs e)
         {
-            LeftDropPane.BorderBrush = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
+            ResetDropHighlight();
         }
 
         private async void OnDrop(object sender, DragEventArgs e)
         {
-            LeftDropPane.BorderBrush = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
+            ResetDropHighlight();
             if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
                 e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
             {
                 await HandleIncomingLocalFilesAsync(files);
             }
             e.Handled = true;
+        }
+
+        private void ResetDropHighlight()
+        {
+            LeftDropPane.BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+            LeftDropPane.Background = new SolidColorBrush(Color.FromArgb(15, 255, 255, 255));
+            InnerDropDashed.Stroke = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255));
         }
     }
 }

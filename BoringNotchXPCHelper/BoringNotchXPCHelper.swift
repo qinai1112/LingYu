@@ -411,6 +411,40 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         }
     }
 
+    @objc func captureInteractiveScreenshot(with reply: @escaping (NSData?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("BoringNotch_Snap_\(UUID().uuidString).png")
+            defer {
+                try? FileManager.default.removeItem(at: tempURL)
+            }
+
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            task.arguments = ["-i", tempURL.path]
+            task.standardOutput = Pipe()
+            task.standardError = Pipe()
+
+            do {
+                try task.run()
+                task.waitUntilExit()
+            } catch {
+                reply(nil)
+                return
+            }
+
+            guard task.terminationStatus == 0,
+                  FileManager.default.fileExists(atPath: tempURL.path),
+                  let data = try? Data(contentsOf: tempURL),
+                  !data.isEmpty else {
+                reply(nil)
+                return
+            }
+
+            reply(data as NSData)
+        }
+    }
+
     // MARK: - Selected Text Grabbing for Translation
 
     @objc func readFocusedSelectedText(with reply: @escaping (String?) -> Void) {

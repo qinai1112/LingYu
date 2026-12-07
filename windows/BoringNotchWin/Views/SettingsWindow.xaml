@@ -20,7 +20,7 @@
 
             <Grid Margin="0,0,0,10">
                 <TextBlock Text="顶部停靠位置（防遮挡浏览器标签页）" VerticalAlignment="Center" FontFamily="{StaticResource NotchFont}" FontSize="12"/>
-                <ComboBox x:Name="DockCombo" Width="130" HorizontalAlignment="Right" Height="26" SelectionChanged="OnSettingChanged">
+                <ComboBox x:Name="DockCombo" Style="{StaticResource NotchComboBox}" Width="134" HorizontalAlignment="Right" Height="26" SelectionChanged="OnSettingChanged">
                     <ComboBoxItem Content="顶部居中"/>
                     <ComboBoxItem Content="顶部靠左"/>
                     <ComboBoxItem Content="顶部靠右"/>
@@ -80,7 +80,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="SaveDirText" Grid.Column="0" Text="" FontFamily="Consolas, Microsoft YaHei UI" FontSize="10.5"
                            Foreground="{StaticResource NotchTextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                <Button Grid.Column="1" Content="打开接收目录" Style="{StaticResource NotchPillButton}" Padding="10,4" Margin="8,0,0,0"
+                <Button Grid.Column="1" Content="打开接收目录" Style="{StaticResource NotchPillButton}" Padding="10,3.5" Margin="8,0,0,0"
                         Click="OnOpenTransferDirClick"/>
             </Grid>
 

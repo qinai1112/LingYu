@@ -1,14 +1,13 @@
 using System;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
 namespace BoringNotchWin.Controls
 {
     /// <summary>
-    /// Sleek macOS-style slim pill slider matching Mac MediaDeck's DeckSlimSlider:
-    /// supports instant click-to-seek and smooth drag without focus stealing.
+    /// Sleek macOS-style slim pill slider matching Mac NotchHomeView CustomSlider & MediaDeck DeckSlimSlider:
+    /// supports instant click-to-seek, smooth drag without focus stealing, live drag preview, and commit-on-release.
     /// </summary>
     public sealed class SlimSlider : FrameworkElement
     {
@@ -30,7 +29,11 @@ namespace BoringNotchWin.Controls
 
         public static readonly DependencyProperty TrackBrushProperty = DependencyProperty.Register(
             nameof(TrackBrush), typeof(Brush), typeof(SlimSlider),
-            new FrameworkPropertyMetadata(new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)), FrameworkPropertyMetadataOptions.AffectsRender));
+            new FrameworkPropertyMetadata(new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), FrameworkPropertyMetadataOptions.AffectsRender));
+
+        public static readonly DependencyProperty ShowThumbProperty = DependencyProperty.Register(
+            nameof(ShowThumb), typeof(bool), typeof(SlimSlider),
+            new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
 
         public double Value
         {
@@ -62,7 +65,19 @@ namespace BoringNotchWin.Controls
             set => SetValue(TrackBrushProperty, value);
         }
 
+        public bool ShowThumb
+        {
+            get => (bool)GetValue(ShowThumbProperty);
+            set => SetValue(ShowThumbProperty, value);
+        }
+
+        /// <summary>Fires continuously while dragging or clicking (for live UI preview / instant volume).</summary>
         public event Action<double>? UserValueChanged;
+
+        /// <summary>Fires once on mouse release with the final committed value (ideal for SMTC media seeking).</summary>
+        public event Action<double>? ValueCommitted;
+
+        /// <summary>Fires true when drag starts and false when drag ends.</summary>
         public event Action<bool>? EditingChanged;
 
         private bool _isDragging;
@@ -88,32 +103,31 @@ namespace BoringNotchWin.Controls
             double h = ActualHeight;
             if (w <= 2 || h <= 2) return;
 
-            double trackHeight = _isDragging ? 7.0 : 5.5;
+            double trackHeight = _isDragging ? 7.5 : (ShowThumb ? 4.5 : 5.0);
             double trackY = (h - trackHeight) / 2.0;
             double radius = trackHeight / 2.0;
 
-            // Hit area transparent fill
+            // Full-height transparent hit area
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
 
-            // Track background
+            // Background pill track
             dc.DrawRoundedRectangle(TrackBrush, null, new Rect(0, trackY, w, trackHeight), radius, radius);
 
             double span = Math.Max(0.0001, Maximum - Minimum);
             double ratio = Math.Clamp((Value - Minimum) / span, 0.0, 1.0);
-            double fillW = Math.Max(trackHeight, w * ratio);
-            if (ratio <= 0.001) fillW = 0;
+            double fillW = ratio <= 0.001 ? 0 : Math.Max(trackHeight, w * ratio);
 
             if (fillW > 0)
             {
                 dc.DrawRoundedRectangle(FillBrush, null, new Rect(0, trackY, Math.Min(w, fillW), trackHeight), radius, radius);
             }
 
-            // Subtle thumb dot on hover or drag
-            if (IsMouseOver || _isDragging)
+            // Crisp Mac DeckSlimSlider white thumb dot (shown for MediaDeck sliders; hidden on Music bar like macOS CustomSlider)
+            if (ShowThumb)
             {
-                double thumbR = _isDragging ? 5.5 : 4.5;
+                double thumbR = _isDragging ? 5.5 : (IsMouseOver ? 4.8 : 4.2);
                 double cx = Math.Clamp(w * ratio, thumbR, w - thumbR);
-                dc.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(Color.FromArgb(70, 0, 0, 0)), 1.0), new Point(cx, h / 2.0), thumbR, thumbR);
+                dc.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(Color.FromArgb(95, 0, 0, 0)), 0.9), new Point(cx, h / 2.0), thumbR, thumbR);
             }
         }
 
@@ -153,8 +167,11 @@ namespace BoringNotchWin.Controls
         {
             base.OnMouseLeftButtonUp(e);
             if (!_isDragging) return;
+            UpdateValueFromPoint(e.GetPosition(this));
+            double finalValue = Value;
             _isDragging = false;
             ReleaseMouseCapture();
+            ValueCommitted?.Invoke(finalValue);
             EditingChanged?.Invoke(false);
             InvalidateVisual();
             e.Handled = true;
@@ -165,7 +182,9 @@ namespace BoringNotchWin.Controls
             base.OnLostMouseCapture(e);
             if (_isDragging)
             {
+                double finalValue = Value;
                 _isDragging = false;
+                ValueCommitted?.Invoke(finalValue);
                 EditingChanged?.Invoke(false);
                 InvalidateVisual();
             }

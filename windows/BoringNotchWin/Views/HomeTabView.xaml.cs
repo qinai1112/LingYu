@@ -12,7 +12,9 @@ namespace BoringNotchWin.Views
     public partial class HomeTabView : UserControl
     {
         private readonly DispatcherTimer _clockTimer;
+        private readonly DispatcherTimer _seekHintTimer;
         private bool _isSeeking;
+        private DateTime _lastSeekCommitUtc = DateTime.MinValue;
         private int _renderedMonth = -1;
         private int _renderedDay = -1;
 
@@ -20,12 +22,51 @@ namespace BoringNotchWin.Views
         {
             InitializeComponent();
 
+            _seekHintTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.6) };
+            _seekHintTimer.Tick += (_, _) =>
+            {
+                _seekHintTimer.Stop();
+                SeekHintText.Visibility = Visibility.Collapsed;
+            };
+
             SeekSlider.EditingChanged += editing => _isSeeking = editing;
+
+            // Live timestamp & lyrics preview while dragging (without spamming SMTC IPC!)
             SeekSlider.UserValueChanged += val =>
             {
-                if (MusicService.Shared.CurrentTrack.DurationSeconds > 1)
+                var track = MusicService.Shared.CurrentTrack;
+                if (!track.HasTrack) return;
+                PosTimeText.Text = FormatTime(val);
+                if (SettingsService.Shared.Current.EnableLyrics)
                 {
-                    _ = MusicService.Shared.SeekAsync(val);
+                    var (current, next) = LyricsService.Shared.GetLyricState(val);
+                    if (!string.IsNullOrWhiteSpace(current) || !string.IsNullOrWhiteSpace(next))
+                    {
+                        LyricCurrentText.Text = string.IsNullOrWhiteSpace(current) ? "…" : current;
+                        LyricNextText.Text = next;
+                    }
+                }
+            };
+
+            // Commit seek cleanly once on mouse release / click
+            SeekSlider.ValueCommitted += async val =>
+            {
+                var track = MusicService.Shared.CurrentTrack;
+                if (!track.HasTrack) return;
+
+                if (track.DurationSeconds <= 1)
+                {
+                    ShowSeekHint("当前播放器未提供总时长");
+                    return;
+                }
+
+                _lastSeekCommitUtc = DateTime.UtcNow;
+                var (ok, reason) = await MusicService.Shared.SeekAsync(val);
+                if (!ok)
+                {
+                    _lastSeekCommitUtc = DateTime.MinValue;
+                    ShowSeekHint(reason ?? "当前播放器暂不支持系统进度跳转");
+                    UpdateTrackUi(MusicService.Shared.CurrentTrack);
                 }
             };
 
@@ -39,14 +80,25 @@ namespace BoringNotchWin.Views
                 _clockTimer.Start();
                 UpdateTrackUi(MusicService.Shared.CurrentTrack);
             };
-            Unloaded += (_, _) => _clockTimer.Stop();
+            Unloaded += (_, _) =>
+            {
+                _clockTimer.Stop();
+                _seekHintTimer.Stop();
+            };
+        }
+
+        private void ShowSeekHint(string message)
+        {
+            SeekHintText.Text = message;
+            SeekHintText.Visibility = Visibility.Visible;
+            _seekHintTimer.Stop();
+            _seekHintTimer.Start();
         }
 
         public void ApplySettings()
         {
             var s = SettingsService.Shared.Current;
 
-            // Calendar visibility (matches macOS showCalendar toggle)
             if (s.ShowCalendar)
             {
                 CalendarSection.Visibility = Visibility.Visible;
@@ -60,17 +112,16 @@ namespace BoringNotchWin.Views
                 CalendarCol.Width = new GridLength(0);
             }
 
-            // Lyrics toggle visual state
             LyricsBlock.Visibility = s.EnableLyrics ? Visibility.Visible : Visibility.Collapsed;
             LyricMinusBtn.Visibility = s.EnableLyrics ? Visibility.Visible : Visibility.Collapsed;
             LyricPlusBtn.Visibility = s.EnableLyrics ? Visibility.Visible : Visibility.Collapsed;
 
             LyricToggleBtn.Background = new SolidColorBrush(s.EnableLyrics
                 ? Color.FromArgb(48, 56, 189, 248)
-                : Color.FromArgb(18, 255, 255, 255));
+                : Color.FromArgb(20, 255, 255, 255));
             LyricToggleBtn.Foreground = new SolidColorBrush(s.EnableLyrics
                 ? Color.FromRgb(125, 211, 252)
-                : Color.FromArgb(130, 255, 255, 255));
+                : Color.FromArgb(145, 255, 255, 255));
         }
 
         public void UpdateTrackUi(MusicTrackInfo track)
@@ -100,13 +151,12 @@ namespace BoringNotchWin.Views
             TrackArtistText.Text = string.IsNullOrWhiteSpace(track.Artist) ? track.SourceApp : track.Artist;
             TrackArtistText.Foreground = new SolidColorBrush(track.AccentColor);
 
-            // Album Art + Ambient Color Glow + Bottom-Right App Icon Badge
             if (track.AlbumArt != null)
             {
                 AlbumArtImage.Source = track.AlbumArt;
                 AlbumPlaceholderIcon.Visibility = Visibility.Collapsed;
                 AlbumGlowBackdrop.Background = new SolidColorBrush(track.AccentColor);
-                AlbumGlowBackdrop.Opacity = track.IsPlaying ? 0.42 : 0.14;
+                AlbumGlowBackdrop.Opacity = track.IsPlaying ? 0.42 : 0.12;
             }
             else if (track.AppIcon != null)
             {
@@ -133,17 +183,18 @@ namespace BoringNotchWin.Views
             }
 
             PlayPauseIcon.Data = (Geometry)FindResource(track.IsPlaying ? "IconPause" : "IconPlay");
-            PosTimeText.Text = FormatTime(track.PositionSeconds);
             DurTimeText.Text = track.DurationSeconds > 1 ? FormatTime(track.DurationSeconds) : "--:--";
             SeekSlider.FillBrush = new SolidColorBrush(track.AccentColor);
 
-            if (!_isSeeking)
+            bool inSeekGrace = (DateTime.UtcNow - _lastSeekCommitUtc).TotalSeconds < 0.75;
+            if (!_isSeeking && !inSeekGrace)
             {
+                PosTimeText.Text = FormatTime(track.PositionSeconds);
                 SeekSlider.Maximum = Math.Max(1.0, track.DurationSeconds > 1 ? track.DurationSeconds : 100.0);
                 SeekSlider.Value = track.DurationSeconds > 1 ? Math.Min(track.DurationSeconds, track.PositionSeconds) : 0;
             }
 
-            if (s.EnableLyrics)
+            if (s.EnableLyrics && !_isSeeking)
             {
                 var (current, next) = LyricsService.Shared.GetLyricState(track.PositionSeconds);
                 if (string.IsNullOrWhiteSpace(current) && string.IsNullOrWhiteSpace(next))
@@ -189,9 +240,12 @@ namespace BoringNotchWin.Views
                 bool isToday = dayNum == now.Day;
                 var border = new Border
                 {
-                    CornerRadius = new CornerRadius(999),
+                    Width = 18,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(9),
                     Background = isToday ? new SolidColorBrush(Color.FromRgb(56, 189, 248)) : Brushes.Transparent,
-                    Margin = new Thickness(1.5)
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
                 };
                 border.Child = new TextBlock
                 {
