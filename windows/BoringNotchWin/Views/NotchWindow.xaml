@@ -8,6 +8,7 @@
         Topmost="True"
         ShowInTaskbar="False"
         ShowActivated="False"
+        WindowStartupLocation="Manual"
         ResizeMode="NoResize"
         Width="680"
         Height="236">

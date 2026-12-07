@@ -12,16 +12,19 @@ namespace BoringNotchWin.Views
     public partial class ClipboardTabView : UserControl
     {
         public event Action? RequestKeyboardActivation;
+        private bool _initialized;
 
         public ClipboardTabView()
         {
             InitializeComponent();
+            _initialized = true;
             ClipboardService.Shared.EntriesChanged += () => Dispatcher.BeginInvoke(RenderEntries);
             Loaded += (_, _) => RenderEntries();
         }
 
         private void RenderEntries()
         {
+            if (!_initialized || SearchBox == null || SearchPlaceholder == null) return;
             string query = SearchBox.Text?.Trim() ?? "";
             SearchPlaceholder.Visibility = string.IsNullOrEmpty(query) ? Visibility.Visible : Visibility.Collapsed;
 

@@ -135,6 +135,7 @@ namespace BoringNotchWin.Views
             RepositionToDock();
             SelectTab(NotchTab.Home);
             ApplyCollapsedAppearance();
+            ShowClosedToast("Boring Notch 已就绪 · 悬停展开");
             _fullscreenTimer.Start();
         }
 
@@ -232,6 +233,9 @@ namespace BoringNotchWin.Views
 
         private void AnimateIslandSize(double targetWidth, double targetHeight, double bottomCornerRadius)
         {
+            if (double.IsNaN(IslandShell.Width)) IslandShell.Width = CollapsedPillWidth;
+            if (double.IsNaN(IslandShell.Height)) IslandShell.Height = CollapsedPillHeight;
+
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             var duration = TimeSpan.FromMilliseconds(210);
 
@@ -284,6 +288,8 @@ namespace BoringNotchWin.Views
             {
                 _isHiddenForFullscreen = false;
                 Visibility = Visibility.Visible;
+                Topmost = false;
+                Topmost = true;
             }
         }
 

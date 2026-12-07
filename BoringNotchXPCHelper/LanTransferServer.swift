@@ -88,7 +88,7 @@ final class LanTransferServer {
 
     private static let maxHistoryItems = 60
     private static let headerMaxBytes = 32_768
-    private static let chunkSize = 262_144 // 256 KB streaming chunks
+    private static let chunkSize = 524_288 // 512 KB high-speed LAN streaming chunks
     private static let maxTextPayloadBytes = 2 * 1024 * 1024 // 2 MB text cap
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "bmp", "tiff", "tif"]
 
@@ -179,7 +179,9 @@ final class LanTransferServer {
     }
 
     private func tryStartListener(on portValue: UInt16) -> (listener: NWListener?, boundPort: UInt16?, error: String?) {
-        let params = NWParameters.tcp
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcpOptions)
         params.allowLocalEndpointReuse = true
 
         let nwListener: NWListener
@@ -468,6 +470,7 @@ final class LanTransferServer {
                 self?.updateActiveTransfer(id: transferId, direction: "download", fileName: fileName, transferred: sent, total: total)
             })
             let config = URLSessionConfiguration.ephemeral
+            config.connectionProxyDictionary = [:] // Force direct LAN socket, bypassing VPN/HTTP system proxies
             config.timeoutIntervalForRequest = 30
             config.timeoutIntervalForResource = 3600
             let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
@@ -532,7 +535,11 @@ final class LanTransferServer {
 
         let sem = DispatchSemaphore(value: 0)
         var ok = false
-        let task = URLSession.shared.dataTask(with: request) { _, response, error in
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:] // Bypass system HTTP/SOCKS VPN proxy for direct LAN push
+        config.timeoutIntervalForRequest = 10
+        let session = URLSession(configuration: config)
+        let task = session.dataTask(with: request) { _, response, error in
             if error == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
                 ok = true
             }
@@ -540,6 +547,7 @@ final class LanTransferServer {
         }
         task.resume()
         _ = sem.wait(timeout: .now() + 10)
+        session.finishTasksAndInvalidate()
 
         if ok {
             let titlePreview = String(trimmed.replacingOccurrences(of: "\n", with: " ").prefix(52))
@@ -903,7 +911,7 @@ final class LanTransferServer {
         let headerName = headers["x-file-name"]?.removingPercentEncoding
         let senderName = headers["x-sender-name"]?.removingPercentEncoding
         let senderPlatform = headers["x-sender-platform"]
-        let rawName = queryName ?? headerName ?? "手机文件_\(Int(Date().timeIntervalSince1970))"
+        let rawName = queryName ?? headerName ?? "快传文件_\(Int(Date().timeIntervalSince1970))"
         let safeFileName = sanitizeFileName(rawName)
 
         let dirPath = ensureSaveDirectoryPath()
@@ -1282,6 +1290,12 @@ final class LanTransferServer {
     }
 
     private func updateActiveTransfer(id: String, direction: String, fileName: String, transferred: Int64, total: Int64) {
+        let now = Date().timeIntervalSince1970
+        stateLock.lock()
+        if let prev = activeTransfers[id], transferred < total, (now - prev.updatedAt) < 0.12 {
+            stateLock.unlock()
+            return
+        }
         let ratio = total > 0 ? min(1.0, max(0.0, Double(transferred) / Double(total))) : 1.0
         let info = ActiveTransfer(
             id: id,
@@ -1290,9 +1304,8 @@ final class LanTransferServer {
             transferredBytes: transferred,
             totalBytes: total,
             progress: ratio,
-            updatedAt: Date().timeIntervalSince1970
+            updatedAt: now
         )
-        stateLock.lock()
         activeTransfers[id] = info
         stateLock.unlock()
     }
@@ -1313,7 +1326,7 @@ final class LanTransferServer {
             .replacingOccurrences(of: ":", with: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.isEmpty || cleaned == "." || cleaned == ".." {
-            return "手机文件_\(Int(Date().timeIntervalSince1970))"
+            return "快传文件_\(Int(Date().timeIntervalSince1970))"
         }
         return cleaned
     }

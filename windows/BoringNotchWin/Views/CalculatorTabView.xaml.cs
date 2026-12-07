@@ -13,6 +13,7 @@ namespace BoringNotchWin.Views
     {
         public event Action? RequestKeyboardActivation;
 
+        private bool _initialized;
         private string _activeUnitCategory = "长度";
         private string _lastExprResult = "0";
         private string _lastUnitResult = "0";
@@ -20,6 +21,7 @@ namespace BoringNotchWin.Views
         public CalculatorTabView()
         {
             InitializeComponent();
+            _initialized = true;
             BuildUnitCategories();
             SwitchSubMode(0);
             UpdateBaseConversion();
@@ -85,6 +87,7 @@ namespace BoringNotchWin.Views
 
         private void UpdateUnitResult()
         {
+            if (!_initialized || UnitResultText == null || UnitValueInput == null) return;
             if (UnitFromCombo?.SelectedItem is not UnitDef from || UnitToCombo?.SelectedItem is not UnitDef to)
                 return;
             if (!double.TryParse(UnitValueInput.Text?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
@@ -99,6 +102,8 @@ namespace BoringNotchWin.Views
 
         private void UpdateBaseConversion()
         {
+            if (!_initialized || BaseBinText == null || BaseOctText == null || BaseDecText == null || BaseHexText == null)
+                return;
             string raw = BaseDecInput?.Text?.Trim() ?? "";
             if (string.IsNullOrEmpty(raw))
             {
@@ -129,6 +134,7 @@ namespace BoringNotchWin.Views
 
         private void OnExprChanged(object sender, TextChangedEventArgs e)
         {
+            if (!_initialized || ExprHint == null || ExprResultText == null || ExprStatusText == null) return;
             string text = ExprInput.Text ?? "";
             ExprHint.Visibility = string.IsNullOrEmpty(text) ? Visibility.Visible : Visibility.Collapsed;
             if (string.IsNullOrWhiteSpace(text))
@@ -215,6 +221,7 @@ namespace BoringNotchWin.Views
         private void OnBaseInputChanged(object sender, TextChangedEventArgs e) => UpdateBaseConversion();
         private void OnWordTextChanged(object sender, TextChangedEventArgs e)
         {
+            if (!_initialized || WordTotalText == null) return;
             var (total, nonSpace, cjk, words, lines) = CalculatorService.CountTextStats(WordInput.Text ?? "");
             WordTotalText.Text = $"总字符：{total}";
             WordNonSpaceText.Text = $"不含空格：{nonSpace}";

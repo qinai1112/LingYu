@@ -193,7 +193,7 @@ final class QuickTransferManager: ObservableObject {
             if self.serverIP == "127.0.0.1" {
                 self.showStatus("未检测到局域网连接，请检查 Wi-Fi/网线", isError: true)
             } else {
-                self.showStatus("快传已开启 · 手机扫码即连")
+                self.showStatus("快传已开启 · 电脑自动发现 / 手机扫码连")
             }
 
             await self.refreshStateOnce()
@@ -284,7 +284,7 @@ final class QuickTransferManager: ObservableObject {
                 if newest.kind == "receivedFile" {
                     showClosedToast(fromPrefix.isEmpty ? "已接收：\(newest.title)" : "收到\(fromPrefix)\(newest.title)")
                 } else {
-                    showClosedToast(fromPrefix.isEmpty ? "收到手机文字" : "收到来自 \(newest.senderName!) 的文字")
+                    showClosedToast(fromPrefix.isEmpty ? "收到跨设备文字" : "收到来自 \(newest.senderName!) 的文字")
                 }
             }
         } else {
@@ -343,6 +343,12 @@ final class QuickTransferManager: ObservableObject {
         let paths = urls.map(\.path)
         guard !paths.isEmpty else { return }
 
+        // If a nearby Mac/Windows peer is already online, push directly without QR scanning!
+        if isRunning, let peer = peers.first {
+            sendFiles(urls, to: peer)
+            return
+        }
+
         let performShare: (Bool) -> Void = { [weak self] autoStarted in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
@@ -350,8 +356,8 @@ final class QuickTransferManager: ObservableObject {
                 if ok {
                     await self.refreshStateOnce()
                     let msg = autoStarted
-                        ? "已开启快传并分享 \(paths.count) 个文件"
-                        : "已分享 \(paths.count) 个文件给手机"
+                        ? "已开启快传并共享 \(paths.count) 个文件"
+                        : "已共享 \(paths.count) 个文件，附近设备/网页可下载"
                     self.showStatus(msg)
                 } else {
                     self.showStatus("暂不支持直接分享文件夹，请选文件", isError: true)
@@ -373,8 +379,8 @@ final class QuickTransferManager: ObservableObject {
     func openFilePicker() {
         SharingStateManager.shared.beginInteraction()
         let panel = NSOpenPanel()
-        panel.title = "选择要传给手机的文件"
-        panel.prompt = "分享给手机"
+        panel.title = "选择要跨设备传输的文件"
+        panel.prompt = "开始传输"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -516,7 +522,7 @@ final class QuickTransferManager: ObservableObject {
                     if let name = sentPeerName {
                         self.showStatus("已直传文字到 \(name)")
                     } else {
-                        self.showStatus(autoStarted ? "已开启快传并发送文字" : "已发送文字到手机网页")
+                        self.showStatus(autoStarted ? "已开启快传并发送文字" : "已发送文字到快传网页")
                     }
                 }
             }

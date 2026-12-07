@@ -11,6 +11,7 @@
     <AssemblyName>BoringNotchWin</AssemblyName>
     <RootNamespace>BoringNotchWin</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <Product>Boring Notch</Product>
     <Company>BoringNotch</Company>
     <Version>1.0.0</Version>
@@ -21,6 +22,13 @@
 
   <ItemGroup>
     <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\AppIcon.ico" />
+    <Content Include="Assets\AppIcon.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

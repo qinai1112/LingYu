@@ -115,7 +115,7 @@ struct QuickTransferView: View {
                     .background(Capsule().fill(Color.white.opacity(0.09)))
                 }
                 .buttonStyle(.plain)
-                .help("点击复制局域网网址，手机浏览器打开即可免装互传")
+                .help("点击复制局域网网址，手机或其他电脑浏览器打开即可免装互传")
             } else {
                 Text("默认关闭 · 零资源占用")
                     .font(.system(size: 10.5))
@@ -141,7 +141,7 @@ struct QuickTransferView: View {
                 .background(Capsule().fill(Color.white.opacity(0.09)))
             }
             .buttonStyle(.plain)
-            .help("把当前 Mac 剪贴板文字/链接一键发到手机")
+            .help("把当前剪贴板文字/链接一键发给附近设备或快传网页")
 
             Button {
                 withAnimation(.easeInOut(duration: 0.16)) {
@@ -165,7 +165,7 @@ struct QuickTransferView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help(manager.isComposingText ? "返回扫码与拖放视图" : "手动输入文字或链接发给手机")
+            .help(manager.isComposingText ? "返回扫码与拖放视图" : "手动输入文字或链接发给附近设备 / 网页")
 
             Button {
                 manager.openSaveDirectory()
@@ -226,11 +226,11 @@ struct QuickTransferView: View {
                 .font(.system(size: 20, weight: .light))
                 .foregroundStyle(isDropTargeted ? Color.effectiveAccent : .white.opacity(0.75))
 
-            Text(isDropTargeted ? "松手自动开启并分享给手机" : "局域网跨设备快传")
+            Text(isDropTargeted ? "松手自动开启并跨设备传输" : "局域网跨设备快传")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.92))
 
-            Text("手机免装 App · 扫码传文件/原图/文字")
+            Text("Mac ↔ Windows 免扫码直传 · 手机扫码互传")
                 .font(.system(size: 10))
                 .foregroundStyle(.gray)
                 .lineLimit(1)
@@ -255,7 +255,7 @@ struct QuickTransferView: View {
                 Button {
                     manager.openFilePicker()
                 } label: {
-                    Text("选文件发手机")
+                    Text("选文件快传")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.88))
                         .padding(.horizontal, 9)
@@ -351,13 +351,15 @@ struct QuickTransferView: View {
                         .font(.system(size: manager.peers.isEmpty ? 16 : 13, weight: .medium))
                         .foregroundStyle(isDropTargeted ? Color.effectiveAccent : .white.opacity(0.85))
 
-                    Text(isDropTargeted ? "松手发给手机" : "拖文件发给手机")
+                    Text(isDropTargeted
+                         ? (manager.peers.first.map { "松手直传 \($0.deviceName)" } ?? "松手跨设备共享")
+                         : (manager.peers.first.map { "拖文件直传 \($0.deviceName)" } ?? "拖文件跨设备共享"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
 
                     if manager.peers.isEmpty {
-                        Text("手机网页实时下载")
+                        Text("电脑自动直传 · 手机扫码可下")
                             .font(.system(size: 9.5))
                             .foregroundStyle(.gray)
                             .lineLimit(1)
@@ -436,7 +438,7 @@ struct QuickTransferView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if manager.draftText.isEmpty {
-                    Text("输入文字或粘贴链接发给手机（⌘↵ 发送）")
+                    Text("输入文字或链接（⌘↵ 发给附近设备 / 网页）")
                         .font(.system(size: 11))
                         .foregroundStyle(.gray.opacity(0.7))
                         .padding(.horizontal, 6)
@@ -475,7 +477,7 @@ struct QuickTransferView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "paperplane.fill")
                             .font(.system(size: 9))
-                        Text("发送给手机")
+                        Text("立即发送")
                             .font(.system(size: 10.5, weight: .semibold))
                     }
                     .foregroundStyle(.white)
@@ -533,7 +535,7 @@ struct QuickTransferView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(transfer.isPhoneToMac ? .green : Color.effectiveAccent)
 
-                Text(transfer.isPhoneToMac ? "手机 → Mac" : "Mac → 手机")
+                Text(transfer.isPhoneToMac ? "快传接收" : "快传发送")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(transfer.isPhoneToMac ? .green : Color.effectiveAccent)
 
@@ -582,7 +584,7 @@ struct QuickTransferView: View {
             Text("收发记录将实时显示在这里")
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.85))
-            Text("• 手机扫码打开网页即可选图/视频/文件直传到 Mac\n• 拖 Mac 文件到左侧，手机网页实时弹出下载\n• 支持双向发文字/链接，收到的文件可直接从这里拖走")
+            Text("• Mac ↔ Windows 均开启快传后自动发现，拖入文件即免扫码直传\n• 手机或其他设备扫码打开网页，即可免装互传原图/视频/文字\n• 收到的文件自动归档到「下载/BoringNotch快传」，右上角小文件夹直达")
                 .font(.system(size: 10))
                 .foregroundStyle(.gray.opacity(0.85))
                 .lineSpacing(2.5)
@@ -753,14 +755,14 @@ struct QuickTransferView: View {
         switch item.kind {
         case "receivedFile":
             if let sender = item.senderName, !sender.isEmpty { return "来自 \(sender)" }
-            return "手机发来"
+            return "网页发来"
         case "sharedFile":
-            return item.title.contains(" → ") ? "已直传" : "手机可下"
+            return item.title.contains(" → ") ? "已直传" : "跨设备可下"
         case "receivedText":
             if let sender = item.senderName, !sender.isEmpty { return "来自 \(sender)" }
-            return "手机文字"
+            return "收到文字"
         default:
-            return item.title.contains(" → ") ? "已直传" : "已发手机"
+            return item.title.contains(" → ") ? "已直传" : "已发文字"
         }
     }
 
@@ -801,7 +803,7 @@ struct QuickTransferProgressBanner: View {
                     Image(systemName: active.isPhoneToMac ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(active.isPhoneToMac ? .green : Color.effectiveAccent)
-                    Text(active.isPhoneToMac ? "手机传Mac" : "Mac传手机")
+                    Text(active.isPhoneToMac ? "快传接收" : "快传发送")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)

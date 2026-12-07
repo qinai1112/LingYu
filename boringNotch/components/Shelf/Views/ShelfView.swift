@@ -12,6 +12,7 @@ struct ShelfView: View {
     @EnvironmentObject var vm: BoringViewModel
     @StateObject var tvm = ShelfStateViewModel.shared
     @StateObject var selection = ShelfSelectionModel.shared
+    @ObservedObject var transferManager = QuickTransferManager.shared
     @StateObject private var quickLookService = QuickLookService()
     private let spacing: CGFloat = 8
 
@@ -69,6 +70,38 @@ struct ShelfView: View {
             .overlay {
                 content
                     .padding()
+            }
+            .overlay(alignment: .topTrailing) {
+                if let peer = transferManager.peers.first, !tvm.isEmpty {
+                    let shelfURLs = tvm.items.compactMap(\.fileURL)
+                    if !shelfURLs.isEmpty {
+                        Button {
+                            transferManager.sendFiles(shelfURLs, to: peer)
+                            withAnimation(.smooth) {
+                                BoringViewCoordinator.shared.currentView = .transfer
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("直传 \(peer.deviceName)")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.cyan.opacity(0.32))
+                                    .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.6), lineWidth: 0.7))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .padding(7)
+                        .help("免扫码直传暂存架文件到 \(peer.deviceName)")
+                    }
+                }
             }
             .transaction { transaction in
                 transaction.animation = vm.animation

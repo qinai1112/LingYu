@@ -88,6 +88,22 @@ namespace BoringNotchWin.Services
 
         private static Icon CreatePillIcon()
         {
+            try
+            {
+                string icoPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+                if (System.IO.File.Exists(icoPath))
+                {
+                    return new Icon(icoPath, 32, 32);
+                }
+                string? exePath = Process.GetCurrentProcess().MainModule?.FileName;
+                if (!string.IsNullOrEmpty(exePath) && System.IO.File.Exists(exePath))
+                {
+                    var assoc = Icon.ExtractAssociatedIcon(exePath);
+                    if (assoc != null) return assoc;
+                }
+            }
+            catch { }
+
             using var bmp = new Bitmap(32, 32);
             using (var g = Graphics.FromImage(bmp))
             {

@@ -25,7 +25,7 @@ namespace BoringNotchWin.Services
     {
         public static LanTransferService Shared { get; } = new LanTransferService();
 
-        private const int ChunkSize = 262_144; // 256 KB
+        private const int ChunkSize = 524_288; // 512 KB high-speed LAN streaming chunks
         private const int MaxHeaderBytes = 32_768;
         private const int MaxTextPayloadBytes = 2 * 1024 * 1024;
         private const int MaxHistoryItems = 60;
@@ -35,7 +35,13 @@ namespace BoringNotchWin.Services
             ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif", ".tif", ".tiff"
         };
 
-        private static readonly HttpClient OutgoingHttp = new HttpClient
+        // Explicitly bypass system HTTP/SOCKS VPN proxies so LAN direct transfers run at full gigabit speed!
+        private static readonly HttpClient OutgoingHttp = new HttpClient(new SocketsHttpHandler
+        {
+            UseProxy = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        })
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
@@ -367,6 +373,8 @@ namespace BoringNotchWin.Services
                 try
                 {
                     client.NoDelay = true;
+                    client.SendBufferSize = 1024 * 1024;
+                    client.ReceiveBufferSize = 1024 * 1024;
                     using var stream = client.GetStream();
 
                     var headerRead = await ReadHttpHeadersAsync(stream, ct);
