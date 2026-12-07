@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/qinai1112/boring.notch/releases/latest">
-    <img src="https://img.shields.io/github/v/release/qinai1112/boring.notch?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=22c55e&style=flat-square" alt="Latest Release" />
+  <a href="https://github.com/qinai1112/LingYu/releases/latest">
+    <img src="https://img.shields.io/github/v/release/qinai1112/LingYu?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=22c55e&style=flat-square" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20(14%2B)-000000?style=flat-square&logo=apple" alt="macOS Apple Silicon" />
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078D6?style=flat-square&logo=windows11" alt="Windows 10/11 x64" />
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/qinai1112/boring.notch/releases/latest"><strong>立即下载最新版本 (Releases)</strong></a>
+  <a href="https://github.com/qinai1112/LingYu/releases/latest"><strong>立即下载最新版本 (Releases)</strong></a>
   ·
   <a href="#首次安装与打开必看">首次打开防拦截指南</a>
   ·
@@ -31,7 +31,7 @@
 
 ## 快速下载
 
-前往 [**Releases 最新版本页面**](https://github.com/qinai1112/boring.notch/releases/latest) 选择对应系统下载：
+前往 [**Releases 最新版本页面**](https://github.com/qinai1112/LingYu/releases/latest) 选择对应系统下载：
 
 | 平台 | 推荐安装包 | 系统要求 | 说明 |
 | :--- | :--- | :--- | :--- |
