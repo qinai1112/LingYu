@@ -35,7 +35,7 @@
         <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,28"
                 Background="#CC0A0C12" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="11" Padding="12,5"
                 IsHitTestVisible="False">
-            <TextBlock Text="拖动框选截屏区域 · 松手自动吸入灵动岛（右键或 Esc 取消）"
+            <TextBlock x:Name="GuideLabel" Text="拖动框选截屏区域 · 松手自动吸入灵动岛（右键或 Esc 取消）"
                        FontFamily="{StaticResource NotchFont}" FontSize="11.5" Foreground="#F0FFFFFF"/>
         </Border>
     </Grid>

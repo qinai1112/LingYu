@@ -8,8 +8,8 @@
 [Setup]
 AppId={{8D6B4A73-1C2E-4E9B-8A10-5F3C9B2E7A14}
 AppName=灵屿
-AppVerName=灵屿 2.1.0
-AppVersion=2.1.0
+AppVerName=灵屿 3.0.0
+AppVersion=3.0.0
 AppPublisher=灵屿 LingYu
 AppPublisherURL=https://github.com/qinai1112/boring.notch
 DefaultDirName={localappdata}\BoringNotch

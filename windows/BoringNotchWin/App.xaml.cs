@@ -158,6 +158,7 @@ namespace BoringNotchWin
 
         protected override void OnExit(ExitEventArgs e)
         {
+            try { ScreenRecorderService.Shared.Dispose(); } catch { }
             try { ScreenshotService.Shared.CloseAllPins(); } catch { }
             try { TranslationService.Shared.Dispose(); } catch { }
             try { ConverterService.Shared.CancelActive(); } catch { }

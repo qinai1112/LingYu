@@ -16,15 +16,22 @@ namespace BoringNotchWin.Views
     {
         private readonly Drawing.Bitmap _frozenBitmap;
         private readonly Drawing.Rectangle _virtualPxBounds;
+        private readonly bool _regionPickOnly;
         private Point _startDip;
         private Point _currentDip;
         private bool _isDragging;
 
         public event Action<bool>? CaptureCompleted;
+        public event Action<Drawing.Rectangle?>? RegionSelected;
 
-        public CaptureOverlayWindow()
+        public CaptureOverlayWindow(bool regionPickOnly = false)
         {
             InitializeComponent();
+            _regionPickOnly = regionPickOnly;
+            if (_regionPickOnly)
+            {
+                GuideLabel.Text = "拖动框选录屏区域 · 松手立即开始硬件加速录制（右键或 Esc 取消）";
+            }
 
             _virtualPxBounds = Forms.SystemInformation.VirtualScreen;
             _frozenBitmap = new Drawing.Bitmap(_virtualPxBounds.Width, _virtualPxBounds.Height, DrawingImaging.PixelFormat.Format32bppArgb);
@@ -98,9 +105,10 @@ namespace BoringNotchWin.Views
             _currentDip = e.GetPosition(RootGrid);
 
             var sel = GetSelectionRectDip();
-            if (sel.Width < 8 || sel.Height < 8)
+            if (sel.Width < 16 || sel.Height < 16)
             {
-                CaptureCompleted?.Invoke(false);
+                if (_regionPickOnly) RegionSelected?.Invoke(null);
+                else CaptureCompleted?.Invoke(false);
                 Close();
                 return;
             }
@@ -113,6 +121,18 @@ namespace BoringNotchWin.Views
             int pxY = Math.Clamp((int)Math.Round(sel.Y * scaleY), 0, _virtualPxBounds.Height - 1);
             int pxW = Math.Clamp((int)Math.Round(sel.Width * scaleX), 1, _virtualPxBounds.Width - pxX);
             int pxH = Math.Clamp((int)Math.Round(sel.Height * scaleY), 1, _virtualPxBounds.Height - pxY);
+
+            if (_regionPickOnly)
+            {
+                var absRect = new Drawing.Rectangle(
+                    _virtualPxBounds.Left + pxX,
+                    _virtualPxBounds.Top + pxY,
+                    pxW,
+                    pxH);
+                RegionSelected?.Invoke(absRect);
+                Close();
+                return;
+            }
 
             bool ok = false;
             try
@@ -166,7 +186,8 @@ namespace BoringNotchWin.Views
 
         private void OnRightMouseDown(object sender, MouseButtonEventArgs e)
         {
-            CaptureCompleted?.Invoke(false);
+            if (_regionPickOnly) RegionSelected?.Invoke(null);
+            else CaptureCompleted?.Invoke(false);
             Close();
         }
 
@@ -174,7 +195,8 @@ namespace BoringNotchWin.Views
         {
             if (e.Key == Key.Escape)
             {
-                CaptureCompleted?.Invoke(false);
+                if (_regionPickOnly) RegionSelected?.Invoke(null);
+                else CaptureCompleted?.Invoke(false);
                 Close();
             }
         }

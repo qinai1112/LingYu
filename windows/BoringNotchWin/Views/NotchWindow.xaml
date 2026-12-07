@@ -65,11 +65,22 @@
                                    VerticalAlignment="Center" HorizontalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"/>
 
-                        <Path x:Name="ClosedRightBadge" Grid.Column="2"
-                              Data="{StaticResource IconMusicNote}"
-                              Stroke="#AAFFFFFF" StrokeThickness="1.8" Stretch="Uniform"
-                              Width="11" Height="11" VerticalAlignment="Center" Margin="8,0,0,0"
-                              Visibility="Collapsed"/>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="ClosedStopRecBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5"
+                                    Margin="6,0,0,0" Background="#FFEF4444" Foreground="White" FontWeight="SemiBold"
+                                    Visibility="Collapsed" Click="OnClosedStopRecClick" ToolTip="立即停止录屏并保存">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconStop}" Fill="White" Stretch="Uniform" Width="7" Height="7" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="停止" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Path x:Name="ClosedRightBadge"
+                                  Data="{StaticResource IconMusicNote}"
+                                  Stroke="#AAFFFFFF" StrokeThickness="1.8" Stretch="Uniform"
+                                  Width="11" Height="11" VerticalAlignment="Center" Margin="8,0,0,0"
+                                  Visibility="Collapsed"/>
+                        </StackPanel>
                     </Grid>
                 </Grid>
 
@@ -112,6 +123,8 @@
                                     <Path Data="{StaticResource IconCapture}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="2" Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="截录" VerticalAlignment="Center"/>
+                                    <Ellipse x:Name="CaptureRecLiveDot" Width="5" Height="5" Fill="#FFEF4444" Margin="3.5,0,0,0"
+                                             VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
 

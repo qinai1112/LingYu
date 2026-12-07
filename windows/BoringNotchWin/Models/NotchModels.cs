@@ -162,6 +162,37 @@ namespace BoringNotchWin.Models
         public string Text { get; set; } = "";
     }
 
+    public enum RecordingExportPreset
+    {
+        HighQualityMp4 = 0,
+        CompressedMp4 = 1,
+        Gif = 2
+    }
+
+    public sealed class RecordingItem
+    {
+        public string Id { get; set; } = "";
+        public string FilePath { get; set; } = "";
+        public string FileName { get; set; } = "";
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+        public double DurationSeconds { get; set; }
+        public long FileSize { get; set; }
+        public ImageSource? Thumbnail { get; set; }
+
+        public string FormattedDuration
+        {
+            get
+            {
+                int total = Math.Max(0, (int)Math.Round(DurationSeconds));
+                int m = total / 60;
+                int s = total % 60;
+                return $"{m:00}:{s:00}";
+            }
+        }
+
+        public string FormattedSize => ShelfFileItem.FormatBytes(FileSize);
+    }
+
     public sealed class ScreenshotItem
     {
         public string Id { get; set; } = "";

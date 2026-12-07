@@ -16,6 +16,10 @@ namespace BoringNotchWin.Interop
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         public const int WS_EX_TOPMOST = 0x00000008;
         public const int WS_EX_NOACTIVATE = 0x08000000;
+        public const int WS_EX_LAYERED = 0x00080000;
+
+        public const int VK_LBUTTON = 0x01;
+        public const int VK_RBUTTON = 0x02;
 
         public const int WM_CLIPBOARDUPDATE = 0x031D;
         public const int WM_MOUSEACTIVATE = 0x0021;
@@ -179,6 +183,9 @@ namespace BoringNotchWin.Interop
 
         [DllImport("user32.dll")]
         public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int vKey);
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool DestroyIcon(IntPtr hIcon);

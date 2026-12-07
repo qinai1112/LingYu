@@ -70,7 +70,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <TextBlock DockPanel.Dock="Bottom" Text="v2.1 · 灵屿双端互通" FontFamily="{StaticResource NotchFont}"
+                <TextBlock DockPanel.Dock="Bottom" Text="v3.0 · 灵屿全功能终版" FontFamily="{StaticResource NotchFont}"
                            FontSize="9.5" Foreground="#66FFFFFF" Margin="8,8,0,0"/>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -540,7 +540,7 @@
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Text="硬件录屏默认配置（三期上线即生效）" Style="{StaticResource GroupCaption}"/>
+                    <TextBlock Text="硬件录屏默认配置（AMD AMF / NVIDIA NVENC / Intel QSV）" Style="{StaticResource GroupCaption}"/>
                     <Border Style="{StaticResource SettingsCard}">
                         <StackPanel>
                             <Grid>
@@ -741,7 +741,7 @@
                         <StackPanel HorizontalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="64" Height="64" Margin="0,4,0,10"/>
                             <TextBlock Text="灵屿 · LingYu" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Windows 桌面灵动岛 · v2.1" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                            <TextBlock Text="Windows 桌面灵动岛 · v3.0 完整终版" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
                                        Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                             <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;跨平台局域网快传协议：BORING_NOTCH_PEER_V1 · 支持 AMD / NVIDIA / Intel 全显卡"
                                        FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#A0FFFFFF"

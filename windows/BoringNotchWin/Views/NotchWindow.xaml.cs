@@ -54,8 +54,10 @@ namespace BoringNotchWin.Views
             CalculatorView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
             TransferView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
 
-            // Phase 2 hooks (Capture / Translate / Convert)
+            // Phase 2 & Phase 3 hooks (Capture / Recording / Translate / Convert)
             CaptureView.StartScreenshotRequested += StartInteractiveScreenshot;
+            CaptureView.StartFullscreenRecordingRequested += StartFullscreenRecording;
+            CaptureView.StartRegionRecordingRequested += StartRegionRecording;
             CaptureView.OcrTranslateRequested += path =>
             {
                 SetExpanded(true);
@@ -122,6 +124,8 @@ namespace BoringNotchWin.Views
             });
 
             ScreenshotService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
+            ScreenRecorderService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
+            ScreenRecorderService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             LanTransferService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
             LanTransferService.Shared.IncomingToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplySettingsFromCurrent);
@@ -378,6 +382,66 @@ namespace BoringNotchWin.Views
             }
         }
 
+        public async void StartFullscreenRecording()
+        {
+            SetExpanded(false);
+            await Task.Delay(220);
+            await ScreenRecorderService.Shared.StartRecordingAsync(null);
+        }
+
+        public async void StartRegionRecording()
+        {
+            if (_isCapturingScreen) return;
+            _isCapturingScreen = true;
+            try
+            {
+                SetExpanded(false);
+                Visibility = Visibility.Hidden;
+                await Task.Delay(180);
+
+                var overlay = new CaptureOverlayWindow(regionPickOnly: true);
+                System.Drawing.Rectangle? chosen = null;
+                overlay.RegionSelected += rect => chosen = rect;
+                overlay.Closed += (_, _) =>
+                {
+                    Dispatcher.BeginInvoke(async () =>
+                    {
+                        _isCapturingScreen = false;
+                        if (!_isHiddenForFullscreen)
+                        {
+                            Visibility = Visibility.Visible;
+                            Topmost = false;
+                            Topmost = true;
+                        }
+                        if (chosen != null)
+                        {
+                            await Task.Delay(120);
+                            await ScreenRecorderService.Shared.StartRecordingAsync(chosen);
+                        }
+                    });
+                };
+                overlay.Show();
+                overlay.Activate();
+            }
+            catch
+            {
+                _isCapturingScreen = false;
+                if (!_isHiddenForFullscreen) Visibility = Visibility.Visible;
+            }
+        }
+
+        private async void OnClosedStopRecClick(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            var item = await ScreenRecorderService.Shared.StopRecordingAsync();
+            if (item != null)
+            {
+                SetExpanded(true);
+                SelectTab(NotchTab.Capture);
+                CaptureView.SwitchToRecordingSubMode();
+            }
+        }
+
         private async Task TriggerSelectionTranslateAsync()
         {
             try
@@ -411,7 +475,8 @@ namespace BoringNotchWin.Views
         {
             if (_isExpanded) return;
 
-            bool peek = SettingsService.Shared.Current.PeekModeEnabled && string.IsNullOrEmpty(_activeToastMessage);
+            bool recActive = ScreenRecorderService.Shared.IsRecording || ScreenRecorderService.Shared.IsFinalizing;
+            bool peek = SettingsService.Shared.Current.PeekModeEnabled && string.IsNullOrEmpty(_activeToastMessage) && !recActive;
             PeekBar.Visibility = peek ? Visibility.Visible : Visibility.Collapsed;
             ClosedPillContent.Visibility = peek ? Visibility.Collapsed : Visibility.Visible;
 
@@ -423,6 +488,7 @@ namespace BoringNotchWin.Views
 
         private double ComputeCollapsedPillWidth()
         {
+            if (ScreenRecorderService.Shared.IsRecording || ScreenRecorderService.Shared.IsFinalizing) return 268;
             double lyricsW = GetCollapsedLyricsWidth();
             if (!string.IsNullOrEmpty(_activeToastMessage)) return Math.Max(320, lyricsW);
             var track = MusicService.Shared.CurrentTrack;
@@ -538,6 +604,7 @@ namespace BoringNotchWin.Views
         private void UpdateIndicators()
         {
             TransferLiveDot.Visibility = LanTransferService.Shared.IsRunning ? Visibility.Visible : Visibility.Collapsed;
+            CaptureRecLiveDot.Visibility = ScreenRecorderService.Shared.IsRecording ? Visibility.Visible : Visibility.Collapsed;
             var disp = DisplayControlService.Shared.GetStateSnapshot();
             MediaDeckActiveDot.Visibility = (disp.NightModeEnabled || disp.KeepAwakeEnabled) ? Visibility.Visible : Visibility.Collapsed;
             UpdateClosedBanner();
@@ -548,6 +615,20 @@ namespace BoringNotchWin.Views
             double pillH = GetCollapsedPillHeight();
             double radius = Math.Min(18, pillH / 2.0);
             var accent = ResolveAccentColor();
+
+            var rec = ScreenRecorderService.Shared;
+            if (rec.IsRecording || rec.IsFinalizing)
+            {
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Visible;
+                ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                ClosedBannerText.Text = rec.IsFinalizing ? "正在保存录屏…" : $"录屏中 · {rec.FormattedElapsed}";
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                ClosedStopRecBtn.Visibility = rec.IsRecording ? Visibility.Visible : Visibility.Collapsed;
+                if (!_isExpanded) ApplyCollapsedAppearance();
+                return;
+            }
+            ClosedStopRecBtn.Visibility = Visibility.Collapsed;
 
             if (!string.IsNullOrEmpty(_activeToastMessage))
             {
