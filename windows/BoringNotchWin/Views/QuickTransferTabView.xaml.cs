@@ -341,6 +341,11 @@ namespace BoringNotchWin.Views
             }
         }
 
+        public async System.Threading.Tasks.Task HandleDroppedFilesFromExternalAsync(string[] files)
+        {
+            await HandleIncomingLocalFilesAsync(files);
+        }
+
         private async System.Threading.Tasks.Task HandleIncomingLocalFilesAsync(string[] files)
         {
             if (!LanTransferService.Shared.IsRunning)

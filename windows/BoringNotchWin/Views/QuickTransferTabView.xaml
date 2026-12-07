@@ -38,10 +38,14 @@
                         Click="OnSendClipboardClick" ToolTip="一键发送当前剪贴板文字"/>
                 <Button x:Name="ComposeToggleBtn" Content="发文字" Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
                         Margin="4,0,0,0" Click="OnToggleComposeClick" ToolTip="输入文字或链接发送"/>
-                <Button Content="📁" Style="{StaticResource NotchCircleButton}" Width="22" Height="22" FontSize="10.5"
-                        Margin="4,0,0,0" Click="OnOpenFolderClick" ToolTip="打开快传接收文件夹（Downloads\BoringNotch快传）"/>
-                <Button x:Name="ClearListBtn" Content="🗑" Style="{StaticResource NotchCircleButton}" Width="22" Height="22" FontSize="10"
-                        Margin="3,0,0,0" Visibility="Collapsed" Click="OnClearListClick" ToolTip="清空列表记录（不删除磁盘文件）"/>
+                <Button Style="{StaticResource NotchCircleButton}" Width="22" Height="22"
+                        Margin="4,0,0,0" Click="OnOpenFolderClick" ToolTip="打开快传接收文件夹（Downloads\BoringNotch快传）">
+                    <Path Data="{StaticResource IconFolder}" Stroke="#E8FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="11" Height="10"/>
+                </Button>
+                <Button x:Name="ClearListBtn" Style="{StaticResource NotchCircleButton}" Width="22" Height="22"
+                        Margin="3,0,0,0" Visibility="Collapsed" Click="OnClearListClick" ToolTip="清空列表记录（不删除磁盘文件）">
+                    <Path Data="{StaticResource IconTrash}" Stroke="#99FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="10" Height="11"/>
+                </Button>
             </StackPanel>
         </Grid>
 
@@ -58,11 +62,13 @@
                 <Grid>
                     <!-- Off State -->
                     <StackPanel x:Name="OffPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock Text="📡 局域网跨设备快传" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
+                        <Path Data="{StaticResource IconWifi}" Stroke="#BBFFFFFF" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="22" Height="18" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                        <TextBlock Text="局域网跨设备快传" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
                                    Foreground="{StaticResource NotchTextPrimaryBrush}" HorizontalAlignment="Center"/>
-                        <TextBlock Text="Mac ↔ Windows 免扫码直传 · 手机扫码传原图"
+                        <TextBlock Text="Mac ↔ Windows 免扫码直传 · 手机扫码互传"
                                    FontFamily="{StaticResource NotchFont}" FontSize="9.5"
-                                   Foreground="{StaticResource NotchTextMutedBrush}" HorizontalAlignment="Center" Margin="0,3,0,7"/>
+                                   Foreground="{StaticResource NotchTextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,7"/>
                         <Button Content="开启快传服务" Style="{StaticResource NotchPillButton}"
                                 Background="#FF38BDF8" Foreground="#FF04131D" FontWeight="Bold"
                                 Padding="14,4" HorizontalAlignment="Center" Click="OnToggleServerClick"/>

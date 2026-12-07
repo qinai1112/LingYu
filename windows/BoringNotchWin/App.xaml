@@ -5,6 +5,7 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/NotchIcons.xaml"/>
                 <ResourceDictionary Source="Themes/NotchStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>

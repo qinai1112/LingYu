@@ -2,19 +2,25 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using BoringNotchWin.Interop;
 using BoringNotchWin.Models;
 
 namespace BoringNotchWin.Services
 {
     /// <summary>
-    /// Dual-source synced lyrics fetcher (LRCLIB + NetEase Cloud Music).
-    /// Strictly displays original lyrics only (never appends Chinese translations on foreign tracks).
+    /// Dual-source synced lyrics + fallback album cover fetcher (NetEase Cloud Music + LRCLIB).
+    /// - Prioritizes NetEase for Chinese tracks and converts Traditional Chinese lyrics to Simplified Chinese.
+    /// - Strictly preserves original Japanese/Korean/English lyrics (never translates foreign tracks).
+    /// - Automatically fetches album cover art for domestic players (NetEase / QQ / Kugou) when SMTC omits artwork.
     /// </summary>
     public sealed class LyricsService
     {
@@ -30,20 +36,27 @@ namespace BoringNotchWin.Services
             RegexOptions.Compiled);
 
         private readonly ConcurrentDictionary<string, List<LyricLine>> _cache = new();
+        private readonly ConcurrentDictionary<string, ImageSource?> _coverCache = new();
         private CancellationTokenSource? _activeFetchCts;
         private string _currentTrackKey = "";
         private List<LyricLine> _currentLines = new();
 
         public event Action<List<LyricLine>>? LyricsLoaded;
+        public event Action<string, ImageSource>? FallbackCoverLoaded;
 
         static LyricsService()
         {
-            Http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "BoringNotchWin/1.0");
+            Http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BoringNotchWin/1.0");
         }
 
         private LyricsService() { }
 
-        public void RequestLyricsForTrack(MusicTrackInfo track)
+        public ImageSource? GetCachedFallbackCover(string trackKey)
+        {
+            return _coverCache.TryGetValue(trackKey, out var bmp) ? bmp : null;
+        }
+
+        public void RequestLyricsForTrack(MusicTrackInfo track, bool needsFallbackCover = false)
         {
             if (!track.HasTrack)
             {
@@ -54,8 +67,16 @@ namespace BoringNotchWin.Services
             }
 
             string key = track.TrackKey;
-            if (string.Equals(key, _currentTrackKey, StringComparison.Ordinal))
+            bool sameTrack = string.Equals(key, _currentTrackKey, StringComparison.Ordinal);
+
+            if (sameTrack)
+            {
+                if (needsFallbackCover && !_coverCache.ContainsKey(key))
+                {
+                    _ = FetchFallbackCoverOnlyAsync(track.Title, track.Artist, key);
+                }
                 return;
+            }
 
             _currentTrackKey = key;
 
@@ -63,6 +84,10 @@ namespace BoringNotchWin.Services
             {
                 _currentLines = cached;
                 LyricsLoaded?.Invoke(cached);
+                if (needsFallbackCover && !_coverCache.ContainsKey(key))
+                {
+                    _ = FetchFallbackCoverOnlyAsync(track.Title, track.Artist, key);
+                }
                 return;
             }
 
@@ -74,13 +99,13 @@ namespace BoringNotchWin.Services
             var cts = new CancellationTokenSource();
             _activeFetchCts = cts;
 
-            _ = FetchAsync(track.Title, track.Artist, track.Album, track.DurationSeconds, key, cts.Token);
+            _ = FetchAsync(track.Title, track.Artist, track.Album, track.DurationSeconds, key, needsFallbackCover, cts.Token);
         }
 
-        public string GetActiveLine(double positionSeconds)
+        public (string Current, string Next) GetLyricState(double positionSeconds)
         {
             var lines = _currentLines;
-            if (lines.Count == 0) return "";
+            if (lines.Count == 0) return ("", "");
 
             double adjusted = positionSeconds + SettingsService.Shared.Current.LyricsOffsetSeconds;
             int idx = -1;
@@ -96,28 +121,55 @@ namespace BoringNotchWin.Services
                 }
             }
 
-            if (idx < 0) return "";
-            return lines[idx].Text;
+            if (idx < 0)
+            {
+                return ("", lines[0].Text);
+            }
+            string current = lines[idx].Text;
+            string next = (idx + 1 < lines.Count) ? lines[idx + 1].Text : "";
+            return (current, next);
         }
+
+        public string GetActiveLine(double positionSeconds) => GetLyricState(positionSeconds).Current;
 
         public List<LyricLine> CurrentLines => _currentLines;
 
-        private async Task FetchAsync(string title, string artist, string album, double duration, string key, CancellationToken ct)
+        private async Task FetchAsync(
+            string title, string artist, string album, double duration, string key, bool needsFallbackCover, CancellationToken ct)
         {
+            bool preferChineseSource = ContainsChineseOnly($"{title} {artist}");
             List<LyricLine>? lines = null;
+            string? coverUrl = null;
 
-            // 1. Try LRCLIB first (clean original synced lyrics)
-            lines = await TryFetchFromLrcLibAsync(title, artist, album, duration, ct);
-
-            // 2. Fallback to NetEase Cloud Music original `lrc.lyric` (ignore `tlyric` translation)
-            if ((lines == null || lines.Count == 0) && !ct.IsCancellationRequested)
+            if (preferChineseSource)
             {
-                lines = await TryFetchFromNetEaseAsync(title, artist, ct);
+                // Chinese songs: prefer NetEase first (authentic Simplified Chinese + album cover)
+                var ne = await TryFetchFromNetEaseAsync(title, artist, ct);
+                lines = ne.Lines;
+                coverUrl = ne.CoverUrl;
+
+                if ((lines == null || lines.Count == 0) && !ct.IsCancellationRequested)
+                {
+                    lines = await TryFetchFromLrcLibAsync(title, artist, album, duration, ct);
+                }
+            }
+            else
+            {
+                // Foreign tracks: try LRCLIB first (pure original), then NetEase original lrc (lv=1, tv=0)
+                lines = await TryFetchFromLrcLibAsync(title, artist, album, duration, ct);
+                if ((lines == null || lines.Count == 0 || needsFallbackCover) && !ct.IsCancellationRequested)
+                {
+                    var ne = await TryFetchFromNetEaseAsync(title, artist, ct);
+                    if (lines == null || lines.Count == 0) lines = ne.Lines;
+                    coverUrl = ne.CoverUrl;
+                }
             }
 
             if (ct.IsCancellationRequested) return;
 
             lines ??= new List<LyricLine>();
+            NormalizeChineseLinesToSimplified(lines);
+
             _cache[key] = lines;
 
             if (string.Equals(_currentTrackKey, key, StringComparison.Ordinal))
@@ -125,7 +177,103 @@ namespace BoringNotchWin.Services
                 _currentLines = lines;
                 LyricsLoaded?.Invoke(lines);
             }
+
+            if (needsFallbackCover && !string.IsNullOrWhiteSpace(coverUrl) && !ct.IsCancellationRequested)
+            {
+                await DownloadAndCacheCoverAsync(key, coverUrl, ct);
+            }
         }
+
+        private async Task FetchFallbackCoverOnlyAsync(string title, string artist, string key)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                var ne = await TryFetchFromNetEaseAsync(title, artist, cts.Token, fetchLyrics: false);
+                if (!string.IsNullOrWhiteSpace(ne.CoverUrl))
+                {
+                    await DownloadAndCacheCoverAsync(key, ne.CoverUrl, cts.Token);
+                }
+                else
+                {
+                    _coverCache[key] = null;
+                }
+            }
+            catch { }
+        }
+
+        private async Task DownloadAndCacheCoverAsync(string key, string coverUrl, CancellationToken ct)
+        {
+            try
+            {
+                string sizedUrl = coverUrl.Contains('?') ? coverUrl : $"{coverUrl}?param=240y240";
+                byte[] bytes = await Http.GetByteArrayAsync(sizedUrl, ct);
+                if (bytes.Length == 0 || bytes.Length > 5 * 1024 * 1024) return;
+
+                using var ms = new MemoryStream(bytes);
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 240;
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+                bmp.Freeze();
+
+                _coverCache[key] = bmp;
+                FallbackCoverLoaded?.Invoke(key, bmp);
+            }
+            catch
+            {
+                _coverCache[key] = null;
+            }
+        }
+
+        /// <summary>
+        /// Converts Traditional Chinese lines to Simplified Chinese ONLY when the entire track
+        /// does NOT contain Japanese kana or Korean hangul (preserving foreign original lyrics).
+        /// </summary>
+        private static void NormalizeChineseLinesToSimplified(List<LyricLine> lines)
+        {
+            if (lines.Count == 0) return;
+
+            bool hasJapaneseOrKorean = false;
+            bool hasHan = false;
+            foreach (var l in lines)
+            {
+                foreach (char c in l.Text)
+                {
+                    if (IsJapaneseKana(c) || IsKoreanHangul(c))
+                    {
+                        hasJapaneseOrKorean = true;
+                        break;
+                    }
+                    if (IsCjkHan(c)) hasHan = true;
+                }
+                if (hasJapaneseOrKorean) break;
+            }
+
+            if (!hasHan || hasJapaneseOrKorean) return;
+
+            foreach (var l in lines)
+            {
+                l.Text = Win32Native.ToSimplifiedChinese(l.Text);
+            }
+        }
+
+        private static bool ContainsChineseOnly(string text)
+        {
+            bool hasHan = false;
+            foreach (char c in text)
+            {
+                if (IsJapaneseKana(c) || IsKoreanHangul(c)) return false;
+                if (IsCjkHan(c)) hasHan = true;
+            }
+            return hasHan;
+        }
+
+        private static bool IsCjkHan(char c) => (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF);
+        private static bool IsJapaneseKana(char c) => (c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF);
+        private static bool IsKoreanHangul(char c) => (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF);
 
         private static async Task<List<LyricLine>?> TryFetchFromLrcLibAsync(
             string title, string artist, string album, double duration, CancellationToken ct)
@@ -179,15 +327,12 @@ namespace BoringNotchWin.Services
                     return ParseLrc(bestSynced);
                 }
             }
-            catch
-            {
-                // Ignore network errors
-            }
+            catch { }
             return null;
         }
 
-        private static async Task<List<LyricLine>?> TryFetchFromNetEaseAsync(
-            string title, string artist, CancellationToken ct)
+        private static async Task<(List<LyricLine>? Lines, string? CoverUrl)> TryFetchFromNetEaseAsync(
+            string title, string artist, CancellationToken ct, bool fetchLyrics = true)
         {
             try
             {
@@ -197,7 +342,7 @@ namespace BoringNotchWin.Services
                 searchReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
 
                 using var searchResp = await Http.SendAsync(searchReq, ct);
-                if (!searchResp.IsSuccessStatusCode) return null;
+                if (!searchResp.IsSuccessStatusCode) return (null, null);
 
                 string searchJson = await searchResp.Content.ReadAsStringAsync(ct);
                 using var searchDoc = JsonDocument.Parse(searchJson);
@@ -205,19 +350,42 @@ namespace BoringNotchWin.Services
                     !resEl.TryGetProperty("songs", out var songsEl) ||
                     songsEl.ValueKind != JsonValueKind.Array)
                 {
-                    return null;
+                    return (null, null);
                 }
 
                 long songId = 0;
+                string? coverUrl = null;
                 foreach (var song in songsEl.EnumerateArray())
                 {
                     if (song.TryGetProperty("id", out var idEl) && idEl.TryGetInt64(out long id))
                     {
                         songId = id;
+                        if (song.TryGetProperty("album", out var albEl))
+                        {
+                            if (albEl.TryGetProperty("picUrl", out var picEl) && picEl.ValueKind == JsonValueKind.String)
+                            {
+                                coverUrl = picEl.GetString();
+                            }
+                            if (string.IsNullOrWhiteSpace(coverUrl) &&
+                                albEl.TryGetProperty("artist", out var artEl) &&
+                                artEl.TryGetProperty("img1v1Url", out var imgEl) &&
+                                imgEl.ValueKind == JsonValueKind.String)
+                            {
+                                coverUrl = imgEl.GetString();
+                            }
+                        }
                         break;
                     }
                 }
-                if (songId <= 0) return null;
+                if (songId <= 0) return (null, null);
+
+                // If search API didn't include picUrl, fetch song detail to grab official album picUrl
+                if (string.IsNullOrWhiteSpace(coverUrl))
+                {
+                    coverUrl = await TryFetchNetEaseSongCoverAsync(songId, ct);
+                }
+
+                if (!fetchLyrics) return (null, coverUrl);
 
                 // Request original lrc only (lv=1, tv=0)
                 string lyricUrl = $"https://music.163.com/api/song/lyric?id={songId}&lv=1&kv=-1&tv=0";
@@ -225,7 +393,7 @@ namespace BoringNotchWin.Services
                 lrcReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
 
                 using var lrcResp = await Http.SendAsync(lrcReq, ct);
-                if (!lrcResp.IsSuccessStatusCode) return null;
+                if (!lrcResp.IsSuccessStatusCode) return (null, coverUrl);
 
                 string lrcJson = await lrcResp.Content.ReadAsStringAsync(ct);
                 using var lrcDoc = JsonDocument.Parse(lrcJson);
@@ -234,13 +402,42 @@ namespace BoringNotchWin.Services
                     textEl.ValueKind == JsonValueKind.String)
                 {
                     string raw = textEl.GetString() ?? "";
-                    return ParseLrc(raw);
+                    return (ParseLrc(raw), coverUrl);
                 }
+                return (null, coverUrl);
             }
             catch
             {
-                // Ignore network errors
+                return (null, null);
             }
+        }
+
+        private static async Task<string?> TryFetchNetEaseSongCoverAsync(long songId, CancellationToken ct)
+        {
+            try
+            {
+                string detailUrl = $"https://music.163.com/api/song/detail/?id={songId}&ids=%5B{songId}%5D";
+                using var req = new HttpRequestMessage(HttpMethod.Get, detailUrl);
+                req.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
+                using var resp = await Http.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode) return null;
+
+                string json = await resp.Content.ReadAsStringAsync(ct);
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("songs", out var songs) &&
+                    songs.ValueKind == JsonValueKind.Array &&
+                    songs.GetArrayLength() > 0)
+                {
+                    var first = songs[0];
+                    if (first.TryGetProperty("album", out var alb) &&
+                        alb.TryGetProperty("picUrl", out var pic) &&
+                        pic.ValueKind == JsonValueKind.String)
+                    {
+                        return pic.GetString();
+                    }
+                }
+            }
+            catch { }
             return null;
         }
 
@@ -257,10 +454,10 @@ namespace BoringNotchWin.Services
                 string text = LrcTagRegex.Replace(rawLine, "").Trim();
                 if (string.IsNullOrWhiteSpace(text)) continue;
 
-                // Skip metadata credits lines
                 if (text.StartsWith("作词", StringComparison.Ordinal) ||
                     text.StartsWith("作曲", StringComparison.Ordinal) ||
-                    text.StartsWith("编曲", StringComparison.Ordinal))
+                    text.StartsWith("编曲", StringComparison.Ordinal) ||
+                    text == "纯音乐，请欣赏" || text == "纯音乐,请欣赏")
                 {
                     continue;
                 }
@@ -290,7 +487,6 @@ namespace BoringNotchWin.Services
                 }
             }
 
-            // Deduplicate identical timestamps (keeps first = original language if mixed)
             return list
                 .OrderBy(l => l.TimeSeconds)
                 .GroupBy(l => Math.Round(l.TimeSeconds, 2))

@@ -108,13 +108,15 @@ namespace BoringNotchWin.Views
             }
 
             // Night & KeepAwake visual states
-            NightBtnLabel.Text = d.NightModeEnabled ? $"🌙 {DisplayState.NightPresetLabel(d.NightPreset)}" : "🌙";
-            NightToggleBtn.Background = new SolidColorBrush(d.NightModeEnabled ? Color.FromArgb(52, 245, 158, 11) : Color.FromArgb(20, 255, 255, 255));
+            NightBtnLabel.Text = DisplayState.NightPresetLabel(d.NightPreset);
+            NightBtnLabel.Visibility = d.NightModeEnabled ? Visibility.Visible : Visibility.Collapsed;
+            NightIconPath.Fill = new SolidColorBrush(d.NightModeEnabled ? Color.FromRgb(251, 191, 36) : Color.FromArgb(165, 255, 255, 255));
+            NightToggleBtn.Background = new SolidColorBrush(d.NightModeEnabled ? Color.FromArgb(46, 245, 158, 11) : Color.FromArgb(18, 255, 255, 255));
             NightToggleBtn.Foreground = new SolidColorBrush(d.NightModeEnabled ? Color.FromRgb(251, 191, 36) : Color.FromArgb(190, 255, 255, 255));
             NightCycleBtn.Visibility = d.NightModeEnabled ? Visibility.Visible : Visibility.Collapsed;
 
-            KeepAwakeBtn.Background = new SolidColorBrush(d.KeepAwakeEnabled ? Color.FromArgb(52, 250, 204, 21) : Color.FromArgb(20, 255, 255, 255));
-            KeepAwakeBtn.Foreground = new SolidColorBrush(d.KeepAwakeEnabled ? Color.FromRgb(253, 224, 71) : Color.FromArgb(190, 255, 255, 255));
+            KeepAwakeBtn.Background = new SolidColorBrush(d.KeepAwakeEnabled ? Color.FromArgb(46, 250, 204, 21) : Color.FromArgb(18, 255, 255, 255));
+            KeepAwakeIconPath.Stroke = new SolidColorBrush(d.KeepAwakeEnabled ? Color.FromRgb(253, 224, 71) : Color.FromArgb(165, 255, 255, 255));
 
             // Input Source Buttons
             InputSourceRow.Opacity = d.SupportsDdc ? 1.0 : 0.4;
@@ -146,19 +148,20 @@ namespace BoringNotchWin.Views
 
         private void RenderAudioState(AudioState a)
         {
-            // Output Device Pills
+            // Output Device Pills (clean Mac style without emoji)
             OutputDevicesPanel.Children.Clear();
             foreach (var dev in a.Devices)
             {
                 var btn = new Button
                 {
-                    Content = $"{dev.IconGlyph} {dev.ShortName}",
+                    Content = dev.ShortName,
                     Style = (Style)FindResource("NotchPillButton"),
-                    Padding = new Thickness(8, 2, 8, 2),
+                    Padding = new Thickness(9, 2.5, 9, 2.5),
                     FontSize = 10,
                     Margin = new Thickness(0, 0, 5, 0),
-                    Background = new SolidColorBrush(dev.IsDefault ? Color.FromArgb(52, 255, 255, 255) : Color.FromArgb(16, 255, 255, 255)),
-                    Foreground = new SolidColorBrush(dev.IsDefault ? Colors.White : Color.FromArgb(170, 255, 255, 255)),
+                    Background = new SolidColorBrush(dev.IsDefault ? Color.FromArgb(50, 255, 255, 255) : Color.FromArgb(15, 255, 255, 255)),
+                    Foreground = new SolidColorBrush(dev.IsDefault ? Colors.White : Color.FromArgb(165, 255, 255, 255)),
+                    FontWeight = dev.IsDefault ? FontWeights.SemiBold : FontWeights.Normal,
                     ToolTip = $"切换默认输出到：{dev.Name}"
                 };
                 string id = dev.Id;
@@ -172,7 +175,9 @@ namespace BoringNotchWin.Views
             }
 
             // Master Volume
-            MasterMuteBtn.Content = (a.IsMuted || a.MasterVolume == 0) ? "🔇" : "🔊";
+            bool mutedOrZero = a.IsMuted || a.MasterVolume == 0;
+            MasterVolumeIcon.Data = (Geometry)FindResource(mutedOrZero ? "IconMute" : "IconVolume");
+            MasterVolumeIcon.Stroke = new SolidColorBrush(mutedOrZero ? Color.FromRgb(248, 113, 113) : Color.FromArgb(240, 255, 255, 255));
             if (!_draggingMaster)
             {
                 MasterVolumeSlider.Value = a.MasterVolume;

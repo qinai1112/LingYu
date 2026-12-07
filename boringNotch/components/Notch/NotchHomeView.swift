@@ -118,6 +118,7 @@ struct MusicControlsView: View {
     @State private var lastDragged: Date = .distantPast
     @Default(.musicControlSlots) private var slotConfig
     @Default(.musicControlSlotLimit) private var slotLimit
+    @Default(.enableLyrics) private var enableLyrics
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -153,7 +154,7 @@ struct MusicControlsView: View {
                 frameWidth: width
             )
             .fontWeight(.medium)
-            if Defaults[.enableLyrics] {
+            if enableLyrics {
                 TimelineView(.animation(minimumInterval: 0.2)) { timeline in
                     let currentElapsed = musicManager.estimatedPlaybackPosition(at: timeline.date)
                     let state = musicManager.lyricState(at: currentElapsed)
@@ -223,6 +224,23 @@ struct MusicControlsView: View {
                 slotView(for: slot)
                     .frame(alignment: .center)
             }
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    enableLyrics.toggle()
+                }
+            } label: {
+                Text("词")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(enableLyrics ? Color.cyan : Color.gray.opacity(0.75))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule()
+                            .fill(enableLyrics ? Color.cyan.opacity(0.20) : Color.white.opacity(0.08))
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(enableLyrics ? "点击隐藏实时歌词" : "点击显示实时歌词")
         }
         .frame(maxWidth: .infinity, alignment: .center)
     }

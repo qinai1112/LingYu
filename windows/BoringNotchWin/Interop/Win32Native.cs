@@ -38,9 +38,11 @@ namespace BoringNotchWin.Interop
         public const uint KEYEVENTF_KEYUP = 0x0002;
 
         public const uint SHGFI_ICON = 0x000000100;
+        public const uint SHGFI_LARGEICON = 0x000000000;
         public const uint SHGFI_SMALLICON = 0x000000001;
         public const uint SHGFI_USEFILEATTRIBUTES = 0x000000010;
         public const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+        private const uint LCMAP_SIMPLIFIED_CHINESE = 0x02000000;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT
@@ -167,6 +169,35 @@ namespace BoringNotchWin.Interop
 
         [DllImport("kernel32.dll")]
         public static extern uint SetThreadExecutionState(uint esFlags);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int LCMapStringEx(
+            string? lpLocaleName,
+            uint dwMapFlags,
+            string lpSrcStr,
+            int cchSrc,
+            StringBuilder? lpDestStr,
+            int cchDest,
+            IntPtr lpVersionInformation,
+            IntPtr lpReserved,
+            IntPtr sortHandle);
+
+        public static string ToSimplifiedChinese(string input)
+        {
+            if (string.IsNullOrEmpty(input)) return input;
+            try
+            {
+                int len = LCMapStringEx("zh-CN", LCMAP_SIMPLIFIED_CHINESE, input, input.Length, null, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                if (len <= 0) return input;
+                var sb = new StringBuilder(len);
+                int written = LCMapStringEx("zh-CN", LCMAP_SIMPLIFIED_CHINESE, input, input.Length, sb, len, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                return written > 0 ? sb.ToString() : input;
+            }
+            catch
+            {
+                return input;
+            }
+        }
 
         [DllImport("dxva2.dll", SetLastError = true)]
         public static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, out uint pdwNumberOfPhysicalMonitors);
@@ -349,13 +380,17 @@ namespace BoringNotchWin.Interop
             keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
         }
 
-        public static ImageSource? ExtractSmallIcon(string filePath)
+        public static ImageSource? ExtractSmallIcon(string filePath) => ExtractIconInternal(filePath, 20, large: false);
+
+        public static ImageSource? ExtractLargeIcon(string filePath) => ExtractIconInternal(filePath, 32, large: true);
+
+        private static ImageSource? ExtractIconInternal(string filePath, int pixelSize, bool large)
         {
             if (string.IsNullOrWhiteSpace(filePath)) return null;
             try
             {
                 var shfi = new SHFILEINFO();
-                uint flags = SHGFI_ICON | SHGFI_SMALLICON;
+                uint flags = SHGFI_ICON | (large ? SHGFI_LARGEICON : SHGFI_SMALLICON);
                 if (!System.IO.File.Exists(filePath) && !System.IO.Directory.Exists(filePath))
                 {
                     flags |= SHGFI_USEFILEATTRIBUTES;
@@ -367,7 +402,7 @@ namespace BoringNotchWin.Interop
                     var bmp = Imaging.CreateBitmapSourceFromHIcon(
                         shfi.hIcon,
                         Int32Rect.Empty,
-                        BitmapSizeOptions.FromWidthAndHeight(20, 20));
+                        BitmapSizeOptions.FromWidthAndHeight(pixelSize, pixelSize));
                     bmp.Freeze();
                     return bmp;
                 }

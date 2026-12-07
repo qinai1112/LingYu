@@ -15,11 +15,11 @@ namespace BoringNotchWin.Views
 {
     public partial class NotchWindow : Window
     {
-        private const double ExpandedWidth = 656;
-        private const double ExpandedHeight = 202;
-        private const double CollapsedPillWidth = 256;
-        private const double CollapsedLyricsWidth = 340;
-        private const double CollapsedPillHeight = 30;
+        private const double ExpandedWidth = 676;
+        private const double ExpandedHeight = 204;
+        private const double CollapsedPillWidth = 248;
+        private const double CollapsedLyricsWidth = 356;
+        private const double CollapsedPillHeight = 32;
         private const double PeekWidth = 116;
         private const double PeekHeight = 8;
 
@@ -33,6 +33,7 @@ namespace BoringNotchWin.Views
         private HwndSource? _hwndSource;
         private bool _isExpanded;
         private bool _allowKeyboardActivation;
+        private bool _isDragOverNotch;
         private bool _isHiddenForFullscreen;
         private string? _activeToastMessage;
         private NotchTab _currentTab = NotchTab.Home;
@@ -56,7 +57,7 @@ namespace BoringNotchWin.Views
             CalculatorView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
             TransferView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
 
-            _hoverOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+            _hoverOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
             _hoverOpenTimer.Tick += (_, _) =>
             {
                 _hoverOpenTimer.Stop();
@@ -70,7 +71,7 @@ namespace BoringNotchWin.Views
             _hoverCloseTimer.Tick += (_, _) =>
             {
                 _hoverCloseTimer.Stop();
-                if (_isExpanded && !IslandShell.IsMouseOver && !_allowKeyboardActivation)
+                if (_isExpanded && !IslandShell.IsMouseOver && !_allowKeyboardActivation && !_isDragOverNotch)
                 {
                     SetExpanded(false);
                 }
@@ -79,7 +80,7 @@ namespace BoringNotchWin.Views
             _fullscreenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100) };
             _fullscreenTimer.Tick += (_, _) => CheckFullscreenAutoHide();
 
-            _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4.2) };
+            _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4.0) };
             _toastTimer.Tick += (_, _) =>
             {
                 _toastTimer.Stop();
@@ -93,7 +94,8 @@ namespace BoringNotchWin.Views
 
             MusicService.Shared.TrackUpdated += track => Dispatcher.BeginInvoke(() =>
             {
-                LyricsService.Shared.RequestLyricsForTrack(track);
+                bool needsCover = track.HasTrack && track.AlbumArt == null;
+                LyricsService.Shared.RequestLyricsForTrack(track, needsFallbackCover: needsCover);
                 HomeView.UpdateTrackUi(track);
                 UpdateClosedBanner();
             });
@@ -104,11 +106,13 @@ namespace BoringNotchWin.Views
                 UpdateClosedBanner();
             });
 
+            LanTransferService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
             LanTransferService.Shared.IncomingToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(() =>
             {
                 RepositionToDock();
                 ApplyCollapsedAppearance();
+                HomeView.ApplySettings();
                 UpdateClosedBanner();
             });
         }
@@ -118,7 +122,6 @@ namespace BoringNotchWin.Views
             _hwnd = new WindowInteropHelper(this).Handle;
             if (_hwnd == IntPtr.Zero) return;
 
-            // Hide from Alt+Tab and prevent stealing focus from games/apps
             long exStyle = Win32Native.GetWindowLongPtr(_hwnd, Win32Native.GWL_EXSTYLE);
             exStyle |= Win32Native.WS_EX_TOOLWINDOW | Win32Native.WS_EX_NOACTIVATE;
             Win32Native.SetWindowLongPtr(_hwnd, Win32Native.GWL_EXSTYLE, exStyle);
@@ -126,7 +129,6 @@ namespace BoringNotchWin.Views
             _hwndSource = HwndSource.FromHwnd(_hwnd);
             _hwndSource?.AddHook(WndProc);
 
-            // Event-driven clipboard listener (zero polling)
             Win32Native.AddClipboardFormatListener(_hwnd);
         }
 
@@ -134,8 +136,9 @@ namespace BoringNotchWin.Views
         {
             RepositionToDock();
             SelectTab(NotchTab.Home);
+            UpdateIndicators();
             ApplyCollapsedAppearance();
-            ShowClosedToast("Boring Notch 已就绪 · 悬停展开");
+            ShowClosedToast("Boring Notch 已就绪 · 悬停或点击展开");
             _fullscreenTimer.Start();
         }
 
@@ -177,7 +180,7 @@ namespace BoringNotchWin.Views
 
             Left = SettingsService.Shared.Current.DockPosition switch
             {
-                DockPosition.Left => Math.Max(12, screenWidth * 0.14 - Width / 2.0),
+                DockPosition.Left => Math.Max(12, screenWidth * 0.16 - Width / 2.0),
                 DockPosition.Right => Math.Min(screenWidth - Width - 12, screenWidth * 0.84 - Width / 2.0),
                 _ => (screenWidth - Width) / 2.0
             };
@@ -195,14 +198,15 @@ namespace BoringNotchWin.Views
 
             double targetW = peek ? PeekWidth : ComputeCollapsedPillWidth();
             double targetH = peek ? PeekHeight : CollapsedPillHeight;
-            AnimateIslandSize(targetW, targetH, peek ? 4 : 15);
+            AnimateIslandSize(targetW, targetH, peek ? 4 : 16);
         }
 
         private double ComputeCollapsedPillWidth()
         {
             if (!string.IsNullOrEmpty(_activeToastMessage)) return CollapsedLyricsWidth;
             var track = MusicService.Shared.CurrentTrack;
-            if (track.HasTrack && track.IsPlaying && SettingsService.Shared.Current.ShowClosedLyrics)
+            var s = SettingsService.Shared.Current;
+            if (track.HasTrack && track.IsPlaying && s.EnableLyrics && s.ShowClosedLyrics)
             {
                 return CollapsedLyricsWidth;
             }
@@ -220,11 +224,13 @@ namespace BoringNotchWin.Views
             {
                 CollapsedHost.Visibility = Visibility.Collapsed;
                 ExpandedHost.Visibility = Visibility.Visible;
-                AnimateIslandSize(ExpandedWidth, ExpandedHeight, 22);
+                UpdateIndicators();
+                AnimateIslandSize(ExpandedWidth, ExpandedHeight, 24);
             }
             else
             {
                 DisableKeyboardActivation();
+                _isDragOverNotch = false;
                 ExpandedHost.Visibility = Visibility.Collapsed;
                 CollapsedHost.Visibility = Visibility.Visible;
                 ApplyCollapsedAppearance();
@@ -302,10 +308,20 @@ namespace BoringNotchWin.Views
             if (!_isExpanded) ApplyCollapsedAppearance();
         }
 
+        private void UpdateIndicators()
+        {
+            TransferLiveDot.Visibility = LanTransferService.Shared.IsRunning ? Visibility.Visible : Visibility.Collapsed;
+            var disp = DisplayControlService.Shared.GetStateSnapshot();
+            MediaDeckActiveDot.Visibility = (disp.NightModeEnabled || disp.KeepAwakeEnabled) ? Visibility.Visible : Visibility.Collapsed;
+            UpdateClosedBanner();
+        }
+
         private void UpdateClosedBanner()
         {
             if (!string.IsNullOrEmpty(_activeToastMessage))
             {
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Visible;
                 ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94));
                 ClosedBannerText.Text = _activeToastMessage;
                 ClosedRightBadge.Visibility = Visibility.Collapsed;
@@ -313,28 +329,54 @@ namespace BoringNotchWin.Views
             }
 
             var track = MusicService.Shared.CurrentTrack;
-            if (track.HasTrack && track.IsPlaying && SettingsService.Shared.Current.ShowClosedLyrics)
+            var s = SettingsService.Shared.Current;
+            if (track.HasTrack && track.IsPlaying)
             {
-                string line = LyricsService.Shared.GetActiveLine(track.PositionSeconds);
-                ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(56, 189, 248));
-                ClosedBannerText.Text = string.IsNullOrWhiteSpace(line) ? $"{track.Title}" : line;
-                ClosedRightBadge.Visibility = Visibility.Visible;
-                if (!_isExpanded && !SettingsService.Shared.Current.PeekModeEnabled)
+                var art = track.AlbumArt ?? track.AppIcon;
+                if (art != null)
                 {
-                    AnimateIslandSize(CollapsedLyricsWidth, CollapsedPillHeight, 15);
+                    ClosedAlbumArt.Source = art;
+                    ClosedArtHost.Visibility = Visibility.Visible;
+                    ClosedStatusDot.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    ClosedArtHost.Visibility = Visibility.Collapsed;
+                    ClosedStatusDot.Visibility = Visibility.Visible;
+                    ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+                }
+
+                string bannerText;
+                if (s.EnableLyrics && s.ShowClosedLyrics)
+                {
+                    string line = LyricsService.Shared.GetActiveLine(track.PositionSeconds);
+                    bannerText = string.IsNullOrWhiteSpace(line) ? track.Title : line;
+                }
+                else
+                {
+                    bannerText = string.IsNullOrWhiteSpace(track.Artist) ? track.Title : $"{track.Title} · {track.Artist}";
+                }
+
+                ClosedBannerText.Text = bannerText;
+                ClosedRightBadge.Visibility = Visibility.Visible;
+                if (!_isExpanded && !s.PeekModeEnabled)
+                {
+                    AnimateIslandSize(ComputeCollapsedPillWidth(), CollapsedPillHeight, 16);
                 }
                 return;
             }
 
+            ClosedArtHost.Visibility = Visibility.Collapsed;
+            ClosedStatusDot.Visibility = Visibility.Visible;
             ClosedStatusDot.Fill = new SolidColorBrush(LanTransferService.Shared.IsRunning
                 ? Color.FromRgb(34, 197, 94)
                 : Color.FromRgb(56, 189, 248));
             ClosedBannerText.Text = LanTransferService.Shared.IsRunning ? "Boring Notch · 快传在线" : "Boring Notch";
             ClosedRightBadge.Visibility = Visibility.Collapsed;
 
-            if (!_isExpanded && !SettingsService.Shared.Current.PeekModeEnabled)
+            if (!_isExpanded && !s.PeekModeEnabled)
             {
-                AnimateIslandSize(CollapsedPillWidth, CollapsedPillHeight, 15);
+                AnimateIslandSize(CollapsedPillWidth, CollapsedPillHeight, 16);
             }
         }
 
@@ -373,14 +415,17 @@ namespace BoringNotchWin.Views
             foreach (var (t, btn) in tabButtons)
             {
                 bool active = t == tab;
-                btn.Background = new SolidColorBrush(active ? Color.FromArgb(40, 255, 255, 255) : Colors.Transparent);
-                btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromArgb(165, 255, 255, 255));
+                btn.Background = new SolidColorBrush(active ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
+                btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromArgb(148, 255, 255, 255));
                 btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
 
             bool deckActive = tab == NotchTab.MediaDeck;
-            MediaDeckBtn.Background = new SolidColorBrush(deckActive ? Color.FromArgb(72, 56, 189, 248) : Color.FromArgb(24, 255, 255, 255));
+            MediaDeckBtn.Background = new SolidColorBrush(deckActive ? Color.FromArgb(52, 255, 255, 255) : Color.FromArgb(20, 255, 255, 255));
+            MediaDeckIcon.Stroke = new SolidColorBrush(deckActive ? Color.FromRgb(56, 189, 248) : Color.FromArgb(240, 255, 255, 255));
         }
+
+        // MARK: - Hover & Spring-Loaded Drag-and-Drop (1:1 macOS TabSpringLoadDropDelegate)
 
         private void OnIslandMouseEnter(object sender, MouseEventArgs e)
         {
@@ -394,7 +439,7 @@ namespace BoringNotchWin.Views
         private void OnIslandMouseLeave(object sender, MouseEventArgs e)
         {
             _hoverOpenTimer.Stop();
-            if (_isExpanded && !_allowKeyboardActivation)
+            if (_isExpanded && !_allowKeyboardActivation && !_isDragOverNotch)
             {
                 _hoverCloseTimer.Start();
             }
@@ -410,15 +455,89 @@ namespace BoringNotchWin.Views
 
         private void OnIslandDragEnter(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText))
             {
+                _isDragOverNotch = true;
+                _hoverCloseTimer.Stop();
                 if (!_isExpanded)
                 {
                     SetExpanded(true);
-                    if (_currentTab != NotchTab.Transfer && _currentTab != NotchTab.Shelf)
+                    if (_currentTab != NotchTab.Transfer && _currentTab != NotchTab.Shelf && _currentTab != NotchTab.Convert)
                     {
                         SelectTab(NotchTab.Shelf);
                     }
+                }
+            }
+        }
+
+        private void OnIslandDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText))
+            {
+                _isDragOverNotch = true;
+                _hoverCloseTimer.Stop();
+            }
+        }
+
+        private void OnIslandDragLeave(object sender, DragEventArgs e)
+        {
+            _isDragOverNotch = false;
+        }
+
+        private void OnIslandDrop(object sender, DragEventArgs e)
+        {
+            _isDragOverNotch = false;
+        }
+
+        private void OnTabDragEnter(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop) && !e.Data.GetDataPresent(DataFormats.UnicodeText))
+                return;
+
+            _isDragOverNotch = true;
+            _hoverCloseTimer.Stop();
+            if (!_isExpanded) SetExpanded(true);
+
+            if (sender is Button btn && btn.Tag is string tag && Enum.TryParse<NotchTab>(tag, out var targetTab))
+            {
+                if (_currentTab != targetTab)
+                {
+                    SelectTab(targetTab);
+                }
+            }
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+
+        private void OnTabDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText))
+            {
+                e.Effects = DragDropEffects.Copy;
+                e.Handled = true;
+            }
+        }
+
+        private async void OnTabDrop(object sender, DragEventArgs e)
+        {
+            _isDragOverNotch = false;
+            if (sender is not Button btn || btn.Tag is not string tag || !Enum.TryParse<NotchTab>(tag, out var targetTab))
+                return;
+
+            SelectTab(targetTab);
+
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+                e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                if (targetTab == NotchTab.Transfer)
+                {
+                    await TransferView.HandleDroppedFilesFromExternalAsync(files);
+                    e.Handled = true;
+                }
+                else if (targetTab == NotchTab.Shelf)
+                {
+                    ShelfService.Shared.AddPaths(files);
+                    e.Handled = true;
                 }
             }
         }
@@ -438,9 +557,6 @@ namespace BoringNotchWin.Views
 
         private void OnCollapseClick(object sender, RoutedEventArgs e) => SetExpanded(false);
 
-        private void OnSettingsClick(object sender, RoutedEventArgs e)
-        {
-            OpenSettingsRequested?.Invoke();
-        }
+        private void OnSettingsClick(object sender, RoutedEventArgs e) => OpenSettingsRequested?.Invoke();
     }
 }

@@ -1,5 +1,4 @@
 using System.Windows;
-using System.Windows.Controls;
 using BoringNotchWin.Models;
 using BoringNotchWin.Services;
 
@@ -23,7 +22,9 @@ namespace BoringNotchWin.Views
             PeekModeCheck.IsChecked = s.PeekModeEnabled;
             AutoHideFullscreenCheck.IsChecked = s.AutoHideInFullscreen;
             HoverToOpenCheck.IsChecked = s.HoverToOpen;
+            EnableLyricsCheck.IsChecked = s.EnableLyrics;
             ShowClosedLyricsCheck.IsChecked = s.ShowClosedLyrics;
+            ShowCalendarCheck.IsChecked = s.ShowCalendar;
             DeviceNameBox.Text = s.DeviceName;
             BgLanReceiveCheck.IsChecked = s.AllowBackgroundLanReceive;
             StartWithWindowsCheck.IsChecked = s.StartWithWindows;
@@ -38,7 +39,9 @@ namespace BoringNotchWin.Views
             s.PeekModeEnabled = PeekModeCheck.IsChecked == true;
             s.AutoHideInFullscreen = AutoHideFullscreenCheck.IsChecked == true;
             s.HoverToOpen = HoverToOpenCheck.IsChecked == true;
+            s.EnableLyrics = EnableLyricsCheck.IsChecked == true;
             s.ShowClosedLyrics = ShowClosedLyricsCheck.IsChecked == true;
+            s.ShowCalendar = ShowCalendarCheck.IsChecked == true;
             s.AllowBackgroundLanReceive = BgLanReceiveCheck.IsChecked == true;
             s.StartWithWindows = StartWithWindowsCheck.IsChecked == true;
             SettingsService.Shared.Save();

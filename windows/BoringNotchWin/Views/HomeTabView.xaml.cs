@@ -34,6 +34,7 @@ namespace BoringNotchWin.Views
 
             Loaded += (_, _) =>
             {
+                ApplySettings();
                 UpdateCalendarAndClock();
                 _clockTimer.Start();
                 UpdateTrackUi(MusicService.Shared.CurrentTrack);
@@ -41,50 +42,100 @@ namespace BoringNotchWin.Views
             Unloaded += (_, _) => _clockTimer.Stop();
         }
 
+        public void ApplySettings()
+        {
+            var s = SettingsService.Shared.Current;
+
+            // Calendar visibility (matches macOS showCalendar toggle)
+            if (s.ShowCalendar)
+            {
+                CalendarSection.Visibility = Visibility.Visible;
+                CalendarGapCol.Width = new GridLength(14);
+                CalendarCol.Width = new GridLength(184);
+            }
+            else
+            {
+                CalendarSection.Visibility = Visibility.Collapsed;
+                CalendarGapCol.Width = new GridLength(0);
+                CalendarCol.Width = new GridLength(0);
+            }
+
+            // Lyrics toggle visual state
+            LyricsBlock.Visibility = s.EnableLyrics ? Visibility.Visible : Visibility.Collapsed;
+            LyricMinusBtn.Visibility = s.EnableLyrics ? Visibility.Visible : Visibility.Collapsed;
+            LyricPlusBtn.Visibility = s.EnableLyrics ? Visibility.Visible : Visibility.Collapsed;
+
+            LyricToggleBtn.Background = new SolidColorBrush(s.EnableLyrics
+                ? Color.FromArgb(48, 56, 189, 248)
+                : Color.FromArgb(18, 255, 255, 255));
+            LyricToggleBtn.Foreground = new SolidColorBrush(s.EnableLyrics
+                ? Color.FromRgb(125, 211, 252)
+                : Color.FromArgb(130, 255, 255, 255));
+        }
+
         public void UpdateTrackUi(MusicTrackInfo track)
         {
+            var s = SettingsService.Shared.Current;
+            ApplySettings();
+
             if (!track.HasTrack)
             {
                 TrackTitleText.Text = "暂无正在播放的音乐";
                 TrackArtistText.Text = "支持网易云 / QQ音乐 / 酷狗 / Edge";
-                SourceBadge.Visibility = Visibility.Collapsed;
+                TrackArtistText.Foreground = new SolidColorBrush(Color.FromRgb(142, 142, 147));
                 AlbumArtImage.Source = null;
-                AlbumPlaceholder.Visibility = Visibility.Visible;
-                PlayPauseBtn.Content = "▶";
+                AlbumPlaceholderIcon.Visibility = Visibility.Visible;
+                AlbumGlowBackdrop.Opacity = 0;
+                AppBadgeHost.Visibility = Visibility.Collapsed;
+                PlayPauseIcon.Data = (Geometry)FindResource("IconPlay");
                 PosTimeText.Text = "0:00";
                 DurTimeText.Text = "0:00";
                 if (!_isSeeking) SeekSlider.Value = 0;
-                LyricLineText.Text = "播放音乐后自动同步纯白原语歌词";
+                LyricCurrentText.Text = "播放音乐后自动同步简体歌词";
+                LyricNextText.Text = "";
                 return;
             }
 
             TrackTitleText.Text = track.Title;
             TrackArtistText.Text = string.IsNullOrWhiteSpace(track.Artist) ? track.SourceApp : track.Artist;
+            TrackArtistText.Foreground = new SolidColorBrush(track.AccentColor);
 
-            if (!string.IsNullOrWhiteSpace(track.SourceApp))
-            {
-                SourceBadgeText.Text = track.SourceApp;
-                SourceBadge.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                SourceBadge.Visibility = Visibility.Collapsed;
-            }
-
+            // Album Art + Ambient Color Glow + Bottom-Right App Icon Badge
             if (track.AlbumArt != null)
             {
                 AlbumArtImage.Source = track.AlbumArt;
-                AlbumPlaceholder.Visibility = Visibility.Collapsed;
+                AlbumPlaceholderIcon.Visibility = Visibility.Collapsed;
+                AlbumGlowBackdrop.Background = new SolidColorBrush(track.AccentColor);
+                AlbumGlowBackdrop.Opacity = track.IsPlaying ? 0.42 : 0.14;
+            }
+            else if (track.AppIcon != null)
+            {
+                AlbumArtImage.Source = track.AppIcon;
+                AlbumPlaceholderIcon.Visibility = Visibility.Collapsed;
+                AlbumGlowBackdrop.Background = new SolidColorBrush(track.AccentColor);
+                AlbumGlowBackdrop.Opacity = track.IsPlaying ? 0.28 : 0.08;
             }
             else
             {
                 AlbumArtImage.Source = null;
-                AlbumPlaceholder.Visibility = Visibility.Visible;
+                AlbumPlaceholderIcon.Visibility = Visibility.Visible;
+                AlbumGlowBackdrop.Opacity = 0;
             }
 
-            PlayPauseBtn.Content = track.IsPlaying ? "⏸" : "▶";
+            if (track.AppIcon != null && track.AlbumArt != null)
+            {
+                AppBadgeImage.Source = track.AppIcon;
+                AppBadgeHost.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                AppBadgeHost.Visibility = Visibility.Collapsed;
+            }
+
+            PlayPauseIcon.Data = (Geometry)FindResource(track.IsPlaying ? "IconPause" : "IconPlay");
             PosTimeText.Text = FormatTime(track.PositionSeconds);
             DurTimeText.Text = track.DurationSeconds > 1 ? FormatTime(track.DurationSeconds) : "--:--";
+            SeekSlider.FillBrush = new SolidColorBrush(track.AccentColor);
 
             if (!_isSeeking)
             {
@@ -92,10 +143,20 @@ namespace BoringNotchWin.Views
                 SeekSlider.Value = track.DurationSeconds > 1 ? Math.Min(track.DurationSeconds, track.PositionSeconds) : 0;
             }
 
-            string lyric = LyricsService.Shared.GetActiveLine(track.PositionSeconds);
-            LyricLineText.Text = string.IsNullOrWhiteSpace(lyric)
-                ? (track.IsPlaying ? $"♪ {track.Title}" : "已暂停")
-                : lyric;
+            if (s.EnableLyrics)
+            {
+                var (current, next) = LyricsService.Shared.GetLyricState(track.PositionSeconds);
+                if (string.IsNullOrWhiteSpace(current) && string.IsNullOrWhiteSpace(next))
+                {
+                    LyricCurrentText.Text = track.IsPlaying ? $"♪ {track.Title}" : "已暂停";
+                    LyricNextText.Text = "";
+                }
+                else
+                {
+                    LyricCurrentText.Text = string.IsNullOrWhiteSpace(current) ? "…" : current;
+                    LyricNextText.Text = next;
+                }
+            }
         }
 
         private void UpdateCalendarAndClock()
@@ -108,12 +169,12 @@ namespace BoringNotchWin.Views
             _renderedDay = now.Day;
 
             string[] weekdays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
-            CalendarMonthText.Text = $"{now.Year}年{now.Month}月";
+            CalendarMonthText.Text = $"{now.Month}月{now.Day}日";
             CalendarWeekdayText.Text = weekdays[(int)now.DayOfWeek];
 
             CalendarDaysGrid.Children.Clear();
             var firstDay = new DateTime(now.Year, now.Month, 1);
-            int offset = ((int)firstDay.DayOfWeek + 6) % 7; // Monday = 0
+            int offset = ((int)firstDay.DayOfWeek + 6) % 7;
             int daysInMonth = DateTime.DaysInMonth(now.Year, now.Month);
 
             for (int cell = 0; cell < 42; cell++)
@@ -128,9 +189,9 @@ namespace BoringNotchWin.Views
                 bool isToday = dayNum == now.Day;
                 var border = new Border
                 {
-                    CornerRadius = new CornerRadius(5),
+                    CornerRadius = new CornerRadius(999),
                     Background = isToday ? new SolidColorBrush(Color.FromRgb(56, 189, 248)) : Brushes.Transparent,
-                    Margin = new Thickness(1)
+                    Margin = new Thickness(1.5)
                 };
                 border.Child = new TextBlock
                 {
@@ -138,8 +199,8 @@ namespace BoringNotchWin.Views
                     FontSize = 9.5,
                     FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal,
                     Foreground = isToday
-                        ? new SolidColorBrush(Color.FromRgb(8, 12, 18))
-                        : new SolidColorBrush(Color.FromArgb(210, 255, 255, 255)),
+                        ? new SolidColorBrush(Color.FromRgb(5, 10, 16))
+                        : new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -156,6 +217,13 @@ namespace BoringNotchWin.Views
         private async void OnPrevClick(object sender, RoutedEventArgs e) => await MusicService.Shared.PreviousTrackAsync();
         private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await MusicService.Shared.TogglePlayPauseAsync();
         private async void OnNextClick(object sender, RoutedEventArgs e) => await MusicService.Shared.NextTrackAsync();
+
+        private void OnLyricToggleClick(object sender, RoutedEventArgs e)
+        {
+            SettingsService.Shared.Current.EnableLyrics = !SettingsService.Shared.Current.EnableLyrics;
+            SettingsService.Shared.Save();
+            UpdateTrackUi(MusicService.Shared.CurrentTrack);
+        }
 
         private void OnLyricMinusClick(object sender, RoutedEventArgs e)
         {

@@ -37,7 +37,9 @@
         <Border x:Name="DropContainer" Grid.Row="1" Background="#0DFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="12" Padding="6">
             <Grid>
                 <StackPanel x:Name="EmptyPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <TextBlock Text="📂 拖拽任意文件到这里暂存" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                    <Path Data="{StaticResource IconShelf}" Fill="#66FFFFFF" Stretch="Uniform" Width="24" Height="20"
+                          HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                    <TextBlock Text="拖拽任意文件到这里暂存" FontFamily="{StaticResource NotchFont}" FontSize="12"
                                Foreground="{StaticResource NotchTextSecondaryBrush}" HorizontalAlignment="Center"/>
                     <TextBlock Text="支持拖出到任意软件 · 可一键局域网直传给 Mac / 手机 · 绝不删除原文件"
                                FontFamily="{StaticResource NotchFont}" FontSize="10"

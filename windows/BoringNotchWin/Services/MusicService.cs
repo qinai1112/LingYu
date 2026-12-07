@@ -1,8 +1,7 @@
 using System;
-using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media;
@@ -18,7 +17,8 @@ namespace BoringNotchWin.Services
     /// Dual-engine Windows music controller:
     /// 1) Primary: WinRT SMTC (Edge, Spotify, NetEase Cloud Music 3.x, QQ Music, Apple Music, PotPlayer)
     /// 2) Fallback: Domestic player window-title detector (NetEase / QQ Music / Kugou) + global media keys
-    ///    plus smooth local timeline interpolation for players that omit SMTC TimelineProperties.
+    /// - Extracts real player app icon badge (e.g. cloudmusic.exe) just like macOS AppIcon overlay.
+    /// - Automatically falls back to NetEase Cloud Music album cover when SMTC omits artwork.
     /// </summary>
     public sealed class MusicService : IDisposable
     {
@@ -32,6 +32,8 @@ namespace BoringNotchWin.Services
 
         private string _lastArtKey = "";
         private ImageSource? _cachedArt;
+        private Color _cachedAccent = Color.FromRgb(56, 189, 248);
+        private readonly ConcurrentDictionary<string, ImageSource?> _appIconCache = new();
 
         private string _lastTrackKey = "";
         private double _estimatedPosition;
@@ -49,7 +51,21 @@ namespace BoringNotchWin.Services
             ("kugou", "酷狗音乐")
         };
 
-        private MusicService() { }
+        private MusicService()
+        {
+            LyricsService.Shared.FallbackCoverLoaded += (trackKey, bmp) =>
+            {
+                if (string.Equals(CurrentTrack.TrackKey, trackKey, StringComparison.Ordinal) &&
+                    CurrentTrack.AlbumArt == null)
+                {
+                    _cachedArt = bmp;
+                    _cachedAccent = ExtractAccentColor(bmp);
+                    CurrentTrack.AlbumArt = bmp;
+                    CurrentTrack.AccentColor = _cachedAccent;
+                    TrackUpdated?.Invoke(CurrentTrack);
+                }
+            };
+        }
 
         public async Task StartAsync()
         {
@@ -101,6 +117,17 @@ namespace BoringNotchWin.Services
                     {
                         _estimatedPosition = 0;
                         next.PositionSeconds = 0;
+                    }
+                }
+
+                // Attach cached NetEase fallback cover if SMTC/window lacked artwork
+                if (next.HasTrack && next.AlbumArt == null)
+                {
+                    var fallback = LyricsService.Shared.GetCachedFallbackCover(next.TrackKey);
+                    if (fallback != null)
+                    {
+                        next.AlbumArt = fallback;
+                        next.AccentColor = ExtractAccentColor(fallback);
                     }
                 }
 
@@ -161,12 +188,11 @@ namespace BoringNotchWin.Services
             }
             else
             {
-                // Some NetEase / QQ builds expose SMTC metadata without TimelineProperties
                 if (isPlaying) _estimatedPosition += dt;
                 pos = _estimatedPosition;
             }
 
-            string title = CleanTitle(props.Title);
+            string title = props.Title.Trim();
             string artist = (props.Artist ?? "").Trim();
             if (string.IsNullOrEmpty(artist) && title.Contains(" - "))
             {
@@ -177,24 +203,32 @@ namespace BoringNotchWin.Services
 
             string artKey = $"{title}|{artist}|{session.SourceAppUserModelId}";
             ImageSource? art = _cachedArt;
+            Color accent = _cachedAccent;
             if (!string.Equals(artKey, _lastArtKey, StringComparison.Ordinal))
             {
                 _lastArtKey = artKey;
                 art = await ReadThumbnailAsync(props.Thumbnail);
                 _cachedArt = art;
+                _cachedAccent = art != null ? ExtractAccentColor(art) : Color.FromRgb(56, 189, 248);
+                accent = _cachedAccent;
             }
+
+            string sourceFriendly = FriendlySourceName(session.SourceAppUserModelId);
+            ImageSource? appIcon = ResolvePlayerAppIcon(session.SourceAppUserModelId, sourceFriendly);
 
             return new MusicTrackInfo
             {
                 Title = title,
                 Artist = artist,
                 Album = props.AlbumTitle ?? "",
-                SourceApp = FriendlySourceName(session.SourceAppUserModelId),
+                SourceApp = sourceFriendly,
                 IsPlaying = isPlaying,
                 PositionSeconds = pos,
                 DurationSeconds = duration,
                 HasExactTimeline = hasExactTimeline,
-                AlbumArt = art
+                AlbumArt = art,
+                AppIcon = appIcon,
+                AccentColor = accent
             };
         }
 
@@ -237,14 +271,12 @@ namespace BoringNotchWin.Services
                         try
                         {
                             string raw = p.MainWindowTitle?.Trim() ?? "";
-                            if (string.IsNullOrWhiteSpace(raw)) continue;
-                            if (IsGenericPlayerWindowTitle(raw)) continue;
+                            if (string.IsNullOrWhiteSpace(raw) || IsGenericPlayerWindowTitle(raw)) continue;
 
                             var (title, artist) = SplitTitleArtist(raw);
                             if (string.IsNullOrWhiteSpace(title)) continue;
 
                             _usingFallbackWindowPlayer = true;
-                            bool isPlaying = true; // Window title shows active track
                             string key = $"{title}|{artist}";
                             if (!string.Equals(key, _lastTrackKey, StringComparison.Ordinal))
                             {
@@ -255,16 +287,24 @@ namespace BoringNotchWin.Services
                                 _estimatedPosition += dt;
                             }
 
+                            string exePath = "";
+                            try { exePath = p.MainModule?.FileName ?? ""; } catch { }
+                            ImageSource? appIcon = !string.IsNullOrWhiteSpace(exePath)
+                                ? _appIconCache.GetOrAdd(exePath, Win32Native.ExtractLargeIcon)
+                                : ResolvePlayerAppIcon(procName, displayName);
+
                             return new MusicTrackInfo
                             {
                                 Title = title,
                                 Artist = artist,
                                 SourceApp = displayName,
-                                IsPlaying = isPlaying,
+                                IsPlaying = true,
                                 PositionSeconds = _estimatedPosition,
                                 DurationSeconds = 0,
                                 HasExactTimeline = false,
-                                AlbumArt = null
+                                AlbumArt = null,
+                                AppIcon = appIcon,
+                                AccentColor = Color.FromRgb(239, 68, 68)
                             };
                         }
                         finally
@@ -273,12 +313,104 @@ namespace BoringNotchWin.Services
                         }
                     }
                 }
-                catch
-                {
-                    // Skip inaccessible process
-                }
+                catch { }
             }
             return null;
+        }
+
+        private ImageSource? ResolvePlayerAppIcon(string? aumid, string friendly)
+        {
+            string cacheKey = $"{aumid}|{friendly}".ToLowerInvariant();
+            return _appIconCache.GetOrAdd(cacheKey, _ =>
+            {
+                string[] candidateProcs = friendly switch
+                {
+                    "网易云音乐" => new[] { "cloudmusic" },
+                    "QQ音乐" => new[] { "QQMusic" },
+                    "酷狗音乐" => new[] { "KuGou", "kugou" },
+                    "Spotify" => new[] { "Spotify" },
+                    "Edge" => new[] { "msedge" },
+                    "Chrome" => new[] { "chrome" },
+                    "PotPlayer" => new[] { "PotPlayerMini64", "PotPlayerMini" },
+                    _ => Array.Empty<string>()
+                };
+
+                foreach (string procName in candidateProcs)
+                {
+                    try
+                    {
+                        var procs = Process.GetProcessesByName(procName);
+                        foreach (var p in procs)
+                        {
+                            try
+                            {
+                                string? exe = p.MainModule?.FileName;
+                                if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+                                {
+                                    return Win32Native.ExtractLargeIcon(exe);
+                                }
+                            }
+                            catch { }
+                            finally { p.Dispose(); }
+                        }
+                    }
+                    catch { }
+                }
+
+                // Fallback: if AUMID is an exe path directly
+                if (!string.IsNullOrWhiteSpace(aumid) && File.Exists(aumid))
+                {
+                    return Win32Native.ExtractLargeIcon(aumid);
+                }
+
+                return null;
+            });
+        }
+
+        private static Color ExtractAccentColor(ImageSource img)
+        {
+            try
+            {
+                if (img is not BitmapSource bmp) return Color.FromRgb(56, 189, 248);
+                var converted = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
+                int w = converted.PixelWidth;
+                int h = converted.PixelHeight;
+                if (w <= 0 || h <= 0) return Color.FromRgb(56, 189, 248);
+
+                int stride = w * 4;
+                byte[] pixels = new byte[stride * h];
+                converted.CopyPixels(pixels, stride, 0);
+
+                long rSum = 0, gSum = 0, bSum = 0, count = 0;
+                int stepX = Math.Max(1, w / 16);
+                int stepY = Math.Max(1, h / 16);
+                for (int y = 0; y < h; y += stepY)
+                {
+                    for (int x = 0; x < w; x += stepX)
+                    {
+                        int idx = y * stride + x * 4;
+                        byte b = pixels[idx];
+                        byte g = pixels[idx + 1];
+                        byte r = pixels[idx + 2];
+                        int max = Math.Max(r, Math.Max(g, b));
+                        if (max < 35) continue;
+                        rSum += r;
+                        gSum += g;
+                        bSum += b;
+                        count++;
+                    }
+                }
+                if (count == 0) return Color.FromRgb(56, 189, 248);
+
+                byte avgR = (byte)Math.Clamp(rSum / count + 28, 70, 245);
+                byte avgG = (byte)Math.Clamp(gSum / count + 28, 70, 245);
+                byte avgB = (byte)Math.Clamp(bSum / count + 28, 70, 245);
+                return Color.FromRgb(avgR, avgG, avgB);
+            }
+            catch
+            {
+                return Color.FromRgb(56, 189, 248);
+            }
         }
 
         private static bool IsGenericPlayerWindowTitle(string title)
@@ -301,13 +433,10 @@ namespace BoringNotchWin.Services
             {
                 string left = cleaned.Substring(0, sep).Trim();
                 string right = cleaned.Substring(sep + 3).Trim();
-                // Kugou sometimes uses "Artist - Title"
                 return (left, right);
             }
             return (cleaned, "");
         }
-
-        private static string CleanTitle(string raw) => raw.Trim();
 
         private static string FriendlySourceName(string? aumid)
         {
@@ -342,7 +471,7 @@ namespace BoringNotchWin.Services
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 128;
+                bmp.DecodePixelWidth = 220;
                 bmp.StreamSource = ms;
                 bmp.EndInit();
                 bmp.Freeze();

@@ -3,11 +3,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Boring Notch 偏好设置"
         Icon="pack://application:,,,/Assets/AppIcon.ico"
-        Width="440"
-        Height="430"
+        Width="448"
+        Height="490"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
-        Background="#FF0D0F14"
+        Background="#FF0A0B0F"
         Foreground="{StaticResource NotchTextPrimaryBrush}">
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="18,14">
         <StackPanel>
@@ -19,7 +19,7 @@
                        Foreground="#FF38BDF8" Margin="0,0,0,8"/>
 
             <Grid Margin="0,0,0,10">
-                <TextBlock Text="顶部停靠位置（防遮挡 Edge 标签页）" VerticalAlignment="Center" FontFamily="{StaticResource NotchFont}" FontSize="12"/>
+                <TextBlock Text="顶部停靠位置（防遮挡浏览器标签页）" VerticalAlignment="Center" FontFamily="{StaticResource NotchFont}" FontSize="12"/>
                 <ComboBox x:Name="DockCombo" Width="130" HorizontalAlignment="Right" Height="26" SelectionChanged="OnSettingChanged">
                     <ComboBoxItem Content="顶部居中"/>
                     <ComboBoxItem Content="顶部靠左"/>
@@ -27,7 +27,7 @@
                 </ComboBox>
             </Grid>
 
-            <CheckBox x:Name="PeekModeCheck" Content="收起时切换为 6px 顶部隐形微条（悬停滑出）"
+            <CheckBox x:Name="PeekModeCheck" Content="收起时切换为顶部隐形微条（悬停滑出）"
                       Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
                       Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
 
@@ -35,11 +35,23 @@
                       Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
                       Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
 
-            <CheckBox x:Name="HoverToOpenCheck" Content="鼠标悬停到收起态药丸时自动展开"
+            <CheckBox x:Name="HoverToOpenCheck" Content="鼠标悬停到收起态胶囊时自动展开"
+                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                      Margin="0,0,0,14" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+            <!-- Media & Home -->
+            <TextBlock Text="首页与同步歌词" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
+                       Foreground="#FF38BDF8" Margin="0,0,0,8"/>
+
+            <CheckBox x:Name="EnableLyricsCheck" Content="显示实时同步歌词（中文自动转简体，外文保持原语）"
                       Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
                       Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
 
-            <CheckBox x:Name="ShowClosedLyricsCheck" Content="收起态显示纯白高对比实时同步歌词"
+            <CheckBox x:Name="ShowClosedLyricsCheck" Content="收起态灵动岛显示纯白高对比实时歌词"
+                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+            <CheckBox x:Name="ShowCalendarCheck" Content="首页右侧显示迷你月历"
                       Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
                       Margin="0,0,0,14" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
 
@@ -48,7 +60,7 @@
                        Foreground="#FF38BDF8" Margin="0,0,0,8"/>
 
             <Grid Margin="0,0,0,10">
-                <TextBlock Text="本机设备名称（局域网展示给 Mac/手机）" VerticalAlignment="Center" FontFamily="{StaticResource NotchFont}" FontSize="12"/>
+                <TextBlock Text="本机设备名称（局域网展示给 Mac / 手机）" VerticalAlignment="Center" FontFamily="{StaticResource NotchFont}" FontSize="12"/>
                 <TextBox x:Name="DeviceNameBox" Style="{StaticResource NotchTextBox}" Width="160" Height="26" HorizontalAlignment="Right"
                          LostFocus="OnDeviceNameLostFocus"/>
             </Grid>
@@ -61,7 +73,7 @@
                       Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
                       Margin="0,0,0,12" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
 
-            <Grid Margin="0,0,0,16">
+            <Grid Margin="0,0,0,14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>

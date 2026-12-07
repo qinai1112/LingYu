@@ -761,7 +761,32 @@ class MusicManager: ObservableObject {
                 result.append((t, text))
             }
         }
-        return result.sorted { $0.0 < $1.0 }
+        return normalizeChineseLinesToSimplified(result.sorted { $0.0 < $1.0 })
+    }
+
+    /// Converts Traditional Chinese lyrics to Simplified Chinese strictly when the track
+    /// does not contain Japanese kana or Korean hangul (preserving foreign original lyrics).
+    static func normalizeChineseLinesToSimplified(_ lines: [(time: Double, text: String)]) -> [(time: Double, text: String)] {
+        guard !lines.isEmpty else { return lines }
+        var hasHan = false
+        for (_, text) in lines {
+            for scalar in text.unicodeScalars {
+                let v = scalar.value
+                if (v >= 0x3040 && v <= 0x30FF) || (v >= 0x31F0 && v <= 0x31FF) ||
+                   (v >= 0xAC00 && v <= 0xD7AF) || (v >= 0x1100 && v <= 0x11FF) {
+                    return lines
+                }
+                if (v >= 0x4E00 && v <= 0x9FFF) || (v >= 0x3400 && v <= 0x4DBF) {
+                    hasHan = true
+                }
+            }
+        }
+        guard hasHan else { return lines }
+        let transform = StringTransform(rawValue: "Traditional-Simplified")
+        return lines.map { item in
+            let converted = item.text.applyingTransform(transform, reverse: false) ?? item.text
+            return (item.time, converted)
+        }
     }
 
     func lyricState(at elapsed: Double) -> (current: String, next: String?) {

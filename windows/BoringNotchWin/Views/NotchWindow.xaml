@@ -10,37 +10,40 @@
         ShowActivated="False"
         WindowStartupLocation="Manual"
         ResizeMode="NoResize"
-        Width="680"
-        Height="236">
-    <!-- Null background on root Grid ensures pixels outside IslandShell are 100% click-through! -->
+        Width="700"
+        Height="242">
+    <!-- Null background on root Grid ensures pixels outside IslandShell are 100% click-through -->
     <Grid Background="{x:Null}">
         <Border x:Name="IslandShell"
-                Width="252"
-                Height="30"
+                Width="264"
+                Height="32"
                 VerticalAlignment="Top"
                 HorizontalAlignment="Center"
                 Background="{StaticResource NotchBackgroundBrush}"
-                BorderBrush="#26FFFFFF"
-                BorderThickness="1"
-                CornerRadius="0,0,15,15"
+                BorderBrush="#1EFFFFFF"
+                BorderThickness="1,0,1,1"
+                CornerRadius="0,0,16,16"
                 ClipToBounds="True"
                 AllowDrop="True"
                 MouseEnter="OnIslandMouseEnter"
                 MouseLeave="OnIslandMouseLeave"
                 MouseLeftButtonUp="OnIslandMouseLeftButtonUp"
-                DragEnter="OnIslandDragEnter">
+                DragEnter="OnIslandDragEnter"
+                DragOver="OnIslandDragOver"
+                DragLeave="OnIslandDragLeave"
+                Drop="OnIslandDrop">
             <Border.Effect>
-                <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="4" Opacity="0.62"/>
+                <DropShadowEffect Color="Black" BlurRadius="26" ShadowDepth="5" Opacity="0.72"/>
             </Border.Effect>
 
             <Grid>
-                <!-- COLLAPSED STATE -->
+                <!-- COLLAPSED STATE (1:1 Mac closed-notch album art + pure-white lyrics pill) -->
                 <Grid x:Name="CollapsedHost" Visibility="Visible">
                     <!-- Peek Trigger Micro-Bar -->
-                    <Border x:Name="PeekBar" Width="88" Height="4" CornerRadius="2" Background="#88FFFFFF"
+                    <Border x:Name="PeekBar" Width="90" Height="4" CornerRadius="2" Background="#88FFFFFF"
                             VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"/>
 
-                    <!-- Normal Closed Pill (Music Lyrics / Incoming Transfer Toast / Idle Dot) -->
+                    <!-- Normal Closed Pill -->
                     <Grid x:Name="ClosedPillContent" Margin="10,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -48,8 +51,13 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
-                        <Ellipse x:Name="ClosedStatusDot" Grid.Column="0" Width="7" Height="7" Fill="#FF38BDF8"
-                                 VerticalAlignment="Center" Margin="0,0,7,0"/>
+                        <!-- Left: Mini Album Art (when playing) OR Status Dot -->
+                        <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                            <Ellipse x:Name="ClosedStatusDot" Width="7" Height="7" Fill="#FF38BDF8"/>
+                            <Border x:Name="ClosedArtHost" Width="19" Height="19" CornerRadius="5" ClipToBounds="True" Visibility="Collapsed">
+                                <Image x:Name="ClosedAlbumArt" Stretch="UniformToFill"/>
+                            </Border>
+                        </Grid>
 
                         <TextBlock x:Name="ClosedBannerText" Grid.Column="1" Text="Boring Notch"
                                    Foreground="#FFFFFFFF" FontFamily="{StaticResource NotchFont}"
@@ -57,20 +65,22 @@
                                    VerticalAlignment="Center" HorizontalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"/>
 
-                        <TextBlock x:Name="ClosedRightBadge" Grid.Column="2" Text="♪"
-                                   Foreground="#99FFFFFF" FontSize="11"
-                                   VerticalAlignment="Center" Margin="7,0,0,0" Visibility="Collapsed"/>
+                        <Path x:Name="ClosedRightBadge" Grid.Column="2"
+                              Data="{StaticResource IconMusicNote}"
+                              Stroke="#AAFFFFFF" StrokeThickness="1.8" Stretch="Uniform"
+                              Width="11" Height="11" VerticalAlignment="Center" Margin="8,0,0,0"
+                              Visibility="Collapsed"/>
                     </Grid>
                 </Grid>
 
-                <!-- EXPANDED STATE -->
-                <Grid x:Name="ExpandedHost" Visibility="Collapsed" Margin="10,6,10,8">
+                <!-- EXPANDED STATE (1:1 Mac BoringHeader + 8 Vector Icon Tabs + Seamless Body) -->
+                <Grid x:Name="ExpandedHost" Visibility="Collapsed" Margin="12,6,12,8">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="28"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <!-- Header: 8 Chinese Tabs + MediaDeck + Collapse + Settings -->
+                    <!-- Header: 8 Chinese Tabs with SF-Symbols-style Vector Icons + Right 3 Circular Controls -->
                     <Grid Grid.Row="0" Margin="0,0,0,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -78,23 +88,110 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel x:Name="TabsBar" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="TabHome" Content="首页" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Home"/>
-                            <Button x:Name="TabShelf" Content="暂存架" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Shelf"/>
-                            <Button x:Name="TabCapture" Content="截录" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Capture"/>
-                            <Button x:Name="TabTranslate" Content="翻译" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Translate"/>
-                            <Button x:Name="TabClipboard" Content="剪贴板" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Clipboard"/>
-                            <Button x:Name="TabCalc" Content="计算" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Calculator"/>
-                            <Button x:Name="TabConvert" Content="转换" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Convert"/>
-                            <Button x:Name="TabTransfer" Content="快传" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Transfer"/>
+                            <Button x:Name="TabHome" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Home"
+                                    AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" Drop="OnTabDrop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconHome}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="首页" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TabShelf" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Shelf" Margin="1,0,0,0"
+                                    AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" Drop="OnTabDrop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconShelf}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="暂存架" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TabCapture" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Capture" Margin="1,0,0,0"
+                                    AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" Drop="OnTabDrop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconCapture}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2" Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="截录" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TabTranslate" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Translate" Margin="1,0,0,0"
+                                    AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" Drop="OnTabDrop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconTranslate}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.7" Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="翻译" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TabClipboard" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Clipboard" Margin="1,0,0,0"
+                                    AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" Drop="OnTabDrop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconClipboard}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Stretch="Uniform" Width="10.5" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="剪贴板" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TabCalc" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Calculator" Margin="1,0,0,0"
+                                    AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" Drop="OnTabDrop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconCalc}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Stretch="Uniform" Width="10.5" Height="10.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="计算" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TabConvert" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Convert" Margin="1,0,0,0"
+                                    AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" Drop="OnTabDrop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconConvert}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="转换" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TabTransfer" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Transfer" Margin="1,0,0,0"
+                                    AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" Drop="OnTabDrop">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconWifi}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Stretch="Uniform" Width="11.5" Height="10.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="快传" VerticalAlignment="Center"/>
+                                    <Ellipse x:Name="TransferLiveDot" Width="5" Height="5" Fill="#FF22C55E" Margin="3,0,0,0"
+                                             VerticalAlignment="Center" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
 
+                        <!-- Right 3 Circular Controls (exact macOS BoringHeader layout) -->
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="MediaDeckBtn" Content="🎛" Style="{StaticResource NotchCircleButton}" Width="26" Height="26"
-                                    Click="OnMediaDeckToggleClick" ToolTip="外接屏与音频控制台"/>
-                            <Button Content="⌃" Style="{StaticResource NotchCircleButton}" Width="26" Height="26" Margin="4,0,0,0"
-                                    Click="OnCollapseClick" ToolTip="收起灵动岛"/>
-                            <Button Content="⚙" Style="{StaticResource NotchCircleButton}" Width="26" Height="26" Margin="4,0,0,0"
-                                    Click="OnSettingsClick" ToolTip="偏好设置"/>
+                            <Grid>
+                                <Button x:Name="MediaDeckBtn" Style="{StaticResource NotchCircleButton}" Width="26" Height="26"
+                                        Click="OnMediaDeckToggleClick" ToolTip="外接屏与音频控制台">
+                                    <Path x:Name="MediaDeckIcon" Data="{StaticResource IconSliders}"
+                                          Stroke="#F0FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Stretch="Uniform" Width="12" Height="11"/>
+                                </Button>
+                                <Ellipse x:Name="MediaDeckActiveDot" Width="5.5" Height="5.5" Fill="#FFF59E0B"
+                                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0"
+                                         IsHitTestVisible="False" Visibility="Collapsed"/>
+                            </Grid>
+
+                            <Button Style="{StaticResource NotchCircleButton}" Width="26" Height="26" Margin="4,0,0,0"
+                                    Click="OnCollapseClick" ToolTip="收起灵动岛">
+                                <Path Data="{StaticResource IconChevronUp}"
+                                      Stroke="#F0FFFFFF" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Stretch="Uniform" Width="10" Height="6"/>
+                            </Button>
+
+                            <Button Style="{StaticResource NotchCircleButton}" Width="26" Height="26" Margin="4,0,0,0"
+                                    Click="OnSettingsClick" ToolTip="偏好设置">
+                                <Path Data="{StaticResource IconGear}"
+                                      Stroke="#F0FFFFFF" StrokeThickness="1.7" StrokeLineJoin="Round"
+                                      Stretch="Uniform" Width="12.5" Height="12.5"/>
+                            </Button>
                         </StackPanel>
                     </Grid>
 

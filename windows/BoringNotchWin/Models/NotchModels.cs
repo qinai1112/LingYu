@@ -39,7 +39,9 @@ namespace BoringNotchWin.Models
         public bool PeekModeEnabled { get; set; } = false;
         public bool AutoHideInFullscreen { get; set; } = true;
         public bool HoverToOpen { get; set; } = true;
+        public bool EnableLyrics { get; set; } = true;
         public bool ShowClosedLyrics { get; set; } = true;
+        public bool ShowCalendar { get; set; } = true;
         public double LyricsOffsetSeconds { get; set; } = 0.0;
         public bool StartWithWindows { get; set; } = false;
         public bool AllowBackgroundLanReceive { get; set; } = false;
@@ -60,6 +62,8 @@ namespace BoringNotchWin.Models
         public double DurationSeconds { get; set; }
         public bool HasExactTimeline { get; set; }
         public ImageSource? AlbumArt { get; set; }
+        public ImageSource? AppIcon { get; set; }
+        public Color AccentColor { get; set; } = Color.FromRgb(56, 189, 248);
 
         public bool HasTrack => !string.IsNullOrWhiteSpace(Title);
 
