@@ -190,6 +190,11 @@ final class ExternalDisplayEngine {
     }
 
     func getDDCVolumePercent() -> Int {
+        ddcQueue.sync {
+            if !hasInitialRead {
+                ensureDisplayInfo(forceHardwareRead: true)
+            }
+        }
         stateLock.lock()
         defer { stateLock.unlock() }
         return ddcVolume
@@ -197,6 +202,11 @@ final class ExternalDisplayEngine {
 
     func setDDCVolumePercent(_ percent: Int) -> Bool {
         let clamped = max(0, min(100, percent))
+        ddcQueue.sync {
+            if !hasInitialRead {
+                ensureDisplayInfo(forceHardwareRead: true)
+            }
+        }
         stateLock.lock()
         ddcVolume = clamped
         let useDDC = supportsDDC

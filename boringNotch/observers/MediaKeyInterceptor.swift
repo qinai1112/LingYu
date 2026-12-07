@@ -42,48 +42,73 @@ final class MediaKeyInterceptor {
         await XPCHelperClient.shared.ensureAccessibilityAuthorization(promptIfNeeded: promptIfNeeded)
     }
     
+    private var shouldRunTap: Bool {
+        Defaults[.hudReplacement] || VolumeManager.shared.isUsingDDCBridge
+    }
+
+    func refreshTapState(promptIfNeeded: Bool = false) async {
+        if shouldRunTap {
+            await start(promptIfNeeded: promptIfNeeded)
+        } else {
+            stop()
+        }
+    }
+
     // MARK: - Event Tap
     
     func start(promptIfNeeded: Bool = false) async {
         guard eventTap == nil else { return }
         
-        // Ensure HUD replacement is enabled
-        guard Defaults[.hudReplacement] else {
+        // Run when HUD replacement is enabled OR external HDMI/DP monitor needs DDC volume key bridging
+        guard shouldRunTap else {
             stop()
             return
         }
         
-        // Check accessibility authorization
-        let authorized = await XPCHelperClient.shared.isAccessibilityAuthorized()
+        // Check accessibility authorization (check host process first since CGEventTap runs here)
+        var authorized = AXIsProcessTrusted()
+        if !authorized {
+            authorized = await XPCHelperClient.shared.isAccessibilityAuthorized()
+        }
         if !authorized {
             if promptIfNeeded {
                 let granted = await ensureAccessibilityAuthorization(promptIfNeeded: true)
-                guard granted else { return }
+                guard granted || AXIsProcessTrusted() else { return }
             } else {
                 return
             }
         }
         
-        let mask = CGEventMask(1 << kSystemDefinedEventType.rawValue)
-        eventTap = CGEvent.tapCreate(
-            tap: .cghidEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: { _, _, cgEvent, userInfo in
-                guard let userInfo else { return Unmanaged.passRetained(cgEvent) }
-                let interceptor = Unmanaged<MediaKeyInterceptor>.fromOpaque(userInfo).takeUnretainedValue()
-                return interceptor.handleEvent(cgEvent)
-            },
-            userInfo: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
-        )
-        
-        if let eventTap {
-            runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
-            if let runLoopSource {
-                CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+        await MainActor.run {
+            guard self.eventTap == nil else { return }
+            let mask = CGEventMask(1 << kSystemDefinedEventType.rawValue)
+            self.eventTap = CGEvent.tapCreate(
+                tap: .cghidEventTap,
+                place: .headInsertEventTap,
+                options: .defaultTap,
+                eventsOfInterest: mask,
+                callback: { _, type, cgEvent, userInfo in
+                    guard let userInfo else { return Unmanaged.passRetained(cgEvent) }
+                    let interceptor = Unmanaged<MediaKeyInterceptor>.fromOpaque(userInfo).takeUnretainedValue()
+                    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                        if let tap = interceptor.eventTap {
+                            CGEvent.tapEnable(tap: tap, enable: true)
+                        }
+                        return Unmanaged.passRetained(cgEvent)
+                    }
+                    return interceptor.handleEvent(cgEvent)
+                },
+                userInfo: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
+            )
+            
+            if let eventTap = self.eventTap {
+                let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
+                self.runLoopSource = source
+                if let source {
+                    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+                }
+                CGEvent.tapEnable(tap: eventTap, enable: true)
             }
-            CGEvent.tapEnable(tap: eventTap, enable: true)
         }
     }
     
@@ -115,9 +140,25 @@ final class MediaKeyInterceptor {
         let keyCode = (data1 & 0xFFFF_0000) >> 16
         let stateByte = ((data1 & 0xFF00) >> 8)
         
-        // 0xA = key down, 0xB = key up. Only handle key down.
-        guard stateByte == 0xA,
-              let keyType = NXKeyType(rawValue: keyCode) else {
+        // 0xA = key down, 0xB = key up. Only handle key down (and swallow matching key up for intercepted keys).
+        guard let keyType = NXKeyType(rawValue: keyCode) else {
+            return Unmanaged.passRetained(cgEvent)
+        }
+
+        // When HUD replacement is OFF, ONLY intercept volume/mute keys if the current output is an external DDC monitor!
+        if !Defaults[.hudReplacement] {
+            let isVolumeKey = (keyType == .soundUp || keyType == .soundDown || keyType == .mute)
+            guard isVolumeKey && VolumeManager.shared.isUsingDDCBridge else {
+                return Unmanaged.passRetained(cgEvent)
+            }
+        }
+
+        if stateByte == 0xB {
+            // Swallow key-up for keys we intercepted so macOS doesn't flash the disabled "🚫" OSD
+            return nil
+        }
+
+        guard stateByte == 0xA else {
             return Unmanaged.passRetained(cgEvent)
         }
         

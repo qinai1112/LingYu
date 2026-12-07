@@ -156,9 +156,7 @@ class BoringViewCoordinator: ObservableObject {
             queue: .main
         ) { _ in
             Task { @MainActor in
-                if Defaults[.hudReplacement] {
-                    await MediaKeyInterceptor.shared.start(promptIfNeeded: false)
-                }
+                await MediaKeyInterceptor.shared.refreshTapState(promptIfNeeded: false)
             }
         }
 
@@ -183,7 +181,7 @@ class BoringViewCoordinator: ObservableObject {
                             }
                         }
                     } else {
-                        MediaKeyInterceptor.shared.stop()
+                        await MediaKeyInterceptor.shared.refreshTapState(promptIfNeeded: false)
                     }
                 }
             }
@@ -198,6 +196,8 @@ class BoringViewCoordinator: ObservableObject {
                 } else {
                     await MediaKeyInterceptor.shared.start(promptIfNeeded: false)
                 }
+            } else {
+                await MediaKeyInterceptor.shared.refreshTapState(promptIfNeeded: false)
             }
         }
     }
@@ -238,8 +238,9 @@ class BoringViewCoordinator: ObservableObject {
     ) {
         sneakPeekDuration = duration
         if type != .music {
-            // close()
-            if !Defaults[.hudReplacement] {
+            // Allow volume HUD sneakPeek automatically when bridging external HDMI/DP monitor DDC volume
+            let allowExternalVolumeHUD = (type == .volume && VolumeManager.shared.isUsingDDCBridge)
+            if !Defaults[.hudReplacement] && !allowExternalVolumeHUD {
                 return
             }
         }

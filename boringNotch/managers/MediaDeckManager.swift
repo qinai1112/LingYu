@@ -221,6 +221,9 @@ final class MediaDeckManager: ObservableObject {
             decoded.apps[idx].isMuted = localApp.isMuted
         }
         audioState = decoded
+        if decoded.masterUsesDDC && !isDraggingMasterVolume {
+            VolumeManager.shared.syncFromExternalDDC(volume: decoded.masterVolume, muted: decoded.masterMuted)
+        }
     }
 
     // MARK: - Display Actions
@@ -301,6 +304,9 @@ final class MediaDeckManager: ObservableObject {
         let clamped = max(0.0, min(1.0, volume))
         audioState.masterVolume = clamped
         if clamped > 0.005 { audioState.masterMuted = false }
+        if audioState.masterUsesDDC {
+            VolumeManager.shared.syncFromExternalDDC(volume: clamped, muted: audioState.masterMuted)
+        }
         Task.detached {
             _ = await XPCHelperClient.shared.setAudioMasterVolume(Float(clamped))
         }
@@ -309,11 +315,24 @@ final class MediaDeckManager: ObservableObject {
     func toggleMasterMute() {
         let nextMuted = !audioState.masterMuted
         audioState.masterMuted = nextMuted
+        if audioState.masterUsesDDC {
+            VolumeManager.shared.syncFromExternalDDC(volume: nextMuted ? 0 : audioState.masterVolume, muted: nextMuted)
+        }
         Task { @MainActor in
             _ = await XPCHelperClient.shared.setAudioMasterMute(nextMuted)
             try? await Task.sleep(for: .milliseconds(80))
             await self.refreshAudio()
         }
+    }
+
+    func syncMasterVolumeFromKeyboard(volume: Double, muted: Bool) {
+        let clamped = max(0.0, min(1.0, volume))
+        if !muted && clamped > 0.005 {
+            audioState.masterVolume = clamped
+        } else if muted {
+            audioState.masterVolume = 0
+        }
+        audioState.masterMuted = muted
     }
 
     func setAppVolume(appKey: String, volume: Double, muted: Bool, forceSend: Bool = false) {

@@ -15,6 +15,7 @@ final class VolumeManager: NSObject, ObservableObject {
 
     @Published private(set) var rawVolume: Float = 0
     @Published private(set) var isMuted: Bool = false
+    @Published private(set) var isUsingDDCBridge: Bool = false
     @Published private(set) var lastChangeAt: Date = .distantPast
 
     let visibleDuration: TimeInterval = 1.2
@@ -22,8 +23,15 @@ final class VolumeManager: NSObject, ObservableObject {
     private var didInitialFetch = false
     private let step: Float32 = 1.0 / 16.0
     // Fallback software if hardware mute is not supported
-    private var previousVolumeBeforeMute: Float32 = 0.2
+    private var previousVolumeBeforeMute: Float32 = 0.5
     private var softwareMuted: Bool = false
+    private var lastDDCWriteAt: Date = .distantPast
+
+    private struct AudioStateBridgeSnapshot: Decodable {
+        let masterVolume: Double
+        let masterMuted: Bool
+        let masterUsesDDC: Bool
+    }
 
     private override init() {
         super.init()
@@ -33,11 +41,25 @@ final class VolumeManager: NSObject, ObservableObject {
 
     var shouldShowOverlay: Bool { Date().timeIntervalSince(lastChangeAt) < visibleDuration }
 
+    @MainActor func syncFromExternalDDC(volume: Double, muted: Bool) {
+        let clamped = Float32(max(0.0, min(1.0, volume)))
+        if clamped > 0.005 { previousVolumeBeforeMute = clamped }
+        softwareMuted = muted
+        rawVolume = muted ? 0 : clamped
+        isMuted = muted
+        didInitialFetch = true
+    }
+
     // MARK: - Public Control API
     @MainActor func increase(stepDivisor: Float = 1.0) {
         let divisor = max(stepDivisor, 0.25)
         let delta = step / Float32(divisor)
-        let current = readVolumeInternal() ?? rawVolume
+        let current: Float32
+        if isUsingDDCBridge || readVolumeInternal() == nil {
+            current = isMuted ? 0 : rawVolume
+        } else {
+            current = readVolumeInternal() ?? rawVolume
+        }
         let target = max(0, min(1, current + delta))
         setAbsolute(target)
         BoringViewCoordinator.shared.toggleSneakPeek(status: true, type: .volume, value: CGFloat(target))
@@ -46,13 +68,40 @@ final class VolumeManager: NSObject, ObservableObject {
     @MainActor func decrease(stepDivisor: Float = 1.0) {
         let divisor = max(stepDivisor, 0.25)
         let delta = step / Float32(divisor)
-        let current = readVolumeInternal() ?? rawVolume
+        let current: Float32
+        if isUsingDDCBridge || readVolumeInternal() == nil {
+            current = isMuted ? 0 : rawVolume
+        } else {
+            current = readVolumeInternal() ?? rawVolume
+        }
         let target = max(0, min(1, current - delta))
         setAbsolute(target)
         BoringViewCoordinator.shared.toggleSneakPeek(status: true, type: .volume, value: CGFloat(target))
     }
 
     @MainActor func toggleMuteAction() {
+        if isUsingDDCBridge || readVolumeInternal() == nil {
+            let willBeMuted = !isMuted
+            let resultingVolume: Float32
+            if willBeMuted {
+                if rawVolume > 0.005 { previousVolumeBeforeMute = rawVolume }
+                resultingVolume = 0
+            } else {
+                resultingVolume = max(0.1, previousVolumeBeforeMute)
+            }
+            softwareMuted = willBeMuted
+            lastDDCWriteAt = Date()
+            rawVolume = resultingVolume
+            isMuted = willBeMuted
+            lastChangeAt = Date()
+            MediaDeckManager.shared.syncMasterVolumeFromKeyboard(volume: Double(resultingVolume), muted: willBeMuted)
+            Task.detached {
+                _ = await XPCHelperClient.shared.setAudioMasterMute(willBeMuted)
+            }
+            BoringViewCoordinator.shared.toggleSneakPeek(status: true, type: .volume, value: CGFloat(resultingVolume))
+            return
+        }
+
         // Determine expected resulting state immediately and show HUD with that value
         let deviceID = systemOutputDeviceID()
         var willBeMuted = false
@@ -74,6 +123,14 @@ final class VolumeManager: NSObject, ObservableObject {
     func refresh() { fetchCurrentVolume() }
 
     func adjustRelative(delta: Float32) {
+        if isUsingDDCBridge || readVolumeInternal() == nil {
+            Task { @MainActor in
+                let base = self.isMuted ? self.previousVolumeBeforeMute : self.rawVolume
+                let target = max(0, min(1, base + delta))
+                self.setAbsolute(target)
+            }
+            return
+        }
         if isMutedInternal() { toggleMuteInternal() }
         guard let current = readVolumeInternal() else {
             fetchCurrentVolume()
@@ -86,6 +143,21 @@ final class VolumeManager: NSObject, ObservableObject {
 
     @MainActor func setAbsolute(_ value: Float32) {
         let clamped = max(0, min(1, value))
+        if isUsingDDCBridge || readVolumeInternal() == nil {
+            let muted = clamped <= 0.001
+            if !muted { previousVolumeBeforeMute = clamped }
+            softwareMuted = muted
+            lastDDCWriteAt = Date()
+            rawVolume = clamped
+            isMuted = muted
+            lastChangeAt = Date()
+            MediaDeckManager.shared.syncMasterVolumeFromKeyboard(volume: Double(clamped), muted: muted)
+            Task.detached {
+                _ = await XPCHelperClient.shared.setAudioMasterVolume(clamped)
+            }
+            return
+        }
+
         let currentlyMuted = isMutedInternal()
         if currentlyMuted && clamped > 0 {
             toggleMuteInternal()
@@ -134,6 +206,8 @@ final class VolumeManager: NSObject, ObservableObject {
         if !volumes.isEmpty {
             let avg = max(0, min(1, volumes.reduce(0, +) / Float32(volumes.count)))
             DispatchQueue.main.async {
+                let changedBridge = self.isUsingDDCBridge
+                self.isUsingDDCBridge = false
                 if self.rawVolume != avg {  
                     if self.didInitialFetch {
                         self.lastChangeAt = Date()
@@ -141,7 +215,38 @@ final class VolumeManager: NSObject, ObservableObject {
                 }
                 self.rawVolume = avg
                 self.didInitialFetch = true
-
+                if changedBridge {
+                    Task { @MainActor in
+                        await MediaKeyInterceptor.shared.refreshTapState()
+                    }
+                }
+            }
+        } else {
+            // Default output lacks native CoreAudio scalar volume (e.g. HDMI/DP monitor speaker) -> enable DDC bridge
+            Task.detached { [weak self] in
+                guard let self else { return }
+                let json = await XPCHelperClient.shared.getAudioControlState()
+                let snap: AudioStateBridgeSnapshot? = json.flatMap { str in
+                    str.data(using: .utf8).flatMap { try? JSONDecoder().decode(AudioStateBridgeSnapshot.self, from: $0) }
+                }
+                await MainActor.run {
+                    let usesDDC = snap?.masterUsesDDC ?? true
+                    let bridgeChanged = (self.isUsingDDCBridge != usesDDC)
+                    self.isUsingDDCBridge = usesDDC
+                    if let snap, Date().timeIntervalSince(self.lastDDCWriteAt) > 0.6 {
+                        let v = Float32(max(0.0, min(1.0, snap.masterVolume)))
+                        if v > 0.005 { self.previousVolumeBeforeMute = v }
+                        self.rawVolume = snap.masterMuted ? 0 : v
+                        self.isMuted = snap.masterMuted
+                        self.softwareMuted = snap.masterMuted
+                        self.didInitialFetch = true
+                    }
+                    if bridgeChanged || usesDDC {
+                        Task { @MainActor in
+                            await MediaKeyInterceptor.shared.refreshTapState()
+                        }
+                    }
+                }
             }
         }
 
