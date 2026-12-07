@@ -268,6 +268,16 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private void OnSourceMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            RequestKeyboardActivation?.Invoke();
+            if (!SourceTextBox.IsKeyboardFocused)
+            {
+                SourceTextBox.Focus();
+                Keyboard.Focus(SourceTextBox);
+            }
+        }
+
         private void OnSourceFocus(object sender, KeyboardFocusChangedEventArgs e) => RequestKeyboardActivation?.Invoke();
 
         private void OnSourceTextChanged(object sender, TextChangedEventArgs e)

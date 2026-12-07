@@ -162,10 +162,22 @@ namespace BoringNotchWin.Views
             }
             else if (svc.Phase == ConverterPhase.Completed)
             {
-                string fileName = Path.GetFileName(svc.OutputPath);
-                string sizeStr = "";
-                try { if (File.Exists(svc.OutputPath)) sizeStr = $" · {ShelfFileItem.FormatBytes(new FileInfo(svc.OutputPath).Length)}"; } catch { }
-                DoneFileNameText.Text = $"{fileName}{sizeStr}";
+                string fileName = Path.GetFileName(svc.OutputPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                string detail = "";
+                try
+                {
+                    if (Directory.Exists(svc.OutputPath))
+                    {
+                        int count = Directory.GetFiles(svc.OutputPath).Length;
+                        detail = $" · 文件夹（共 {count} 个文件）";
+                    }
+                    else if (File.Exists(svc.OutputPath))
+                    {
+                        detail = $" · {ShelfFileItem.FormatBytes(new FileInfo(svc.OutputPath).Length)}";
+                    }
+                }
+                catch { }
+                DoneFileNameText.Text = $"{fileName}{detail}";
             }
             else if (svc.Phase == ConverterPhase.Failed)
             {
@@ -179,6 +191,7 @@ namespace BoringNotchWin.Views
         private static string KindLabel(ConverterSourceKind kind) => kind switch
         {
             ConverterSourceKind.Image => "图片",
+            ConverterSourceKind.Pdf => "PDF 文档",
             ConverterSourceKind.Document => "文档",
             ConverterSourceKind.Video => "视频",
             ConverterSourceKind.Audio => "音频",
@@ -218,7 +231,7 @@ namespace BoringNotchWin.Views
         private void OnOpenOutputClick(object sender, RoutedEventArgs e)
         {
             string p = ConverterService.Shared.OutputPath;
-            if (!string.IsNullOrEmpty(p) && File.Exists(p))
+            if (!string.IsNullOrEmpty(p) && (File.Exists(p) || Directory.Exists(p)))
             {
                 try { Process.Start(new ProcessStartInfo(p) { UseShellExecute = true }); } catch { }
             }

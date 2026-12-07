@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Media;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -27,6 +29,29 @@ namespace BoringNotchWin.Services
         public static TranslationService Shared { get; } = new TranslationService();
 
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(18) };
+        private static readonly CookieContainer BingCookies = new CookieContainer();
+        private static readonly HttpClient BingHttp = new HttpClient(new HttpClientHandler
+        {
+            CookieContainer = BingCookies,
+            UseCookies = true,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(8)
+        };
+        private static readonly SemaphoreSlim BingSessionLock = new(1, 1);
+        private static readonly Regex BingIgRegex = new(@"IG:""([^""]+)""", RegexOptions.Compiled);
+        private static readonly Regex BingIidRegex = new(@"data-iid=""([^""]+)""", RegexOptions.Compiled);
+        private static readonly Regex BingParamsRegex = new(@"params_AbusePreventionHelper\s*=\s*\[(\d+),""([^""]+)""", RegexOptions.Compiled);
+        private const string BrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+
+        private static string? _bingIg;
+        private static string? _bingIid;
+        private static string? _bingKey;
+        private static string? _bingToken;
+        private static DateTime _bingSessionUtc = DateTime.MinValue;
+        private static int _bingSeq;
+
         private readonly string _historyPath;
         private readonly List<TranslationHistoryItem> _history = new();
         private CancellationTokenSource? _activeCts;
@@ -47,7 +72,8 @@ namespace BoringNotchWin.Services
 
         static TranslationService()
         {
-            Http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BoringNotchWin/2.0");
+            Http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
+            BingHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
         }
 
         private TranslationService()
@@ -242,15 +268,57 @@ namespace BoringNotchWin.Services
 
         private static async Task<string> TranslateViaFreeOnlineAsync(string text, bool toEnglish, CancellationToken ct)
         {
-            string tl = toEnglish ? "en" : "zh-CN";
-            // Primary: Google Translate keyless GTX endpoint
+            // Tier 1 (China-direct + Global Neural MT): Microsoft Bing CN Translator (zero VPN needed!)
             try
             {
-                string url = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t&q={Uri.EscapeDataString(text)}";
-                using var resp = await Http.GetAsync(url, ct);
+                string? bingRes = await TranslateViaBingCnAsync(text, toEnglish, ct);
+                if (!string.IsNullOrWhiteSpace(bingRes)) return bingRes;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { }
+
+            // Tier 2 (Global fast Chrome dict endpoint): Google clients5
+            string tl = toEnglish ? "en" : "zh-CN";
+            try
+            {
+                using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                tCts.CancelAfter(TimeSpan.FromSeconds(4));
+                string url = $"https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl={tl}&q={Uri.EscapeDataString(text)}";
+                using var resp = await Http.GetAsync(url, tCts.Token);
                 if (resp.IsSuccessStatusCode)
                 {
-                    string json = await resp.Content.ReadAsStringAsync(ct);
+                    string json = await resp.Content.ReadAsStringAsync(tCts.Token);
+                    using var doc = JsonDocument.Parse(json);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)
+                    {
+                        var first = doc.RootElement[0];
+                        if (first.ValueKind == JsonValueKind.String)
+                        {
+                            string val = first.GetString() ?? "";
+                            if (!string.IsNullOrWhiteSpace(val)) return val;
+                        }
+                        else if (first.ValueKind == JsonValueKind.Array && first.GetArrayLength() > 0 &&
+                                 first[0].ValueKind == JsonValueKind.String)
+                        {
+                            string val = first[0].GetString() ?? "";
+                            if (!string.IsNullOrWhiteSpace(val)) return val;
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { }
+
+            // Tier 3: Google GTX (short 3.5s timeout so mainland China networks never hang)
+            try
+            {
+                using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                tCts.CancelAfter(TimeSpan.FromSeconds(3.5));
+                string url = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t&q={Uri.EscapeDataString(text)}";
+                using var resp = await Http.GetAsync(url, tCts.Token);
+                if (resp.IsSuccessStatusCode)
+                {
+                    string json = await resp.Content.ReadAsStringAsync(tCts.Token);
                     using var doc = JsonDocument.Parse(json);
                     if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)
                     {
@@ -271,32 +339,137 @@ namespace BoringNotchWin.Services
                     }
                 }
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { }
 
-            // Fallback: MyMemory keyless free translation API
+            // Tier 4: MyMemory keyless universal fallback
             try
             {
+                using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                tCts.CancelAfter(TimeSpan.FromSeconds(6));
                 string pair = toEnglish ? "zh-CN|en" : "en|zh-CN";
-                string mmUrl = $"https://api.mymemory.translated.net/get?q={Uri.EscapeDataString(text.Length > 480 ? text.Substring(0, 480) : text)}&langpair={pair}";
-                using var resp = await Http.GetAsync(mmUrl, ct);
+                string clipped = text.Length > 450 ? text.Substring(0, 450) : text;
+                string mmUrl = $"https://api.mymemory.translated.net/get?q={Uri.EscapeDataString(clipped)}&langpair={pair}";
+                using var resp = await Http.GetAsync(mmUrl, tCts.Token);
                 if (resp.IsSuccessStatusCode)
                 {
-                    string json = await resp.Content.ReadAsStringAsync(ct);
+                    string json = await resp.Content.ReadAsStringAsync(tCts.Token);
                     using var doc = JsonDocument.Parse(json);
                     if (doc.RootElement.TryGetProperty("responseData", out var rd) &&
                         rd.TryGetProperty("translatedText", out var tt) &&
                         tt.ValueKind == JsonValueKind.String)
                     {
                         string val = tt.GetString() ?? "";
-                        if (!string.IsNullOrWhiteSpace(val)) return val;
+                        if (!string.IsNullOrWhiteSpace(val) && !val.Contains("MYMEMORY WARNING", StringComparison.OrdinalIgnoreCase))
+                            return val;
                     }
                 }
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { }
 
-            throw new InvalidOperationException("在线翻译请求超时，请检查网络或前往「设置 → 翻译」切换自定义 AI 接口");
+            throw new InvalidOperationException("在线翻译请求失败，请检查网络连接，或点击下方打开设置切换 DeepSeek 等自定义 AI 接口");
+        }
+
+        private static async Task<string?> TranslateViaBingCnAsync(string text, bool toEnglish, CancellationToken ct)
+        {
+            string toLang = toEnglish ? "en" : "zh-Hans";
+
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                await EnsureBingSessionAsync(forceRefresh: attempt > 0, ct);
+                if (string.IsNullOrEmpty(_bingIg) || string.IsNullOrEmpty(_bingIid) ||
+                    string.IsNullOrEmpty(_bingKey) || string.IsNullOrEmpty(_bingToken))
+                {
+                    continue;
+                }
+
+                int seq = Interlocked.Increment(ref _bingSeq);
+                string url = $"https://cn.bing.com/ttranslatev3?isVertical=1&&IG={_bingIg}&IID={_bingIid}.{seq}";
+
+                using var form = new FormUrlEncodedContent(new[]
+                {
+                    new KeyValuePair<string, string>("fromLang", "auto-detect"),
+                    new KeyValuePair<string, string>("text", text),
+                    new KeyValuePair<string, string>("to", toLang),
+                    new KeyValuePair<string, string>("token", _bingToken),
+                    new KeyValuePair<string, string>("key", _bingKey),
+                    new KeyValuePair<string, string>("tryFetchingGenderDebiasedTranslations", "true")
+                });
+
+                using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = form };
+                req.Headers.Referrer = new Uri("https://cn.bing.com/translator");
+
+                using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                tCts.CancelAfter(TimeSpan.FromSeconds(6));
+
+                using var resp = await BingHttp.SendAsync(req, tCts.Token);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    _bingSessionUtc = DateTime.MinValue;
+                    continue;
+                }
+
+                string body = await resp.Content.ReadAsStringAsync(tCts.Token);
+                if (string.IsNullOrWhiteSpace(body) || !body.TrimStart().StartsWith("["))
+                {
+                    _bingSessionUtc = DateTime.MinValue;
+                    continue;
+                }
+
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0 &&
+                    doc.RootElement[0].TryGetProperty("translations", out var translations) &&
+                    translations.ValueKind == JsonValueKind.Array && translations.GetArrayLength() > 0 &&
+                    translations[0].TryGetProperty("text", out var translatedProp) &&
+                    translatedProp.ValueKind == JsonValueKind.String)
+                {
+                    string val = translatedProp.GetString() ?? "";
+                    if (!string.IsNullOrWhiteSpace(val)) return val;
+                }
+
+                _bingSessionUtc = DateTime.MinValue;
+            }
+
+            return null;
+        }
+
+        private static async Task EnsureBingSessionAsync(bool forceRefresh, CancellationToken ct)
+        {
+            if (!forceRefresh && !string.IsNullOrEmpty(_bingToken) && (DateTime.UtcNow - _bingSessionUtc).TotalMinutes < 10)
+            {
+                return;
+            }
+
+            await BingSessionLock.WaitAsync(ct);
+            try
+            {
+                if (!forceRefresh && !string.IsNullOrEmpty(_bingToken) && (DateTime.UtcNow - _bingSessionUtc).TotalMinutes < 10)
+                {
+                    return;
+                }
+
+                using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                tCts.CancelAfter(TimeSpan.FromSeconds(6));
+                string html = await BingHttp.GetStringAsync("https://cn.bing.com/translator", tCts.Token);
+
+                var igMatch = BingIgRegex.Match(html);
+                var iidMatch = BingIidRegex.Match(html);
+                var paramMatch = BingParamsRegex.Match(html);
+                if (igMatch.Success && iidMatch.Success && paramMatch.Success)
+                {
+                    _bingIg = igMatch.Groups[1].Value;
+                    _bingIid = iidMatch.Groups[1].Value;
+                    _bingKey = paramMatch.Groups[1].Value;
+                    _bingToken = paramMatch.Groups[2].Value;
+                    _bingSessionUtc = DateTime.UtcNow;
+                    _bingSeq = 0;
+                }
+            }
+            finally
+            {
+                BingSessionLock.Release();
+            }
         }
 
         private static async Task<string> TranslateViaCustomAiAsync(string text, bool toEnglish, CancellationToken ct)

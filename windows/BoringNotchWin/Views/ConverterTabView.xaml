@@ -71,7 +71,7 @@
                     <Path Data="{StaticResource IconShelf}" Fill="#96FFFFFF" Stretch="Uniform" Width="21" Height="18" HorizontalAlignment="Center" Margin="0,0,0,5"/>
                     <TextBlock Text="拖入文件到这里，或点击选择" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="Medium"
                                Foreground="#EBFFFFFF" HorizontalAlignment="Center"/>
-                    <TextBlock Text="图片 · 文档 · 视频 · 音频（绝不覆盖原文件）" FontFamily="{StaticResource NotchFont}" FontSize="9.8"
+                    <TextBlock Text="图片 · PDF · Word/文档 · 视频 · 音频（绝不覆盖原文件）" FontFamily="{StaticResource NotchFont}" FontSize="9.6"
                                Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                 </StackPanel>
 
@@ -112,10 +112,10 @@
                 <Grid>
                     <!-- State 1: Idle Guide -->
                     <StackPanel x:Name="RightIdlePanel" VerticalAlignment="Center">
-                        <TextBlock Text="右侧将自动显示可转换的目标格式" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="Medium"
-                                   Foreground="#D8FFFFFF" Margin="0,0,0,5"/>
-                        <TextBlock Text="• 图片 ↔ PDF / PNG / JPG / 压缩 JPG / WebP / ICO / BMP&#x0a;• 文档/文本 ↔ HTML / TXT / Markdown&#x0a;• 视频 ↔ MP4 / 压缩 MP4 / GIF / MOV / MKV / 提取音轨&#x0a;• 音频 ↔ MP3 / WAV / FLAC / M4A / OGG"
-                                   FontFamily="{StaticResource NotchFont}" FontSize="9.6" LineHeight="15" Foreground="#8E8E93" TextWrapping="Wrap"/>
+                        <TextBlock Text="右侧将自动显示可转换的目标格式（与 Mac 同级全格式）" FontFamily="{StaticResource NotchFont}" FontSize="11.2" FontWeight="Medium"
+                                   Foreground="#D8FFFFFF" Margin="0,0,0,4"/>
+                        <TextBlock Text="• 图片（含 HEIC/WebP）↔ PDF / JPG / PNG / TIFF / BMP / ICO&#x0a;• PDF 文档 → PNG 逐页 / JPG 逐页 / TXT 全文 / Word (DOCX)&#x0a;• Word / RTF / ODT / MD / HTML / TXT ↔ PDF / DOCX / HTML / RTF / TXT&#x0a;• 音视频（14+10种）↔ MP4 / 压缩 / MOV / MKV / WebM / AVI / GIF / MP3 / M4A / WAV / FLAC"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="9.1" LineHeight="14.2" Foreground="#8E8E93" TextWrapping="Wrap"/>
                     </StackPanel>
 
                     <!-- State 2: Ready Target Format Grid -->

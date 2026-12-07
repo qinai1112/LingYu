@@ -58,9 +58,10 @@ namespace BoringNotchWin.Models
     {
         Unknown = 0,
         Image = 1,
-        Document = 2,
-        Video = 3,
-        Audio = 4
+        Pdf = 2,
+        Document = 3,
+        Video = 4,
+        Audio = 5
     }
 
     public sealed class AppSettings

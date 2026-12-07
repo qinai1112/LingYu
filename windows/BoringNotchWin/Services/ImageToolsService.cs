@@ -186,23 +186,47 @@ namespace BoringNotchWin.Services
         }
 
         /// <summary>
-        /// Compresses or converts an image to JPEG/PNG/BMP/TIFF/ICO cleanly without touching the original file.
+        /// Universal image loader: tries GDI+ first and seamlessly falls back to WinRT BitmapDecoder
+        /// so modern formats (WebP, HEIC, HEIF, AVIF, TIFF) open cleanly without crashing.
         /// </summary>
-        public static string ConvertSingleImage(string sourcePath, string targetExt, long jpegQuality = 88, string? targetDirectory = null)
+        public static async Task<Drawing.Bitmap> LoadBitmapUniversalAsync(string sourcePath)
         {
-            string dir = string.IsNullOrWhiteSpace(targetDirectory)
-                ? (Path.GetDirectoryName(sourcePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))
-                : targetDirectory;
-            Directory.CreateDirectory(dir);
+            try
+            {
+                byte[] raw = await File.ReadAllBytesAsync(sourcePath);
+                using var ms = new MemoryStream(raw);
+                using var tmp = Drawing.Image.FromStream(ms);
+                return new Drawing.Bitmap(tmp);
+            }
+            catch
+            {
+                // Fallback: WinRT WIC BitmapDecoder (supports WebP / HEIC / HEIF / AVIF / TIFF / JXR)
+                byte[] bytes = await File.ReadAllBytesAsync(sourcePath);
+                using var srcStream = new InMemoryRandomAccessStream();
+                await srcStream.WriteAsync(bytes.AsBuffer());
+                srcStream.Seek(0);
 
-            string stem = Path.GetFileNameWithoutExtension(sourcePath);
+                var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(srcStream);
+                using var softwareBmp = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+
+                using var pngStream = new InMemoryRandomAccessStream();
+                var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
+                    Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, pngStream);
+                encoder.SetSoftwareBitmap(softwareBmp);
+                await encoder.FlushAsync();
+                pngStream.Seek(0);
+
+                using var readStream = pngStream.AsStreamForRead();
+                using var tmp = new Drawing.Bitmap(readStream);
+                return new Drawing.Bitmap(tmp);
+            }
+        }
+
+        public static void SaveBitmapWithFormat(Drawing.Image srcImg, string outPath, string targetExt, long jpegQuality = 88)
+        {
             string ext = targetExt.TrimStart('.').ToLowerInvariant();
-            string outPath = MakeUniqueOutputPath(dir, stem, ext);
-
-            using var srcImg = Drawing.Image.FromFile(sourcePath);
             if (ext == "jpg" || ext == "jpeg")
             {
-                // Composite onto white background if source has transparency
                 using var rgb = new Drawing.Bitmap(srcImg.Width, srcImg.Height, DrawingImaging.PixelFormat.Format24bppRgb);
                 using (var g = Drawing.Graphics.FromImage(rgb))
                 {
@@ -231,8 +255,30 @@ namespace BoringNotchWin.Services
             {
                 srcImg.Save(outPath, DrawingImaging.ImageFormat.Png);
             }
+        }
 
+        /// <summary>
+        /// Compresses or converts an image (including WebP/HEIC/AVIF/TIFF/PNG/JPG/BMP) cleanly without touching the original file.
+        /// </summary>
+        public static async Task<string> ConvertSingleImageAsync(string sourcePath, string targetExt, long jpegQuality = 88, string? targetDirectory = null)
+        {
+            string dir = string.IsNullOrWhiteSpace(targetDirectory)
+                ? (Path.GetDirectoryName(sourcePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))
+                : targetDirectory;
+            Directory.CreateDirectory(dir);
+
+            string stem = Path.GetFileNameWithoutExtension(sourcePath);
+            string ext = targetExt.TrimStart('.').ToLowerInvariant();
+            string outPath = MakeUniqueOutputPath(dir, stem, ext);
+
+            using var srcImg = await LoadBitmapUniversalAsync(sourcePath);
+            SaveBitmapWithFormat(srcImg, outPath, ext, jpegQuality);
             return outPath;
+        }
+
+        public static string ConvertSingleImage(string sourcePath, string targetExt, long jpegQuality = 88, string? targetDirectory = null)
+        {
+            return ConvertSingleImageAsync(sourcePath, targetExt, jpegQuality, targetDirectory).GetAwaiter().GetResult();
         }
 
         private static void SaveJpeg(Drawing.Bitmap bmp, string path, long quality)
@@ -283,9 +329,9 @@ namespace BoringNotchWin.Services
         }
 
         /// <summary>
-        /// Pure-C# standards-compliant PDF 1.4 writer that merges 1..N images into a single crisp PDF without external PDF libraries.
+        /// Pure-C# standards-compliant PDF 1.4 writer that merges 1..N images (including WebP/HEIC/PNG/JPG) into a single crisp PDF.
         /// </summary>
-        public static string MergeImagesToPdf(IReadOnlyList<string> imagePaths, string outputPath)
+        public static async Task<string> MergeImagesToPdfAsync(IReadOnlyList<string> imagePaths, string outputPath)
         {
             if (imagePaths.Count == 0) throw new ArgumentException("至少需要一张图片");
             string? dir = Path.GetDirectoryName(outputPath);
@@ -295,7 +341,7 @@ namespace BoringNotchWin.Services
             foreach (string path in imagePaths)
             {
                 if (!File.Exists(path)) continue;
-                using var img = Drawing.Image.FromFile(path);
+                using var img = await LoadBitmapUniversalAsync(path);
                 using var rgb = new Drawing.Bitmap(img.Width, img.Height, DrawingImaging.PixelFormat.Format24bppRgb);
                 using (var g = Drawing.Graphics.FromImage(rgb))
                 {
@@ -354,13 +400,11 @@ namespace BoringNotchWin.Services
                 int imgObj = 4 + i * 3;
                 int cntObj = 5 + i * 3;
 
-                // Convert px at 96dpi -> PDF pt (72/96 = 0.75) capped neatly around A4/screen proportions
                 double ptW = Math.Max(72.0, wPx * 0.75);
                 double ptH = Math.Max(72.0, hPx * 0.75);
                 string wStr = ptW.ToString("0.##", CultureInfo.InvariantCulture);
                 string hStr = ptH.ToString("0.##", CultureInfo.InvariantCulture);
 
-                // Page object
                 offsets[pageObj] = fs.Position;
                 WriteAscii(
                     $"{pageObj} 0 obj\n" +
@@ -368,7 +412,6 @@ namespace BoringNotchWin.Services
                     $"/Resources << /XObject << /Im0 {imgObj} 0 R >> >> /Contents {cntObj} 0 R >>\n" +
                     "endobj\n");
 
-                // Image XObject (DCTDecode = JPEG)
                 offsets[imgObj] = fs.Position;
                 WriteAscii(
                     $"{imgObj} 0 obj\n" +
@@ -378,7 +421,6 @@ namespace BoringNotchWin.Services
                 fs.Write(jpeg, 0, jpeg.Length);
                 WriteAscii("\nendstream\nendobj\n");
 
-                // Content stream drawing image full-bleed
                 string contentCmd = $"q {wStr} 0 0 {hStr} 0 0 cm /Im0 Do Q\n";
                 offsets[cntObj] = fs.Position;
                 WriteAscii($"{cntObj} 0 obj\n<< /Length {contentCmd.Length} >>\nstream\n{contentCmd}endstream\nendobj\n");
@@ -392,6 +434,11 @@ namespace BoringNotchWin.Services
             }
             WriteAscii($"trailer\n<< /Size {totalObjects + 1} /Root 1 0 R >>\nstartxref\n{xrefPos}\n%%EOF\n");
             return outputPath;
+        }
+
+        public static string MergeImagesToPdf(IReadOnlyList<string> imagePaths, string outputPath)
+        {
+            return MergeImagesToPdfAsync(imagePaths, outputPath).GetAwaiter().GetResult();
         }
 
         public static string MakeUniqueOutputPath(string dir, string stem, string ext)

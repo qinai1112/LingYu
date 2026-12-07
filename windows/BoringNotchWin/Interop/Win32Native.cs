@@ -20,6 +20,7 @@ namespace BoringNotchWin.Interop
         public const int WM_CLIPBOARDUPDATE = 0x031D;
         public const int WM_MOUSEACTIVATE = 0x0021;
         public const int WM_HOTKEY = 0x0312;
+        public const int MA_ACTIVATE = 1;
         public const int MA_NOACTIVATE = 3;
 
         public const uint MOD_ALT = 0x0001;
@@ -139,6 +140,9 @@ namespace BoringNotchWin.Interop
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
         public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);

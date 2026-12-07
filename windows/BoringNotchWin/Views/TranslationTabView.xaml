@@ -83,13 +83,16 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Left Source Input Pane -->
-                <Border x:Name="SourceBorder" Grid.Column="0" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12">
+                <Border x:Name="SourceBorder" Grid.Column="0" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12"
+                        Cursor="IBeam" PreviewMouseLeftButtonDown="OnSourceMouseDown">
                     <Grid>
                         <TextBox x:Name="SourceTextBox"
                                  Background="Transparent" Foreground="#F5FFFFFF" CaretBrush="White"
                                  BorderThickness="0" AcceptsReturn="True" TextWrapping="Wrap"
+                                 VerticalContentAlignment="Top"
                                  VerticalScrollBarVisibility="Auto"
                                  FontFamily="{StaticResource NotchFont}" FontSize="12" Padding="10,8"
+                                 PreviewMouseLeftButtonDown="OnSourceMouseDown"
                                  GotKeyboardFocus="OnSourceFocus"
                                  TextChanged="OnSourceTextChanged"
                                  KeyDown="OnSourceKeyDown"/>

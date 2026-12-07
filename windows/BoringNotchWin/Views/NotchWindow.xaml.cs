@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -103,6 +104,7 @@ namespace BoringNotchWin.Views
             SourceInitialized += OnSourceInitialized;
             Loaded += OnLoaded;
             Closed += OnWindowClosed;
+            AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(OnAnyPreviewMouseDown), handledEventsToo: true);
 
             MusicService.Shared.TrackUpdated += track => Dispatcher.BeginInvoke(() =>
             {
@@ -216,13 +218,76 @@ namespace BoringNotchWin.Views
                 }
             }
 
-            if (msg == Win32Native.WM_MOUSEACTIVATE && !_allowKeyboardActivation)
+            if (msg == Win32Native.WM_MOUSEACTIVATE)
             {
+                if (!_allowKeyboardActivation && IsCursorOverTextInput())
+                {
+                    EnableKeyboardActivationForCurrentSession();
+                }
+
+                if (!_allowKeyboardActivation)
+                {
+                    handled = true;
+                    return new IntPtr(Win32Native.MA_NOACTIVATE);
+                }
+
                 handled = true;
-                return new IntPtr(Win32Native.MA_NOACTIVATE);
+                return new IntPtr(Win32Native.MA_ACTIVATE);
             }
 
             return IntPtr.Zero;
+        }
+
+        private bool IsCursorOverTextInput()
+        {
+            try
+            {
+                if (!Win32Native.GetCursorPos(out var screenPt)) return false;
+                Point dipPt = PointFromScreen(new Point(screenPt.X, screenPt.Y));
+                var hit = InputHitTest(dipPt) as DependencyObject;
+                return FindTextInputAncestor(hit) != null;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static UIElement? FindTextInputAncestor(DependencyObject? current)
+        {
+            while (current != null)
+            {
+                if (current is TextBoxBase or PasswordBox)
+                {
+                    return (UIElement)current;
+                }
+                if (current is Visual || current is System.Windows.Media.Media3D.Visual3D)
+                {
+                    current = VisualTreeHelper.GetParent(current);
+                }
+                else
+                {
+                    current = LogicalTreeHelper.GetParent(current);
+                }
+            }
+            return null;
+        }
+
+        private void OnAnyPreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            var inputEl = FindTextInputAncestor(e.OriginalSource as DependencyObject);
+            if (inputEl != null)
+            {
+                EnableKeyboardActivationForCurrentSession();
+                if (!inputEl.IsKeyboardFocused)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        inputEl.Focus();
+                        Keyboard.Focus(inputEl);
+                    }, DispatcherPriority.Input);
+                }
+            }
         }
 
         private void ApplyWindowDisplayAffinity()
@@ -410,8 +475,12 @@ namespace BoringNotchWin.Views
             if (_hwnd == IntPtr.Zero) return;
             _allowKeyboardActivation = true;
             long exStyle = Win32Native.GetWindowLongPtr(_hwnd, Win32Native.GWL_EXSTYLE);
-            exStyle &= ~Win32Native.WS_EX_NOACTIVATE;
-            Win32Native.SetWindowLongPtr(_hwnd, Win32Native.GWL_EXSTYLE, exStyle);
+            if ((exStyle & Win32Native.WS_EX_NOACTIVATE) != 0)
+            {
+                exStyle &= ~Win32Native.WS_EX_NOACTIVATE;
+                Win32Native.SetWindowLongPtr(_hwnd, Win32Native.GWL_EXSTYLE, exStyle);
+            }
+            Win32Native.SetForegroundWindow(_hwnd);
             Activate();
         }
 
