@@ -247,7 +247,6 @@ final class MediaDeckManager: ObservableObject {
     func selectInputSource(_ source: DisplayInputSource) {
         guard displayState.supportsDDC else { return }
         displayState.inputSource = source.rawValue
-        KvmManager.shared.handleDisplayInputSelected(source.rawValue)
         Task { @MainActor in
             _ = await XPCHelperClient.shared.setExternalDisplayInputSource(source.rawValue)
         }

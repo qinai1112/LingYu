@@ -148,7 +148,6 @@ namespace BoringNotchWin.Views
                 int code = opt.VcpCode;
                 btn.Click += (_, _) =>
                 {
-                    KvmService.Shared.HandleDisplayInputSelected(code);
                     DisplayControlService.Shared.SetInputSource(code);
                     RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
                 };

@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
@@ -64,6 +65,7 @@ namespace BoringNotchWin.Services
         private TcpClient? _hostTcp;
         private NetworkStream? _hostStream;
         private readonly SemaphoreSlim _hostWriteLock = new(1, 1);
+        private Channel<(byte MsgType, byte[] Payload)>? _hostSendChannel;
         private UdpClient? _hostUdp;
         private IPEndPoint? _hostUdpEndpoint;
         private byte[] _hostSessionPrefix = Array.Empty<byte>();
@@ -675,15 +677,22 @@ namespace BoringNotchWin.Services
         public void ReleaseControlOnly()
         {
             var cur = State;
+            var cfg = Config;
             if (cur is KvmSessionState.ControllingRemote or KvmSessionState.WaitingBoot)
             {
-                int? backVcp = Config.LinkDisplaySwitch ? Config.LocalInputSource : null;
+                int? backVcp = cfg.LinkDisplaySwitch ? cfg.LocalInputSource : null;
                 StopControllingRemote(sendLeave: true, switchDisplayBackVcp: backVcp);
                 return;
             }
             if (cur == KvmSessionState.ControlledByRemote)
             {
+                // Release remote controller immediately AND switch monitor back to remote's input from Windows's active port!
                 RequestActiveControllerRelease(0, "user_button");
+                if (cfg.LinkDisplaySwitch && cfg.RemoteInputSource > 0)
+                {
+                    int targetVcp = cfg.RemoteInputSource;
+                    _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(targetVcp));
+                }
             }
         }
 
@@ -777,13 +786,12 @@ namespace BoringNotchWin.Services
                 string hash = KvmWireConstants.Sha256Hex(text);
                 if (hash == _lastRemoteClipboardHash) return;
 
-                if (IsControllingRemote && _hostConnected && _hostStream != null)
+                if (IsControllingRemote && _hostConnected)
                 {
                     byte[] utf8 = Encoding.UTF8.GetBytes(text);
                     if (utf8.Length <= 512 * 1024)
                     {
-                        var st = _hostStream;
-                        _ = Task.Run(() => KvmWireConstants.SendFrameAsync(st, KvmWireConstants.MsgClipboardText, utf8, _hostWriteLock, CancellationToken.None));
+                        EnqueueHostTcpFrame(KvmWireConstants.MsgClipboardText, utf8);
                     }
                 }
                 else if (IsBeingControlled)
@@ -878,6 +886,7 @@ namespace BoringNotchWin.Services
             TcpClient? tcp;
             NetworkStream? stream;
             UdpClient? udp;
+            Channel<(byte MsgType, byte[] Payload)>? sendCh;
             bool wasActive;
 
             lock (_lock)
@@ -888,6 +897,7 @@ namespace BoringNotchWin.Services
                 _hostConnected = false;
                 tcp = _hostTcp; _hostTcp = null;
                 stream = _hostStream; _hostStream = null;
+                sendCh = _hostSendChannel; _hostSendChannel = null;
                 udp = _hostUdp; _hostUdp = null;
                 _hostUdpEndpoint = null;
                 _hostSessionPrefix = Array.Empty<byte>();
@@ -901,13 +911,17 @@ namespace BoringNotchWin.Services
             }
 
             StopHostHookCapture();
+            try { sendCh?.Writer.TryComplete(); } catch { }
 
             if (sendLeave && stream != null)
             {
                 try
                 {
-                    KvmWireConstants.SendFrameAsync(stream, KvmWireConstants.MsgLeaveControl, Array.Empty<byte>(), _hostWriteLock, CancellationToken.None)
-                        .Wait(250);
+                    byte[] leavePayload = (switchDisplayBackVcp.HasValue && switchDisplayBackVcp.Value > 0)
+                        ? JsonSerializer.SerializeToUtf8Bytes(new { switchDisplayVcp = switchDisplayBackVcp.Value })
+                        : Array.Empty<byte>();
+                    KvmWireConstants.SendFrameAsync(stream, KvmWireConstants.MsgLeaveControl, leavePayload, _hostWriteLock, CancellationToken.None)
+                        .Wait(350);
                 }
                 catch { }
             }
@@ -1002,6 +1016,9 @@ namespace BoringNotchWin.Services
                     });
                     await KvmWireConstants.SendFrameAsync(stream, KvmWireConstants.MsgEnterControl, enterBytes, _hostWriteLock, CancellationToken.None).ConfigureAwait(false);
 
+                    var sendCh = Channel.CreateUnbounded<(byte MsgType, byte[] Payload)>(
+                        new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+
                     lock (_lock)
                     {
                         if (!_hostActive || _hostGen != generation)
@@ -1012,6 +1029,7 @@ namespace BoringNotchWin.Services
                         }
                         _hostTcp = tcp;
                         _hostStream = stream;
+                        _hostSendChannel = sendCh;
                         _hostUdp = udp;
                         _hostUdpEndpoint = udpEp;
                         _hostSessionPrefix = prefix;
@@ -1024,6 +1042,7 @@ namespace BoringNotchWin.Services
                     StatusToast?.Invoke($"已接管 {peerName} 键鼠");
 
                     using var sessionCts = new CancellationTokenSource();
+                    var sendTask = Task.Run(() => HostTcpSendLoopAsync(sendCh, stream, sessionCts.Token), sessionCts.Token);
                     var flushTask = Task.Run(() => HostUdpFlushLoopAsync(generation, sessionCts.Token), sessionCts.Token);
                     var hbTask = Task.Run(() => HostHeartbeatLoopAsync(generation, stream, sessionCts.Token), sessionCts.Token);
 
@@ -1062,6 +1081,8 @@ namespace BoringNotchWin.Services
                     finally
                     {
                         sessionCts.Cancel();
+                        try { sendCh.Writer.TryComplete(); } catch { }
+                        try { await Task.WhenAny(sendTask, Task.Delay(100)).ConfigureAwait(false); } catch { }
                         try { await Task.WhenAny(flushTask, Task.Delay(100)).ConfigureAwait(false); } catch { }
                         try { await Task.WhenAny(hbTask, Task.Delay(100)).ConfigureAwait(false); } catch { }
                     }
@@ -1095,6 +1116,26 @@ namespace BoringNotchWin.Services
                 }
                 await Task.Delay(500).ConfigureAwait(false);
             }
+        }
+
+        private async Task HostTcpSendLoopAsync(Channel<(byte MsgType, byte[] Payload)> ch, NetworkStream stream, CancellationToken ct)
+        {
+            try
+            {
+                await foreach (var item in ch.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    if (!await KvmWireConstants.SendFrameAsync(stream, item.MsgType, item.Payload, _hostWriteLock, ct).ConfigureAwait(false))
+                        break;
+                }
+            }
+            catch { }
+        }
+
+        private void EnqueueHostTcpFrame(byte msgType, byte[] payload)
+        {
+            Channel<(byte MsgType, byte[] Payload)>? ch;
+            lock (_lock) ch = _hostConnected ? _hostSendChannel : null;
+            ch?.Writer.TryWrite((msgType, payload));
         }
 
         private async Task HostUdpFlushLoopAsync(int generation, CancellationToken ct)
@@ -1311,32 +1352,30 @@ namespace BoringNotchWin.Services
                     return (IntPtr)1;
                 }
 
-                NetworkStream? st;
                 bool connected;
                 bool invScroll;
                 bool targetIsMac;
                 lock (_lock)
                 {
-                    st = _hostStream;
                     connected = _hostConnected;
                     invScroll = _config.InvertScroll;
                     targetIsMac = string.Equals(_hostTargetPlatform, "macOS", StringComparison.OrdinalIgnoreCase);
                 }
 
-                if (connected && st != null)
+                if (connected)
                 {
                     switch (msg)
                     {
-                        case WM_LBUTTONDOWN: SendMouseButtonAsync(st, 0, true); break;
-                        case WM_LBUTTONUP: SendMouseButtonAsync(st, 0, false); break;
-                        case WM_RBUTTONDOWN: SendMouseButtonAsync(st, 1, true); break;
-                        case WM_RBUTTONUP: SendMouseButtonAsync(st, 1, false); break;
-                        case WM_MBUTTONDOWN: SendMouseButtonAsync(st, 2, true); break;
-                        case WM_MBUTTONUP: SendMouseButtonAsync(st, 2, false); break;
+                        case WM_LBUTTONDOWN: SendMouseButtonAsync(0, true); break;
+                        case WM_LBUTTONUP: SendMouseButtonAsync(0, false); break;
+                        case WM_RBUTTONDOWN: SendMouseButtonAsync(1, true); break;
+                        case WM_RBUTTONUP: SendMouseButtonAsync(1, false); break;
+                        case WM_MBUTTONDOWN: SendMouseButtonAsync(2, true); break;
+                        case WM_MBUTTONUP: SendMouseButtonAsync(2, false); break;
                         case WM_XBUTTONDOWN:
                         case WM_XBUTTONUP:
                             int xBtn = (int)((info.mouseData >> 16) & 0xFFFF);
-                            SendMouseButtonAsync(st, (byte)(xBtn == 1 ? 3 : 4), msg == WM_XBUTTONDOWN);
+                            SendMouseButtonAsync((byte)(xBtn == 1 ? 3 : 4), msg == WM_XBUTTONDOWN);
                             break;
                         case WM_MOUSEWHEEL:
                         case WM_MOUSEHWHEEL:
@@ -1344,7 +1383,7 @@ namespace BoringNotchWin.Services
                             int sign = (invScroll && targetIsMac) ? -1 : 1;
                             int dyW = msg == WM_MOUSEWHEEL ? delta * sign : 0;
                             int dxW = msg == WM_MOUSEHWHEEL ? delta * sign : 0;
-                            SendMouseWheelAsync(st, dyW, dxW);
+                            SendMouseWheelAsync(dyW, dxW);
                             break;
                     }
                 }
@@ -1375,63 +1414,61 @@ namespace BoringNotchWin.Services
                 {
                     var now = DateTime.UtcNow;
                     bool triggered;
-                    int localVcp;
+                    int? backVcp;
                     lock (_lock)
                     {
                         _recentEscTimes.RemoveAll(t => (now - t).TotalMilliseconds > 900);
                         _recentEscTimes.Add(now);
                         triggered = _recentEscTimes.Count >= 3;
                         if (triggered) _recentEscTimes.Clear();
-                        localVcp = _config.LocalInputSource;
+                        backVcp = _config.LinkDisplaySwitch ? _config.LocalInputSource : null;
                     }
                     if (triggered)
                     {
                         _ = Task.Run(() =>
                         {
                             StatusToast?.Invoke("已触发连按 3 次 Esc 紧急逃生 · 归还本机控制");
-                            StopControllingRemote(sendLeave: true, switchDisplayBackVcp: localVcp);
+                            StopControllingRemote(sendLeave: true, switchDisplayBackVcp: backVcp);
                         });
                         return (IntPtr)1;
                     }
                 }
 
-                NetworkStream? st;
                 bool connected;
                 bool mapCmd;
                 bool targetIsMac;
                 lock (_lock)
                 {
-                    st = _hostStream;
                     connected = _hostConnected;
                     mapCmd = _config.MapCmdToCtrl;
                     targetIsMac = string.Equals(_hostTargetPlatform, "macOS", StringComparison.OrdinalIgnoreCase);
                 }
 
-                if (connected && st != null && KvmHidMap.VkToHid.TryGetValue(vk, out ushort rawHid))
+                if (connected && KvmHidMap.VkToHid.TryGetValue(vk, out ushort rawHid))
                 {
                     ushort hid = KvmHidMap.RemapHidCrossPlatform(rawHid, mapCmd && targetIsMac);
                     byte[] payload = { (byte)((hid >> 8) & 0xFF), (byte)(hid & 0xFF), (byte)(isDown ? 1 : 0), 0 };
-                    _ = Task.Run(() => KvmWireConstants.SendFrameAsync(st, KvmWireConstants.MsgKeyEvent, payload, _hostWriteLock, CancellationToken.None));
+                    EnqueueHostTcpFrame(KvmWireConstants.MsgKeyEvent, payload);
                 }
                 return (IntPtr)1; // Swallowed!
             }
             return CallNextHookEx(_kbdHook, nCode, wParam, lParam);
         }
 
-        private void SendMouseButtonAsync(NetworkStream st, byte button, bool isDown)
+        private void SendMouseButtonAsync(byte button, bool isDown)
         {
             byte[] payload = { button, (byte)(isDown ? 1 : 0) };
-            _ = Task.Run(() => KvmWireConstants.SendFrameAsync(st, KvmWireConstants.MsgMouseButton, payload, _hostWriteLock, CancellationToken.None));
+            EnqueueHostTcpFrame(KvmWireConstants.MsgMouseButton, payload);
         }
 
-        private void SendMouseWheelAsync(NetworkStream st, int dy, int dx)
+        private void SendMouseWheelAsync(int dy, int dx)
         {
             byte[] payload =
             {
                 (byte)((dy >> 24) & 0xFF), (byte)((dy >> 16) & 0xFF), (byte)((dy >> 8) & 0xFF), (byte)(dy & 0xFF),
                 (byte)((dx >> 24) & 0xFF), (byte)((dx >> 16) & 0xFF), (byte)((dx >> 8) & 0xFF), (byte)(dx & 0xFF)
             };
-            _ = Task.Run(() => KvmWireConstants.SendFrameAsync(st, KvmWireConstants.MsgMouseWheel, payload, _hostWriteLock, CancellationToken.None));
+            EnqueueHostTcpFrame(KvmWireConstants.MsgMouseWheel, payload);
         }
 
         // MARK: - Win32 Low-Level Hook P/Invoke

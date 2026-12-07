@@ -261,6 +261,7 @@ private enum KvmWire {
 private final class KvmNetworkAndInputEngine: @unchecked Sendable {
     private let lock = NSLock()
     private let netQueue = DispatchQueue(label: "lingyu.kvm.net", qos: .userInteractive, attributes: .concurrent)
+    private let hostTcpSendQueue = DispatchQueue(label: "lingyu.kvm.tcp.send", qos: .userInteractive)
     private let discoveryQueue = DispatchQueue(label: "lingyu.kvm.discovery", qos: .utility)
 
     let selfPeerId: String
@@ -277,12 +278,14 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
     var onPeerTrusted: ((KvmTrustedPeer) -> Void)?
     var onRemoteClipboardText: ((String) -> Void)?
     var onSwitchDisplayRequested: ((Int) -> Void)?
+    var onAccessibilityRequired: (() -> Void)?
 
     // Settings snapshot (updated from MainActor)
     private var trustedPeers: [String: KvmTrustedPeer] = [:]
     private var mapCmdToCtrl: Bool = true
     private var invertScroll: Bool = true
     private var syncClipboard: Bool = true
+    private var linkDisplaySwitch: Bool = true
     private var localInputSourceVcp: Int = 0x11
 
     // Discovery
@@ -307,6 +310,11 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
     private var injectedButtonMask: UInt32 = 0
     private var injectedModifierFlags: CGEventFlags = []
     private var injectedHeldHidKeys: Set<UInt16> = []
+    private var injectEventSource: CGEventSource?
+    private var lastClickTime: CFAbsoluteTime = 0
+    private var lastClickPos: CGPoint = .zero
+    private var lastClickButton: UInt8 = 255
+    private var lastClickCount: Int64 = 1
 
     // Outgoing (Host / Controller role: THIS Mac controlling remote peer)
     private var isHostActive = false
@@ -341,14 +349,18 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
 
     init(peerId: String) {
         self.selfPeerId = peerId
+        let src = CGEventSource(stateID: .hidSystemState)
+        src?.localEventsSuppressionInterval = 0.0
+        self.injectEventSource = src
     }
 
-    func updateConfig(trusted: [String: KvmTrustedPeer], mapCmd: Bool, invert: Bool, clipSync: Bool, localInputVcp: Int) {
+    func updateConfig(trusted: [String: KvmTrustedPeer], mapCmd: Bool, invert: Bool, clipSync: Bool, linkDisplay: Bool, localInputVcp: Int) {
         lock.lock()
         trustedPeers = trusted
         mapCmdToCtrl = mapCmd
         invertScroll = invert
         syncClipboard = clipSync
+        linkDisplaySwitch = linkDisplay
         localInputSourceVcp = localInputVcp
         lock.unlock()
     }
@@ -772,6 +784,10 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         let invertScroll: Bool
     }
 
+    private struct LeaveControlMsg: Codable {
+        let switchDisplayVcp: Int?
+    }
+
     private struct ReleaseRequestMsg: Codable {
         let switchDisplayVcp: Int
         let reason: String
@@ -950,13 +966,24 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                 }
                 controlEntered = true
                 onPhaseChanged?(.controlledBy(peerId: authedPeerId, peerName: authedPeerName))
-                onToast?("\(authedPeerName) 正在控制本机")
+                if !AXIsProcessTrusted() {
+                    onAccessibilityRequired?()
+                    onToast?("Mac 辅助功能未授权（仅可移鼠标无法点击），请在系统设置删掉重加灵屿")
+                } else {
+                    onToast?("\(authedPeerName) 正在控制本机")
+                }
 
             case KvmWire.msgLeaveControl:
                 controlEntered = false
                 releaseAllInjectedInputs()
                 onPhaseChanged?(.idle)
                 onToast?("\(authedPeerName) 已归还控制权")
+                if !payload.isEmpty,
+                   let leaveMsg = try? JSONDecoder().decode(LeaveControlMsg.self, from: payload),
+                   let vcp = leaveMsg.switchDisplayVcp, vcp > 0 {
+                    // Execute DDC switch back from Mac's active input port!
+                    onSwitchDisplayRequested?(vcp)
+                }
 
             case KvmWire.msgReleaseRequest:
                 handleReleaseRequestPayload(payload)
@@ -1166,7 +1193,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         }
 
         CGWarpMouseCursorPosition(next)
-        if let ev = CGEvent(mouseEventSource: nil, mouseType: evType, mouseCursorPosition: next, mouseButton: btn) {
+        if let ev = CGEvent(mouseEventSource: injectEventSource, mouseType: evType, mouseCursorPosition: next, mouseButton: btn) {
             ev.setIntegerValueField(.eventSourceUserData, value: KvmHidMap.syntheticEventTag)
             ev.setDoubleValueField(.mouseEventDeltaX, value: Double(next.x - prev.x))
             ev.setDoubleValueField(.mouseEventDeltaY, value: Double(next.y - prev.y))
@@ -1195,7 +1222,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         }
 
         CGWarpMouseCursorPosition(next)
-        if let ev = CGEvent(mouseEventSource: nil, mouseType: evType, mouseCursorPosition: next, mouseButton: btn) {
+        if let ev = CGEvent(mouseEventSource: injectEventSource, mouseType: evType, mouseCursorPosition: next, mouseButton: btn) {
             ev.setIntegerValueField(.eventSourceUserData, value: KvmHidMap.syntheticEventTag)
             ev.setDoubleValueField(.mouseEventDeltaX, value: Double(dx))
             ev.setDoubleValueField(.mouseEventDeltaY, value: Double(dy))
@@ -1204,11 +1231,29 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
     }
 
     private func injectMouseButton(button: UInt8, isDown: Bool) {
+        let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
         let pos = injectedCursorPos
         let bit: UInt32 = 1 << UInt32(min(button, 4))
         if isDown { injectedButtonMask |= bit } else { injectedButtonMask &= ~bit }
         let flags = injectedModifierFlags
+        let clickState: Int64
+        if isDown {
+            let dx = pos.x - lastClickPos.x
+            let dy = pos.y - lastClickPos.y
+            let nearSameSpot = (dx * dx + dy * dy) <= 36.0
+            if button == lastClickButton && (now - lastClickTime) <= 0.45 && nearSameSpot {
+                lastClickCount = min(3, lastClickCount + 1)
+            } else {
+                lastClickCount = 1
+            }
+            lastClickTime = now
+            lastClickPos = pos
+            lastClickButton = button
+            clickState = lastClickCount
+        } else {
+            clickState = (button == lastClickButton) ? max(1, lastClickCount) : 1
+        }
         lock.unlock()
 
         let (evType, cgBtn, btnNum): (CGEventType, CGMouseButton, Int64) = {
@@ -1221,9 +1266,10 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
             }
         }()
 
-        if let ev = CGEvent(mouseEventSource: nil, mouseType: evType, mouseCursorPosition: pos, mouseButton: cgBtn) {
+        if let ev = CGEvent(mouseEventSource: injectEventSource, mouseType: evType, mouseCursorPosition: pos, mouseButton: cgBtn) {
             ev.setIntegerValueField(.eventSourceUserData, value: KvmHidMap.syntheticEventTag)
             ev.setIntegerValueField(.mouseEventButtonNumber, value: btnNum)
+            ev.setIntegerValueField(.mouseEventClickState, value: clickState)
             ev.flags = flags
             ev.post(tap: .cghidEventTap)
         }
@@ -1233,7 +1279,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         // Host already normalized scroll direction to target platform (+120 = scroll up).
         let py = deltaY / 3
         let px = deltaX / 3
-        if let ev = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: py, wheel2: px, wheel3: 0) {
+        if let ev = CGEvent(scrollWheelEvent2Source: injectEventSource, units: .pixel, wheelCount: 2, wheel1: py, wheel2: px, wheel3: 0) {
             ev.setIntegerValueField(.eventSourceUserData, value: KvmHidMap.syntheticEventTag)
             ev.post(tap: .cghidEventTap)
         }
@@ -1256,7 +1302,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         lock.unlock()
 
         guard let macKey = KvmHidMap.hidToMac[hid] else { return }
-        if let ev = CGEvent(keyboardEventSource: nil, virtualKey: macKey, keyDown: isDown) {
+        if let ev = CGEvent(keyboardEventSource: injectEventSource, virtualKey: macKey, keyDown: isDown) {
             ev.setIntegerValueField(.eventSourceUserData, value: KvmHidMap.syntheticEventTag)
             ev.flags = flags
             ev.post(tap: .cghidEventTap)
@@ -1340,11 +1386,13 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
 
     // MARK: - Host Mode (THIS Mac Controlling Remote Peer)
 
-    func startHostControl(peer: KvmTrustedPeer, liveIP: String?, waitForBoot: Bool) {
-        // Ensure Accessibility permission before grabbing event tap
+    @discardableResult
+    func startHostControl(peer: KvmTrustedPeer, liveIP: String?, waitForBoot: Bool) -> Bool {
+        // Ensure Accessibility permission BEFORE grabbing event tap or switching monitor!
         if !AXIsProcessTrusted() {
-            onToast?("请先在「系统设置 → 隐私与安全性 → 辅助功能」授权灵屿")
-            return
+            onAccessibilityRequired?()
+            onToast?("请先在「系统设置 → 辅助功能」删掉旧灵屿并重新添加，再点接管")
+            return false
         }
 
         // If a remote peer is currently controlling us, ask it to release first
@@ -1353,7 +1401,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         let targetIP = (liveIP?.isEmpty == false) ? liveIP! : peer.lastIP
         guard !targetIP.isEmpty else {
             onToast?("未找到目标设备局域网地址")
-            return
+            return false
         }
 
         let mainBounds = CGDisplayBounds(CGMainDisplayID())
@@ -1385,6 +1433,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         netQueue.async { [weak self] in
             self?.hostConnectionLoop(generation: gen, secret: peer.secret, waitForBoot: waitForBoot)
         }
+        return true
     }
 
     func stopHostControl(sendLeave: Bool, switchBackVcp: Int?) {
@@ -1405,7 +1454,16 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         hbTmr?.cancel()
 
         if sendLeave && tcpFD >= 0 {
-            _ = sendFrame(fd: tcpFD, type: KvmWire.msgLeaveControl, payload: Data())
+            let leavePayload: Data
+            if let vcp = switchBackVcp, vcp > 0,
+               let d = try? JSONEncoder().encode(LeaveControlMsg(switchDisplayVcp: vcp)) {
+                leavePayload = d
+            } else {
+                leavePayload = Data()
+            }
+            hostTcpSendQueue.sync {
+                _ = self.sendFrame(fd: tcpFD, type: KvmWire.msgLeaveControl, payload: leavePayload)
+            }
         }
         if tcpFD >= 0 { Darwin.close(tcpFD) }
         if udpFD >= 0 { Darwin.close(udpFD) }
@@ -1458,10 +1516,14 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         lock.unlock()
         guard clipOn else { return }
 
-        let targetFD = outFD >= 0 ? outFD : inFD
-        guard targetFD >= 0 else { return }
-        netQueue.async { [weak self] in
-            _ = self?.sendFrame(fd: targetFD, type: KvmWire.msgClipboardText, payload: utf8)
+        if outFD >= 0 {
+            hostTcpSendQueue.async { [weak self] in
+                _ = self?.sendFrame(fd: outFD, type: KvmWire.msgClipboardText, payload: utf8)
+            }
+        } else if inFD >= 0 {
+            netQueue.async { [weak self] in
+                _ = self?.sendFrame(fd: inFD, type: KvmWire.msgClipboardText, payload: utf8)
+            }
         }
     }
 
@@ -1651,7 +1713,9 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
             }
             var ts = UInt64(Date().timeIntervalSince1970 * 1000).bigEndian
             let data = withUnsafeBytes(of: &ts) { Data($0) }
-            _ = self.sendFrame(fd: fd, type: KvmWire.msgPing, payload: data)
+            self.hostTcpSendQueue.async { [weak self] in
+                _ = self?.sendFrame(fd: fd, type: KvmWire.msgPing, payload: data)
+            }
         }
 
         lock.lock()
@@ -1704,7 +1768,10 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
             var payload = [UInt8](repeating: 0, count: 8)
             writeBEFloat32(nx, into: &payload, offset: 0)
             writeBEFloat32(ny, into: &payload, offset: 4)
-            _ = sendFrame(fd: tcpFD, type: KvmWire.msgMouseMoveAbsTcp, payload: Data(payload))
+            let data = Data(payload)
+            hostTcpSendQueue.async { [weak self] in
+                _ = self?.sendFrame(fd: tcpFD, type: KvmWire.msgMouseMoveAbsTcp, payload: data)
+            }
         }
     }
 
@@ -1865,7 +1932,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                     }
                 }()
                 let payload = Data([btn, down])
-                netQueue.async { [weak self] in
+                hostTcpSendQueue.async { [weak self] in
                     _ = self?.sendFrame(fd: tcpFD, type: KvmWire.msgMouseButton, payload: payload)
                 }
             }
@@ -1888,7 +1955,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                 writeBEInt32(rawY * sign, into: &bytes, offset: 0)
                 writeBEInt32(rawX * sign, into: &bytes, offset: 4)
                 let payload = Data(bytes)
-                netQueue.async { [weak self] in
+                hostTcpSendQueue.async { [weak self] in
                     _ = self?.sendFrame(fd: tcpFD, type: KvmWire.msgMouseWheel, payload: payload)
                 }
             }
@@ -1909,11 +1976,11 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                 lock.unlock()
                 if triggered {
                     lock.lock()
-                    let localVcp = localInputSourceVcp
+                    let backVcp = linkDisplaySwitch ? localInputSourceVcp : nil
                     lock.unlock()
                     netQueue.async { [weak self] in
                         self?.onToast?("已触发连按 3 次 Esc 紧急逃生 · 归还本机控制")
-                        self?.stopHostControl(sendLeave: true, switchBackVcp: localVcp)
+                        self?.stopHostControl(sendLeave: true, switchBackVcp: backVcp)
                     }
                     return nil
                 }
@@ -1963,7 +2030,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         lock.unlock()
         let hid = KvmHidMap.remapHidCrossPlatform(rawHid, mapCmdToCtrl: doRemap)
         let payload = Data([UInt8((hid >> 8) & 0xFF), UInt8(hid & 0xFF), isDown ? 1 : 0, 0])
-        netQueue.async { [weak self] in
+        hostTcpSendQueue.async { [weak self] in
             _ = self?.sendFrame(fd: tcpFD, type: KvmWire.msgKeyEvent, payload: payload)
         }
     }
@@ -2016,6 +2083,8 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         }
 
         _ = fcntl(fd, F_SETFL, origFlags)
+        var sndTv = timeval(tv_sec: 0, tv_usec: 500_000)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sndTv, socklen_t(MemoryLayout<timeval>.size))
         return fd
     }
 
@@ -2214,6 +2283,7 @@ final class KvmManager: ObservableObject {
             mapCmd: Defaults[.kvmMapCmdToCtrl],
             invert: Defaults[.kvmInvertScroll],
             clipSync: Defaults[.kvmSyncClipboard],
+            linkDisplay: Defaults[.kvmLinkDisplaySwitch],
             localInputVcp: Defaults[.kvmLocalInputSource]
         )
     }
@@ -2274,6 +2344,14 @@ final class KvmManager: ObservableObject {
             stopControllingRemote(switchDisplayBackVcp: backVcp)
         case .controlledBy:
             engine.requestRemoteRelease(switchBackVcp: 0, reason: "user_button")
+            if Defaults[.kvmLinkDisplaySwitch] {
+                let remoteVcp = Defaults[.kvmRemoteInputSource]
+                if remoteVcp > 0 {
+                    Task { @MainActor in
+                        _ = await XPCHelperClient.shared.setExternalDisplayInputSource(remoteVcp)
+                    }
+                }
+            }
         case .idle:
             // Already idle — do nothing! Prevents stale UI button from accidentally starting control.
             break
@@ -2283,7 +2361,8 @@ final class KvmManager: ObservableObject {
     func startControlling(trustedPeer: KvmTrustedPeer, waitForBoot: Bool = false, switchDisplayIfLinked: Bool = true) {
         Defaults[.kvmPreferredPeerId] = trustedPeer.peerId
         let liveIP = discoveredPeers.first(where: { $0.peerId == trustedPeer.peerId })?.ip
-        engine.startHostControl(peer: trustedPeer, liveIP: liveIP, waitForBoot: waitForBoot)
+        // ONLY switch display input source if Host control actually started (e.g. Accessibility granted)!
+        guard engine.startHostControl(peer: trustedPeer, liveIP: liveIP, waitForBoot: waitForBoot) else { return }
         if switchDisplayIfLinked && Defaults[.kvmLinkDisplaySwitch] {
             let remoteVcp = Defaults[.kvmRemoteInputSource]
             if remoteVcp > 0 {
@@ -2409,6 +2488,12 @@ final class KvmManager: ObservableObject {
             Task { @MainActor in
                 _ = await XPCHelperClient.shared.setExternalDisplayInputSource(vcp)
                 await MediaDeckManager.shared.refreshDisplay(forceHardwareRead: true)
+            }
+        }
+        engine.onAccessibilityRequired = {
+            Task { @MainActor in
+                let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                _ = AXIsProcessTrustedWithOptions(opts)
             }
         }
     }

@@ -719,8 +719,8 @@
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
                                 <StackPanel Margin="0,0,58,0">
-                                    <TextBlock Text="单显示器信号源双向联动" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="点「接管/归还」或点「HDMI 1 / DP」时，显示器信号源与键鼠自动同步切换；双显示器可关闭" Style="{StaticResource RowSubtitle}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="接管/释放自动切换信号源" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="点「接管」自动切至对方画面，点「释放/归还」自动切回原画面；单独点「HDMI 1 / DP」仅切信号源、绝不触发接管" Style="{StaticResource RowSubtitle}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <CheckBox x:Name="KvmLinkDisplayCheck" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="OnKvmSettingChanged" Unchecked="OnKvmSettingChanged"/>
                             </Grid>

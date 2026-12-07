@@ -156,11 +156,13 @@ namespace BoringNotchWin.Services
 
         public void SetInputSource(int vcpInputCode)
         {
+            if (vcpInputCode <= 0) return;
             lock (_stateLock)
             {
-                if (!_state.SupportsDdc) return;
                 _state.InputSource = vcpInputCode;
             }
+            // Always enqueue DDC write even if MediaDeck hasn't polled SupportsDdc yet
+            // (required for KVM header/settings release & Lock-Screen active-port switch-back!)
             EnqueueDdcWrite(VcpInputSource, (uint)vcpInputCode);
         }
 

@@ -2262,7 +2262,10 @@ struct KvmSettings: View {
                         kvm.startIfEnabled()
                     }
 
-                Toggle("单显示器信号源双向联动（切信号源与点接管同步切换）", isOn: $kvmLinkDisplaySwitch)
+                Toggle("接管/释放时自动切换显示器信号源（仅点信号源不触发接管）", isOn: $kvmLinkDisplaySwitch)
+                    .onChange(of: kvmLinkDisplaySwitch) { _, _ in
+                        kvm.syncConfigToEngine()
+                    }
 
                 Picker("本机对应的显示器信号源", selection: $kvmLocalInputSource) {
                     ForEach(DisplayInputSource.allCases) { src in

@@ -243,6 +243,7 @@ struct MediaDeckView: View {
                     // Auto-link display switch toggle
                     Button {
                         kvmLinkDisplaySwitch.toggle()
+                        kvm.syncConfigToEngine()
                     } label: {
                         HStack(spacing: 2) {
                             Image(systemName: kvmLinkDisplaySwitch ? "link" : "link.badge.plus")
@@ -256,7 +257,7 @@ struct MediaDeckView: View {
                         .background(Capsule().fill(kvmLinkDisplaySwitch ? Color.cyan.opacity(0.18) : Color.white.opacity(0.06)))
                     }
                     .buttonStyle(.plain)
-                    .help(kvmLinkDisplaySwitch ? "切信号源时自动联动切换键鼠（点击关闭）" : "开启：切显示器信号源时自动切换键鼠")
+                    .help(kvmLinkDisplaySwitch ? "接管/释放键鼠时自动同步切换信号源（单独点信号源不会触发接管）" : "开启：接管/释放键鼠时自动切换显示器信号源")
                 }
             }
 

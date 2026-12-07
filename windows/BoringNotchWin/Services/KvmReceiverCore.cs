@@ -749,6 +749,20 @@ namespace BoringNotchWin.Services
                                 EnqueueInject(ReleaseAllHeldInputsOnInjectorThread);
                                 ControlledStateChanged?.Invoke("", "");
                                 ToastMessage?.Invoke($"{authedPeerName} 已归还控制权");
+                                if (payload.Length > 0)
+                                {
+                                    try
+                                    {
+                                        using var leaveDoc = JsonDocument.Parse(payload);
+                                        if (leaveDoc.RootElement.TryGetProperty("switchDisplayVcp", out var sv) &&
+                                            sv.TryGetInt32(out int vcpCode) && vcpCode > 0)
+                                        {
+                                            // Execute DDC switch from Windows's active input port (works on Desktop & Lock Screen!)
+                                            _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(vcpCode));
+                                        }
+                                    }
+                                    catch { }
+                                }
                                 break;
 
                             case KvmWireConstants.MsgReleaseRequest:
