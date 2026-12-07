@@ -108,7 +108,8 @@ namespace BoringNotchWin.Views
 
             MusicService.Shared.TrackUpdated += track => Dispatcher.BeginInvoke(() =>
             {
-                bool needsCover = track.HasTrack && track.AlbumArt == null;
+                bool isMusic = LyricsService.ShouldFetchLyrics(track);
+                bool needsCover = isMusic && track.HasTrack && track.AlbumArt == null;
                 LyricsService.Shared.RequestLyricsForTrack(track, needsFallbackCover: needsCover);
                 HomeView.UpdateTrackUi(track);
                 UpdateClosedBanner();
@@ -182,7 +183,7 @@ namespace BoringNotchWin.Views
 
             SelectTab(initialTab);
             UpdateIndicators();
-            ShowClosedToast("Boring Notch 已就绪 · 悬停或按 Alt+Space 展开");
+            ShowClosedToast("灵屿已就绪 · 悬停或按 Alt+Space 展开");
             _fullscreenTimer.Start();
         }
 
@@ -601,7 +602,7 @@ namespace BoringNotchWin.Views
             ClosedStatusDot.Fill = new SolidColorBrush(LanTransferService.Shared.IsRunning
                 ? Color.FromRgb(34, 197, 94)
                 : accent);
-            ClosedBannerText.Text = LanTransferService.Shared.IsRunning ? "Boring Notch · 快传在线" : "Boring Notch";
+            ClosedBannerText.Text = LanTransferService.Shared.IsRunning ? "灵屿 · 快传在线" : "灵屿";
             ClosedRightBadge.Visibility = Visibility.Collapsed;
 
             if (!_isExpanded && !s.PeekModeEnabled)

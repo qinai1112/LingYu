@@ -59,7 +59,7 @@
                             </Border>
                         </Grid>
 
-                        <TextBlock x:Name="ClosedBannerText" Grid.Column="1" Text="Boring Notch"
+                        <TextBlock x:Name="ClosedBannerText" Grid.Column="1" Text="灵屿"
                                    Foreground="#FFFFFFFF" FontFamily="{StaticResource NotchFont}"
                                    FontSize="11.5" FontWeight="Medium"
                                    VerticalAlignment="Center" HorizontalAlignment="Center"

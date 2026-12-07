@@ -138,6 +138,7 @@ namespace BoringNotchWin.Models
         public string Artist { get; set; } = "";
         public string Album { get; set; } = "";
         public string SourceApp { get; set; } = "";
+        public string SourceAppId { get; set; } = "";
         public bool IsPlaying { get; set; }
         public double PositionSeconds { get; set; }
         public double DurationSeconds { get; set; }

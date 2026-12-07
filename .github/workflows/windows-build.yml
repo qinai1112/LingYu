@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Boring Notch Windows (win-x64 Portable)
+    name: Build LingYu Windows (win-x64 Portable + Chinese Setup)
     runs-on: windows-latest
     steps:
       - name: Checkout code
@@ -42,22 +42,22 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:DebugType=None `
             -p:DebugSymbols=false `
-            -o "${{ runner.temp }}\BoringNotch-Windows-x64"
+            -o "${{ runner.temp }}\LingYu-Windows-x64"
 
       - name: Verify executable and package Portable ZIP
         shell: pwsh
         run: |
-          $outDir = "${{ runner.temp }}\BoringNotch-Windows-x64"
+          $outDir = "${{ runner.temp }}\LingYu-Windows-x64"
           $exe = Join-Path $outDir "BoringNotchWin.exe"
           if (-not (Test-Path $exe)) {
             Write-Error "BoringNotchWin.exe not found!"
             exit 1
           }
-          $zipPath = "${{ runner.temp }}\BoringNotch-Windows-x64-Portable.zip"
+          $zipPath = "${{ runner.temp }}\LingYu-Windows-x64-Portable.zip"
           Compress-Archive -Path "$outDir\*" -DestinationPath $zipPath -Force
           Get-Item $zipPath | Select-Object Name, Length
 
-      - name: Build Optional Inno Setup Installer
+      - name: Build Chinese Inno Setup Installer
         shell: pwsh
         run: |
           $iss = "windows\installer\BoringNotchWin.iss"
@@ -69,7 +69,8 @@ jobs:
               $isccPath = $iscc.Source
             }
             if ($isccPath) {
-              & $isccPath "/DSourceDir=${{ runner.temp }}\BoringNotch-Windows-x64" "/DOutputDir=${{ runner.temp }}\installer-out" $iss
+              & $isccPath "/DSourceDir=${{ runner.temp }}\LingYu-Windows-x64" "/DOutputDir=${{ runner.temp }}\installer-out" $iss
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               Get-ChildItem "${{ runner.temp }}\installer-out" | Select-Object Name, Length
             } else {
               Write-Warning "Inno Setup compiler not found; skipping Setup.exe"
@@ -79,15 +80,15 @@ jobs:
       - name: Upload Windows Portable Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BoringNotch-Windows-x64-Portable
-          path: ${{ runner.temp }}\BoringNotch-Windows-x64-Portable.zip
+          name: LingYu-Windows-x64-Portable
+          path: ${{ runner.temp }}\LingYu-Windows-x64-Portable.zip
           retention-days: 14
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: BoringNotch-Windows-x64-Setup
+          name: LingYu-Windows-x64-Setup
           path: ${{ runner.temp }}\installer-out\*.exe
           if-no-files-found: ignore
           retention-days: 14
@@ -101,7 +102,7 @@ jobs:
           $tag = gh release list --limit 1 --json tagName --jq '.[0].tagName'
           if (-not $tag) { exit 0 }
           Write-Host "Syncing Windows assets to latest release: $tag"
-          $zip = "${{ runner.temp }}\BoringNotch-Windows-x64-Portable.zip"
-          $exe = "${{ runner.temp }}\installer-out\BoringNotch-Windows-x64-Setup.exe"
+          $zip = "${{ runner.temp }}\LingYu-Windows-x64-Portable.zip"
+          $exe = "${{ runner.temp }}\installer-out\LingYu-Windows-x64-Setup.exe"
           if (Test-Path $exe) { gh release upload $tag $exe --clobber }
           if (Test-Path $zip) { gh release upload $tag $zip --clobber }

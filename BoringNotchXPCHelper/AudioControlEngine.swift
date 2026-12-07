@@ -325,7 +325,7 @@ final class AudioControlEngine {
         let tapStatus = AudioHardwareCreateProcessTap(desc, &tapID)
         guard tapStatus == noErr, tapID != kAudioObjectUnknown else {
             if tapStatus == kAudioHardwareIllegalOperationError || tapStatus == -50 || tapStatus == 560947818 {
-                return .failure(TapCreationError(message: "需要「系统音频录制」权限，请在系统设置中授权 Boring Notch"))
+                return .failure(TapCreationError(message: "需要「系统音频录制」权限，请在系统设置中授权灵屿"))
             }
             return .failure(TapCreationError(message: "创建音频 Tap 失败 (OSStatus \(tapStatus))"))
         }

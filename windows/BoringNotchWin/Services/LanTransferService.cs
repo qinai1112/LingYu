@@ -956,7 +956,7 @@ namespace BoringNotchWin.Services
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
-<title>Boring Notch 局域网快传</title>
+<title>灵屿快传</title>
 <style>
   :root{--bg:#0b0c10;--card:#151821;--accent:#38bdf8;--text:#f3f4f6;--muted:#9ca3af;}
   *{box-sizing:border-box}
@@ -979,7 +979,7 @@ namespace BoringNotchWin.Services
 </head>
 <body>
   <div class="hdr">
-    <div class="title">Boring Notch 快传</div>
+    <div class="title">灵屿快传</div>
     <div class="badge" id="devName">连接中…</div>
   </div>
   <div class="card">

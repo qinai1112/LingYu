@@ -382,13 +382,65 @@ class MusicManager: ObservableObject {
         setFavorite(false)
     }
 
-    // MARK: - Lyrics (Dual Engine: LRCLIB + NetEase with Duration Matching)
+    // MARK: - Lyrics (Dual Engine: LRCLIB + NetEase with Duration Matching & Music-Only Filter)
+
+    private static let nonMusicLyricsBlockedTokens: [String] = [
+        // Browsers (Douyin/Bilibili/YouTube web videos should never trigger random lyrics)
+        "safari", "chrome", "chromium", "edgemac", "microsoft.edgemac", "firefox", "org.mozilla",
+        "thebrowser.browser", "brave", "opera", "vivaldi", "orion", "qqbrowser", "quark", "360",
+        // Short video & video streaming/players
+        "douyin", "aweme", "tiktok", "bytedance.ies", "bilibili", "danmaku", "youtube",
+        "iina", "videolan.vlc", "quicktime", "movist", "mpv", "infuse", "elmedia", "potplayer",
+        "iqiyi", "tenvideo", "qqlive", "youku", "xiaohongshu", "kuaishou", "netflix", "twitch",
+        // Social / conferencing / non-music system apps
+        "wechat", "xinwechat", "tencent.qq", "feishu", "lark", "dingtalk", "zoom", "teams",
+        "discord", "telegram", "podcasts", "com.apple.tv", "com.apple.photos", "com.apple.preview"
+    ]
+
+    private static let musicPlayerAllowedTokens: [String] = [
+        "com.apple.music", "com.apple.itunes", "com.spotify", "com.netease.163music",
+        "com.tencent.qqmusic", "com.kugou", "com.kuwo", "com.luna", "com.bytedance.luna",
+        "sodamusic", "com.tidal", "com.qobuz", "com.deezer", "com.amazon.music",
+        "com.lxmusic", "yesplaymusic", "youtube-music", "ytmdesktop", "com.audirvana",
+        "com.foobar2000", "com.swinsian", "com.plexamp", "com.roon", "com.migu"
+    ]
+
+    private static func shouldFetchLyrics(bundleIdentifier: String?, title: String, artist: String) -> Bool {
+        let bid = (bundleIdentifier ?? "").lowercased()
+        let lowerTitle = title.lowercased()
+        let lowerArtist = artist.lowercased()
+
+        // 1. Always allow dedicated music apps (check YouTube Music before generic YouTube)
+        if !bid.isEmpty && musicPlayerAllowedTokens.contains(where: { bid.contains($0) }) {
+            return true
+        }
+
+        // 2. Strictly block browsers, short-video apps (Douyin/TikTok/Bilibili), video players, social apps
+        if !bid.isEmpty && nonMusicLyricsBlockedTokens.contains(where: { bid.contains($0) }) {
+            return false
+        }
+
+        // 3. Block obvious video/web metadata even when bundleIdentifier is missing
+        let videoArtistHints = ["抖音", "douyin", "tiktok", "哔哩哔哩", "bilibili", "youtube", "小红书", "快手", "爱奇艺", "腾讯视频", "优酷", "http://", "https://", ".com", ".cn", "视频"]
+        if videoArtistHints.contains(where: { lowerArtist.contains($0) || lowerTitle.contains($0) }) {
+            return false
+        }
+
+        // 4. For unknown apps, only fetch if we have a real artist and a plausible song title length
+        if bid.isEmpty {
+            return !artist.isEmpty && title.count <= 48
+        }
+        return !artist.isEmpty && title.count <= 60
+    }
 
     private func fetchLyricsIfAvailable(bundleIdentifier: String?, title: String, artist: String, duration: TimeInterval = 0) {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard Defaults[.enableLyrics], !trimmedTitle.isEmpty, trimmedTitle != "I'm Handsome" else {
+        guard Defaults[.enableLyrics],
+              !trimmedTitle.isEmpty,
+              trimmedTitle != "I'm Handsome",
+              Self.shouldFetchLyrics(bundleIdentifier: bundleIdentifier, title: trimmedTitle, artist: trimmedArtist) else {
             lyricsFetchTask?.cancel()
             lyricsFetchTask = nil
             lastFetchedLyricsKey = ""
@@ -526,6 +578,9 @@ class MusicManager: ObservableObject {
             score += 55
         } else if ct.contains(tt) || tt.contains(ct) {
             score += 28
+        } else {
+            // Completely unrelated song title — heavily penalize so bogus lyrics are rejected
+            score -= 90
         }
 
         if !ta.isEmpty {
@@ -567,7 +622,7 @@ class MusicManager: ObservableObject {
         async let neteaseResult = Self.queryNetEase(title: title, artist: artist, duration: duration)
 
         let candidates = await [lrclibResult, neteaseResult].compactMap { $0 }
-        guard let best = candidates.max(by: { $0.score < $1.score }) else {
+        guard let best = candidates.max(by: { $0.score < $1.score }), best.score >= 60 else {
             return nil
         }
         return CachedLyrics(plain: best.plain, synced: best.synced)

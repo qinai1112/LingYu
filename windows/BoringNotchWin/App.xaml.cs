@@ -49,8 +49,8 @@ namespace BoringNotchWin
             {
                 WriteCrashLog("NotchWindowStartup", ex);
                 MessageBox.Show(
-                    $"Boring Notch 启动失败：\n{ex.Message}\n\n详细日志已写入 %LocalAppData%\\BoringNotch\\crash.log",
-                    "Boring Notch",
+                    $"灵屿启动失败：\n{ex.Message}\n\n详细日志已写入 %LocalAppData%\\BoringNotch\\crash.log",
+                    "灵屿 LingYu",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
                 Shutdown();

@@ -19,11 +19,11 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
-    name: Build Boring Notch (arm64, Ad-hoc)
+    name: Build LingYu macOS (arm64, Ad-hoc + Chinese DMG)
     runs-on: macos-latest
     steps:
       - name: Checkout code
@@ -35,7 +35,7 @@ jobs:
       - name: Resolve Swift packages
         run: xcodebuild -resolvePackageDependencies -project boringNotch.xcodeproj -scheme boringNotch
 
-      - name: Build Boring Notch (Release arm64)
+      - name: Build LingYu (Release arm64)
         run: |
           xcodebuild build \
             -project boringNotch.xcodeproj \
@@ -48,14 +48,20 @@ jobs:
             DEVELOPMENT_TEAM="" \
             CODE_SIGN_IDENTITY="-"
 
-      - name: Verify and package Boring Notch.app
+      - name: Localize display name, verify codesign, and package Chinese DMG + ZIP
         run: |
-          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release/Boring Notch.app"
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release/LingYu.app"
           if [[ ! -d "$APP_PATH" ]]; then
             echo "Built app not found! Contents of Release dir:"
             ls -la "$RUNNER_TEMP/DerivedData/Build/Products/Release" || true
             exit 1
           fi
+
+          # Ensure Finder / Launchpad / Dock display "灵屿" cleanly on Chinese macOS
+          mkdir -p "$APP_PATH/Contents/Resources/zh-Hans.lproj" "$APP_PATH/Contents/Resources/Base.lproj"
+          printf '"CFBundleDisplayName" = "灵屿";\n"CFBundleName" = "灵屿";\n' > "$APP_PATH/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
+          printf '"CFBundleDisplayName" = "灵屿";\n"CFBundleName" = "灵屿";\n' > "$APP_PATH/Contents/Resources/Base.lproj/InfoPlist.strings"
+
           # Re-sign embedded frameworks and app ad-hoc (preserving entitlements) so Team IDs match under macOS dyld
           mkdir -p "$RUNNER_TEMP/ent"
           codesign -d --entitlements :- "$APP_PATH" > "$RUNNER_TEMP/ent/app.entitlements" 2>/dev/null
@@ -70,12 +76,47 @@ jobs:
           codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/xpc.entitlements" "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc"
           codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/app.entitlements" "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/BoringNotch-arm64.zip"
-          ls -lh "$RUNNER_TEMP/BoringNotch-arm64.zip"
 
-      - name: Upload Artifact
+          # 1) Fast ZIP archive
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/LingYu-macOS-arm64.zip"
+
+          # 2) Chinese macOS DMG installer (drag 灵屿 into 应用程序)
+          DMG_STAGE="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          ditto "$APP_PATH" "$DMG_STAGE/LingYu.app"
+          ln -s /Applications "$DMG_STAGE/应用程序"
+          cat > "$DMG_STAGE/安装说明.txt" <<'EOF'
+          灵屿 (LingYu) macOS 安装说明
+          ============================
+          1. 将左侧「灵屿」图标直接拖入右侧「应用程序」文件夹即可完成安装。
+          2. 首次打开如提示“无法验证开发者”，右键「灵屿」选择「打开」，或在「系统设置 → 隐私与安全性」底部点击「仍要打开」。
+          3. 如需使用键盘控制外接屏音量或划词翻译，请在「系统设置 → 隐私与安全性 → 辅助功能」中允许「灵屿」。
+          EOF
+          hdiutil create -volname "灵屿 macOS 安装包" -srcfolder "$DMG_STAGE" -ov -format UDZO "$RUNNER_TEMP/LingYu-macOS-arm64.dmg"
+          ls -lh "$RUNNER_TEMP/LingYu-macOS-arm64.zip" "$RUNNER_TEMP/LingYu-macOS-arm64.dmg"
+
+      - name: Upload macOS ZIP Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: BoringNotch-arm64
-          path: ${{ runner.temp }}/BoringNotch-arm64.zip
+          name: LingYu-macOS-arm64
+          path: ${{ runner.temp }}/LingYu-macOS-arm64.zip
           retention-days: 14
+
+      - name: Upload macOS Chinese DMG Artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LingYu-macOS-arm64-DMG
+          path: ${{ runner.temp }}/LingYu-macOS-arm64.dmg
+          retention-days: 14
+
+      - name: Sync Latest GitHub Release Assets
+        if: success() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+          if [[ -n "$TAG" ]]; then
+            echo "Syncing macOS DMG to latest release: $TAG"
+            gh release upload "$TAG" "$RUNNER_TEMP/LingYu-macOS-arm64.dmg" --clobber
+          fi

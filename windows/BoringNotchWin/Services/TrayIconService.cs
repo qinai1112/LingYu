@@ -25,7 +25,7 @@ namespace BoringNotchWin.Services
             _notifyIcon = new Forms.NotifyIcon
             {
                 Icon = _trayIcon,
-                Text = "Boring Notch 灵动岛",
+                Text = "灵屿 LingYu · 桌面灵动岛",
                 Visible = true,
                 ContextMenuStrip = BuildMenu()
             };
@@ -37,7 +37,7 @@ namespace BoringNotchWin.Services
         {
             var menu = new Forms.ContextMenuStrip();
 
-            var toggleItem = new Forms.ToolStripMenuItem("展开 / 收起灵动岛");
+            var toggleItem = new Forms.ToolStripMenuItem("展开 / 收起灵屿");
             toggleItem.Click += (_, _) => ToggleNotchRequested?.Invoke();
             menu.Items.Add(toggleItem);
 
@@ -79,7 +79,7 @@ namespace BoringNotchWin.Services
             settingsItem.Click += (_, _) => OpenSettingsRequested?.Invoke();
             menu.Items.Add(settingsItem);
 
-            var exitItem = new Forms.ToolStripMenuItem("退出 Boring Notch");
+            var exitItem = new Forms.ToolStripMenuItem("退出灵屿");
             exitItem.Click += (_, _) => ExitRequested?.Invoke();
             menu.Items.Add(exitItem);
 

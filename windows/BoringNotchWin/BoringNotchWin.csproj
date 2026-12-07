@@ -12,11 +12,11 @@
     <RootNamespace>BoringNotchWin</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
-    <Product>Boring Notch</Product>
-    <Company>BoringNotch</Company>
-    <Version>2.0.0</Version>
-    <FileVersion>2.0.0.0</FileVersion>
-    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <Product>灵屿 LingYu</Product>
+    <Company>LingYu</Company>
+    <Version>2.1.0</Version>
+    <FileVersion>2.1.0.0</FileVersion>
+    <AssemblyVersion>2.1.0.0</AssemblyVersion>
     <LangVersion>12.0</LangVersion>
   </PropertyGroup>
 

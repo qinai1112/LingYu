@@ -605,7 +605,7 @@ final class ScreenRecorderManager: ObservableObject {
         stopTimerAndAssertion()
 
         var assertionID: IOPMAssertionID = 0
-        let reason = "Boring Notch 屏幕录制中" as CFString
+        let reason = "灵屿屏幕录制中" as CFString
         if IOPMAssertionCreateWithName(
             kIOPMAssertionTypeNoDisplaySleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),

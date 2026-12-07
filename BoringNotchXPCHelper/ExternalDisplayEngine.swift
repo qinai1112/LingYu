@@ -251,7 +251,7 @@ final class ExternalDisplayEngine {
         if enabled {
             if keepAwakeEnabled { return true }
             var assertionID: IOPMAssertionID = 0
-            let reason = "Boring Notch 视听台防休眠保持屏幕常亮" as CFString
+            let reason = "灵屿视听台防休眠保持屏幕常亮" as CFString
             let kr = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypeNoDisplaySleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),

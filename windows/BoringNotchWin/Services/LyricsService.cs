@@ -63,10 +63,71 @@ namespace BoringNotchWin.Services
             return _durationCache.TryGetValue(trackKey, out var sec) ? sec : 0;
         }
 
+        private static readonly string[] MusicPlayerAllowTokens =
+        {
+            "cloudmusic", "qqmusic", "kugou", "kuwo", "spotify", "applemusic",
+            "appleinc.applemusicwin", "itunes", "sodamusic", "qishui", "luna",
+            "lx-music", "yesplaymusic", "foobar2000", "musicbee", "aimp",
+            "tidal", "ytmdesktop", "youtube music", "deezer", "qobuz", "roon",
+            "plexamp", "amazonmusic", "migu", "zunemusic",
+            "网易云", "qq音乐", "酷狗", "酷我", "汽水音乐", "苹果音乐"
+        };
+
+        private static readonly string[] NonMusicBlockTokens =
+        {
+            "chrome", "msedge", "edge", "firefox", "opera", "brave", "vivaldi", "arc",
+            "360se", "360chrome", "qqbrowser", "quark", "safari",
+            "douyin", "aweme", "tiktok", "bilibili", "bili", "potplayer", "vlc", "mpv",
+            "mpc-hc", "mpc-be", "wmplayer", "video.ui", "zunevideo", "iqiyi", "qqlive",
+            "tenvideo", "youku", "kuaishou", "xiaohongshu", "wechat", "weixin", "feishu",
+            "dingtalk", "zoom", "teams", "discord", "obs64", "twitch", "netflix", "primevideo",
+            "抖音", "哔哩哔哩", "爱奇艺", "腾讯视频", "优酷", "小红书", "快手", "微信"
+        };
+
+        /// <summary>
+        /// Only fetches lyrics for genuine music players; strictly skips browsers, short-video apps (Douyin/Bilibili),
+        /// and video players so watching videos never triggers unrelated random lyrics.
+        /// </summary>
+        public static bool ShouldFetchLyrics(MusicTrackInfo track)
+        {
+            if (!track.HasTrack) return false;
+
+            string appId = (track.SourceAppId ?? "").ToLowerInvariant();
+            string appName = (track.SourceApp ?? "").ToLowerInvariant();
+            string combined = $"{appId} {appName}";
+
+            // 1. Always allow dedicated music players (check YouTube Music before generic browser/video)
+            foreach (string allow in MusicPlayerAllowTokens)
+            {
+                if (combined.Contains(allow, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            // 2. Strictly block browsers, Douyin/TikTok/Bilibili, video players, social apps
+            foreach (string block in NonMusicBlockTokens)
+            {
+                if (combined.Contains(block, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            // 3. Reject obvious web/video metadata even from unknown apps
+            string artist = (track.Artist ?? "").ToLowerInvariant();
+            string title = (track.Title ?? "").ToLowerInvariant();
+            string[] videoHints = { "抖音", "douyin", "tiktok", "哔哩哔哩", "bilibili", "youtube", "小红书", "快手", "http://", "https://", ".com", ".cn", "视频" };
+            foreach (string h in videoHints)
+            {
+                if (artist.Contains(h, StringComparison.OrdinalIgnoreCase) || title.Contains(h, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            return !string.IsNullOrWhiteSpace(track.Artist) && track.Title.Length <= 56;
+        }
+
         public void RequestLyricsForTrack(MusicTrackInfo track, bool needsFallbackCover = false)
         {
-            if (!track.HasTrack)
+            if (!track.HasTrack || !ShouldFetchLyrics(track))
             {
+                _activeFetchCts?.Cancel();
                 _currentTrackKey = "";
                 _currentLines = new List<LyricLine>();
                 LyricsLoaded?.Invoke(_currentLines);

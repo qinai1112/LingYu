@@ -1,7 +1,7 @@
 <Window x:Class="BoringNotchWin.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Boring Notch 偏好设置"
+        Title="灵屿 偏好设置"
         Icon="pack://application:,,,/Assets/AppIcon.ico"
         Width="724"
         Height="534"
@@ -65,12 +65,12 @@
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,2,6,14">
                     <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="22" Height="22" Margin="0,0,8,0"/>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="Boring Notch" FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="Bold" Foreground="White"/>
-                        <TextBlock Text="Windows 偏好设置" FontFamily="{StaticResource NotchFont}" FontSize="9.5" Foreground="#8E8E93"/>
+                        <TextBlock Text="灵屿" FontFamily="{StaticResource NotchFont}" FontSize="13" FontWeight="Bold" Foreground="White"/>
+                        <TextBlock Text="LingYu 偏好设置" FontFamily="{StaticResource NotchFont}" FontSize="9.5" Foreground="#8E8E93"/>
                     </StackPanel>
                 </StackPanel>
 
-                <TextBlock DockPanel.Dock="Bottom" Text="v2.0 · 跨平台互通版" FontFamily="{StaticResource NotchFont}"
+                <TextBlock DockPanel.Dock="Bottom" Text="v2.1 · 灵屿双端互通" FontFamily="{StaticResource NotchFont}"
                            FontSize="9.5" Foreground="#66FFFFFF" Margin="8,8,0,0"/>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -174,7 +174,7 @@
                         <StackPanel>
                             <Grid>
                                 <StackPanel Margin="0,0,48,0">
-                                    <TextBlock Text="开机自动启动 Boring Notch" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="开机自动启动灵屿" Style="{StaticResource RowTitle}"/>
                                     <TextBlock Text="登录 Windows 后静默驻留屏幕顶部" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <CheckBox x:Name="StartWithWindowsToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
@@ -740,8 +740,8 @@
                     <Border Style="{StaticResource SettingsCard}" Padding="18,16">
                         <StackPanel HorizontalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="64" Height="64" Margin="0,4,0,10"/>
-                            <TextBlock Text="Boring Notch" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Windows 桌面灵动岛 · v2.0 (Phase 2 完整版)" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                            <TextBlock Text="灵屿 · LingYu" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
+                            <TextBlock Text="Windows 桌面灵动岛 · v2.1" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
                                        Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                             <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;跨平台局域网快传协议：BORING_NOTCH_PEER_V1 · 支持 AMD / NVIDIA / Intel 全显卡"
                                        FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#A0FFFFFF"
@@ -749,7 +749,7 @@
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                 <Button Content="打开 GitHub 仓库" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Click="OnOpenGitHubClick"/>
                                 <Button Content="打开数据目录" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Margin="8,0,0,0" Click="OnOpenAppDataClick"/>
-                                <Button Content="退出 Boring Notch" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Margin="8,0,0,0"
+                                <Button Content="退出灵屿" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Margin="8,0,0,0"
                                         Background="#26EF4444" Foreground="#F0F87171" Click="OnQuitAppClick"/>
                             </StackPanel>
                         </StackPanel>

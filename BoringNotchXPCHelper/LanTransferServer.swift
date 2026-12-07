@@ -1461,7 +1461,7 @@ final class LanTransferServer {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>灵动岛快传</title>
+<title>灵屿快传</title>
 <style>
   :root {
     --bg: #0b0d12;
@@ -1623,7 +1623,7 @@ final class LanTransferServer {
   <div class="header">
     <div class="title-box">
       <div id="statusDot" class="dot"></div>
-      <h1>灵动岛快传</h1>
+      <h1>灵屿快传</h1>
     </div>
     <div id="deviceBadge" class="dev-badge">已连接 Mac</div>
   </div>
