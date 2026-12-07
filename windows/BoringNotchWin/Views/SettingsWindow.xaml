@@ -3,92 +3,759 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Boring Notch 偏好设置"
         Icon="pack://application:,,,/Assets/AppIcon.ico"
-        Width="448"
-        Height="490"
+        Width="724"
+        Height="534"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
-        Background="#FF0A0B0F"
+        Background="#FF0D0E12"
         Foreground="{StaticResource NotchTextPrimaryBrush}">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="18,14">
-        <StackPanel>
-            <TextBlock Text="Boring Notch Windows 版设置" FontFamily="{StaticResource NotchFont}" FontSize="16" FontWeight="Bold"
-                       Foreground="White" Margin="0,0,0,14"/>
+    <Window.Resources>
+        <Style x:Key="SettingsCard" TargetType="Border">
+            <Setter Property="Background" Value="#0CFFFFFF"/>
+            <Setter Property="BorderBrush" Value="#18FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Padding" Value="14,10"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style x:Key="RowDivider" TargetType="Border">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Background" Value="#12FFFFFF"/>
+            <Setter Property="Margin" Value="0,9"/>
+        </Style>
+        <Style x:Key="SectionHeading" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource NotchFont}"/>
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="#FFFFFFFF"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style x:Key="GroupCaption" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource NotchFont}"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#8E8E93"/>
+            <Setter Property="Margin" Value="2,2,0,6"/>
+        </Style>
+        <Style x:Key="RowTitle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource NotchFont}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="#F0FFFFFF"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="RowSubtitle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource NotchFont}"/>
+            <Setter Property="FontSize" Value="10.2"/>
+            <Setter Property="Foreground" Value="#8E8E93"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </Window.Resources>
 
-            <!-- Appearance & Position -->
-            <TextBlock Text="灵动岛形态与避让" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
-                       Foreground="#FF38BDF8" Margin="0,0,0,8"/>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="178"/>
+            <ColumnDefinition Width="1"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
-            <Grid Margin="0,0,0,10">
-                <TextBlock Text="顶部停靠位置（防遮挡浏览器标签页）" VerticalAlignment="Center" FontFamily="{StaticResource NotchFont}" FontSize="12"/>
-                <ComboBox x:Name="DockCombo" Style="{StaticResource NotchComboBox}" Width="134" HorizontalAlignment="Right" Height="26" SelectionChanged="OnSettingChanged">
-                    <ComboBoxItem Content="顶部居中"/>
-                    <ComboBoxItem Content="顶部靠左"/>
-                    <ComboBoxItem Content="顶部靠右"/>
-                </ComboBox>
+        <!-- Left macOS System Settings Sidebar -->
+        <Border Grid.Column="0" Background="#FF13141A" Padding="10,12,10,12">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,2,6,14">
+                    <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="22" Height="22" Margin="0,0,8,0"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Boring Notch" FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="Bold" Foreground="White"/>
+                        <TextBlock Text="Windows 偏好设置" FontFamily="{StaticResource NotchFont}" FontSize="9.5" Foreground="#8E8E93"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <TextBlock DockPanel.Dock="Bottom" Text="v2.0 · 跨平台互通版" FontFamily="{StaticResource NotchFont}"
+                           FontSize="9.5" Foreground="#66FFFFFF" Margin="8,8,0,0"/>
+
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Button x:Name="NavGeneral" Style="{StaticResource NotchSidebarButton}" Tag="General" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconGear}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Stretch="Uniform" Width="13" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="通用" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavAppearance" Style="{StaticResource NotchSidebarButton}" Tag="Appearance" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconEye}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.8" Stretch="Uniform" Width="13.5" Height="11" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="外观" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavMedia" Style="{StaticResource NotchSidebarButton}" Tag="Media" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconMusicNote}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.8" Stretch="Uniform" Width="12.5" Height="12.5" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="媒体与歌词" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavCalendar" Style="{StaticResource NotchSidebarButton}" Tag="Calendar" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconCalendar}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.8" Stretch="Uniform" Width="12.5" Height="12.5" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="日历" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavShelf" Style="{StaticResource NotchSidebarButton}" Tag="Shelf" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconShelf}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Stretch="Uniform" Width="13" Height="11.5" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="暂存与快传" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavCapture" Style="{StaticResource NotchSidebarButton}" Tag="Capture" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconCapture}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.9" Stretch="Uniform" Width="12.5" Height="12.5" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="截录" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavTranslation" Style="{StaticResource NotchSidebarButton}" Tag="Translation" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconTranslate}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.7" Stretch="Uniform" Width="13" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="翻译" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavClipboard" Style="{StaticResource NotchSidebarButton}" Tag="Clipboard" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconClipboard}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Stretch="Uniform" Width="12" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="剪贴板" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavShortcuts" Style="{StaticResource NotchSidebarButton}" Tag="Shortcuts" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconKeyboard}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.8" Stretch="Uniform" Width="13.5" Height="11" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="快捷键" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavAbout" Style="{StaticResource NotchSidebarButton}" Tag="About" Click="OnNavClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconInfo}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.8" Stretch="Uniform" Width="13" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="关于" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- Vertical Separator -->
+        <Border Grid.Column="1" Background="#1AFFFFFF"/>
+
+        <!-- Right Detail Scrollable Pane -->
+        <ScrollViewer x:Name="DetailScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" Padding="22,18,22,18">
+            <Grid>
+                <!-- 1. GENERAL -->
+                <StackPanel x:Name="SectionGeneral" Visibility="Visible">
+                    <TextBlock Text="通用" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="启动与停靠" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="开机自动启动 Boring Notch" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="登录 Windows 后静默驻留屏幕顶部" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="StartWithWindowsToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="顶部停靠位置" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="可避让浏览器标签页或游戏顶部 HUD" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="DockCombo" Style="{StaticResource NotchComboBox}" Width="138" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="顶部居中"/>
+                                    <ComboBoxItem Content="顶部靠左"/>
+                                    <ComboBoxItem Content="顶部靠右"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="收起态切换为顶部隐形微条（Peek 模式）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="平时仅显示 4px 极细微条，鼠标碰触顶部边缘立即滑出" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="PeekModeToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="收起态胶囊高度" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="调整默认状态下顶部灵动岛的垂直厚度" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="ClosedHeightCombo" Style="{StaticResource NotchComboBox}" Width="138" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="28 px（紧凑）" Tag="28"/>
+                                    <ComboBoxItem Content="32 px（标准）" Tag="32"/>
+                                    <ComboBoxItem Content="36 px（加高）" Tag="36"/>
+                                </ComboBox>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="交互与全屏避让" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="鼠标悬停自动展开灵动岛" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="关闭后需点击胶囊或按快捷键展开" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="HoverToOpenToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="悬停展开延迟" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="防止鼠标划过顶部误触发展开" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="HoverDelayCombo" Style="{StaticResource NotchComboBox}" Width="138" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="立即 (0.0s)" Tag="0.0"/>
+                                    <ComboBoxItem Content="较快 (0.14s)" Tag="0.14"/>
+                                    <ComboBoxItem Content="适中 (0.3s)" Tag="0.30"/>
+                                    <ComboBoxItem Content="防误触 (0.5s)" Tag="0.50"/>
+                                    <ComboBoxItem Content="长悬停 (0.8s)" Tag="0.80"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="记住上次打开的分区" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="下次启动时自动回到上次停留的功能分区" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="RememberLastTabToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="全屏游戏 / 全屏视频时自动彻底隐藏" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="零焦点抢占、防干扰，退出全屏自动恢复" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="AutoHideFullscreenToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="录屏 / 共享屏幕时自动隐身" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="通过 Windows WDA_EXCLUDEFROMCAPTURE 防止灵动岛出现在录屏画面中" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="HideFromCaptureToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- 2. APPEARANCE -->
+                <StackPanel x:Name="SectionAppearance" Visibility="Collapsed">
+                    <TextBlock Text="外观" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="主题强调色（1:1 Mac 预设）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <TextBlock Text="选择灵动岛主题高亮色（实时应用到按钮、滑块、开关与日历）" Style="{StaticResource RowSubtitle}" Margin="0,0,0,10"/>
+                            <StackPanel x:Name="AccentSwatchPanel" Orientation="Horizontal"/>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="视觉细节" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="顶栏右上角显示设置齿轮图标" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="隐藏后仍可通过右下角系统托盘右键打开偏好设置" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ShowSettingsIconToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="专辑封面柔光光晕" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="播放音乐时为专辑封面添加与封面主色匹配的柔和外发光" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="EnableAlbumGlowToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="播放器卡片随封面动态取色" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="自动提取网易云 / QQ 音乐 / 酷狗当前封面主题色并微染背景" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="PlayerColorTintingToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="播放进度条高亮配色" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="与 Mac 版保持一致的 3 种进度条配色模式" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="SliderColorModeCombo" Style="{StaticResource NotchComboBox}" Width="142" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="随专辑封面取色"/>
+                                    <ComboBoxItem Content="跟随主题强调色"/>
+                                    <ComboBoxItem Content="纯白极简"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="展开态灵动岛底部阴影" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="在浅色窗口上提供清晰层次感" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="EnableWindowShadowToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- 3. MEDIA & LYRICS -->
+                <StackPanel x:Name="SectionMedia" Visibility="Collapsed">
+                    <TextBlock Text="媒体与歌词" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="实时歌词显示" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="开启实时同步歌词" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="中文歌词自动转简体，日文 / 韩文 / 英文原样保留，不强行翻译" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="EnableLyricsToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="收起态灵动岛显示纯白高对比歌词" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="播放歌曲时收起态自动拉宽，单行滚动显示当前句歌词" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ShowClosedLyricsToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="收起态歌词胶囊宽度" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="控制播放歌词时顶部胶囊展开的横向宽度" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="ClosedLyricsWidthCombo" Style="{StaticResource NotchComboBox}" Width="138" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="280 px（紧凑）" Tag="280"/>
+                                    <ComboBoxItem Content="360 px（标准）" Tag="360"/>
+                                    <ComboBoxItem Content="440 px（加宽）" Tag="440"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,190,0">
+                                    <TextBlock Text="歌词时间轴微调" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="如觉得歌词略快或略慢，可按 0.1 秒步进微调（范围 -2.0s ~ +2.0s）" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button Content="-0.1s" Style="{StaticResource NotchPillButton}" Height="24" Padding="8,0" Click="OnLyricsOffsetMinusClick"/>
+                                    <TextBlock x:Name="LyricsOffsetText" Text="0.0s" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="White" Width="50" TextAlignment="Center" VerticalAlignment="Center"/>
+                                    <Button Content="+0.1s" Style="{StaticResource NotchPillButton}" Height="24" Padding="8,0" Click="OnLyricsOffsetPlusClick"/>
+                                    <Button Content="归零" Style="{StaticResource NotchPillButton}" Height="24" Padding="8,0" Margin="5,0,0,0"
+                                            Background="#10FFFFFF" Foreground="#96FFFFFF" Click="OnLyricsOffsetResetClick"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- 4. CALENDAR -->
+                <StackPanel x:Name="SectionCalendar" Visibility="Collapsed">
+                    <TextBlock Text="日历" Style="{StaticResource SectionHeading}"/>
+
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="首页右侧显示迷你月历" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="关闭后首页播放器将独享更宽敞的横向空间" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ShowCalendarToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="每周起始日" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="切换月历表头从周一或周日开始排列" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="CalendarStartDayCombo" Style="{StaticResource NotchComboBox}" Width="142" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="周一（中国习惯）"/>
+                                    <ComboBoxItem Content="周日（欧美习惯）"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="时钟显示秒数" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="在首页右侧时间区显示实时秒针（HH:mm:ss）" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ShowClockSecondsToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- 5. SHELF & LAN TRANSFER -->
+                <StackPanel x:Name="SectionShelf" Visibility="Collapsed">
+                    <TextBlock Text="暂存与快传" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="文件暂存架" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <Grid>
+                            <StackPanel Margin="0,0,48,0">
+                                <TextBlock Text="拖出文件后自动移出暂存架" Style="{StaticResource RowTitle}"/>
+                                <TextBlock Text="将文件拖到微信 / 桌面后自动清理暂存记录（仅清理记录，不删原文件）" Style="{StaticResource RowSubtitle}"/>
+                            </StackPanel>
+                            <CheckBox x:Name="AutoRemoveShelfToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                      Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                        </Grid>
+                    </Border>
+
+                    <TextBlock Text="Mac ↔ Windows 局域网直传与网页快传" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,180,0">
+                                    <TextBlock Text="本机设备名称" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="局域网内展示给 Mac 灵动岛与手机网页的名字" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <TextBox x:Name="DeviceNameBox" Style="{StaticResource NotchTextBox}" Width="168" Height="26"
+                                         HorizontalAlignment="Right" LostFocus="OnTextFieldLostFocus"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="启动时静默开启局域网快传" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="Mac 灵动岛随时免扫码一键直传到本机，无需手动先点开启" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="BgLanReceiveToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,130,0">
+                                    <TextBlock Text="快传服务首选端口" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="默认 18765，若被占用将自动顺延可用端口" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <TextBox x:Name="TransferPortBox" Style="{StaticResource NotchTextBox}" Width="96" Height="26"
+                                         HorizontalAlignment="Right" LostFocus="OnTextFieldLostFocus"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <StackPanel>
+                                <TextBlock Text="快传文件保存目录" Style="{StaticResource RowTitle}"/>
+                                <TextBlock x:Name="SaveDirText" Text="" FontFamily="Consolas, Microsoft YaHei UI" FontSize="10.5"
+                                           Foreground="#96FFFFFF" TextTrimming="CharacterEllipsis" Margin="0,4,0,8"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="打开接收目录" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Click="OnOpenTransferDirClick"/>
+                                    <Button Content="更改保存位置…" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Margin="6,0,0,0"
+                                            Background="#12FFFFFF" Click="OnBrowseTransferDirClick"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- 6. CAPTURE -->
+                <StackPanel x:Name="SectionCapture" Visibility="Collapsed">
+                    <TextBlock Text="截录" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="截图行为" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="框选截屏后自动复制到剪贴板" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="截完立刻可 Ctrl+V 粘贴到微信 / QQ，且绝不污染桌面" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ScreenshotAutoCopyToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="拖出截图后自动从灵动岛移除" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="适合“即截即发、用完即走”的轻量习惯" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ScreenshotRemoveAfterDragToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="最多保留截图数量" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="超出上限自动清理最旧截图，释放磁盘空间" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="ScreenshotMaxCombo" Style="{StaticResource NotchComboBox}" Width="120" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="20 张" Tag="20"/>
+                                    <ComboBoxItem Content="50 张" Tag="50"/>
+                                    <ComboBoxItem Content="100 张" Tag="100"/>
+                                    <ComboBoxItem Content="200 张" Tag="200"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <TextBlock x:Name="ScreenshotStatsText" Text="当前已存 0 张截图" Style="{StaticResource RowSubtitle}" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="打开截图目录" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Click="OnOpenScreenshotsDirClick"/>
+                                    <Button Content="清空截图" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Margin="6,0,0,0"
+                                            Background="#24EF4444" Foreground="#F0F87171" Click="OnClearScreenshotsClick"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="硬件录屏默认配置（三期上线即生效）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="默认录制帧率" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="将通过 AMD AMF / NVIDIA NVENC / Intel QSV 硬件加速编码" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="RecordingFpsCombo" Style="{StaticResource NotchComboBox}" Width="148" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="144 fps（丝滑高刷）" Tag="144"/>
+                                    <ComboBoxItem Content="60 fps（标准高清）" Tag="60"/>
+                                    <ComboBoxItem Content="30 fps（小体积）" Tag="30"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <TextBlock Text="默认录制系统内录声音（WASAPI Loopback）" Style="{StaticResource RowTitle}"/>
+                                <CheckBox x:Name="RecSysAudioToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <TextBlock Text="默认录制麦克风声音" Style="{StaticResource RowTitle}"/>
+                                <CheckBox x:Name="RecMicToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <TextBlock Text="录制时显示鼠标点击高亮波纹" Style="{StaticResource RowTitle}"/>
+                                <CheckBox x:Name="RecClickHighlightToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- 7. TRANSLATION -->
+                <StackPanel x:Name="SectionTranslation" Visibility="Collapsed">
+                    <TextBlock Text="翻译" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="引擎与行为" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,190,0">
+                                    <TextBlock Text="翻译引擎" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="免费在线引擎开箱即用；也可接入 DeepSeek 等 AI 接口获更自然译文" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="TranslationEngineCombo" Style="{StaticResource NotchComboBox}" Width="182" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="免费在线自动译（免 Key）"/>
+                                    <ComboBoxItem Content="自定义 AI 接口 (OpenAI 兼容)"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,180,0">
+                                    <TextBlock Text="默认翻译方向" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="也可在灵动岛翻译页左上角一键循环切换" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="TranslationDirCombo" Style="{StaticResource NotchComboBox}" Width="166" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="智能自动识别（中↔英）"/>
+                                    <ComboBoxItem Content="强制 英文 → 简体中文"/>
+                                    <ComboBoxItem Content="强制 中文 → 英文"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="停留在翻译页时保持灵动岛常开" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="鼠标移去查看长文或对照原文时不会误收起，点击顶部收起按钮即可关闭" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="KeepOpenTranslateToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="自定义 AI 接口配置（1:1 Mac 预设）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <TextBlock Text="一键填入：" Style="{StaticResource RowSubtitle}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <Button Content="DeepSeek" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" Margin="0,0,5,0" Tag="DeepSeek" Click="OnAiPresetClick"/>
+                                <Button Content="Gemini" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" Margin="0,0,5,0" Tag="Gemini" Click="OnAiPresetClick"/>
+                                <Button Content="OpenAI" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" Margin="0,0,5,0" Tag="OpenAI" Click="OnAiPresetClick"/>
+                                <Button Content="Ollama (本地)" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" Tag="Ollama" Click="OnAiPresetClick"/>
+                            </StackPanel>
+
+                            <Grid Margin="0,0,0,8">
+                                <TextBlock Text="Base URL" Style="{StaticResource RowTitle}" Width="82" HorizontalAlignment="Left"/>
+                                <TextBox x:Name="AiBaseUrlBox" Style="{StaticResource NotchTextBox}" Margin="86,0,0,0" Height="26" LostFocus="OnTextFieldLostFocus"/>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,8">
+                                <TextBlock Text="Model 名称" Style="{StaticResource RowTitle}" Width="82" HorizontalAlignment="Left"/>
+                                <TextBox x:Name="AiModelBox" Style="{StaticResource NotchTextBox}" Margin="86,0,0,0" Height="26" LostFocus="OnTextFieldLostFocus"/>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="API Key" Style="{StaticResource RowTitle}" Width="82" HorizontalAlignment="Left"/>
+                                <PasswordBox x:Name="AiApiKeyBox" Style="{StaticResource NotchPasswordBox}" Margin="86,0,0,0" Height="26" PasswordChanged="OnAiApiKeyChanged"/>
+                            </Grid>
+
+                            <Grid>
+                                <Button x:Name="TestAiBtn" Content="测试接口连接" Style="{StaticResource NotchPillButton}" Height="24" Padding="12,0"
+                                        HorizontalAlignment="Left" Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
+                                        Click="OnTestAiClick"/>
+                                <TextBlock x:Name="AiTestStatusText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                                           Foreground="#96FFFFFF" Margin="116,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- 8. CLIPBOARD -->
+                <StackPanel x:Name="SectionClipboard" Visibility="Collapsed">
+                    <TextBlock Text="剪贴板" Style="{StaticResource SectionHeading}"/>
+
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="自动记录剪贴板历史" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="采用 Win32 事件监听（零后台轮询），支持文字与图片记录" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="EnableClipboardToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="最多保留普通历史条数" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="已星标收藏的剪贴板记录永久保留，不计入上限" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="ClipboardMaxCombo" Style="{StaticResource NotchComboBox}" Width="120" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="20 条" Tag="20"/>
+                                    <ComboBoxItem Content="40 条" Tag="40"/>
+                                    <ComboBoxItem Content="60 条" Tag="60"/>
+                                    <ComboBoxItem Content="100 条" Tag="100"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <TextBlock x:Name="ClipboardStatsText" Text="共 0 条记录（含 0 条收藏）" Style="{StaticResource RowSubtitle}" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="清空未收藏" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Click="OnClearUnpinnedClipboardClick"/>
+                                    <Button Content="清空全部" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Margin="6,0,0,0"
+                                            Background="#24EF4444" Foreground="#F0F87171" Click="OnClearAllClipboardClick"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- 9. SHORTCUTS -->
+                <StackPanel x:Name="SectionShortcuts" Visibility="Collapsed">
+                    <TextBlock Text="快捷键" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="全局系统热键（修改后实时生效）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,160,0">
+                                    <TextBlock Text="展开 / 收起灵动岛" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="随时呼出或隐藏顶部灵动岛面板" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="HotkeyToggleCombo" Style="{StaticResource NotchComboBox}" Width="148" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,160,0">
+                                    <TextBlock Text="框选截屏（吸入灵动岛）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="瞬间冻结全屏框选截图，不堆桌面并自动复制" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="HotkeyScreenshotCombo" Style="{StaticResource NotchComboBox}" Width="148" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,160,0">
+                                    <TextBlock Text="划词 / 剪贴板极速翻译" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="无痕抓取当前选中文字，自动展开翻译页并还原剪贴板" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="HotkeyTranslateCombo" Style="{StaticResource NotchComboBox}" Width="148" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingsCard}" Background="#1022C55E" BorderBrush="#2822C55E">
+                        <TextBlock Text="安全说明：全部热键均采用 Windows 官方 RegisterHotKey 机制，零底层键盘钩子、零 DLL 注入，兼容各类主流网游反作弊系统。"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="10.8" Foreground="#D8FFFFFF" TextWrapping="Wrap"/>
+                    </Border>
+                </StackPanel>
+
+                <!-- 10. ABOUT -->
+                <StackPanel x:Name="SectionAbout" Visibility="Collapsed">
+                    <TextBlock Text="关于" Style="{StaticResource SectionHeading}"/>
+
+                    <Border Style="{StaticResource SettingsCard}" Padding="18,16">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="64" Height="64" Margin="0,4,0,10"/>
+                            <TextBlock Text="Boring Notch" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
+                            <TextBlock Text="Windows 桌面灵动岛 · v2.0 (Phase 2 完整版)" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                                       Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Center" Margin="0,3,0,10"/>
+                            <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;跨平台局域网快传协议：BORING_NOTCH_PEER_V1 · 支持 AMD / NVIDIA / Intel 全显卡"
+                                       FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#A0FFFFFF"
+                                       TextAlignment="Center" LineHeight="18" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Button Content="打开 GitHub 仓库" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Click="OnOpenGitHubClick"/>
+                                <Button Content="打开数据目录" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Margin="8,0,0,0" Click="OnOpenAppDataClick"/>
+                                <Button Content="退出 Boring Notch" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Margin="8,0,0,0"
+                                        Background="#26EF4444" Foreground="#F0F87171" Click="OnQuitAppClick"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
             </Grid>
-
-            <CheckBox x:Name="PeekModeCheck" Content="收起时切换为顶部隐形微条（悬停滑出）"
-                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
-                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
-
-            <CheckBox x:Name="AutoHideFullscreenCheck" Content="全屏游戏 / 全屏看视频时自动彻底隐藏（不抢焦点、防干扰）"
-                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
-                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
-
-            <CheckBox x:Name="HoverToOpenCheck" Content="鼠标悬停到收起态胶囊时自动展开"
-                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
-                      Margin="0,0,0,14" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
-
-            <!-- Media & Home -->
-            <TextBlock Text="首页与同步歌词" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
-                       Foreground="#FF38BDF8" Margin="0,0,0,8"/>
-
-            <CheckBox x:Name="EnableLyricsCheck" Content="显示实时同步歌词（中文自动转简体，外文保持原语）"
-                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
-                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
-
-            <CheckBox x:Name="ShowClosedLyricsCheck" Content="收起态灵动岛显示纯白高对比实时歌词"
-                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
-                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
-
-            <CheckBox x:Name="ShowCalendarCheck" Content="首页右侧显示迷你月历"
-                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
-                      Margin="0,0,0,14" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
-
-            <!-- LAN Transfer & General -->
-            <TextBlock Text="跨设备快传与系统" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
-                       Foreground="#FF38BDF8" Margin="0,0,0,8"/>
-
-            <Grid Margin="0,0,0,10">
-                <TextBlock Text="本机设备名称（局域网展示给 Mac / 手机）" VerticalAlignment="Center" FontFamily="{StaticResource NotchFont}" FontSize="12"/>
-                <TextBox x:Name="DeviceNameBox" Style="{StaticResource NotchTextBox}" Width="160" Height="26" HorizontalAlignment="Right"
-                         LostFocus="OnDeviceNameLostFocus"/>
-            </Grid>
-
-            <CheckBox x:Name="BgLanReceiveCheck" Content="启动时静默开启局域网快传（随时免扫码接收来自 Mac 的文件）"
-                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
-                      Margin="0,0,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
-
-            <CheckBox x:Name="StartWithWindowsCheck" Content="开机自动启动 Boring Notch"
-                      Foreground="{StaticResource NotchTextPrimaryBrush}" FontFamily="{StaticResource NotchFont}" FontSize="12"
-                      Margin="0,0,0,12" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
-
-            <Grid Margin="0,0,0,14">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="SaveDirText" Grid.Column="0" Text="" FontFamily="Consolas, Microsoft YaHei UI" FontSize="10.5"
-                           Foreground="{StaticResource NotchTextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                <Button Grid.Column="1" Content="打开接收目录" Style="{StaticResource NotchPillButton}" Padding="10,3.5" Margin="8,0,0,0"
-                        Click="OnOpenTransferDirClick"/>
-            </Grid>
-
-            <Border Background="#12FFFFFF" CornerRadius="10" Padding="10,8">
-                <TextBlock Text="Boring Notch Windows v1.0 · 纯原生 .NET 8 WPF 轻量实现&#x0a;协议：BORING_NOTCH_PEER_V1 · 支持 AMD / NVIDIA / Intel 全显卡"
-                           FontFamily="{StaticResource NotchFont}" FontSize="10.5"
-                           Foreground="{StaticResource NotchTextSecondaryBrush}" TextWrapping="Wrap"/>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+        </ScrollViewer>
+    </Grid>
 </Window>

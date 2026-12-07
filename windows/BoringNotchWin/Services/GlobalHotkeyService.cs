@@ -1,0 +1,131 @@
+using System;
+using System.Collections.Generic;
+using BoringNotchWin.Interop;
+
+namespace BoringNotchWin.Services
+{
+    /// <summary>
+    /// Win32 RegisterHotKey global shortcut manager hooked into NotchWindow's WndProc.
+    /// Zero keyboard hooks, 100% anti-cheat safe.
+    /// </summary>
+    public sealed class GlobalHotkeyService
+    {
+        public const int IdToggleNotch = 9001;
+        public const int IdScreenshot = 9002;
+        public const int IdTranslate = 9003;
+
+        public static readonly string[] ToggleNotchPresets =
+        {
+            "Alt+Space", "Ctrl+Shift+Space", "Alt+`", "禁用"
+        };
+
+        public static readonly string[] ScreenshotPresets =
+        {
+            "Alt+A", "Ctrl+Shift+A", "Alt+Shift+S", "F1", "禁用"
+        };
+
+        public static readonly string[] TranslatePresets =
+        {
+            "Alt+T", "Ctrl+Shift+T", "Alt+D", "Alt+Q", "禁用"
+        };
+
+        private IntPtr _hwnd;
+        private readonly HashSet<int> _registeredIds = new();
+
+        public event Action? ToggleNotchTriggered;
+        public event Action? ScreenshotTriggered;
+        public event Action? TranslateTriggered;
+
+        public void Attach(IntPtr hwnd)
+        {
+            _hwnd = hwnd;
+            ReloadFromSettings();
+        }
+
+        public void ReloadFromSettings()
+        {
+            if (_hwnd == IntPtr.Zero) return;
+            UnregisterAll();
+
+            var s = SettingsService.Shared.Current;
+            TryRegister(IdToggleNotch, s.HotkeyToggleNotch);
+            TryRegister(IdScreenshot, s.HotkeyScreenshot);
+            TryRegister(IdTranslate, s.HotkeyTranslate);
+        }
+
+        public bool HandleHotkeyMessage(int hotkeyId)
+        {
+            switch (hotkeyId)
+            {
+                case IdToggleNotch:
+                    ToggleNotchTriggered?.Invoke();
+                    return true;
+                case IdScreenshot:
+                    ScreenshotTriggered?.Invoke();
+                    return true;
+                case IdTranslate:
+                    TranslateTriggered?.Invoke();
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public void UnregisterAll()
+        {
+            if (_hwnd == IntPtr.Zero) return;
+            foreach (int id in _registeredIds)
+            {
+                Win32Native.UnregisterHotKey(_hwnd, id);
+            }
+            _registeredIds.Clear();
+        }
+
+        private void TryRegister(int id, string? spec)
+        {
+            if (string.IsNullOrWhiteSpace(spec) || spec == "禁用") return;
+            if (!TryParseHotkey(spec, out uint mods, out uint vk)) return;
+
+            if (Win32Native.RegisterHotKey(_hwnd, id, mods | Win32Native.MOD_NOREPEAT, vk))
+            {
+                _registeredIds.Add(id);
+            }
+        }
+
+        private static bool TryParseHotkey(string spec, out uint modifiers, out uint vk)
+        {
+            modifiers = 0;
+            vk = 0;
+            var parts = spec.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (parts.Length == 0) return false;
+
+            for (int i = 0; i < parts.Length - 1; i++)
+            {
+                switch (parts[i].ToUpperInvariant())
+                {
+                    case "ALT": modifiers |= Win32Native.MOD_ALT; break;
+                    case "CTRL":
+                    case "CONTROL": modifiers |= Win32Native.MOD_CONTROL; break;
+                    case "SHIFT": modifiers |= Win32Native.MOD_SHIFT; break;
+                    case "WIN": modifiers |= Win32Native.MOD_WIN; break;
+                }
+            }
+
+            string key = parts[^1].ToUpperInvariant();
+            vk = key switch
+            {
+                "SPACE" => 0x20,
+                "`" => 0xC0,
+                "F1" => 0x70,
+                "F2" => 0x71,
+                "F3" => 0x72,
+                "F4" => 0x73,
+                _ when key.Length == 1 && key[0] >= 'A' && key[0] <= 'Z' => key[0],
+                _ when key.Length == 1 && key[0] >= '0' && key[0] <= '9' => key[0],
+                _ => 0
+            };
+
+            return vk != 0;
+        }
+    }
+}

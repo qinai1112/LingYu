@@ -19,7 +19,19 @@ namespace BoringNotchWin.Interop
 
         public const int WM_CLIPBOARDUPDATE = 0x031D;
         public const int WM_MOUSEACTIVATE = 0x0021;
+        public const int WM_HOTKEY = 0x0312;
         public const int MA_NOACTIVATE = 3;
+
+        public const uint MOD_ALT = 0x0001;
+        public const uint MOD_CONTROL = 0x0002;
+        public const uint MOD_SHIFT = 0x0004;
+        public const uint MOD_WIN = 0x0008;
+        public const uint MOD_NOREPEAT = 0x4000;
+
+        public const byte VK_CONTROL = 0x11;
+        public const byte VK_MENU = 0x12;
+        public const byte VK_SHIFT = 0x10;
+        public const byte VK_C = 0x43;
 
         public const uint WDA_NONE = 0x00000000;
         public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
@@ -154,6 +166,12 @@ namespace BoringNotchWin.Interop
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
         [DllImport("user32.dll")]
         public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
@@ -378,6 +396,19 @@ namespace BoringNotchWin.Interop
         {
             keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, UIntPtr.Zero);
             keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+
+        /// <summary>
+        /// Safely releases modifier keys (Alt/Shift) and dispatches Ctrl+C to grab selected text in the active app.
+        /// </summary>
+        public static void SimulateCtrlC()
+        {
+            keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_C, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_C, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
         }
 
         public static ImageSource? ExtractSmallIcon(string filePath) => ExtractIconInternal(filePath, 20, large: false);

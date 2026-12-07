@@ -112,9 +112,12 @@
         <!-- Right Pane: Output Device Pills + Master Volume + WASAPI Per-App Volume -->
         <Grid Grid.Column="2" Margin="10,3,2,3">
             <Grid.RowDefinitions>
-                <RowDefinition Height="24"/>
-                <RowDefinition Height="24"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="5"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="5"/>
                 <RowDefinition Height="1"/>
+                <RowDefinition Height="5"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
@@ -123,8 +126,8 @@
                 <StackPanel x:Name="OutputDevicesPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
             </ScrollViewer>
 
-            <!-- Row 1: Master Volume -->
-            <Grid Grid.Row="1" Margin="0,2,0,3">
+            <!-- Row 2: Master Volume -->
+            <Grid Grid.Row="2">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="20"/>
                     <ColumnDefinition Width="*"/>
@@ -141,11 +144,11 @@
                            Foreground="#DBFFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
 
-            <!-- Subtle Horizontal Divider (exact Mac MediaDeckView separator) -->
-            <Border Grid.Row="2" Background="#14FFFFFF"/>
+            <!-- Subtle Horizontal Divider -->
+            <Border Grid.Row="4" Background="#14FFFFFF"/>
 
-            <!-- Row 3: Per-App Volume Mixer (WASAPI 0%–100%) -->
-            <Grid Grid.Row="3" Margin="0,5,0,0">
+            <!-- Row 6: Per-App Volume Mixer (WASAPI 0%–100%) -->
+            <Grid Grid.Row="6">
                 <TextBlock x:Name="EmptyAppsHint" Text="暂无发声应用 · 打开游戏或音乐后自动出现独立音量条"
                            FontFamily="{StaticResource NotchFont}" FontSize="10.5" Foreground="{StaticResource NotchTextMutedBrush}"
                            VerticalAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>

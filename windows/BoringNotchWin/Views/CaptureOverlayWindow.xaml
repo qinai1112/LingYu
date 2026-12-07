@@ -1,0 +1,42 @@
+<Window x:Class="BoringNotchWin.Views.CaptureOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        ResizeMode="NoResize"
+        Topmost="True"
+        ShowInTaskbar="False"
+        WindowStartupLocation="Manual"
+        Cursor="Cross"
+        Background="Black"
+        KeyDown="OnKeyDown"
+        MouseLeftButtonDown="OnMouseDown"
+        MouseMove="OnMouseMove"
+        MouseLeftButtonUp="OnMouseUp"
+        MouseRightButtonDown="OnRightMouseDown">
+    <Grid x:Name="RootGrid">
+        <!-- Frozen multi-monitor desktop capture -->
+        <Image x:Name="FrozenImage" Stretch="Fill"/>
+
+        <!-- Dimmed overlay with transparent cutout matching selection rect -->
+        <Path x:Name="DimOverlay" Fill="#7A000000" IsHitTestVisible="False"/>
+
+        <!-- Crisp selection border + live pixel dimension badge -->
+        <Canvas x:Name="OverlayCanvas" IsHitTestVisible="False">
+            <Border x:Name="SelectionBorder" BorderBrush="#FF38BDF8" BorderThickness="1.6" Visibility="Collapsed"/>
+
+            <Border x:Name="SizeBadge" Background="#D8000000" BorderBrush="#44FFFFFF" BorderThickness="0.8"
+                    CornerRadius="7" Padding="7,2.5" Visibility="Collapsed">
+                <TextBlock x:Name="SizeBadgeText" Text="0 × 0" FontFamily="Consolas" FontSize="11" FontWeight="SemiBold" Foreground="White"/>
+            </Border>
+        </Canvas>
+
+        <!-- Subtle bottom guidance pill -->
+        <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,28"
+                Background="#CC0A0C12" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="11" Padding="12,5"
+                IsHitTestVisible="False">
+            <TextBlock Text="拖动框选截屏区域 · 松手自动吸入灵动岛（右键或 Esc 取消）"
+                       FontFamily="{StaticResource NotchFont}" FontSize="11.5" Foreground="#F0FFFFFF"/>
+        </Border>
+    </Grid>
+</Window>

@@ -17,6 +17,8 @@ namespace BoringNotchWin.Views
         private DateTime _lastSeekCommitUtc = DateTime.MinValue;
         private int _renderedMonth = -1;
         private int _renderedDay = -1;
+        private bool _renderedSundayStart;
+        private string _renderedAccentHex = "";
 
         public HomeTabView()
         {
@@ -149,21 +151,21 @@ namespace BoringNotchWin.Views
 
             TrackTitleText.Text = track.Title;
             TrackArtistText.Text = string.IsNullOrWhiteSpace(track.Artist) ? track.SourceApp : track.Artist;
-            TrackArtistText.Foreground = new SolidColorBrush(track.AccentColor);
+            TrackArtistText.Foreground = new SolidColorBrush(s.PlayerColorTinting ? track.AccentColor : Color.FromRgb(142, 142, 147));
 
             if (track.AlbumArt != null)
             {
                 AlbumArtImage.Source = track.AlbumArt;
                 AlbumPlaceholderIcon.Visibility = Visibility.Collapsed;
                 AlbumGlowBackdrop.Background = new SolidColorBrush(track.AccentColor);
-                AlbumGlowBackdrop.Opacity = track.IsPlaying ? 0.42 : 0.12;
+                AlbumGlowBackdrop.Opacity = (s.EnableAlbumGlow && track.IsPlaying) ? 0.42 : 0;
             }
             else if (track.AppIcon != null)
             {
                 AlbumArtImage.Source = track.AppIcon;
                 AlbumPlaceholderIcon.Visibility = Visibility.Collapsed;
                 AlbumGlowBackdrop.Background = new SolidColorBrush(track.AccentColor);
-                AlbumGlowBackdrop.Opacity = track.IsPlaying ? 0.28 : 0.08;
+                AlbumGlowBackdrop.Opacity = (s.EnableAlbumGlow && track.IsPlaying) ? 0.28 : 0;
             }
             else
             {
@@ -184,7 +186,12 @@ namespace BoringNotchWin.Views
 
             PlayPauseIcon.Data = (Geometry)FindResource(track.IsPlaying ? "IconPause" : "IconPlay");
             DurTimeText.Text = track.DurationSeconds > 1 ? FormatTime(track.DurationSeconds) : "--:--";
-            SeekSlider.FillBrush = new SolidColorBrush(track.AccentColor);
+            SeekSlider.FillBrush = s.SliderColorMode switch
+            {
+                SliderColorMode.Accent => ParseColorBrush(s.AccentColorHex, Color.FromRgb(56, 189, 248)),
+                SliderColorMode.White => new SolidColorBrush(Color.FromArgb(242, 255, 255, 255)),
+                _ => new SolidColorBrush(track.AccentColor)
+            };
 
             bool inSeekGrace = (DateTime.UtcNow - _lastSeekCommitUtc).TotalSeconds < 0.75;
             if (!_isSeeking && !inSeekGrace)
@@ -212,20 +219,46 @@ namespace BoringNotchWin.Views
 
         private void UpdateCalendarAndClock()
         {
+            var s = SettingsService.Shared.Current;
             var now = DateTime.Now;
-            ClockText.Text = now.ToString("HH:mm");
+            ClockText.Text = s.ShowClockSeconds ? now.ToString("HH:mm:ss") : now.ToString("HH:mm");
 
-            if (now.Month == _renderedMonth && now.Day == _renderedDay) return;
+            if (now.Month == _renderedMonth && now.Day == _renderedDay &&
+                _renderedSundayStart == s.CalendarStartsSunday &&
+                string.Equals(_renderedAccentHex, s.AccentColorHex, StringComparison.OrdinalIgnoreCase))
+                return;
+
             _renderedMonth = now.Month;
             _renderedDay = now.Day;
+            _renderedSundayStart = s.CalendarStartsSunday;
+            _renderedAccentHex = s.AccentColorHex;
 
+            var accentBrush = ParseColorBrush(s.AccentColorHex, Color.FromRgb(56, 189, 248));
             string[] weekdays = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
             CalendarMonthText.Text = $"{now.Month}月{now.Day}日";
             CalendarWeekdayText.Text = weekdays[(int)now.DayOfWeek];
+            CalendarWeekdayText.Foreground = accentBrush;
+
+            // Update week header labels (Mon-first or Sun-first)
+            CalendarWeekHeaderGrid.Children.Clear();
+            string[] headers = s.CalendarStartsSunday
+                ? new[] { "日", "一", "二", "三", "四", "五", "六" }
+                : new[] { "一", "二", "三", "四", "五", "六", "日" };
+            for (int i = 0; i < 7; i++)
+            {
+                bool weekend = s.CalendarStartsSunday ? (i == 0 || i == 6) : (i >= 5);
+                CalendarWeekHeaderGrid.Children.Add(new TextBlock
+                {
+                    Text = headers[i],
+                    FontSize = 9,
+                    Foreground = weekend ? new SolidColorBrush(Color.FromArgb(145, accentBrush.Color.R, accentBrush.Color.G, accentBrush.Color.B)) : new SolidColorBrush(Color.FromArgb(105, 255, 255, 255)),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+            }
 
             CalendarDaysGrid.Children.Clear();
             var firstDay = new DateTime(now.Year, now.Month, 1);
-            int offset = ((int)firstDay.DayOfWeek + 6) % 7;
+            int offset = s.CalendarStartsSunday ? (int)firstDay.DayOfWeek : (((int)firstDay.DayOfWeek + 6) % 7);
             int daysInMonth = DateTime.DaysInMonth(now.Year, now.Month);
 
             for (int cell = 0; cell < 42; cell++)
@@ -243,7 +276,7 @@ namespace BoringNotchWin.Views
                     Width = 18,
                     Height = 18,
                     CornerRadius = new CornerRadius(9),
-                    Background = isToday ? new SolidColorBrush(Color.FromRgb(56, 189, 248)) : Brushes.Transparent,
+                    Background = isToday ? accentBrush : Brushes.Transparent,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -260,6 +293,17 @@ namespace BoringNotchWin.Views
                 };
                 CalendarDaysGrid.Children.Add(border);
             }
+        }
+
+        private static SolidColorBrush ParseColorBrush(string? hex, Color fallback)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(hex) && ColorConverter.ConvertFromString(hex) is Color c)
+                    return new SolidColorBrush(c);
+            }
+            catch { }
+            return new SolidColorBrush(fallback);
         }
 
         private static string FormatTime(double seconds)

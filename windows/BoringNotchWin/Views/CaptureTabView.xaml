@@ -1,0 +1,121 @@
+<UserControl x:Class="BoringNotchWin.Views.CaptureTabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 1:1 macOS ScreenshotsView + CaptureSubModePill ("截图 | 录屏") -->
+    <Grid Margin="4,2,4,2">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="7"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Sub-mode Segmented Pill + Status + Actions + Primary Start Screenshot Button -->
+        <Grid Grid.Row="0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Segmented Switcher ("截图 | 录屏") -->
+                <Border Background="#10FFFFFF" CornerRadius="10" Padding="2">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="SubScreenshotsBtn" Content="截图" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Click="OnModeScreenshotsClick"/>
+                        <Button x:Name="SubRecordingBtn" Content="录屏" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnModeRecordingClick"/>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock x:Name="CountLabel" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                           Foreground="#8E8E93" VerticalAlignment="Center" Margin="7,0,0,0"/>
+
+                <Border x:Name="StatusPill" Background="#2438BDF8" CornerRadius="9" Padding="7,2" Margin="7,0,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="StatusPillText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10"
+                               Foreground="#FFBAE6FD" MaxWidth="200" TextTrimming="CharacterEllipsis"/>
+                </Border>
+            </StackPanel>
+
+            <!-- Screenshot Mode Right Controls -->
+            <StackPanel x:Name="ScreenshotActionsPanel" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="ClosePinsBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
+                        Margin="0,0,4,0" Background="#26F59E0B" Foreground="#FFFBBF24" Visibility="Collapsed"
+                        Click="OnClosePinsClick" ToolTip="关闭屏幕上所有悬浮置顶贴图">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconPin}" Stroke="#FFFBBF24" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ClosePinsText" Text="收起贴图" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="MergePdfBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
+                        Margin="0,0,4,0" Visibility="Collapsed" Click="OnMergePdfClick"
+                        ToolTip="将当前全部截图按时间顺序合并为 1 个 PDF 并保存到桌面">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconPdf}" Stroke="#E8FFFFFF" StrokeThickness="1.7"
+                              Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="合 PDF" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button Style="{StaticResource NotchCircleButton}" Width="22" Height="22"
+                        Margin="0,0,4,0" Click="OnOpenFolderClick" ToolTip="在资源管理器中打开截图目录">
+                    <Path Data="{StaticResource IconFolder}" Stroke="#D8FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="11" Height="10"/>
+                </Button>
+
+                <Button x:Name="ClearAllBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
+                        Margin="0,0,4,0" Background="#24EF4444" Foreground="#F0F87171" Visibility="Collapsed"
+                        Click="OnClearAllClick" ToolTip="清空全部截图">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconTrash}" Stroke="#F0F87171" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="清空" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <!-- Primary Start Screenshot Button (1:1 macOS new "开始截屏" pill) -->
+                <Button x:Name="StartScreenshotBtn" Style="{StaticResource NotchPillButton}" Padding="9,0" Height="22" FontSize="10.5"
+                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
+                        Click="OnStartScreenshotClick" ToolTip="立即框选截屏（也可用快捷键 Alt+A，截完自动吸入不堆桌面）">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconCapture}" Stroke="#FF04131D" StrokeThickness="2.1"
+                              Stretch="Uniform" Width="10.5" Height="10.5" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="开始截屏" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Row 2: Body -->
+        <Grid Grid.Row="2">
+            <!-- Sub-Mode 1: Screenshots Gallery -->
+            <Grid x:Name="ScreenshotsBody">
+                <Grid x:Name="EmptyStateHost">
+                    <Rectangle RadiusX="14" RadiusY="14" Fill="#06FFFFFF" Stroke="#1EFFFFFF" StrokeThickness="1.5" StrokeDashArray="5 4"/>
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Path Data="{StaticResource IconCapture}" Stroke="#AAFFFFFF" StrokeThickness="1.6"
+                              Stretch="Uniform" Width="23" Height="23" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                        <TextBlock Text="点击右上角「开始截屏」，或按 Alt+A 框选截屏自动吸入这里"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="Medium"
+                                   Foreground="#DBFFFFFF" HorizontalAlignment="Center"/>
+                        <TextBlock Text="不堆桌面 · 支持悬浮贴图 · Windows 原生离线 OCR · 扫二维码 · 合并 PDF · 拖出即用"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="10"
+                                   Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Grid>
+
+                <ScrollViewer x:Name="CardsScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                    <StackPanel x:Name="CardsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                </ScrollViewer>
+            </Grid>
+
+            <!-- Sub-Mode 2: Screen Recording (Phase 3 Preview) -->
+            <Grid x:Name="RecordingBody" Visibility="Collapsed">
+                <Rectangle RadiusX="14" RadiusY="14" Fill="#06FFFFFF" Stroke="#1EFFFFFF" StrokeThickness="1.5" StrokeDashArray="5 4"/>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16">
+                    <Path Data="{StaticResource IconRecord}" Stroke="#DDFF453A" StrokeThickness="1.7"
+                          Stretch="Uniform" Width="23" Height="23" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                    <TextBlock Text="原生 WGC 144fps 硬件录屏与演示精剪（Windows 三期即将上线）"
+                               FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="Medium"
+                               Foreground="#EBFFFFFF" HorizontalAlignment="Center"/>
+                    <TextBlock Text="将自动适配 AMD AMF / NVIDIA NVENC / Intel QSV 硬件编码 · WASAPI 系统内录 · 鼠标波纹 · 独立精剪浮窗"
+                               FontFamily="{StaticResource NotchFont}" FontSize="10"
+                               Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

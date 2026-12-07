@@ -4,23 +4,24 @@
     <!-- 1:1 macOS CalculatorView aesthetic: Segmented mode pill + rounded dual-column panes + dark NotchComboBox -->
     <Grid Margin="4,2,4,2">
         <Grid.RowDefinitions>
-            <RowDefinition Height="24"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="7"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
         <!-- Row 0: Mac-style Segmented Mode Pill Container + Paste Action -->
-        <Grid Grid.Row="0" Margin="0,0,0,5">
+        <Grid Grid.Row="0">
             <Border HorizontalAlignment="Left" Background="#10FFFFFF" CornerRadius="10" Padding="2" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal">
-                    <Button x:Name="ModeExprBtn" Content="表达式计算" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Click="OnModeExprClick"/>
-                    <Button x:Name="ModeUnitBtn" Content="单位 / 汇率 / 网速" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnModeUnitClick"/>
-                    <Button x:Name="ModeBaseBtn" Content="进制换算" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnModeBaseClick"/>
-                    <Button x:Name="ModeWordBtn" Content="字数统计" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnModeWordClick"/>
+                    <Button x:Name="ModeExprBtn" Content="表达式计算" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Click="OnModeExprClick"/>
+                    <Button x:Name="ModeUnitBtn" Content="单位 / 汇率 / 网速" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnModeUnitClick"/>
+                    <Button x:Name="ModeBaseBtn" Content="进制换算" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnModeBaseClick"/>
+                    <Button x:Name="ModeWordBtn" Content="字数统计" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnModeWordClick"/>
                 </StackPanel>
             </Border>
 
             <Button HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource NotchPillButton}"
-                    Padding="7,2" FontSize="10" Click="OnPasteExprClick" ToolTip="粘贴剪贴板内容并立即计算">
+                    Padding="8,0" Height="22" FontSize="10" Click="OnPasteExprClick" ToolTip="粘贴剪贴板内容并立即计算">
                 <StackPanel Orientation="Horizontal">
                     <Path Data="{StaticResource IconClipboard}" Fill="#D8FFFFFF" Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                     <TextBlock Text="粘贴" VerticalAlignment="Center"/>
@@ -29,7 +30,7 @@
         </Grid>
 
         <!-- Panel 1: Expression Calculator (Mac Dual-Column Rounded Cards) -->
-        <Grid x:Name="ExprPanel" Grid.Row="1">
+        <Grid x:Name="ExprPanel" Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="8"/>
@@ -93,7 +94,7 @@
         </Grid>
 
         <!-- Panel 2: Unit / Speed / Currency Converter (uses Dark NotchComboBox!) -->
-        <Grid x:Name="UnitPanel" Grid.Row="1" Visibility="Collapsed">
+        <Grid x:Name="UnitPanel" Grid.Row="2" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
@@ -130,7 +131,7 @@
         </Grid>
 
         <!-- Panel 3: Base Converter -->
-        <Border x:Name="BasePanel" Grid.Row="1" Visibility="Collapsed" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="11,8">
+        <Border x:Name="BasePanel" Grid.Row="2" Visibility="Collapsed" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="11,8">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -172,7 +173,7 @@
         </Border>
 
         <!-- Panel 4: Word Counter -->
-        <Grid x:Name="WordPanel" Grid.Row="1" Visibility="Collapsed">
+        <Grid x:Name="WordPanel" Grid.Row="2" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="8"/>

@@ -116,6 +116,11 @@ namespace BoringNotchWin.Services
             SettingsChanged?.Invoke();
         }
 
+        public void SaveSilent()
+        {
+            SaveInternal(Current);
+        }
+
         private void SaveInternal(AppSettings settings)
         {
             try

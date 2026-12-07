@@ -10,8 +10,8 @@
         ShowActivated="False"
         WindowStartupLocation="Manual"
         ResizeMode="NoResize"
-        Width="708"
-        Height="246">
+        Width="716"
+        Height="258">
     <!-- Null background on root Grid guarantees pixels outside IslandShell are 100% click-through -->
     <Grid Background="{x:Null}">
         <Border x:Name="IslandShell"
@@ -53,7 +53,7 @@
 
                         <!-- Left: Mini Album Art (when playing) OR Status Dot -->
                         <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
-                            <Ellipse x:Name="ClosedStatusDot" Width="7" Height="7" Fill="#FF38BDF8"/>
+                            <Ellipse x:Name="ClosedStatusDot" Width="7" Height="7" Fill="{DynamicResource NotchAccentBrush}"/>
                             <Border x:Name="ClosedArtHost" Width="19" Height="19" CornerRadius="5" ClipToBounds="True" Visibility="Collapsed">
                                 <Image x:Name="ClosedAlbumArt" Stretch="UniformToFill"/>
                             </Border>
@@ -73,15 +73,16 @@
                     </Grid>
                 </Grid>
 
-                <!-- EXPANDED STATE (1:1 Mac BoringHeader + 8 Vector Icon Tabs + Seamless Body) -->
-                <Grid x:Name="ExpandedHost" Visibility="Collapsed" Margin="12,7,12,9">
+                <!-- EXPANDED STATE (1:1 Mac BoringHeader + 8 Vector Icon Tabs + Auto/Spacer Layout) -->
+                <Grid x:Name="ExpandedHost" Visibility="Collapsed" Margin="12,8,12,9">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="28"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="6"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <!-- Header: 8 Chinese Tabs with SF-Symbols-grade Vector Icons + Right 3 Circular Controls -->
-                    <Grid Grid.Row="0" Margin="0,0,0,5">
+                    <!-- Row 0: 8 Chinese Tabs with SF-Symbols-grade Vector Icons + Right 3 Circular Controls -->
+                    <Grid Grid.Row="0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
@@ -161,7 +162,7 @@
                             </Button>
                         </StackPanel>
 
-                        <!-- Right 3 Circular Controls (exact macOS BoringHeader pure-black circular icons) -->
+                        <!-- Right 3 Circular Controls (exact macOS BoringHeader pure-black circular SF icons) -->
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <Grid>
                                 <Button x:Name="MediaDeckBtn" Style="{StaticResource NotchCircleButton}" Width="28" Height="28"
@@ -182,24 +183,24 @@
                                       Stretch="Uniform" Width="10.5" Height="6.5"/>
                             </Button>
 
-                            <Button Style="{StaticResource NotchCircleButton}" Width="28" Height="28" Margin="3,0,0,0"
+                            <Button x:Name="SettingsBtn" Style="{StaticResource NotchCircleButton}" Width="28" Height="28" Margin="3,0,0,0"
                                     Background="Transparent" Click="OnSettingsClick" ToolTip="偏好设置">
                                 <Path Data="{StaticResource IconGear}"
-                                      Stroke="#F5FFFFFF" StrokeThickness="1.7" StrokeLineJoin="Round"
+                                      Fill="#F5FFFFFF" Stroke="#F5FFFFFF" StrokeThickness="0.6" StrokeLineJoin="Round"
                                       Stretch="Uniform" Width="13" Height="13"/>
                             </Button>
                         </StackPanel>
                     </Grid>
 
-                    <!-- Tab Body Host -->
-                    <Grid Grid.Row="1">
+                    <!-- Row 2: Tab Body Host -->
+                    <Grid Grid.Row="2">
                         <views:HomeTabView x:Name="HomeView" Visibility="Visible"/>
                         <views:ShelfTabView x:Name="ShelfView" Visibility="Collapsed"/>
-                        <views:PlaceholderTabView x:Name="CaptureView" Visibility="Collapsed"/>
-                        <views:PlaceholderTabView x:Name="TranslateView" Visibility="Collapsed"/>
+                        <views:CaptureTabView x:Name="CaptureView" Visibility="Collapsed"/>
+                        <views:TranslationTabView x:Name="TranslateView" Visibility="Collapsed"/>
                         <views:ClipboardTabView x:Name="ClipboardView" Visibility="Collapsed"/>
                         <views:CalculatorTabView x:Name="CalculatorView" Visibility="Collapsed"/>
-                        <views:PlaceholderTabView x:Name="ConvertView" Visibility="Collapsed"/>
+                        <views:ConverterTabView x:Name="ConvertView" Visibility="Collapsed"/>
                         <views:QuickTransferTabView x:Name="TransferView" Visibility="Collapsed"/>
                         <views:MediaDeckView x:Name="MediaDeckView" Visibility="Collapsed"/>
                     </Grid>

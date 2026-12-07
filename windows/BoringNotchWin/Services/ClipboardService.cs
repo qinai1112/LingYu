@@ -15,7 +15,6 @@ namespace BoringNotchWin.Services
     {
         public static ClipboardService Shared { get; } = new ClipboardService();
 
-        private const int MaxEntries = 60;
         private readonly List<ClipboardEntry> _entries = new();
         private bool _ignoreNextUpdate;
         private string _lastTextHash = "";
@@ -25,6 +24,8 @@ namespace BoringNotchWin.Services
 
         private ClipboardService() { }
 
+        public void SuppressNextUpdate() => _ignoreNextUpdate = true;
+
         public void OnClipboardUpdated()
         {
             if (_ignoreNextUpdate)
@@ -32,6 +33,8 @@ namespace BoringNotchWin.Services
                 _ignoreNextUpdate = false;
                 return;
             }
+            if (!SettingsService.Shared.Current.EnableClipboardHistory)
+                return;
 
             try
             {
@@ -157,6 +160,14 @@ namespace BoringNotchWin.Services
             if (removed > 0) EntriesChanged?.Invoke();
         }
 
+        public void ClearAll()
+        {
+            if (_entries.Count == 0) return;
+            _entries.Clear();
+            _lastTextHash = "";
+            EntriesChanged?.Invoke();
+        }
+
         private void InsertOrdered(ClipboardEntry entry)
         {
             _entries.Insert(0, entry);
@@ -175,7 +186,8 @@ namespace BoringNotchWin.Services
 
         private void TrimEntries()
         {
-            while (_entries.Count > MaxEntries)
+            int maxCount = Math.Clamp(SettingsService.Shared.Current.ClipboardHistoryMaxCount, 10, 200);
+            while (_entries.Count(e => !e.IsPinned) > maxCount)
             {
                 int idx = _entries.FindLastIndex(e => !e.IsPinned);
                 if (idx < 0) break;

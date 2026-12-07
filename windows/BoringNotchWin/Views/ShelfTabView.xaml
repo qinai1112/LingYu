@@ -8,12 +8,13 @@
     <!-- 1:1 macOS ShelfView dashed drop-zone aesthetic -->
     <Grid Margin="4,2,4,2">
         <Grid.RowDefinitions>
-            <RowDefinition Height="24"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="7"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
         <!-- Top Action Bar -->
-        <Grid Grid.Row="0" Margin="0,0,0,5">
+        <Grid Grid.Row="0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="CountText" Text="暂存架 · 拖拽文件至此临时存放"
                            FontFamily="{StaticResource NotchFont}" FontSize="10.5"
@@ -24,7 +25,7 @@
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button x:Name="SendPeerBtn" Style="{StaticResource NotchPillButton}"
-                        Padding="8,2" FontSize="10" Margin="0,0,4,0" Visibility="Collapsed"
+                        Padding="8,0" Height="22" FontSize="10" Margin="0,0,4,0" Visibility="Collapsed"
                         Background="#3D38BDF8" BorderBrush="#8C38BDF8" BorderThickness="0.7"
                         Foreground="#FFFFFFFF" Click="OnSendToPeerClick"
                         ToolTip="免扫码直传暂存架里的全部文件给附近灵动岛">
@@ -35,7 +36,7 @@
                     </StackPanel>
                 </Button>
 
-                <Button Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
+                <Button Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10"
                         Click="OnAddFilesClick">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconPlus}" Stroke="#E8FFFFFF" StrokeThickness="2"
@@ -44,7 +45,7 @@
                     </StackPanel>
                 </Button>
 
-                <Button x:Name="ClearBtn" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
+                <Button x:Name="ClearBtn" Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10"
                         Margin="4,0,0,0" Visibility="Collapsed"
                         Background="#24EF4444" Foreground="#F0F87171" Click="OnClearClick"
                         ToolTip="仅移除暂存列表，不删除原文件">
@@ -58,7 +59,7 @@
         </Grid>
 
         <!-- Mac-style Dashed Drop Zone & File Cards -->
-        <Grid Grid.Row="1">
+        <Grid Grid.Row="2">
             <Rectangle x:Name="DropDashedRect" RadiusX="14" RadiusY="14"
                        Fill="#08FFFFFF" Stroke="#22FFFFFF" StrokeThickness="1.5" StrokeDashArray="5 4"/>
 

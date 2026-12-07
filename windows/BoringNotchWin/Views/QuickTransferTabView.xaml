@@ -8,14 +8,15 @@
     <!-- 1:1 macOS QuickTransferView aesthetic: zero emojis, crisp vector icons, dashed drop pane, smooth pills -->
     <Grid Margin="4,2,4,2">
         <Grid.RowDefinitions>
-            <RowDefinition Height="24"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="7"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
         <!-- Row 0: Top Bar (Master ON/OFF + URL + Quick Actions + Folder & Clear Circles) -->
-        <Grid Grid.Row="0" Margin="0,0,0,5">
+        <Grid Grid.Row="0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="ToggleServerBtn" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10.5"
+                <Button x:Name="ToggleServerBtn" Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10.5"
                         Click="OnToggleServerClick" ToolTip="开启/关闭局域网快传服务（关闭后零端口监听、零占用）">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="StatusDot" Width="6.5" Height="6.5" Fill="#88FFFFFF" Margin="0,0,5,0" VerticalAlignment="Center"/>
@@ -26,7 +27,7 @@
                     </StackPanel>
                 </Button>
 
-                <Button x:Name="UrlCopyBtn" Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
+                <Button x:Name="UrlCopyBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
                         Margin="6,0,0,0" Visibility="Collapsed" Click="OnCopyUrlClick" ToolTip="点击复制局域网网址">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock x:Name="UrlCopyText" Text="192.168.1.x:18765" FontFamily="Consolas" VerticalAlignment="Center"/>
@@ -42,7 +43,7 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
+                <Button Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
                         Click="OnSendClipboardClick" ToolTip="一键发送当前剪贴板文字给附近设备或快传网页">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconClipboard}" Fill="#E0FFFFFF" Stretch="Uniform" Width="9" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
@@ -50,7 +51,7 @@
                     </StackPanel>
                 </Button>
 
-                <Button x:Name="ComposeToggleBtn" Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
+                <Button x:Name="ComposeToggleBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
                         Margin="4,0,0,0" Click="OnToggleComposeClick" ToolTip="输入文字或链接发送">
                     <StackPanel Orientation="Horizontal">
                         <Path x:Name="ComposeToggleIcon" Data="{StaticResource IconMessage}" Stroke="#E0FFFFFF" StrokeThickness="1.8"
@@ -71,8 +72,8 @@
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Dual Pane (1:1 Mac QuickTransferView) -->
-        <Grid Grid.Row="1">
+        <!-- Row 2: Dual Pane (1:1 Mac QuickTransferView) -->
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="252"/>
                 <ColumnDefinition Width="8"/>

@@ -1,0 +1,167 @@
+<UserControl x:Class="BoringNotchWin.Views.TranslationTabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 1:1 macOS TranslationView: Auto/EN/ZH toggle, Engine pill, 20-item history, Dual-pane input/output -->
+    <Grid Margin="4,2,4,2">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="7"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Top Bar -->
+        <Grid Grid.Row="0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Direction Cycle Pill -->
+                <Button x:Name="DirectionBtn" Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10.5"
+                        Background="#1CFFFFFF" Click="OnCycleDirectionClick" ToolTip="点击切换翻译方向（自动互译 / 英→中 / 中→英）">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconSwap}" Stroke="{DynamicResource NotchAccentBrush}" StrokeThickness="1.9"
+                              Stretch="Uniform" Width="10" Height="10" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="DirectionLabel" Text="自动 (英→中)" FontWeight="Medium" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <!-- Engine Pill (click to open Settings -> Translation) -->
+                <Button x:Name="EngineBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
+                        Margin="5,0,0,0" Background="#12FFFFFF" Click="OnOpenTranslationSettingsClick"
+                        ToolTip="点击打开「设置 → 翻译」（切换免费在线 / DeepSeek 等 AI 接口）">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="EngineDot" Width="5.5" Height="5.5" Fill="#FF22C55E" Margin="0,0,4.5,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="EngineLabel" Text="在线自动" Foreground="#96FFFFFF" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <!-- History Toggle Pill -->
+                <Button x:Name="HistoryToggleBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
+                        Margin="5,0,0,0" Background="#14FFFFFF" Click="OnToggleHistoryClick" ToolTip="查看最近 20 条翻译历史">
+                    <StackPanel Orientation="Horizontal">
+                        <Path x:Name="HistoryToggleIcon" Data="{StaticResource IconClock}" Stroke="#D8FFFFFF" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="10" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="HistoryToggleLabel" Text="历史" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <TextBlock x:Name="StatusLabel" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10"
+                           Foreground="#8E8E93" VerticalAlignment="Center" Margin="7,0,0,0" MaxWidth="140" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="ClearHistoryBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
+                        Background="#24EF4444" Foreground="#F0F87171" Visibility="Collapsed"
+                        Click="OnClearHistoryClick" ToolTip="清空所有翻译历史">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconTrash}" Stroke="#F0F87171" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="清空历史" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="PasteBtn" Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10"
+                        Click="OnPasteAndTranslateClick" ToolTip="粘贴剪贴板文字并立即翻译">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconClipboard}" Fill="#D8FFFFFF" Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="粘贴翻译" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="ClearBtn" Style="{StaticResource NotchCircleButton}" Width="22" Height="22" Margin="4,0,0,0"
+                        Background="#16FFFFFF" Visibility="Collapsed" Click="OnClearAllClick" ToolTip="清空原文和译文">
+                    <Path Data="{StaticResource IconClose}" Stroke="#AAFFFFFF" StrokeThickness="2" Stretch="Uniform" Width="8.5" Height="8.5"/>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Row 2: Main Split View or History View -->
+        <Grid Grid.Row="2">
+            <!-- Dual-Column Translator -->
+            <Grid x:Name="MainSplitPane">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Source Input Pane -->
+                <Border x:Name="SourceBorder" Grid.Column="0" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12">
+                    <Grid>
+                        <TextBox x:Name="SourceTextBox"
+                                 Background="Transparent" Foreground="#F5FFFFFF" CaretBrush="White"
+                                 BorderThickness="0" AcceptsReturn="True" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 FontFamily="{StaticResource NotchFont}" FontSize="12" Padding="10,8"
+                                 GotKeyboardFocus="OnSourceFocus"
+                                 TextChanged="OnSourceTextChanged"
+                                 KeyDown="OnSourceKeyDown"/>
+                        <TextBlock x:Name="SourcePlaceholder" Text="点击输入中/英文，或按 Alt+T 划词翻译（Ctrl+Enter 立即翻译）…"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                                   Foreground="#6EFFFFFF" Margin="12,9,10,0" TextWrapping="Wrap" IsHitTestVisible="False"/>
+                    </Grid>
+                </Border>
+
+                <!-- Right Translation Output Pane -->
+                <Border Grid.Column="2" Background="#13FFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12">
+                    <Grid>
+                        <!-- Busy indicator -->
+                        <TextBlock x:Name="BusyText" Text="翻译中…" FontFamily="{StaticResource NotchFont}" FontSize="12"
+                                   Foreground="#96FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+
+                        <!-- Error view -->
+                        <StackPanel x:Name="ErrorPanel" VerticalAlignment="Center" Margin="12,8" Visibility="Collapsed">
+                            <TextBlock x:Name="ErrorText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="11"
+                                       Foreground="#FFF59E0B" TextWrapping="Wrap" Margin="0,0,0,7"/>
+                            <Button Content="打开翻译设置" Style="{StaticResource NotchPillButton}" HorizontalAlignment="Left"
+                                    Height="22" Padding="9,0" FontSize="10" Click="OnOpenTranslationSettingsClick"/>
+                        </StackPanel>
+
+                        <!-- Placeholder -->
+                        <TextBlock x:Name="OutputPlaceholder" Text="译文将显示在这里"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                                   Foreground="#6EFFFFFF" Margin="11,9,10,0" IsHitTestVisible="False"/>
+
+                        <!-- Translated text (selectable) -->
+                        <ScrollViewer x:Name="OutputScroll" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Margin="0,0,0,26">
+                            <TextBox x:Name="OutputTextBox" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+                                     Foreground="#F5FFFFFF" FontFamily="{StaticResource NotchFont}" FontSize="12.2"
+                                     TextWrapping="Wrap" Padding="10,8"/>
+                        </ScrollViewer>
+
+                        <!-- Bottom-Right Floating Action Capsule (Speak + Copy, 1:1 Mac!) -->
+                        <Border x:Name="OutputActionBar" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Margin="6" Padding="4,2" CornerRadius="10"
+                                Background="#B8000000" BorderBrush="#2CFFFFFF" BorderThickness="0.7" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="SpeakBtn" Style="{StaticResource NotchCircleButton}" Width="22" Height="20"
+                                        Background="Transparent" Click="OnSpeakClick" ToolTip="朗读译文 / 停止朗读">
+                                    <Path x:Name="SpeakIcon" Data="{StaticResource IconVolume}" Stroke="#E8FFFFFF" StrokeThickness="1.8"
+                                          Stretch="Uniform" Width="10.5" Height="10"/>
+                                </Button>
+                                <Button x:Name="CopyOutBtn" Style="{StaticResource NotchCircleButton}" Width="22" Height="20"
+                                        Background="Transparent" Click="OnCopyOutputClick" ToolTip="复制译文">
+                                    <Path x:Name="CopyOutIcon" Data="{StaticResource IconCopy}" Stroke="#E8FFFFFF" StrokeThickness="1.8"
+                                          Stretch="Uniform" Width="10" Height="10"/>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- 20-Item History Pane -->
+            <Grid x:Name="HistoryPane" Visibility="Collapsed">
+                <Grid x:Name="HistoryEmptyHost">
+                    <Rectangle RadiusX="12" RadiusY="12" Fill="#08FFFFFF" Stroke="#1CFFFFFF" StrokeThickness="1.2" StrokeDashArray="5 4"/>
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Path Data="{StaticResource IconClock}" Stroke="#88FFFFFF" StrokeThickness="1.7" Stretch="Uniform" Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                        <TextBlock Text="暂无翻译历史" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="Medium" Foreground="#CCFFFFFF" HorizontalAlignment="Center"/>
+                        <TextBlock Text="翻译成功后自动保留最近 20 条记录，点击任意一条即可回填查看" FontFamily="{StaticResource NotchFont}" FontSize="10" Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </Grid>
+
+                <ScrollViewer x:Name="HistoryScroll" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <StackPanel x:Name="HistoryListPanel"/>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

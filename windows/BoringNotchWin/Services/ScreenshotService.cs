@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Media.Imaging;
+using BoringNotchWin.Models;
+using BoringNotchWin.Views;
+using Drawing = System.Drawing;
+using DrawingImaging = System.Drawing.Imaging;
+
+namespace BoringNotchWin.Services
+{
+    /// <summary>
+    /// Manages zero-desktop-clutter screenshots stored in %LocalAppData%\BoringNotch\Screenshots,
+    /// floating sticky pin windows, auto-copy, desktop export, and max-count retention.
+    /// </summary>
+    public sealed class ScreenshotService
+    {
+        public static ScreenshotService Shared { get; } = new ScreenshotService();
+
+        private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff", ".tif"
+        };
+
+        private readonly List<ScreenshotItem> _items = new();
+        private readonly List<StickyImageWindow> _pinnedWindows = new();
+
+        public string ScreenshotsDirectory { get; }
+        public IReadOnlyList<ScreenshotItem> Items => _items;
+        public int PinnedCount => _pinnedWindows.Count;
+
+        public event Action? ItemsChanged;
+        public event Action? PinnedChanged;
+        public event Action<string>? StatusToast;
+
+        private ScreenshotService()
+        {
+            ScreenshotsDirectory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "BoringNotch",
+                "Screenshots");
+            Directory.CreateDirectory(ScreenshotsDirectory);
+            LoadSavedScreenshots();
+        }
+
+        public void LoadSavedScreenshots()
+        {
+            _items.Clear();
+            try
+            {
+                if (!Directory.Exists(ScreenshotsDirectory)) return;
+                var files = Directory.GetFiles(ScreenshotsDirectory)
+                    .Where(f => SupportedExtensions.Contains(Path.GetExtension(f)))
+                    .OrderByDescending(File.GetCreationTimeUtc)
+                    .Take(Math.Clamp(SettingsService.Shared.Current.ScreenshotMaxCount, 10, 200));
+
+                foreach (string path in files)
+                {
+                    var item = BuildItem(path);
+                    if (item != null) _items.Add(item);
+                }
+            }
+            catch { }
+            ItemsChanged?.Invoke();
+        }
+
+        public ScreenshotItem? SaveCapturedBitmap(Drawing.Bitmap bitmap)
+        {
+            try
+            {
+                Directory.CreateDirectory(ScreenshotsDirectory);
+                string baseName = $"截屏 {DateTime.Now:yyyy-MM-dd HH.mm.ss}";
+                string path = ImageToolsService.MakeUniqueOutputPath(ScreenshotsDirectory, baseName, "png");
+                bitmap.Save(path, DrawingImaging.ImageFormat.Png);
+
+                var item = BuildItem(path);
+                if (item == null) return null;
+
+                _items.Insert(0, item);
+                EnforceMaxCount();
+                ItemsChanged?.Invoke();
+
+                if (SettingsService.Shared.Current.ScreenshotAutoCopy)
+                {
+                    CopyToClipboard(item);
+                }
+
+                StatusToast?.Invoke($"已吸入截屏 ({item.PixelWidth}×{item.PixelHeight})");
+                return item;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public ScreenshotItem? ImportExistingImage(string sourcePath)
+        {
+            if (!File.Exists(sourcePath)) return null;
+            try
+            {
+                Directory.CreateDirectory(ScreenshotsDirectory);
+                string ext = Path.GetExtension(sourcePath).TrimStart('.');
+                if (string.IsNullOrWhiteSpace(ext)) ext = "png";
+                string outPath = ImageToolsService.MakeUniqueOutputPath(
+                    ScreenshotsDirectory,
+                    Path.GetFileNameWithoutExtension(sourcePath),
+                    ext);
+                File.Copy(sourcePath, outPath, overwrite: false);
+
+                var item = BuildItem(outPath);
+                if (item == null) return null;
+
+                _items.Insert(0, item);
+                EnforceMaxCount();
+                ItemsChanged?.Invoke();
+                return item;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public void CopyToClipboard(ScreenshotItem item)
+        {
+            if (!File.Exists(item.FilePath)) return;
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(item.FilePath);
+                bmp.EndInit();
+                bmp.Freeze();
+
+                ClipboardService.Shared.SuppressNextUpdate();
+                Clipboard.SetImage(bmp);
+            }
+            catch { }
+        }
+
+        public string? SaveToDesktop(ScreenshotItem item)
+        {
+            if (!File.Exists(item.FilePath)) return null;
+            try
+            {
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string stem = Path.GetFileNameWithoutExtension(item.FileName);
+                string ext = Path.GetExtension(item.FileName).TrimStart('.');
+                string dest = ImageToolsService.MakeUniqueOutputPath(desktop, stem, string.IsNullOrEmpty(ext) ? "png" : ext);
+                File.Copy(item.FilePath, dest, overwrite: false);
+                StatusToast?.Invoke("已保存原图到桌面");
+                return dest;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public void PinImageToScreen(string imagePath)
+        {
+            if (!File.Exists(imagePath)) return;
+            try
+            {
+                var pinWin = new StickyImageWindow(imagePath);
+                pinWin.Closed += (_, _) =>
+                {
+                    _pinnedWindows.Remove(pinWin);
+                    PinnedChanged?.Invoke();
+                };
+                _pinnedWindows.Add(pinWin);
+                pinWin.Show();
+                PinnedChanged?.Invoke();
+            }
+            catch { }
+        }
+
+        public void CloseAllPins()
+        {
+            foreach (var win in _pinnedWindows.ToList())
+            {
+                try { win.Close(); } catch { }
+            }
+            _pinnedWindows.Clear();
+            PinnedChanged?.Invoke();
+        }
+
+        public void Delete(ScreenshotItem item)
+        {
+            _items.RemoveAll(i => i.Id == item.Id);
+            try { if (File.Exists(item.FilePath)) File.Delete(item.FilePath); } catch { }
+            ItemsChanged?.Invoke();
+        }
+
+        public void ClearAll()
+        {
+            foreach (var item in _items.ToList())
+            {
+                try { if (File.Exists(item.FilePath)) File.Delete(item.FilePath); } catch { }
+            }
+            _items.Clear();
+            ItemsChanged?.Invoke();
+        }
+
+        public void OpenFolder()
+        {
+            try
+            {
+                Directory.CreateDirectory(ScreenshotsDirectory);
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{ScreenshotsDirectory}\"") { UseShellExecute = true });
+            }
+            catch { }
+        }
+
+        public void OpenFile(ScreenshotItem item)
+        {
+            if (!File.Exists(item.FilePath)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(item.FilePath) { UseShellExecute = true });
+            }
+            catch { }
+        }
+
+        public void RevealInExplorer(ScreenshotItem item) => ShelfService.RevealInExplorer(item.FilePath);
+
+        private void EnforceMaxCount()
+        {
+            int limit = Math.Clamp(SettingsService.Shared.Current.ScreenshotMaxCount, 10, 200);
+            while (_items.Count > limit)
+            {
+                var old = _items[^1];
+                _items.RemoveAt(_items.Count - 1);
+                try { if (File.Exists(old.FilePath)) File.Delete(old.FilePath); } catch { }
+            }
+        }
+
+        private static ScreenshotItem? BuildItem(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                int pxW = 0, pxH = 0;
+                using (var fs = File.OpenRead(path))
+                {
+                    var frame = BitmapFrame.Create(fs, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                    pxW = frame.PixelWidth;
+                    pxH = frame.PixelHeight;
+                }
+
+                var thumb = new BitmapImage();
+                thumb.BeginInit();
+                thumb.CacheOption = BitmapCacheOption.OnLoad;
+                thumb.DecodePixelWidth = 340;
+                thumb.UriSource = new Uri(path);
+                thumb.EndInit();
+                thumb.Freeze();
+
+                return new ScreenshotItem
+                {
+                    Id = Path.GetFileName(path),
+                    FilePath = path,
+                    FileName = Path.GetFileName(path),
+                    CreatedAt = File.GetCreationTime(path),
+                    PixelWidth = pxW,
+                    PixelHeight = pxH,
+                    Thumbnail = thumb
+                };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+}

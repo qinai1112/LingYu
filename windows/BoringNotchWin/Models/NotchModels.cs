@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
 
@@ -33,22 +34,101 @@ namespace BoringNotchWin.Models
         PureUltraDim = 2
     }
 
+    public enum SliderColorMode
+    {
+        AlbumArt = 0,
+        Accent = 1,
+        White = 2
+    }
+
+    public enum TranslationEngine
+    {
+        FreeOnline = 0,
+        CustomAI = 1
+    }
+
+    public enum TranslationDirection
+    {
+        Auto = 0,
+        EnToZh = 1,
+        ZhToEn = 2
+    }
+
+    public enum ConverterSourceKind
+    {
+        Unknown = 0,
+        Image = 1,
+        Document = 2,
+        Video = 3,
+        Audio = 4
+    }
+
     public sealed class AppSettings
     {
+        // General & Behavior (1:1 macOS GeneralSettings)
         public DockPosition DockPosition { get; set; } = DockPosition.Center;
         public bool PeekModeEnabled { get; set; } = false;
+        public int ClosedNotchHeight { get; set; } = 32; // 28 compact, 32 standard, 36 tall
         public bool AutoHideInFullscreen { get; set; } = true;
         public bool HoverToOpen { get; set; } = true;
+        public double HoverDelaySeconds { get; set; } = 0.14;
+        public bool RememberLastTab { get; set; } = false;
+        public int LastTabIndex { get; set; } = 0;
+        public bool StartWithWindows { get; set; } = false;
+        public bool HideFromScreenRecording { get; set; } = true;
+
+        // Appearance (1:1 macOS Appearance + Advanced Accent)
+        public string AccentColorHex { get; set; } = "#FF38BDF8";
+        public bool ShowSettingsIconInNotch { get; set; } = true;
+        public bool EnableAlbumGlow { get; set; } = true;
+        public bool PlayerColorTinting { get; set; } = true;
+        public SliderColorMode SliderColorMode { get; set; } = SliderColorMode.AlbumArt;
+        public bool EnableWindowShadow { get; set; } = true;
+
+        // Media & Lyrics (1:1 macOS Media)
         public bool EnableLyrics { get; set; } = true;
         public bool ShowClosedLyrics { get; set; } = true;
-        public bool ShowCalendar { get; set; } = true;
+        public int ClosedLyricsWidth { get; set; } = 360; // 280 compact, 360 standard, 440 wide
         public double LyricsOffsetSeconds { get; set; } = 0.0;
-        public bool StartWithWindows { get; set; } = false;
+
+        // Calendar (1:1 macOS CalendarSettings)
+        public bool ShowCalendar { get; set; } = true;
+        public bool CalendarStartsSunday { get; set; } = false;
+        public bool ShowClockSeconds { get; set; } = false;
+
+        // Shelf & LAN Transfer (1:1 macOS Shelf + QuickTransfer)
+        public bool AutoRemoveShelfAfterDrag { get; set; } = false;
         public bool AllowBackgroundLanReceive { get; set; } = false;
         public string TransferSaveDirectory { get; set; } = "";
         public int TransferPreferredPort { get; set; } = 18765;
         public string DeviceName { get; set; } = "";
         public string PeerId { get; set; } = "";
+
+        // Capture / Screenshots / Recording (1:1 macOS ScreenshotsSettings)
+        public bool ScreenshotAutoCopy { get; set; } = true;
+        public bool ScreenshotRemoveAfterDrag { get; set; } = false;
+        public int ScreenshotMaxCount { get; set; } = 50;
+        public int RecordingFPS { get; set; } = 144;
+        public bool RecordingCaptureSystemAudio { get; set; } = true;
+        public bool RecordingCaptureMicrophone { get; set; } = false;
+        public bool RecordingClickHighlight { get; set; } = false;
+
+        // Translation (1:1 macOS TranslationSettings)
+        public TranslationEngine TranslationEngine { get; set; } = TranslationEngine.FreeOnline;
+        public TranslationDirection TranslationDirection { get; set; } = TranslationDirection.Auto;
+        public string TranslationAIBaseUrl { get; set; } = "https://api.deepseek.com/v1";
+        public string TranslationAIModel { get; set; } = "deepseek-chat";
+        public string TranslationAIApiKey { get; set; } = "";
+        public bool KeepNotchOpenInTranslation { get; set; } = true;
+
+        // Clipboard (1:1 macOS ClipboardSettings)
+        public bool EnableClipboardHistory { get; set; } = true;
+        public int ClipboardHistoryMaxCount { get; set; } = 60;
+
+        // Global Hotkeys (1:1 macOS Shortcuts)
+        public string HotkeyToggleNotch { get; set; } = "Alt+Space";
+        public string HotkeyScreenshot { get; set; } = "Alt+A";
+        public string HotkeyTranslate { get; set; } = "Alt+T";
     }
 
     public sealed class MusicTrackInfo : INotifyPropertyChanged
@@ -67,7 +147,6 @@ namespace BoringNotchWin.Models
         public Color AccentColor { get; set; } = Color.FromRgb(56, 189, 248);
 
         public bool HasTrack => !string.IsNullOrWhiteSpace(Title);
-
         public string TrackKey => $"{Title.Trim()}|{Artist.Trim()}";
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -79,6 +158,35 @@ namespace BoringNotchWin.Models
     {
         public double TimeSeconds { get; set; }
         public string Text { get; set; } = "";
+    }
+
+    public sealed class ScreenshotItem
+    {
+        public string Id { get; set; } = "";
+        public string FilePath { get; set; } = "";
+        public string FileName { get; set; } = "";
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+        public int PixelWidth { get; set; }
+        public int PixelHeight { get; set; }
+        public ImageSource? Thumbnail { get; set; }
+    }
+
+    public sealed class TranslationHistoryItem
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string SourceText { get; set; } = "";
+        public string TranslatedText { get; set; } = "";
+        public string PairLabel { get; set; } = "英→中";
+        public DateTime Timestamp { get; set; } = DateTime.Now;
+    }
+
+    public sealed class ConverterTargetOption
+    {
+        public string Id { get; set; } = "";
+        public string Title { get; set; } = "";
+        public string Subtitle { get; set; } = "";
+        public bool Accent { get; set; }
+        public bool RequiresFFmpeg { get; set; }
     }
 
     public sealed class ShelfFileItem
@@ -171,7 +279,7 @@ namespace BoringNotchWin.Models
         public string ShortName { get; set; } = "";
         public bool IsDefault { get; set; }
         public bool IsHdmiOrMonitor { get; set; }
-        public string IconGlyph { get; set; } = "🔊";
+        public string IconGlyph { get; set; } = "";
     }
 
     public sealed class AppAudioSessionItem
@@ -211,7 +319,6 @@ namespace BoringNotchWin.Models
     public sealed class TransferItemModel
     {
         public string Id { get; set; } = Guid.NewGuid().ToString("N");
-        /// <summary>"receivedFile" | "sharedFile" | "receivedText" | "sentText"</summary>
         public string Kind { get; set; } = "receivedFile";
         public string Title { get; set; } = "";
         public string? FilePath { get; set; }
@@ -239,7 +346,6 @@ namespace BoringNotchWin.Models
     public sealed class TransferProgressModel
     {
         public string Id { get; set; } = "";
-        /// <summary>"upload" (incoming) | "download" (outgoing)</summary>
         public string Direction { get; set; } = "upload";
         public string FileName { get; set; } = "";
         public long TransferredBytes { get; set; }

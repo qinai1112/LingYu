@@ -1,0 +1,340 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using BoringNotchWin.Models;
+using BoringNotchWin.Services;
+
+namespace BoringNotchWin.Views
+{
+    public partial class CaptureTabView : UserControl
+    {
+        private readonly DispatcherTimer _statusTimer;
+        private bool _isRecordingMode;
+        private Point _dragStartPoint;
+        private string? _dragCandidatePath;
+        private string? _dragCandidateId;
+
+        public event Action? StartScreenshotRequested;
+        public event Action<string>? OcrTranslateRequested;
+
+        public CaptureTabView()
+        {
+            InitializeComponent();
+
+            _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.2) };
+            _statusTimer.Tick += (_, _) =>
+            {
+                _statusTimer.Stop();
+                StatusPill.Visibility = Visibility.Collapsed;
+            };
+
+            ScreenshotService.Shared.ItemsChanged += () => Dispatcher.BeginInvoke(RenderGallery);
+            ScreenshotService.Shared.PinnedChanged += () => Dispatcher.BeginInvoke(UpdatePinBadge);
+            ScreenshotService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowStatus(msg));
+
+            Loaded += (_, _) =>
+            {
+                UpdateSubModeUi();
+                RenderGallery();
+                UpdatePinBadge();
+            };
+        }
+
+        private void ShowStatus(string message)
+        {
+            StatusPillText.Text = message;
+            StatusPill.Visibility = Visibility.Visible;
+            _statusTimer.Stop();
+            _statusTimer.Start();
+        }
+
+        private void UpdateSubModeUi()
+        {
+            SetSegmentStyle(SubScreenshotsBtn, !_isRecordingMode);
+            SetSegmentStyle(SubRecordingBtn, _isRecordingMode);
+            ScreenshotsBody.Visibility = _isRecordingMode ? Visibility.Collapsed : Visibility.Visible;
+            RecordingBody.Visibility = _isRecordingMode ? Visibility.Visible : Visibility.Collapsed;
+            ScreenshotActionsPanel.Visibility = _isRecordingMode ? Visibility.Collapsed : Visibility.Visible;
+            CountLabel.Visibility = _isRecordingMode ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private static void SetSegmentStyle(Button btn, bool active)
+        {
+            btn.Background = new SolidColorBrush(active ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
+            btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(142, 142, 147));
+            btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        private void UpdatePinBadge()
+        {
+            int count = ScreenshotService.Shared.PinnedCount;
+            ClosePinsBtn.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ClosePinsText.Text = $"收起贴图({count})";
+        }
+
+        private void RenderGallery()
+        {
+            var items = ScreenshotService.Shared.Items;
+            CountLabel.Text = items.Count > 0 ? $"{items.Count} 张" : "";
+            MergePdfBtn.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ClearAllBtn.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            if (items.Count == 0)
+            {
+                EmptyStateHost.Visibility = Visibility.Visible;
+                CardsScroll.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            EmptyStateHost.Visibility = Visibility.Collapsed;
+            CardsScroll.Visibility = Visibility.Visible;
+            CardsPanel.Children.Clear();
+
+            foreach (var item in items)
+            {
+                CardsPanel.Children.Add(BuildScreenshotCard(item));
+            }
+        }
+
+        private Border BuildScreenshotCard(ScreenshotItem item)
+        {
+            var captured = item;
+            var card = new Border
+            {
+                Width = 154,
+                Height = 102,
+                Margin = new Thickness(0, 0, 10, 0),
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                ClipToBounds = true,
+                Cursor = Cursors.Hand,
+                ToolTip = $"{item.FileName} ({item.PixelWidth}×{item.PixelHeight})\n按住拖动可拖出到微信/QQ/桌面，双击打开原图"
+            };
+
+            var root = new Grid();
+
+            if (item.Thumbnail != null)
+            {
+                root.Children.Add(new Image
+                {
+                    Source = item.Thumbnail,
+                    Stretch = Stretch.UniformToFill
+                });
+            }
+
+            // Hover overlay (top-right delete + bottom Mac dark action capsule)
+            var overlay = new Grid { Visibility = Visibility.Collapsed };
+
+            var delBtn = new Button
+            {
+                Style = (Style)FindResource("NotchCircleButton"),
+                Width = 20,
+                Height = 20,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(6),
+                Background = new SolidColorBrush(Color.FromArgb(185, 0, 0, 0)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)),
+                ToolTip = "丢弃此截图",
+                Content = new Path
+                {
+                    Data = (Geometry)FindResource("IconClose"),
+                    Stroke = Brushes.White,
+                    StrokeThickness = 2.1,
+                    Stretch = Stretch.Uniform,
+                    Width = 8,
+                    Height = 8
+                }
+            };
+            delBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                ScreenshotService.Shared.Delete(captured);
+            };
+            overlay.Children.Add(delBtn);
+
+            // Bottom floating action pill (Pin / OCR / Translate / Copy / QR / Desktop)
+            var actionCapsule = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 6),
+                Padding = new Thickness(5, 2.5, 5, 2.5),
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Color.FromArgb(215, 0, 0, 0)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)),
+                BorderThickness = new Thickness(0.7)
+            };
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(MakeCardIcon("IconPin", Color.FromRgb(251, 146, 60), "钉在屏幕上（悬浮贴图）",
+                () => ScreenshotService.Shared.PinImageToScreen(captured.FilePath)));
+
+            row.Children.Add(MakeCardIcon("IconOcr", Color.FromRgb(56, 189, 248), "纯文字提取（Windows 离线 OCR 复制）", async () =>
+            {
+                ShowStatus("正在离线识别文字…");
+                var (ok, res) = await ImageToolsService.RecognizeTextOfflineAsync(captured.FilePath);
+                if (ok)
+                {
+                    try { Clipboard.SetText(res); } catch { }
+                    ShowStatus("已复制识别文字");
+                }
+                else
+                {
+                    ShowStatus(res);
+                }
+            }));
+
+            row.Children.Add(MakeCardIcon("IconTranslate", Color.FromRgb(125, 211, 252), "识别图中文字并翻译",
+                () => OcrTranslateRequested?.Invoke(captured.FilePath)));
+
+            row.Children.Add(MakeCardIcon("IconCopy", Colors.White, "复制图片", () =>
+            {
+                ScreenshotService.Shared.CopyToClipboard(captured);
+                ShowStatus("已复制图片到剪贴板");
+            }));
+
+            row.Children.Add(MakeCardIcon("IconQr", Color.FromRgb(192, 132, 252), "识别图中二维码", () =>
+            {
+                var (ok, res) = ImageToolsService.DecodeQrCode(captured.FilePath);
+                if (ok)
+                {
+                    try { Clipboard.SetText(res); } catch { }
+                    ShowStatus($"二维码已复制：{res}");
+                }
+                else
+                {
+                    ShowStatus(res);
+                }
+            }));
+
+            row.Children.Add(MakeCardIcon("IconFolder", Color.FromArgb(220, 255, 255, 255), "另存原图到桌面",
+                () => ScreenshotService.Shared.SaveToDesktop(captured)));
+
+            actionCapsule.Child = row;
+            overlay.Children.Add(actionCapsule);
+            root.Children.Add(overlay);
+
+            card.Child = root;
+
+            card.MouseEnter += (_, _) =>
+            {
+                card.BorderBrush = new SolidColorBrush(Color.FromArgb(115, 255, 255, 255));
+                overlay.Visibility = Visibility.Visible;
+            };
+            card.MouseLeave += (_, _) =>
+            {
+                card.BorderBrush = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255));
+                overlay.Visibility = Visibility.Collapsed;
+            };
+
+            card.MouseLeftButtonDown += (_, ev) =>
+            {
+                if (ev.ClickCount == 2)
+                {
+                    ScreenshotService.Shared.OpenFile(captured);
+                    return;
+                }
+                _dragStartPoint = ev.GetPosition(this);
+                _dragCandidatePath = captured.FilePath;
+                _dragCandidateId = captured.Id;
+            };
+
+            card.MouseMove += (_, ev) =>
+            {
+                if (ev.LeftButton == MouseButtonState.Pressed && _dragCandidatePath == captured.FilePath)
+                {
+                    var pos = ev.GetPosition(this);
+                    if (Math.Abs(pos.X - _dragStartPoint.X) > 6 || Math.Abs(pos.Y - _dragStartPoint.Y) > 6)
+                    {
+                        string path = _dragCandidatePath;
+                        var itemRef = captured;
+                        _dragCandidatePath = null;
+                        _dragCandidateId = null;
+                        var data = new DataObject(DataFormats.FileDrop, new[] { path });
+                        var effect = DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
+                        if (effect != DragDropEffects.None && SettingsService.Shared.Current.ScreenshotRemoveAfterDrag)
+                        {
+                            ScreenshotService.Shared.Delete(itemRef);
+                        }
+                    }
+                }
+            };
+
+            return card;
+        }
+
+        private Button MakeCardIcon(string iconKey, Color tint, string tooltip, Action onClick)
+        {
+            var btn = new Button
+            {
+                Style = (Style)FindResource("NotchCircleButton"),
+                Width = 22,
+                Height = 19,
+                Background = Brushes.Transparent,
+                Margin = new Thickness(0.5, 0, 0.5, 0),
+                ToolTip = tooltip,
+                Content = new Path
+                {
+                    Data = (Geometry)FindResource(iconKey),
+                    Stroke = new SolidColorBrush(tint),
+                    StrokeThickness = 1.8,
+                    Stretch = Stretch.Uniform,
+                    Width = 10.5,
+                    Height = 10.5
+                }
+            };
+            btn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                onClick();
+            };
+            return btn;
+        }
+
+        private void OnModeScreenshotsClick(object sender, RoutedEventArgs e)
+        {
+            _isRecordingMode = false;
+            UpdateSubModeUi();
+        }
+
+        private void OnModeRecordingClick(object sender, RoutedEventArgs e)
+        {
+            _isRecordingMode = true;
+            UpdateSubModeUi();
+        }
+
+        private void OnStartScreenshotClick(object sender, RoutedEventArgs e) => StartScreenshotRequested?.Invoke();
+        private void OnClosePinsClick(object sender, RoutedEventArgs e) => ScreenshotService.Shared.CloseAllPins();
+        private void OnOpenFolderClick(object sender, RoutedEventArgs e) => ScreenshotService.Shared.OpenFolder();
+        private void OnClearAllClick(object sender, RoutedEventArgs e) => ScreenshotService.Shared.ClearAll();
+
+        private async void OnMergePdfClick(object sender, RoutedEventArgs e)
+        {
+            var paths = ScreenshotService.Shared.Items.Reverse().Select(i => i.FilePath).ToList();
+            if (paths.Count == 0) return;
+
+            try
+            {
+                ShowStatus("正在合并 PDF…");
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string outPdf = ImageToolsService.MakeUniqueOutputPath(desktop, $"BoringNotch截图合并_{DateTime.Now:yyyyMMdd_HHmm}", "pdf");
+                await Task.Run(() => ImageToolsService.MergeImagesToPdf(paths, outPdf));
+                ShowStatus($"已保存 {paths.Count} 页 PDF 到桌面");
+                ShelfService.RevealInExplorer(outPdf);
+            }
+            catch (Exception ex)
+            {
+                ShowStatus($"合并 PDF 失败：{ex.Message}");
+            }
+        }
+    }
+}

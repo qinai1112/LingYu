@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using BoringNotchWin.Services;
 using BoringNotchWin.Views;
@@ -35,10 +36,13 @@ namespace BoringNotchWin
                 return;
             }
 
+            ApplyAccentColorResource();
+            SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplyAccentColorResource);
+
             try
             {
                 _notchWindow = new NotchWindow();
-                _notchWindow.OpenSettingsRequested += ShowSettings;
+                _notchWindow.OpenSettingsRequested += tab => ShowSettings(tab);
                 _notchWindow.Show();
             }
             catch (Exception ex)
@@ -57,7 +61,7 @@ namespace BoringNotchWin
             {
                 _tray = new TrayIconService();
                 _tray.ToggleNotchRequested += () => Dispatcher.Invoke(() => _notchWindow?.ToggleExpandedFromUser());
-                _tray.OpenSettingsRequested += () => Dispatcher.Invoke(ShowSettings);
+                _tray.OpenSettingsRequested += () => Dispatcher.Invoke(() => ShowSettings(null));
                 _tray.DockPositionChanged += pos => Dispatcher.Invoke(() =>
                 {
                     SettingsService.Shared.Current.DockPosition = pos;
@@ -89,6 +93,19 @@ namespace BoringNotchWin
             });
         }
 
+        private void ApplyAccentColorResource()
+        {
+            try
+            {
+                string hex = SettingsService.Shared.Current.AccentColorHex;
+                if (ColorConverter.ConvertFromString(hex) is Color c)
+                {
+                    Resources["NotchAccentBrush"] = new SolidColorBrush(c);
+                }
+            }
+            catch { }
+        }
+
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
             WriteCrashLog("DispatcherUnhandledException", e.Exception);
@@ -117,21 +134,33 @@ namespace BoringNotchWin
             catch { }
         }
 
-        private void ShowSettings()
+        private void ShowSettings(string? sectionKey = null)
         {
             if (_settingsWindow != null && _settingsWindow.IsLoaded)
             {
+                if (!string.IsNullOrWhiteSpace(sectionKey))
+                {
+                    _settingsWindow.SelectSection(sectionKey);
+                }
                 _settingsWindow.Activate();
                 return;
             }
             _settingsWindow = new SettingsWindow();
+            _settingsWindow.QuitAppRequested += Shutdown;
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            if (!string.IsNullOrWhiteSpace(sectionKey))
+            {
+                _settingsWindow.SelectSection(sectionKey);
+            }
             _settingsWindow.Show();
             _settingsWindow.Activate();
         }
 
         protected override void OnExit(ExitEventArgs e)
         {
+            try { ScreenshotService.Shared.CloseAllPins(); } catch { }
+            try { TranslationService.Shared.Dispose(); } catch { }
+            try { ConverterService.Shared.CancelActive(); } catch { }
             try { LanTransferService.Shared.StopServer(); } catch { }
             try { DisplayControlService.Shared.Dispose(); } catch { }
             try { MusicService.Shared.Dispose(); } catch { }

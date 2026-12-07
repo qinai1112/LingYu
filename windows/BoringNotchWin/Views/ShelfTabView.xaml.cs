@@ -218,7 +218,11 @@ namespace BoringNotchWin.Views
                     {
                         _dragCandidatePath = null;
                         var data = new DataObject(DataFormats.FileDrop, new[] { filePath });
-                        DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
+                        var effect = DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
+                        if (effect != DragDropEffects.None && SettingsService.Shared.Current.AutoRemoveShelfAfterDrag)
+                        {
+                            ShelfService.Shared.Remove(id);
+                        }
                     }
                 }
             };

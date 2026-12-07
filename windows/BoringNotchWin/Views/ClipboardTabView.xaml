@@ -4,26 +4,27 @@
     <!-- 1:1 macOS ClipboardView: Segmented filter bar + horizontal 164x104 card gallery -->
     <Grid Margin="4,2,4,2">
         <Grid.RowDefinitions>
-            <RowDefinition Height="24"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="7"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
         <!-- Row 0: Filter Segmented Control + Compact Search + Actions -->
-        <Grid Grid.Row="0" Margin="0,0,0,5">
+        <Grid Grid.Row="0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <!-- Mac-style Segmented Filter Pill Container -->
                 <Border Background="#10FFFFFF" CornerRadius="10" Padding="2">
                     <StackPanel Orientation="Horizontal">
-                        <Button x:Name="FilterAllBtn" Content="全部" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Click="OnFilterAllClick"/>
-                        <Button x:Name="FilterPinnedBtn" Content="收藏" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnFilterPinnedClick"/>
-                        <Button x:Name="FilterImagesBtn" Content="图片" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnFilterImagesClick"/>
+                        <Button x:Name="FilterAllBtn" Content="全部" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Click="OnFilterAllClick"/>
+                        <Button x:Name="FilterPinnedBtn" Content="收藏" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnFilterPinnedClick"/>
+                        <Button x:Name="FilterImagesBtn" Content="图片" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnFilterImagesClick"/>
                     </StackPanel>
                 </Border>
 
                 <!-- Compact Search Input -->
                 <Grid Width="136" Margin="6,0,0,0" VerticalAlignment="Center">
                     <TextBox x:Name="SearchBox" Style="{StaticResource NotchTextBox}"
-                             Height="22" FontSize="10" Padding="20,1,6,1"
+                             Height="24" FontSize="10" Padding="20,1,6,1"
                              GotKeyboardFocus="OnSearchFocus"
                              TextChanged="OnSearchTextChanged"
                              ToolTip="搜索剪贴板文字历史"/>
@@ -41,7 +42,7 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button Style="{StaticResource NotchPillButton}" Padding="7,2" FontSize="10"
+                <Button Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10"
                         Click="OnCurrentQrClick" ToolTip="将当前系统剪贴板文字/链接生成二维码">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconQr}" Stroke="#E8FFFFFF" StrokeThickness="1.7"
@@ -50,7 +51,7 @@
                     </StackPanel>
                 </Button>
 
-                <Button x:Name="ClearUnpinnedBtn" Style="{StaticResource NotchPillButton}" Padding="8,2" FontSize="10"
+                <Button x:Name="ClearUnpinnedBtn" Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10"
                         Margin="4,0,0,0" Background="#24EF4444" Foreground="#F0F87171"
                         Visibility="Collapsed" Click="OnClearUnpinnedClick" ToolTip="清空未收藏的剪贴板记录（保留已收藏项）">
                     <StackPanel Orientation="Horizontal">
@@ -62,8 +63,8 @@
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Horizontal Card Gallery (1:1 Mac ClipboardView) -->
-        <Grid Grid.Row="1">
+        <!-- Row 2: Horizontal Card Gallery (1:1 Mac ClipboardView) -->
+        <Grid Grid.Row="2">
             <!-- Mac-style Dashed Empty State -->
             <Grid x:Name="EmptyStateHost">
                 <Rectangle RadiusX="14" RadiusY="14" Fill="#06FFFFFF" Stroke="#1CFFFFFF" StrokeThickness="1.5" StrokeDashArray="5 4"/>
