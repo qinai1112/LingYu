@@ -469,6 +469,8 @@ struct ContentView: View {
                         FileConverterView()
                     case .transfer:
                         QuickTransferView()
+                    case .mediaDeck:
+                        MediaDeckView()
                     }
                 }
                 .transition(

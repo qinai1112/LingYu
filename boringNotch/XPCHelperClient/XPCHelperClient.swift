@@ -629,6 +629,180 @@ final class XPCHelperClient: NSObject {
             return nil
         }
     }
+
+    // MARK: - Media Deck (External Display DDC/Gamma/KeepAwake & Core Audio Mixer)
+
+    nonisolated func getExternalDisplayState(forceHardwareRead: Bool) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.getExternalDisplayState(forceHardwareRead) { json in
+                    continuation.resume(returning: json)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func setExternalDisplayBrightness(_ percent: Int) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.setExternalDisplayBrightness(percent) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func setExternalDisplayContrast(_ percent: Int) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.setExternalDisplayContrast(percent) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func setExternalDisplayInputSource(_ vcpValue: Int) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.setExternalDisplayInputSource(vcpValue) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func setExternalDisplayNightMode(enabled: Bool, warmth: Double, dimming: Double) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.setExternalDisplayNightMode(enabled, warmth: warmth, dimming: dimming) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func setExternalDisplayKeepAwake(_ enabled: Bool) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.setExternalDisplayKeepAwake(enabled) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func getAudioControlState() async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.getAudioControlState { json in
+                    continuation.resume(returning: json)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func setDefaultAudioOutputDevice(uid: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.setDefaultAudioOutputDevice(uid) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func setAudioMasterVolume(_ volume: Float) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.setAudioMasterVolume(volume) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func setAudioMasterMute(_ muted: Bool) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.setAudioMasterMute(muted) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func setAudioAppVolume(appKey: String, volume: Float, muted: Bool) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.setAudioAppVolume(appKey, volume: volume, muted: muted) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func resetAllAudioAppVolumes() async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.resetAllAudioAppVolumes { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func cleanupMediaDeckSynchronously() {
+        let conn = NSXPCConnection(serviceName: serviceName)
+        conn.remoteObjectInterface = NSXPCInterface(with: (any BoringNotchXPCHelperProtocol).self)
+        conn.resume()
+        let sem = DispatchSemaphore(value: 0)
+        if let proxy = conn.synchronousRemoteObjectProxyWithErrorHandler({ _ in
+            sem.signal()
+        }) as? BoringNotchXPCHelperProtocol {
+            proxy.cleanupMediaDeckResources { _ in
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 1.5)
+        }
+        conn.invalidate()
+    }
 }
 
 extension Notification.Name {

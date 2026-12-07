@@ -103,7 +103,11 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
 
     @objc func isScreenBrightnessAvailable(with reply: @escaping (Bool) -> Void) {
         var b: Float = 0
-        reply(displayServicesGetBrightness(displayID: CGMainDisplayID(), out: &b) || ioServiceFor(displayID: CGMainDisplayID()) != nil)
+        if displayServicesGetBrightness(displayID: CGMainDisplayID(), out: &b) || ioServiceFor(displayID: CGMainDisplayID()) != nil {
+            reply(true)
+            return
+        }
+        reply(ExternalDisplayEngine.shared.isExternalBrightnessAvailable())
     }
 
     @objc func currentScreenBrightness(with reply: @escaping (NSNumber?) -> Void) {
@@ -121,6 +125,10 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             }
             IOObjectRelease(io)
         }
+        if let ext = ExternalDisplayEngine.shared.currentNormalizedBrightness() {
+            reply(NSNumber(value: ext))
+            return
+        }
         reply(nil)
     }
 
@@ -136,7 +144,7 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             reply(ok)
             return
         }
-        reply(false)
+        reply(ExternalDisplayEngine.shared.setNormalizedBrightness(clamped))
     }
 
     // MARK: - Private helpers for DisplayServices / IOKit access
@@ -520,5 +528,73 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             let saved = VideoTrimExportEngine.shared.copyFileToDesktop(sourcePath: sourcePath, suggestedName: suggestedName)
             reply(saved)
         }
+    }
+
+    // MARK: - Media Deck (External Display DDC/Gamma/KeepAwake & Core Audio Mixer)
+
+    @objc func getExternalDisplayState(_ forceHardwareRead: Bool, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(ExternalDisplayEngine.shared.refreshAndGetStateJSON(forceHardwareRead: forceHardwareRead))
+        }
+    }
+
+    @objc func setExternalDisplayBrightness(_ percent: Int, with reply: @escaping (Bool) -> Void) {
+        reply(ExternalDisplayEngine.shared.setBrightnessPercent(percent))
+    }
+
+    @objc func setExternalDisplayContrast(_ percent: Int, with reply: @escaping (Bool) -> Void) {
+        reply(ExternalDisplayEngine.shared.setContrastPercent(percent))
+    }
+
+    @objc func setExternalDisplayInputSource(_ vcpValue: Int, with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(ExternalDisplayEngine.shared.setInputSource(vcpValue))
+        }
+    }
+
+    @objc func setExternalDisplayNightMode(_ enabled: Bool, warmth: Double, dimming: Double, with reply: @escaping (Bool) -> Void) {
+        reply(ExternalDisplayEngine.shared.setNightMode(enabled: enabled, warmth: warmth, dimming: dimming))
+    }
+
+    @objc func setExternalDisplayKeepAwake(_ enabled: Bool, with reply: @escaping (Bool) -> Void) {
+        reply(ExternalDisplayEngine.shared.setKeepAwake(enabled))
+    }
+
+    @objc func getAudioControlState(with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(AudioControlEngine.shared.getAudioStateJSON())
+        }
+    }
+
+    @objc func setDefaultAudioOutputDevice(_ uid: String, with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(AudioControlEngine.shared.setDefaultOutputDevice(uid: uid))
+        }
+    }
+
+    @objc func setAudioMasterVolume(_ volume: Float, with reply: @escaping (Bool) -> Void) {
+        reply(AudioControlEngine.shared.setMasterVolume(volume))
+    }
+
+    @objc func setAudioMasterMute(_ muted: Bool, with reply: @escaping (Bool) -> Void) {
+        reply(AudioControlEngine.shared.setMasterMute(muted))
+    }
+
+    @objc func setAudioAppVolume(_ appKey: String, volume: Float, muted: Bool, with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(AudioControlEngine.shared.setAppVolume(appKey: appKey, volume: volume, muted: muted))
+        }
+    }
+
+    @objc func resetAllAudioAppVolumes(with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(AudioControlEngine.shared.resetAllAppVolumes())
+        }
+    }
+
+    @objc func cleanupMediaDeckResources(with reply: @escaping (Bool) -> Void) {
+        ExternalDisplayEngine.shared.cleanupOnTerminate()
+        AudioControlEngine.shared.cleanupOnTerminate()
+        reply(true)
     }
 }

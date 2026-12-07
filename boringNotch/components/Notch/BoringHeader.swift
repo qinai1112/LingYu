@@ -11,6 +11,7 @@ import SwiftUI
 struct BoringHeader: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
+    @ObservedObject var mediaDeck = MediaDeckManager.shared
     @StateObject var tvm = ShelfStateViewModel.shared
 
     private var hasHardwareNotch: Bool {
@@ -66,6 +67,32 @@ struct BoringHeader: View {
                             }
                             .buttonStyle(PlainButtonStyle())
                         }
+                        Button(action: {
+                            TranslationManager.shared.releaseKeyboardFocus()
+                            CalculatorManager.shared.releaseKeyboardFocus()
+                            QuickTransferManager.shared.releaseKeyboardFocus()
+                            coordinator.toggleMediaDeck()
+                        }) {
+                            Capsule()
+                                .fill(coordinator.currentView == .mediaDeck ? Color.white.opacity(0.20) : .black)
+                                .frame(width: 28, height: 28)
+                                .overlay {
+                                    Image(systemName: "slider.horizontal.3")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(coordinator.currentView == .mediaDeck ? .cyan : .white)
+                                }
+                                .overlay(alignment: .topTrailing) {
+                                    if mediaDeck.hasAnyActiveBackgroundFeature {
+                                        Circle()
+                                            .fill(mediaDeck.displayState.nightModeEnabled || mediaDeck.displayState.keepAwakeEnabled ? Color.orange : Color.cyan)
+                                            .frame(width: 5.5, height: 5.5)
+                                            .offset(x: -3, y: 3)
+                                    }
+                                }
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .help("外接屏与音频控制台")
+
                         Button(action: {
                             TranslationManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             CalculatorManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)

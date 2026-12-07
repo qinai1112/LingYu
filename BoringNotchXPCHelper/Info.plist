@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>用于在视听控制台按需调节单个应用的独立音量（恢复 100% 即刻释放，零常驻占用）。</string>
 	<key>XPCService</key>
 	<dict>
 		<key>ServiceType</key>

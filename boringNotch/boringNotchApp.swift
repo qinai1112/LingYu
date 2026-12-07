@@ -91,6 +91,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ImageToolsManager.shared.closeQRPopup()
         FileConverterManager.shared.cancelConversion()
         QuickTransferManager.shared.stopServerSynchronously()
+        MediaDeckManager.shared.cleanupSynchronouslyOnTerminate()
         cleanupDragDetectors()
         cleanupWindows()
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()

@@ -48,5 +48,19 @@ import Foundation
     func getVideoTrimExportStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void)
     func cancelVideoTrimExport(_ jobId: String, with reply: @escaping (Bool) -> Void)
     func saveRecordingToDesktop(_ sourcePath: String, suggestedName: String, with reply: @escaping (String?) -> Void)
+    // Media Deck: External Display DDC/Gamma/KeepAwake & Core Audio Output/Per-App Mixer
+    func getExternalDisplayState(_ forceHardwareRead: Bool, with reply: @escaping (String?) -> Void)
+    func setExternalDisplayBrightness(_ percent: Int, with reply: @escaping (Bool) -> Void)
+    func setExternalDisplayContrast(_ percent: Int, with reply: @escaping (Bool) -> Void)
+    func setExternalDisplayInputSource(_ vcpValue: Int, with reply: @escaping (Bool) -> Void)
+    func setExternalDisplayNightMode(_ enabled: Bool, warmth: Double, dimming: Double, with reply: @escaping (Bool) -> Void)
+    func setExternalDisplayKeepAwake(_ enabled: Bool, with reply: @escaping (Bool) -> Void)
+    func getAudioControlState(with reply: @escaping (String?) -> Void)
+    func setDefaultAudioOutputDevice(_ uid: String, with reply: @escaping (Bool) -> Void)
+    func setAudioMasterVolume(_ volume: Float, with reply: @escaping (Bool) -> Void)
+    func setAudioMasterMute(_ muted: Bool, with reply: @escaping (Bool) -> Void)
+    func setAudioAppVolume(_ appKey: String, volume: Float, muted: Bool, with reply: @escaping (Bool) -> Void)
+    func resetAllAudioAppVolumes(with reply: @escaping (Bool) -> Void)
+    func cleanupMediaDeckResources(with reply: @escaping (Bool) -> Void)
 }
 
