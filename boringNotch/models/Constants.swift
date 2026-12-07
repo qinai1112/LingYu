@@ -281,6 +281,7 @@ extension Defaults.Keys {
     static let kvmEnabled = Key<Bool>("kvmEnabled", default: true)
     static let kvmLinkDisplaySwitch = Key<Bool>("kvmLinkDisplaySwitch", default: true)
     static let kvmLocalInputSource = Key<Int>("kvmLocalInputSource", default: 0x11) // Default HDMI 1 on Mac
+    static let kvmRemoteInputSource = Key<Int>("kvmRemoteInputSource", default: 0x0F) // Default DP (Windows) on Mac
     static let kvmSyncClipboard = Key<Bool>("kvmSyncClipboard", default: true)
     static let kvmMapCmdToCtrl = Key<Bool>("kvmMapCmdToCtrl", default: true)
     static let kvmInvertScroll = Key<Bool>("kvmInvertScroll", default: true)

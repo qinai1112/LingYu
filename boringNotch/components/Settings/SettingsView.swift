@@ -2248,6 +2248,7 @@ struct KvmSettings: View {
     @Default(.kvmEnabled) var kvmEnabled
     @Default(.kvmLinkDisplaySwitch) var kvmLinkDisplaySwitch
     @Default(.kvmLocalInputSource) var kvmLocalInputSource
+    @Default(.kvmRemoteInputSource) var kvmRemoteInputSource
     @Default(.kvmSyncClipboard) var kvmSyncClipboard
     @Default(.kvmMapCmdToCtrl) var kvmMapCmdToCtrl
     @Default(.kvmInvertScroll) var kvmInvertScroll
@@ -2261,7 +2262,7 @@ struct KvmSettings: View {
                         kvm.startIfEnabled()
                     }
 
-                Toggle("切换显示器信号源时自动联动切换键鼠", isOn: $kvmLinkDisplaySwitch)
+                Toggle("单显示器信号源双向联动（切信号源与点接管同步切换）", isOn: $kvmLinkDisplaySwitch)
 
                 Picker("本机对应的显示器信号源", selection: $kvmLocalInputSource) {
                     ForEach(DisplayInputSource.allCases) { src in
@@ -2270,6 +2271,12 @@ struct KvmSettings: View {
                 }
                 .onChange(of: kvmLocalInputSource) { _, _ in
                     kvm.syncConfigToEngine()
+                }
+
+                Picker("目标电脑对应的显示器信号源", selection: $kvmRemoteInputSource) {
+                    ForEach(DisplayInputSource.allCases) { src in
+                        Text(src.label).tag(src.rawValue)
+                    }
                 }
             }
 
@@ -2337,15 +2344,19 @@ struct KvmSettings: View {
                         }
                         Spacer()
                         if let trusted {
-                            Button(kvm.isControllingRemote && kvm.activePeerDisplayName == peer.deviceName ? "归还本机" : "接管键鼠") {
-                                if kvm.isControllingRemote {
-                                    kvm.stopControllingRemote()
-                                } else {
-                                    kvm.startControlling(trustedPeer: trusted)
+                            if kvm.isActiveSession {
+                                Button(kvm.isControllingRemote ? "归还本机" : "释放控制") {
+                                    kvm.releaseControlOnly()
                                 }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            } else {
+                                Button("接管键鼠") {
+                                    kvm.startControlling(trustedPeer: trusted, waitForBoot: false, switchDisplayIfLinked: true)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
                         } else {
                             Button("配对") {
                                 kvm.pairWithPeer(peer)

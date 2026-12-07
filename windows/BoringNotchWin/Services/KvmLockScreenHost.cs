@@ -428,9 +428,7 @@ namespace BoringNotchWin.Services
             {
                 string? exe = Environment.ProcessPath;
                 if (string.IsNullOrWhiteSpace(exe)) return false;
-                string programDataDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                    "BoringNotch");
+                string programDataDir = AppPaths.SharedProgramDataDir;
 
                 string script =
                     $"mkdir \"{programDataDir}\" 2>nul & " +

@@ -49,7 +49,7 @@ namespace BoringNotchWin
             {
                 WriteCrashLog("NotchWindowStartup", ex);
                 MessageBox.Show(
-                    $"灵屿启动失败：\n{ex.Message}\n\n详细日志已写入 %LocalAppData%\\BoringNotch\\crash.log",
+                    $"灵屿启动失败：\n{ex.Message}\n\n详细日志已写入 %LocalAppData%\\LingYu\\crash.log",
                     "灵屿 LingYu",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
@@ -131,9 +131,7 @@ namespace BoringNotchWin
         {
             try
             {
-                string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "BoringNotch");
+                string dir = AppPaths.LocalDataDir;
                 Directory.CreateDirectory(dir);
                 string logPath = Path.Combine(dir, "crash.log");
                 File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{tag}] {ex}\r\n\r\n");

@@ -337,6 +337,27 @@ namespace BoringNotchWin.Services
             {
                 list.Add(new IPEndPoint(IPAddress.Broadcast, DiscoveryPort));
             }
+
+            // Also unicast probe directly to any LAN peer already known via KVM discovery/pairing
+            try
+            {
+                foreach (var kp in KvmService.Shared.DiscoveredPeers)
+                {
+                    if (!string.IsNullOrWhiteSpace(kp.Ip) && IPAddress.TryParse(kp.Ip, out var ip) && set.Add(kp.Ip))
+                    {
+                        list.Add(new IPEndPoint(ip, DiscoveryPort));
+                    }
+                }
+                foreach (var tp in KvmService.Shared.TrustedPeers)
+                {
+                    if (!string.IsNullOrWhiteSpace(tp.LastIp) && IPAddress.TryParse(tp.LastIp, out var ip) && set.Add(tp.LastIp))
+                    {
+                        list.Add(new IPEndPoint(ip, DiscoveryPort));
+                    }
+                }
+            }
+            catch { }
+
             return list;
         }
 

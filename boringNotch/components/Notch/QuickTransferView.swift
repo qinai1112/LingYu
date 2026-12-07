@@ -177,7 +177,7 @@ struct QuickTransferView: View {
                     .background(Circle().fill(Color.white.opacity(0.09)))
             }
             .buttonStyle(.plain)
-            .help("打开接收目录（下载/BoringNotch快传）")
+            .help("打开接收目录（下载/灵屿快传）")
 
             if !manager.items.isEmpty {
                 Button {
@@ -584,7 +584,7 @@ struct QuickTransferView: View {
             Text("收发记录将实时显示在这里")
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.85))
-            Text("• Mac ↔ Windows 均开启快传后自动发现，拖入文件即免扫码直传\n• 手机或其他设备扫码打开网页，即可免装互传原图/视频/文字\n• 收到的文件自动归档到「下载/BoringNotch快传」，右上角小文件夹直达")
+            Text("• Mac ↔ Windows 均开启快传后自动发现，拖入文件即免扫码直传\n• 手机或其他设备扫码打开网页，即可免装互传原图/视频/文字\n• 收到的文件自动归档到「下载/灵屿快传」，右上角小文件夹直达")
                 .font(.system(size: 10))
                 .foregroundStyle(.gray.opacity(0.85))
                 .lineSpacing(2.5)

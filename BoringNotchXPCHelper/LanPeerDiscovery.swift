@@ -201,7 +201,21 @@ final class LanPeerDiscovery {
         )
 
         guard let data = try? JSONEncoder().encode(packet) else { return }
-        let targets = computeBroadcastAddresses()
+        // Bind strictly to physical LAN interface (en0/en1) so VPN/Shadowrocket utun NEVER swallows UDP 18766 broadcasts!
+        if let bestIf = LanTransferServer.shared.detectBestLANInterface() {
+            var ifIdx = if_nametoindex(bestIf.ifName)
+            if ifIdx > 0 {
+                setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &ifIdx, socklen_t(MemoryLayout<UInt32>.size))
+            }
+        }
+        var targets = computeBroadcastAddresses()
+        lock.lock()
+        for existing in peers.values where !existing.ip.isEmpty {
+            if !targets.contains(existing.ip) {
+                targets.append(existing.ip)
+            }
+        }
+        lock.unlock()
 
         data.withUnsafeBytes { rawBuf in
             guard let basePtr = rawBuf.baseAddress else { return }

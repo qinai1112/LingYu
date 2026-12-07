@@ -35,6 +35,7 @@ namespace BoringNotchWin.Services
         public bool Enabled { get; set; } = true;
         public bool LinkDisplaySwitch { get; set; } = true;
         public int LocalInputSource { get; set; } = 0x0F; // Default DP on Windows
+        public int RemoteInputSource { get; set; } = 0x11; // Default HDMI 1 (Mac) when linking display switch
         public bool SyncClipboard { get; set; } = true;
         public bool MapCmdToCtrl { get; set; } = true;
         public bool InvertScroll { get; set; } = true;
@@ -56,30 +57,18 @@ namespace BoringNotchWin.Services
             PropertyNameCaseInsensitive = true
         };
 
-        public static string SharedConfigPath
-        {
-            get
-            {
-                string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-                return Path.Combine(programData, "BoringNotch", "kvm_config.json");
-            }
-        }
-
-        public static string UserFallbackConfigPath
-        {
-            get
-            {
-                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                return Path.Combine(localAppData, "BoringNotch", "kvm_config.json");
-            }
-        }
+        public static string SharedConfigPath => Path.Combine(AppPaths.SharedProgramDataDir, "kvm_config.json");
+        public static string LegacySharedConfigPath => Path.Combine(AppPaths.LegacySharedProgramDataDir, "kvm_config.json");
+        public static string UserFallbackConfigPath => Path.Combine(AppPaths.LocalDataDir, "kvm_config.json");
 
         public static KvmConfigData Load()
         {
             lock (FileLock)
             {
-                KvmConfigData? cfg = TryRead(SharedConfigPath) ?? TryRead(UserFallbackConfigPath);
-                bool dirty = cfg == null;
+                KvmConfigData? cfg = TryRead(SharedConfigPath)
+                    ?? TryRead(LegacySharedConfigPath)
+                    ?? TryRead(UserFallbackConfigPath);
+                bool dirty = cfg == null || !File.Exists(SharedConfigPath);
                 cfg ??= new KvmConfigData();
 
                 if (string.IsNullOrWhiteSpace(cfg.PeerId))

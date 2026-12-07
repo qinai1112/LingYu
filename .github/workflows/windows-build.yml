@@ -48,9 +48,9 @@ jobs:
         shell: pwsh
         run: |
           $outDir = "${{ runner.temp }}\LingYu-Windows-x64"
-          $exe = Join-Path $outDir "BoringNotchWin.exe"
+          $exe = Join-Path $outDir "LingYu.exe"
           if (-not (Test-Path $exe)) {
-            Write-Error "BoringNotchWin.exe not found!"
+            Write-Error "LingYu.exe not found!"
             exit 1
           }
           $zipPath = "${{ runner.temp }}\LingYu-Windows-x64-Portable.zip"

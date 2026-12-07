@@ -61,7 +61,7 @@
                 </Button>
 
                 <Button Style="{StaticResource NotchCircleButton}" Width="22" Height="22"
-                        Margin="4,0,0,0" Click="OnOpenFolderClick" ToolTip="打开快传接收文件夹（Downloads\BoringNotch快传）">
+                        Margin="4,0,0,0" Click="OnOpenFolderClick" ToolTip="打开快传接收文件夹（Downloads\灵屿快传）">
                     <Path Data="{StaticResource IconFolder}" Stroke="#E8FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="11" Height="10"/>
                 </Button>
 
@@ -209,7 +209,7 @@
                     <StackPanel x:Name="EmptyHistoryText" Grid.Row="1" VerticalAlignment="Center" Margin="6,0">
                         <TextBlock Text="收发记录将实时显示在这里" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="SemiBold"
                                    Foreground="#D8FFFFFF" Margin="0,0,0,5"/>
-                        <TextBlock Text="• Mac ↔ Windows 均开启快传后自动发现，拖入文件即免扫码直传&#x0a;• 手机或其他设备扫码打开网页，即可免装互传原图/视频/文字&#x0a;• 收到文件自动存入 Downloads\BoringNotch快传，右上角文件夹直达"
+                        <TextBlock Text="• Mac ↔ Windows 均开启快传后自动发现，拖入文件即免扫码直传&#x0a;• 手机或其他设备扫码打开网页，即可免装互传原图/视频/文字&#x0a;• 收到文件自动存入 Downloads\灵屿快传，右上角文件夹直达"
                                    FontFamily="{StaticResource NotchFont}" FontSize="9.8" LineHeight="15"
                                    Foreground="#8E8E93" TextWrapping="Wrap"/>
                     </StackPanel>

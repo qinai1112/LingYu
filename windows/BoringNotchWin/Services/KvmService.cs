@@ -68,8 +68,11 @@ namespace BoringNotchWin.Services
         private IPEndPoint? _hostUdpEndpoint;
         private byte[] _hostSessionPrefix = Array.Empty<byte>();
         private uint _hostUdpSeq;
-        private float _hostPendingDx;
-        private float _hostPendingDy;
+        private float _hostNormX = 0.5f;
+        private float _hostNormY = 0.5f;
+        private float _hostScreenW = 1920f;
+        private float _hostScreenH = 1080f;
+        private bool _hostMouseDirty;
         private bool _hostConnected;
         private DateTime _hostLastPongUtc = DateTime.UtcNow;
 
@@ -498,7 +501,8 @@ namespace BoringNotchWin.Services
 
         private void HandleReleaseHostRequest(int switchDisplayVcp, string reason)
         {
-            StopControllingRemote(sendLeave: false, switchDisplayBackVcp: switchDisplayVcp > 0 ? switchDisplayVcp : null);
+            // Always send LEAVE_CONTROL confirmation so both ends converge to Idle in 0ms!
+            StopControllingRemote(sendLeave: true, switchDisplayBackVcp: switchDisplayVcp > 0 ? switchDisplayVcp : null);
             if (reason == "shutdown")
             {
                 StatusToast?.Invoke("对方已关机 · 键鼠与显示器已自动切回本机");
@@ -640,24 +644,17 @@ namespace BoringNotchWin.Services
 
         // MARK: - User Actions & Display Input Switch Linkage
 
-        public void TogglePrimaryControl()
+        /// <summary>
+        /// Pure Start action — called ONLY by explicit "接管" / "配对" buttons (never confused with Release!).
+        /// </summary>
+        public void StartPrimaryControl()
         {
-            var cur = State;
-            if (cur is KvmSessionState.ControllingRemote or KvmSessionState.WaitingBoot)
-            {
-                StopControllingRemote();
-                return;
-            }
-            if (cur == KvmSessionState.ControlledByRemote)
-            {
-                RequestActiveControllerRelease(0, "user_button");
-                return;
-            }
+            if (State != KvmSessionState.Idle) return;
 
             var target = PrimaryTargetPeer;
             if (target != null)
             {
-                StartControllingPeer(target, waitForBoot: false);
+                StartControllingPeer(target, waitForBoot: !IsPeerOnline(target.PeerId), switchDisplayIfLinked: true);
                 return;
             }
 
@@ -672,8 +669,38 @@ namespace BoringNotchWin.Services
             RefreshPeersNow();
         }
 
+        /// <summary>
+        /// Pure Release action — called by every "归还 / 释放" button. Can NEVER accidentally re-engage control!
+        /// </summary>
+        public void ReleaseControlOnly()
+        {
+            var cur = State;
+            if (cur is KvmSessionState.ControllingRemote or KvmSessionState.WaitingBoot)
+            {
+                int? backVcp = Config.LinkDisplaySwitch ? Config.LocalInputSource : null;
+                StopControllingRemote(sendLeave: true, switchDisplayBackVcp: backVcp);
+                return;
+            }
+            if (cur == KvmSessionState.ControlledByRemote)
+            {
+                RequestActiveControllerRelease(0, "user_button");
+            }
+        }
+
         public void RequestActiveControllerRelease(int switchDisplayVcp, string reason)
         {
+            // Immediately transition local UI to Idle in 0ms while sending RELEASE_REQUEST to remote!
+            bool wasControlled;
+            lock (_lock)
+            {
+                wasControlled = _state == KvmSessionState.ControlledByRemote;
+                if (wasControlled)
+                {
+                    _state = KvmSessionState.Idle;
+                    _activePeerId = "";
+                    _activePeerName = "";
+                }
+            }
             if (_connectedToServiceAgent)
             {
                 SendIpcCommand(new { cmd = "release_remote", switchDisplayVcp, reason });
@@ -682,6 +709,7 @@ namespace BoringNotchWin.Services
             {
                 _ = _inProcessReceiver.SendReleaseToActiveControllerAsync(switchDisplayVcp, reason);
             }
+            if (wasControlled) StateChanged?.Invoke();
         }
 
         /// <summary>
@@ -706,6 +734,16 @@ namespace BoringNotchWin.Services
                 return;
             }
 
+            // Remember target remote input source (e.g. HDMI 1 for Mac)
+            lock (_lock)
+            {
+                if (_config.RemoteInputSource != targetVcp)
+                {
+                    _config.RemoteInputSource = targetVcp;
+                    KvmConfigStore.Save(_config);
+                }
+            }
+
             // Switching monitor away from Windows (e.g. clicking HDMI 1 to return to Mac!)
             if (IsBeingControlled)
             {
@@ -714,11 +752,11 @@ namespace BoringNotchWin.Services
                 return;
             }
 
-            // Windows was NOT being controlled -> hand Windows keyboard/mouse to paired Mac if online
+            // Windows was NOT being controlled -> hand Windows keyboard/mouse to paired Mac (monitor DDC is already switching)
             var target = PrimaryTargetPeer;
             if (target != null && IsPeerOnline(target.PeerId))
             {
-                StartControllingPeer(target, waitForBoot: false);
+                StartControllingPeer(target, waitForBoot: false, switchDisplayIfLinked: false);
             }
         }
 
@@ -779,7 +817,7 @@ namespace BoringNotchWin.Services
 
         // MARK: - Host Mode (Windows Controlling Remote Mac — On-Demand Low-Level Hooks ONLY While Active!)
 
-        public void StartControllingPeer(KvmTrustedPeerRecord peer, bool waitForBoot = false)
+        public void StartControllingPeer(KvmTrustedPeerRecord peer, bool waitForBoot = false, bool switchDisplayIfLinked = true)
         {
             if (IsBeingControlled)
             {
@@ -793,7 +831,12 @@ namespace BoringNotchWin.Services
                 return;
             }
 
+            int physW = Math.Max(800, GetSystemMetrics(0));
+            int physH = Math.Max(600, GetSystemMetrics(1));
+
             int gen;
+            bool shouldSwitchDisplay;
+            int remoteVcp;
             lock (_lock)
             {
                 _hostGen++;
@@ -806,14 +849,26 @@ namespace BoringNotchWin.Services
                 _hostTargetIp = targetIp;
                 _hostTargetTcpPort = peer.TcpPort > 0 ? peer.TcpPort : KvmWireConstants.TcpPort;
                 _hostTargetUdpPort = peer.UdpPort > 0 ? peer.UdpPort : KvmWireConstants.UdpPort;
+                _hostScreenW = physW;
+                _hostScreenH = physH;
+                _hostNormX = 0.5f;
+                _hostNormY = 0.5f;
+                _hostMouseDirty = true;
                 _state = waitForBoot ? KvmSessionState.WaitingBoot : KvmSessionState.ControllingRemote;
                 _activePeerId = peer.PeerId;
                 _activePeerName = peer.DeviceName;
                 _recentEscTimes.Clear();
+                shouldSwitchDisplay = switchDisplayIfLinked && _config.LinkDisplaySwitch;
+                remoteVcp = _config.RemoteInputSource;
             }
 
             StartHostHookCapture();
             StateChanged?.Invoke();
+
+            if (shouldSwitchDisplay && remoteVcp > 0)
+            {
+                _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(remoteVcp));
+            }
 
             _ = Task.Run(() => HostConnectionLoopAsync(gen, peer.Secret, waitForBoot));
         }
@@ -836,8 +891,7 @@ namespace BoringNotchWin.Services
                 udp = _hostUdp; _hostUdp = null;
                 _hostUdpEndpoint = null;
                 _hostSessionPrefix = Array.Empty<byte>();
-                _hostPendingDx = 0;
-                _hostPendingDy = 0;
+                _hostMouseDirty = false;
                 if (wasActive && _state is KvmSessionState.ControllingRemote or KvmSessionState.WaitingBoot)
                 {
                     _state = KvmSessionState.Idle;
@@ -1047,10 +1101,10 @@ namespace BoringNotchWin.Services
         {
             while (!ct.IsCancellationRequested)
             {
-                try { await Task.Delay(5, ct).ConfigureAwait(false); }
+                try { await Task.Delay(6, ct).ConfigureAwait(false); }
                 catch { break; }
 
-                float dx, dy;
+                float nx, ny;
                 uint seq;
                 UdpClient? udp;
                 IPEndPoint? ep;
@@ -1060,11 +1114,10 @@ namespace BoringNotchWin.Services
                 lock (_lock)
                 {
                     if (!_hostActive || _hostGen != generation || !_hostConnected) break;
-                    dx = _hostPendingDx;
-                    dy = _hostPendingDy;
-                    if (dx == 0 && dy == 0) continue;
-                    _hostPendingDx = 0;
-                    _hostPendingDy = 0;
+                    if (!_hostMouseDirty) continue;
+                    _hostMouseDirty = false;
+                    nx = _hostNormX;
+                    ny = _hostNormY;
                     _hostUdpSeq++;
                     seq = _hostUdpSeq;
                     udp = _hostUdp;
@@ -1077,13 +1130,13 @@ namespace BoringNotchWin.Services
                 {
                     byte[] pkt = new byte[24];
                     Buffer.BlockCopy(prefix, 0, pkt, 0, 8);
-                    pkt[8] = 0x01;
+                    pkt[8] = 0x02; // Normalized absolute [0..1]
                     pkt[9] = (byte)((seq >> 24) & 0xFF);
                     pkt[10] = (byte)((seq >> 16) & 0xFF);
                     pkt[11] = (byte)((seq >> 8) & 0xFF);
                     pkt[12] = (byte)(seq & 0xFF);
-                    WriteBEFloat(dx, pkt, 13);
-                    WriteBEFloat(dy, pkt, 17);
+                    WriteBEFloat(nx, pkt, 13);
+                    WriteBEFloat(ny, pkt, 17);
                     try
                     {
                         udp.Send(pkt, pkt.Length, ep);
@@ -1095,9 +1148,9 @@ namespace BoringNotchWin.Services
                 if (tcpStream != null)
                 {
                     byte[] payload = new byte[8];
-                    WriteBEFloat(dx, payload, 0);
-                    WriteBEFloat(dy, payload, 4);
-                    await KvmWireConstants.SendFrameAsync(tcpStream, KvmWireConstants.MsgMouseMoveRelTcp, payload, _hostWriteLock, ct).ConfigureAwait(false);
+                    WriteBEFloat(nx, payload, 0);
+                    WriteBEFloat(ny, payload, 4);
+                    await KvmWireConstants.SendFrameAsync(tcpStream, KvmWireConstants.MsgMouseMoveAbsTcp, payload, _hostWriteLock, ct).ConfigureAwait(false);
                 }
             }
         }
@@ -1246,8 +1299,11 @@ namespace BoringNotchWin.Services
                         {
                             if (_hostConnected)
                             {
-                                _hostPendingDx += dx;
-                                _hostPendingDy += dy;
+                                float cdx = Math.Clamp(dx, -180, 180);
+                                float cdy = Math.Clamp(dy, -180, 180);
+                                _hostNormX = Math.Clamp(_hostNormX + cdx / _hostScreenW, 0f, 1f);
+                                _hostNormY = Math.Clamp(_hostNormY + cdy / _hostScreenH, 0f, 1f);
+                                _hostMouseDirty = true;
                             }
                         }
                         SetCursorPos(_centerX, _centerY);

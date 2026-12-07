@@ -34,6 +34,7 @@ namespace BoringNotchWin.Services
         public const byte MsgMouseWheel = 0x21;
         public const byte MsgKeyEvent = 0x22;
         public const byte MsgMouseMoveRelTcp = 0x23;
+        public const byte MsgMouseMoveAbsTcp = 0x24;
         public const byte MsgClipboardText = 0x30;
         public const byte MsgPing = 0x40;
         public const byte MsgPong = 0x41;
@@ -153,13 +154,23 @@ namespace BoringNotchWin.Services
         private bool _isRunning;
 
         // Dedicated desktop-aware SendInput worker thread (owns NO windows so SetThreadDesktop always succeeds!)
-        private readonly BlockingCollection<Action> _injectQueue = new(2048);
+        private readonly ConcurrentQueue<Action> _injectQueue = new();
+        private readonly AutoResetEvent _injectSignal = new(false);
+        private volatile bool _injectStopRequested;
         private Thread? _injectThread;
         private readonly HashSet<ushort> _heldHidKeys = new();
         private uint _heldButtonMask;
         private float _accumDx;
         private float _accumDy;
+        private readonly object _absMouseLock = new();
+        private float _curNormX = 0.5f;
+        private float _curNormY = 0.5f;
+        private float _targetNormX = 0.5f;
+        private float _targetNormY = 0.5f;
+        private bool _hasAbsTarget;
+        private bool _absInitialized;
         private DateTime _lastDesktopSwitchCheck = DateTime.MinValue;
+        private DateTime _lastMouseMoveUtc = DateTime.MinValue;
         private IntPtr _currentDesktopHandle = IntPtr.Zero;
 
         public event Action<List<KvmDiscoveredPeerRecord>>? PeersChanged;
@@ -235,7 +246,8 @@ namespace BoringNotchWin.Services
             try { _activeClient?.Close(); } catch { }
 
             EnqueueInject(ReleaseAllHeldInputsOnInjectorThread);
-            try { _injectQueue.CompleteAdding(); } catch { }
+            _injectStopRequested = true;
+            try { _injectSignal.Set(); } catch { }
             try { _injectThread?.Join(500); } catch { }
 
             try { _cts?.Dispose(); } catch { }
@@ -262,14 +274,34 @@ namespace BoringNotchWin.Services
 
         public async Task<bool> SendReleaseToActiveControllerAsync(int switchDisplayVcp, string reason)
         {
+            TcpClient? client;
             NetworkStream? stream;
+            bool wasControlled;
             lock (_stateLock)
             {
+                client = _activeClient;
                 stream = _activeStream;
+                wasControlled = !string.IsNullOrEmpty(_controlledByPeerId);
+                _activeClient = null;
+                _activeStream = null;
+                _controlledByPeerId = "";
+                _controlledByPeerName = "";
+                _activeUdpPrefix = Array.Empty<byte>();
             }
-            if (stream == null) return false;
-            byte[] payload = JsonSerializer.SerializeToUtf8Bytes(new { switchDisplayVcp, reason });
-            return await KvmWireConstants.SendFrameAsync(stream, KvmWireConstants.MsgReleaseRequest, payload, _activeWriteLock, CancellationToken.None).ConfigureAwait(false);
+            bool ok = false;
+            if (stream != null)
+            {
+                byte[] payload = JsonSerializer.SerializeToUtf8Bytes(new { switchDisplayVcp, reason });
+                ok = await KvmWireConstants.SendFrameAsync(stream, KvmWireConstants.MsgReleaseRequest, payload, _activeWriteLock, CancellationToken.None).ConfigureAwait(false);
+                try { await stream.FlushAsync().ConfigureAwait(false); } catch { }
+            }
+            try { client?.Close(); } catch { }
+            EnqueueInject(ReleaseAllHeldInputsOnInjectorThread);
+            if (wasControlled)
+            {
+                ControlledStateChanged?.Invoke("", "");
+            }
+            return ok;
         }
 
         public async Task SendClipboardToActiveControllerAsync(string text)
@@ -707,6 +739,7 @@ namespace BoringNotchWin.Services
                         {
                             case KvmWireConstants.MsgEnterControl:
                                 entered = true;
+                                lock (_absMouseLock) { _absInitialized = false; _hasAbsTarget = false; }
                                 ControlledStateChanged?.Invoke(authedPeerId, authedPeerName);
                                 ToastMessage?.Invoke($"{authedPeerName} 正在控制本机键鼠");
                                 break;
@@ -746,6 +779,15 @@ namespace BoringNotchWin.Services
                                     float dx = ReadBEFloat(payload, 0);
                                     float dy = ReadBEFloat(payload, 4);
                                     EnqueueInject(() => InjectMouseMoveOnThread(dx, dy));
+                                }
+                                break;
+
+                            case KvmWireConstants.MsgMouseMoveAbsTcp:
+                                if (payload.Length >= 8)
+                                {
+                                    float nx = ReadBEFloat(payload, 0);
+                                    float ny = ReadBEFloat(payload, 4);
+                                    SetAbsMouseTarget(nx, ny);
                                 }
                                 break;
 
@@ -825,7 +867,8 @@ namespace BoringNotchWin.Services
                 {
                     var res = await udp.ReceiveAsync(ct).ConfigureAwait(false);
                     byte[] buf = res.Buffer;
-                    if (buf.Length < 21 || buf[8] != 0x01) continue;
+                    if (buf.Length < 21 || (buf[8] != 0x01 && buf[8] != 0x02)) continue;
+                    byte kind = buf[8];
 
                     bool accepted = false;
                     lock (_stateLock)
@@ -850,9 +893,16 @@ namespace BoringNotchWin.Services
                     }
 
                     if (!accepted) continue;
-                    float dx = ReadBEFloat(buf, 13);
-                    float dy = ReadBEFloat(buf, 17);
-                    EnqueueInject(() => InjectMouseMoveOnThread(dx, dy));
+                    float v1 = ReadBEFloat(buf, 13);
+                    float v2 = ReadBEFloat(buf, 17);
+                    if (kind == 0x02)
+                    {
+                        SetAbsMouseTarget(v1, v2);
+                    }
+                    else
+                    {
+                        EnqueueInject(() => InjectMouseMoveOnThread(v1, v2));
+                    }
                 }
             }
             catch { }
@@ -868,6 +918,7 @@ namespace BoringNotchWin.Services
 
         private void StartInjectorThread()
         {
+            _injectStopRequested = false;
             _injectThread = new Thread(InjectorLoop)
             {
                 IsBackground = true,
@@ -879,20 +930,62 @@ namespace BoringNotchWin.Services
 
         private void EnqueueInject(Action action)
         {
-            if (!_injectQueue.IsAddingCompleted)
+            if (!_injectStopRequested)
             {
-                _injectQueue.TryAdd(action);
+                _injectQueue.Enqueue(action);
+                _injectSignal.Set();
             }
+        }
+
+        private void SetAbsMouseTarget(float nx, float ny)
+        {
+            float cx = Math.Clamp(nx, 0f, 1f);
+            float cy = Math.Clamp(ny, 0f, 1f);
+            lock (_absMouseLock)
+            {
+                _targetNormX = cx;
+                _targetNormY = cy;
+                if (!_absInitialized)
+                {
+                    _curNormX = cx;
+                    _curNormY = cy;
+                    _absInitialized = true;
+                }
+                _hasAbsTarget = true;
+            }
+            _lastMouseMoveUtc = DateTime.UtcNow;
+            _injectSignal.Set();
         }
 
         private void InjectorLoop()
         {
             try
             {
-                foreach (var act in _injectQueue.GetConsumingEnumerable())
+                EnsureActiveInputDesktop(force: true);
+                while (!_injectStopRequested)
                 {
-                    EnsureActiveInputDesktop(force: false);
-                    try { act(); } catch { }
+                    // Drain discrete actions (clicks, keys, wheel, release) immediately
+                    while (_injectQueue.TryDequeue(out var act))
+                    {
+                        try { act(); } catch { }
+                    }
+
+                    // 125Hz smooth micro-interpolation for normalized absolute mouse target
+                    bool needMoreSteps = StepAbsMouseSmoothOnThread();
+
+                    if (needMoreSteps)
+                    {
+                        _injectSignal.WaitOne(7);
+                    }
+                    else
+                    {
+                        _injectSignal.WaitOne(250);
+                        // Check for desktop switch (e.g. Win+L lock screen) ONLY while cursor is idle!
+                        if ((DateTime.UtcNow - _lastMouseMoveUtc).TotalMilliseconds > 800)
+                        {
+                            EnsureActiveInputDesktop(force: false);
+                        }
+                    }
                 }
             }
             catch { }
@@ -906,10 +999,93 @@ namespace BoringNotchWin.Services
             }
         }
 
+        private bool StepAbsMouseSmoothOnThread()
+        {
+            float tx, ty, cx, cy;
+            lock (_absMouseLock)
+            {
+                if (!_hasAbsTarget) return false;
+                tx = _targetNormX;
+                ty = _targetNormY;
+                cx = _curNormX;
+                cy = _curNormY;
+            }
+
+            float dx = tx - cx;
+            float dy = ty - cy;
+            float distSq = dx * dx + dy * dy;
+
+            float nextX, nextY;
+            bool done;
+            if (distSq < 0.00000025f || distSq > 0.12f)
+            {
+                nextX = tx;
+                nextY = ty;
+                done = true;
+            }
+            else
+            {
+                // Crisp exponential chase (zero overshoot, smooths 15-20ms Wi-Fi clumping into silky 125Hz motion)
+                const float alpha = 0.58f;
+                nextX = cx + dx * alpha;
+                nextY = cy + dy * alpha;
+                done = false;
+            }
+
+            lock (_absMouseLock)
+            {
+                _curNormX = nextX;
+                _curNormY = nextY;
+                if (done && _targetNormX == tx && _targetNormY == ty)
+                {
+                    _hasAbsTarget = false;
+                }
+            }
+
+            SendAbsMousePositionOnThread(nextX, nextY);
+            return !done;
+        }
+
+        private void SnapAbsMouseToTargetOnThread()
+        {
+            float tx, ty;
+            lock (_absMouseLock)
+            {
+                if (!_absInitialized) return;
+                tx = _targetNormX;
+                ty = _targetNormY;
+                _curNormX = tx;
+                _curNormY = ty;
+                _hasAbsTarget = false;
+            }
+            SendAbsMousePositionOnThread(tx, ty);
+        }
+
+        private void SendAbsMousePositionOnThread(float nx, float ny)
+        {
+            int absX = (int)Math.Round(Math.Clamp(nx, 0f, 1f) * 65535.0);
+            int absY = (int)Math.Round(Math.Clamp(ny, 0f, 1f) * 65535.0);
+            var input = new INPUT
+            {
+                type = INPUT_MOUSE,
+                U = new InputUnion
+                {
+                    mi = new MOUSEINPUT
+                    {
+                        dx = absX,
+                        dy = absY,
+                        dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                        dwExtraInfo = KvmWireConstants.SyntheticExtraInfo
+                    }
+                }
+            };
+            SendSingleInput(input);
+        }
+
         private void EnsureActiveInputDesktop(bool force)
         {
             var now = DateTime.UtcNow;
-            if (!force && (now - _lastDesktopSwitchCheck).TotalMilliseconds < 180) return;
+            if (!force && (now - _lastDesktopSwitchCheck).TotalMilliseconds < 2500) return;
             _lastDesktopSwitchCheck = now;
 
             IntPtr hDesk = OpenInputDesktop(0, false, DESKTOP_ALL_ACCESS);
@@ -970,6 +1146,9 @@ namespace BoringNotchWin.Services
 
         private void InjectMouseButtonOnThread(byte button, bool isDown)
         {
+            // Ensure cursor snaps to exact final coordinate before clicking!
+            SnapAbsMouseToTargetOnThread();
+
             uint bit = 1u << Math.Min(button, (byte)4);
             if (isDown) _heldButtonMask |= bit; else _heldButtonMask &= ~bit;
 
@@ -1104,6 +1283,8 @@ namespace BoringNotchWin.Services
         private const uint MOUSEEVENTF_XUP = 0x0100;
         private const uint MOUSEEVENTF_WHEEL = 0x0800;
         private const uint MOUSEEVENTF_HWHEEL = 0x01000;
+        private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+        private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
         private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
         private const uint KEYEVENTF_KEYUP = 0x0002;
         private const uint KEYEVENTF_SCANCODE = 0x0008;

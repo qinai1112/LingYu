@@ -212,21 +212,32 @@ struct MediaDeckView: View {
                         }
                         .buttonStyle(.plain)
                         .help("与 \(unpaired.deviceName) 配对建立跨机键鼠连接")
-                    } else if target != nil || kvm.isActiveSession {
+                    } else if kvm.isActiveSession {
                         Button {
-                            kvm.togglePrimaryControl()
+                            kvm.releaseControlOnly()
                         } label: {
-                            Text(kvm.isControllingRemote ? "归还" : (kvm.isBeingControlled ? "释放" : "接管"))
+                            Text(kvm.isControllingRemote ? "归还" : "释放")
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(kvm.isActiveSession ? .white : .green)
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 6.5)
                                 .padding(.vertical, 2.5)
-                                .background(
-                                    Capsule().fill(kvm.isActiveSession ? Color.green.opacity(0.75) : Color.green.opacity(0.18))
-                                )
+                                .background(Capsule().fill(Color.green.opacity(0.75)))
                         }
                         .buttonStyle(.plain)
-                        .help(kvm.isControllingRemote ? "立即归还本机键鼠（也可连按 3 次 Esc）" : "用本机键鼠控制对方电脑")
+                        .help(kvm.isControllingRemote ? "立即归还本机键鼠（也可连按 3 次 Esc）" : "释放对方对本机的键鼠控制")
+                    } else if target != nil {
+                        Button {
+                            kvm.startPrimaryControl()
+                        } label: {
+                            Text("接管")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(Color.green.opacity(0.18)))
+                        }
+                        .buttonStyle(.plain)
+                        .help(kvmLinkDisplaySwitch ? "用本机键鼠接管对方（同时自动切换显示器信号源）" : "用本机键鼠接管对方电脑（仅切键鼠）")
                     }
 
                     // Auto-link display switch toggle

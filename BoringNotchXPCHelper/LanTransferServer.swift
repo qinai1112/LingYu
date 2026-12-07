@@ -99,7 +99,7 @@ final class LanTransferServer {
     var saveDirectoryURL: URL {
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads", isDirectory: true)
-        return downloads.appendingPathComponent("BoringNotch快传", isDirectory: true)
+        return downloads.appendingPathComponent("灵屿快传", isDirectory: true)
     }
 
     func ensureSaveDirectoryPath() -> String {
@@ -1790,7 +1790,7 @@ final class LanTransferServer {
         <line x1="12" y1="3" x2="12" y2="15"></line>
       </svg>
       <div class="big">选择照片 / 视频 / 任意文件</div>
-      <div class="sub">自动保存到 Mac「下载 / BoringNotch快传」</div>
+      <div class="sub">自动保存到 Mac「下载 / 灵屿快传」</div>
     </label>
     <input id="fileInput" type="file" multiple style="display:none">
 

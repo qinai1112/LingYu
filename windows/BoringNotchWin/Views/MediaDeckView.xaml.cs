@@ -200,20 +200,30 @@ namespace BoringNotchWin.Views
                 KvmStatusText.Text = "跨机键鼠 · 待发现";
             }
 
-            // Action button
-            if (unpaired != null && target == null && !kvm.IsActiveSession)
+            // Action button — explicit Tag separates "release" vs "start" so a stale release click NEVER re-engages control!
+            if (kvm.IsActiveSession)
             {
                 KvmActionBtn.Visibility = Visibility.Visible;
+                KvmActionBtn.Tag = "release";
+                KvmActionBtn.Content = kvm.IsControllingRemote ? "归还" : "释放";
+                KvmActionBtn.Foreground = new SolidColorBrush(Colors.White);
+                KvmActionBtn.Background = new SolidColorBrush(Color.FromArgb(190, 34, 197, 94));
+            }
+            else if (unpaired != null && target == null)
+            {
+                KvmActionBtn.Visibility = Visibility.Visible;
+                KvmActionBtn.Tag = "start";
                 KvmActionBtn.Content = "配对";
                 KvmActionBtn.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
                 KvmActionBtn.Background = new SolidColorBrush(Color.FromArgb(46, 245, 158, 11));
             }
-            else if (target != null || kvm.IsActiveSession)
+            else if (target != null)
             {
                 KvmActionBtn.Visibility = Visibility.Visible;
-                KvmActionBtn.Content = kvm.IsControllingRemote ? "归还" : (kvm.IsBeingControlled ? "释放" : "接管");
-                KvmActionBtn.Foreground = new SolidColorBrush(kvm.IsActiveSession ? Colors.White : Color.FromRgb(74, 222, 128));
-                KvmActionBtn.Background = new SolidColorBrush(kvm.IsActiveSession ? Color.FromArgb(190, 34, 197, 94) : Color.FromArgb(46, 34, 197, 94));
+                KvmActionBtn.Tag = "start";
+                KvmActionBtn.Content = "接管";
+                KvmActionBtn.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                KvmActionBtn.Background = new SolidColorBrush(Color.FromArgb(46, 34, 197, 94));
             }
             else
             {
@@ -229,7 +239,14 @@ namespace BoringNotchWin.Views
 
         private void OnKvmActionClick(object sender, RoutedEventArgs e)
         {
-            KvmService.Shared.TogglePrimaryControl();
+            if (string.Equals(KvmActionBtn.Tag as string, "release", StringComparison.Ordinal))
+            {
+                KvmService.Shared.ReleaseControlOnly();
+            }
+            else
+            {
+                KvmService.Shared.StartPrimaryControl();
+            }
         }
 
         private void OnKvmLinkToggleClick(object sender, RoutedEventArgs e)

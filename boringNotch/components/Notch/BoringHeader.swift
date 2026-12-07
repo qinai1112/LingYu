@@ -70,15 +70,15 @@ struct BoringHeader: View {
                             .buttonStyle(PlainButtonStyle())
                         }
                         if kvmEnabled && (kvm.isActiveSession || kvm.primaryTargetPeer != nil || !kvm.discoveredPeers.isEmpty) {
-                            Button(action: {
-                                kvm.togglePrimaryControl()
-                            }) {
-                                if kvm.isActiveSession {
+                            if kvm.isActiveSession {
+                                Button(action: {
+                                    kvm.releaseControlOnly()
+                                }) {
                                     HStack(spacing: 4) {
                                         Circle()
                                             .fill(kvm.isControllingRemote ? Color.green : Color.cyan)
                                             .frame(width: 6, height: 6)
-                                        Text(kvm.isControllingRemote ? "正控对方" : "被控中")
+                                        Text(kvm.isControllingRemote ? "正控对方 · 归还" : "被控中 · 释放")
                                             .font(.system(size: 10, weight: .semibold))
                                             .foregroundColor(.white)
                                     }
@@ -93,7 +93,13 @@ struct BoringHeader: View {
                                             lineWidth: 0.7
                                         )
                                     )
-                                } else {
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                                .help(kvm.isControllingRemote ? "点击立即归还本机键鼠控制（也可连按 3 次 Esc）" : "当前正被对方键鼠控制 · 点击立即释放")
+                            } else {
+                                Button(action: {
+                                    kvm.startPrimaryControl()
+                                }) {
                                     let peerOnline = kvm.primaryTargetPeer.map { kvm.isPeerOnline($0.peerId) } ?? false
                                     Capsule()
                                         .fill(.black)
@@ -112,9 +118,9 @@ struct BoringHeader: View {
                                             }
                                         }
                                 }
+                                .buttonStyle(PlainButtonStyle())
+                                .help("一键接管局域网配对设备键鼠（联动开启时同步切显示器信号源）")
                             }
-                            .buttonStyle(PlainButtonStyle())
-                            .help(kvm.isControllingRemote ? "点击立即归还本机键鼠控制（也可连按 3 次 Esc）" : (kvm.isBeingControlled ? "当前正被对方键鼠控制 · 点击请求释放" : "一键切换键鼠控制局域网设备"))
                         }
 
                         Button(action: {

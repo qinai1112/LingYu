@@ -12,7 +12,8 @@ namespace BoringNotchWin.Services
         public static SettingsService Shared { get; } = new SettingsService();
 
         private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string RunValueName = "BoringNotchWin";
+        private const string RunValueName = "LingYu";
+        private const string LegacyRunValueName = "BoringNotchWin";
 
         private readonly string _settingsPath;
         private readonly JsonSerializerOptions _jsonOptions = new JsonSerializerOptions
@@ -26,9 +27,7 @@ namespace BoringNotchWin.Services
 
         private SettingsService()
         {
-            string appData = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "BoringNotch");
+            string appData = AppPaths.LocalDataDir;
             Directory.CreateDirectory(appData);
             _settingsPath = Path.Combine(appData, "settings.json");
 
@@ -67,7 +66,8 @@ namespace BoringNotchWin.Services
                 dirty = true;
             }
 
-            if (string.IsNullOrWhiteSpace(settings.TransferSaveDirectory))
+            if (string.IsNullOrWhiteSpace(settings.TransferSaveDirectory) ||
+                settings.TransferSaveDirectory.EndsWith("BoringNotch快传", StringComparison.OrdinalIgnoreCase))
             {
                 settings.TransferSaveDirectory = GetDefaultTransferDirectory();
                 dirty = true;
@@ -89,7 +89,7 @@ namespace BoringNotchWin.Services
             {
                 downloads = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             }
-            return Path.Combine(downloads, "BoringNotch快传");
+            return Path.Combine(downloads, "灵屿快传");
         }
 
         public string EnsureTransferSaveDirectory()
@@ -148,6 +148,7 @@ namespace BoringNotchWin.Services
 
                 if (enable)
                 {
+                    key.DeleteValue(LegacyRunValueName, throwOnMissingValue: false);
                     string? exePath = Process.GetCurrentProcess().MainModule?.FileName;
                     if (!string.IsNullOrWhiteSpace(exePath))
                     {
@@ -157,6 +158,7 @@ namespace BoringNotchWin.Services
                 else
                 {
                     key.DeleteValue(RunValueName, throwOnMissingValue: false);
+                    key.DeleteValue(LegacyRunValueName, throwOnMissingValue: false);
                 }
             }
             catch

@@ -519,7 +519,7 @@ struct ContentView: View {
 
             if kvmManager.isActiveSession {
                 Button {
-                    kvmManager.togglePrimaryControl()
+                    kvmManager.releaseControlOnly()
                 } label: {
                     Text(kvmManager.isControllingRemote ? "归还" : "释放")
                         .font(.system(size: 9.5, weight: .semibold))

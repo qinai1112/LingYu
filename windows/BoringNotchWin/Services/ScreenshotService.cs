@@ -38,10 +38,7 @@ namespace BoringNotchWin.Services
 
         private ScreenshotService()
         {
-            ScreenshotsDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "BoringNotch",
-                "Screenshots");
+            ScreenshotsDirectory = Path.Combine(AppPaths.LocalDataDir, "Screenshots");
             Directory.CreateDirectory(ScreenshotsDirectory);
             LoadSavedScreenshots();
         }

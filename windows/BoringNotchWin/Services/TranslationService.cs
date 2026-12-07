@@ -78,9 +78,7 @@ namespace BoringNotchWin.Services
 
         private TranslationService()
         {
-            string appData = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "BoringNotch");
+            string appData = AppPaths.LocalDataDir;
             Directory.CreateDirectory(appData);
             _historyPath = Path.Combine(appData, "translation_history.json");
             LoadHistory();

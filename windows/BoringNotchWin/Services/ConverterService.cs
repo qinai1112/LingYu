@@ -71,10 +71,7 @@ namespace BoringNotchWin.Services
 
         private ConverterService()
         {
-            _toolsDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "BoringNotch",
-                "tools");
+            _toolsDir = Path.Combine(AppPaths.LocalDataDir, "tools");
             _managedFfmpegPath = Path.Combine(_toolsDir, "ffmpeg.exe");
             RefreshFfmpegAvailability();
         }

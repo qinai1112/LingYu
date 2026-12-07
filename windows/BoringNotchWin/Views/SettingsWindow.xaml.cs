@@ -561,9 +561,7 @@ namespace BoringNotchWin.Views
         {
             try
             {
-                string dir = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "BoringNotch");
+                string dir = AppPaths.LocalDataDir;
                 Directory.CreateDirectory(dir);
                 Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
             }
@@ -598,6 +596,14 @@ namespace BoringNotchWin.Views
                     _ => 0
                 };
                 KvmLocalInputCombo.SelectedIndex = selIdx;
+
+                int remoteIdx = cfg.RemoteInputSource switch
+                {
+                    0x12 => 1,
+                    0x0F => 2,
+                    _ => 0
+                };
+                KvmRemoteInputCombo.SelectedIndex = remoteIdx;
 
                 bool svcRunning = kvm.IsUsingLockScreenService || KvmLockScreenHost.IsServiceRunning();
                 if (svcRunning)
@@ -651,23 +657,26 @@ namespace BoringNotchWin.Views
                     var capturedPeer = peer;
                     if (isTrusted)
                     {
-                        bool controllingThis = kvm.IsControllingRemote && string.Equals(kvm.ActivePeerId, peer.PeerId, StringComparison.OrdinalIgnoreCase);
+                        bool active = kvm.IsActiveSession;
+                        bool controlling = kvm.IsControllingRemote;
                         var btn = new Button
                         {
-                            Content = controllingThis ? "归还本机" : "接管键鼠",
+                            Content = active ? (controlling ? "归还本机" : "释放控制") : "接管键鼠",
                             Style = (Style)FindResource("NotchPillButton"),
                             Height = 25,
                             Padding = new Thickness(11, 0, 11, 0),
                             HorizontalAlignment = HorizontalAlignment.Right,
                             VerticalAlignment = VerticalAlignment.Center,
-                            Background = new SolidColorBrush(controllingThis ? Color.FromArgb(190, 34, 197, 94) : Color.FromArgb(46, 34, 197, 94)),
-                            Foreground = new SolidColorBrush(controllingThis ? Colors.White : Color.FromRgb(74, 222, 128)),
+                            Background = new SolidColorBrush(active ? Color.FromArgb(190, 34, 197, 94) : Color.FromArgb(46, 34, 197, 94)),
+                            Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(74, 222, 128)),
                             FontWeight = FontWeights.SemiBold
                         };
+                        bool isReleaseBtn = active;
                         btn.Click += (_, _) =>
                         {
-                            if (kvm.IsControllingRemote) kvm.StopControllingRemote();
-                            else if (kvm.Config.TrustedPeers.TryGetValue(capturedPeer.PeerId, out var tp)) kvm.StartControllingPeer(tp);
+                            if (isReleaseBtn) kvm.ReleaseControlOnly();
+                            else if (kvm.Config.TrustedPeers.TryGetValue(capturedPeer.PeerId, out var tp))
+                                kvm.StartControllingPeer(tp, waitForBoot: false, switchDisplayIfLinked: true);
                         };
                         row.Children.Add(btn);
                     }
@@ -768,6 +777,12 @@ namespace BoringNotchWin.Views
                 1 => 0x11,
                 2 => 0x12,
                 _ => 0x0F
+            };
+            cfg.RemoteInputSource = KvmRemoteInputCombo.SelectedIndex switch
+            {
+                1 => 0x12,
+                2 => 0x0F,
+                _ => 0x11
             };
             KvmService.Shared.SaveConfigAndNotify();
         }

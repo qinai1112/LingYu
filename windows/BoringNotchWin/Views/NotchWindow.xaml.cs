@@ -625,10 +625,11 @@ namespace BoringNotchWin.Views
                     KvmHeaderActiveDot.Visibility = Visibility.Visible;
                     KvmHeaderActiveDot.Fill = new SolidColorBrush(controlling ? Color.FromRgb(34, 197, 94) : Color.FromRgb(56, 189, 248));
                     KvmHeaderLabel.Visibility = Visibility.Visible;
-                    KvmHeaderLabel.Text = controlling ? "正控对方" : "被控中";
+                    KvmHeaderLabel.Text = controlling ? "正控对方 · 归还" : "被控中 · 释放";
+                    KvmHeaderBtn.Tag = "release";
                     KvmHeaderBtn.Padding = new Thickness(8, 0, 8, 0);
                     KvmHeaderBtn.Background = new SolidColorBrush(controlling ? Color.FromArgb(82, 34, 197, 94) : Color.FromArgb(72, 56, 189, 248));
-                    KvmHeaderBtn.ToolTip = controlling ? "点击立即归还本机键鼠（也可连按 3 次 Esc）" : "当前正被对方键鼠控制 · 点击请求释放";
+                    KvmHeaderBtn.ToolTip = controlling ? "点击立即归还本机键鼠（也可连按 3 次 Esc）" : "当前正被对方键鼠控制 · 点击立即释放";
                 }
                 else
                 {
@@ -639,10 +640,11 @@ namespace BoringNotchWin.Views
                     KvmHeaderOnlineDot.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
                     KvmHeaderActiveDot.Visibility = Visibility.Collapsed;
                     KvmHeaderLabel.Visibility = Visibility.Collapsed;
+                    KvmHeaderBtn.Tag = "start";
                     KvmHeaderBtn.Padding = new Thickness(0);
                     KvmHeaderBtn.Background = Brushes.Transparent;
                     KvmHeaderBtn.ToolTip = primary != null
-                        ? $"点击用本机键鼠控制「{primary.DeviceName}」"
+                        ? $"点击用本机键鼠接管「{primary.DeviceName}」（联动开启时自动切显示器）"
                         : "点击配对局域网跨机键鼠设备";
                 }
             }
@@ -983,13 +985,20 @@ namespace BoringNotchWin.Views
 
         private void OnKvmHeaderClick(object sender, RoutedEventArgs e)
         {
-            KvmService.Shared.TogglePrimaryControl();
+            if (string.Equals(KvmHeaderBtn.Tag as string, "release", StringComparison.Ordinal))
+            {
+                KvmService.Shared.ReleaseControlOnly();
+            }
+            else
+            {
+                KvmService.Shared.StartPrimaryControl();
+            }
         }
 
         private void OnClosedKvmBtnClick(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
-            KvmService.Shared.TogglePrimaryControl();
+            KvmService.Shared.ReleaseControlOnly();
         }
 
         private void OnCollapseClick(object sender, RoutedEventArgs e) => SetExpanded(false);

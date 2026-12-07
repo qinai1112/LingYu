@@ -126,7 +126,7 @@ jobs:
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           TITLE="${{ github.event.inputs.title || format('灵屿 LingYu {0}', github.event.inputs.tag || github.ref_name) }}"
-          NOTES="## 灵屿 LingYu 双端中文安装包\n\n- **macOS (Apple Silicon arm64)**：下载 \`LingYu-macOS-arm64.dmg\`，打开后把「灵屿」拖入「应用程序」文件夹即可。\n- **Windows 11/10 (x64 中文安装版)**：下载 \`LingYu-Windows-x64-Setup.exe\` 双击一键中文向导安装。\n- **Windows 11/10 (x64 绿色便携版)**：下载 \`LingYu-Windows-x64-Portable.zip\` 解压双击 \`BoringNotchWin.exe\` 直接运行。"
+          NOTES="## 灵屿 LingYu 双端中文安装包\n\n- **macOS (Apple Silicon arm64)**：下载 \`LingYu-macOS-arm64.dmg\`，打开后把「灵屿」拖入「应用程序」文件夹即可。\n- **Windows 11/10 (x64 中文安装版)**：下载 \`LingYu-Windows-x64-Setup.exe\` 双击一键中文向导安装。\n- **Windows 11/10 (x64 绿色便携版)**：下载 \`LingYu-Windows-x64-Portable.zip\` 解压双击 \`LingYu.exe\` 直接运行。"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" artifacts/release-macos/* artifacts/release-windows/* --clobber
           else

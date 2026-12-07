@@ -219,6 +219,7 @@ private enum KvmWire {
     static let msgMouseWheel: UInt8 = 0x21
     static let msgKeyEvent: UInt8 = 0x22
     static let msgMouseMoveRelTcp: UInt8 = 0x23
+    static let msgMouseMoveAbsTcp: UInt8 = 0x24
     static let msgClipboardText: UInt8 = 0x30
     static let msgPing: UInt8 = 0x40
     static let msgPong: UInt8 = 0x41
@@ -319,8 +320,11 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
     private var hostUdpFD: Int32 = -1
     private var hostSessionPrefix: [UInt8] = []
     private var hostUdpSeq: UInt32 = 0
-    private var hostPendingDx: Float = 0
-    private var hostPendingDy: Float = 0
+    private var hostNormX: Float = 0.5
+    private var hostNormY: Float = 0.5
+    private var hostScreenW: Float = 1920.0
+    private var hostScreenH: Float = 1080.0
+    private var hostMouseDirty: Bool = false
     private var hostUdpFlushTimer: DispatchSourceTimer?
     private var hostHeartbeatTimer: DispatchSourceTimer?
     private var hostReconnectGeneration: Int = 0
@@ -976,6 +980,13 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                     injectMouseMoveRel(dx: dx, dy: dy)
                 }
 
+            case KvmWire.msgMouseMoveAbsTcp:
+                if payload.count >= 8 {
+                    let nx = readBEFloat32(payload, offset: 0)
+                    let ny = readBEFloat32(payload, offset: 4)
+                    injectMouseMoveAbs(nx: nx, ny: ny)
+                }
+
             case KvmWire.msgKeyEvent:
                 if payload.count >= 3 {
                     let hid = readBEUInt16(payload, offset: 0)
@@ -1018,10 +1029,11 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         let req = try? JSONDecoder().decode(ReleaseRequestMsg.self, from: payload)
         let reason = req?.reason ?? "remote"
         let vcp = req?.switchDisplayVcp ?? 0
-        stopHostControl(sendLeave: false, switchBackVcp: vcp > 0 ? vcp : nil)
+        // Always send LEAVE_CONTROL confirmation back so both sides converge to Idle in 0ms!
+        stopHostControl(sendLeave: true, switchBackVcp: vcp > 0 ? vcp : nil)
         if reason == "shutdown" {
             onToast?("对方已关机 · 键鼠与显示器已自动切回本机")
-        } else {
+        } else if reason != "takeover" {
             onToast?("已切回本机键鼠控制")
         }
     }
@@ -1071,7 +1083,8 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                     usleep(10_000)
                     continue
                 }
-                guard n >= 21, buf[8] == 0x01, let self else { continue }
+                guard n >= 21, (buf[8] == 0x01 || buf[8] == 0x02), let self else { continue }
+                let kind = buf[8]
                 self.lock.lock()
                 let prefix = self.incomingSessionPrefix
                 let active = self.incomingTcpFD >= 0 && prefix.count == 8
@@ -1091,20 +1104,20 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                 self.lock.unlock()
                 guard match else { continue }
 
-                let dxBits = (UInt32(buf[13]) << 24) | (UInt32(buf[14]) << 16) | (UInt32(buf[15]) << 8) | UInt32(buf[16])
-                let dyBits = (UInt32(buf[17]) << 24) | (UInt32(buf[18]) << 16) | (UInt32(buf[19]) << 8) | UInt32(buf[20])
-                self.injectMouseMoveRel(dx: Float(bitPattern: dxBits), dy: Float(bitPattern: dyBits))
+                let v1Bits = (UInt32(buf[13]) << 24) | (UInt32(buf[14]) << 16) | (UInt32(buf[15]) << 8) | UInt32(buf[16])
+                let v2Bits = (UInt32(buf[17]) << 24) | (UInt32(buf[18]) << 16) | (UInt32(buf[19]) << 8) | UInt32(buf[20])
+                if kind == 0x02 {
+                    self.injectMouseMoveAbs(nx: Float(bitPattern: v1Bits), ny: Float(bitPattern: v2Bits))
+                } else {
+                    self.injectMouseMoveRel(dx: Float(bitPattern: v1Bits), dy: Float(bitPattern: v2Bits))
+                }
             }
         }
     }
 
     // MARK: - macOS Client Input Injection (When Windows Controls Mac)
 
-    private func clampToAllDisplays(_ pt: CGPoint) -> CGPoint {
-        var minX: CGFloat = 0
-        var minY: CGFloat = 0
-        var maxX: CGFloat = 1920
-        var maxY: CGFloat = 1080
+    private func unionDisplayBounds() -> CGRect {
         var displayCount: UInt32 = 0
         var displays = [CGDirectDisplayID](repeating: 0, count: 8)
         if CGGetActiveDisplayList(8, &displays, &displayCount) == .success, displayCount > 0 {
@@ -1112,15 +1125,53 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
             for i in 1..<Int(displayCount) {
                 unionRect = unionRect.union(CGDisplayBounds(displays[i]))
             }
-            minX = unionRect.minX
-            minY = unionRect.minY
-            maxX = unionRect.maxX - 1
-            maxY = unionRect.maxY - 1
+            return unionRect
         }
+        return CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    }
+
+    private func clampToAllDisplays(_ pt: CGPoint) -> CGPoint {
+        let unionRect = unionDisplayBounds()
         return CGPoint(
-            x: max(minX, min(maxX, pt.x)),
-            y: max(minY, min(maxY, pt.y))
+            x: max(unionRect.minX, min(unionRect.maxX - 1, pt.x)),
+            y: max(unionRect.minY, min(unionRect.maxY - 1, pt.y))
         )
+    }
+
+    private func injectMouseMoveAbs(nx: Float, ny: Float) {
+        let clampedX = CGFloat(max(0, min(1, nx)))
+        let clampedY = CGFloat(max(0, min(1, ny)))
+        let bounds = unionDisplayBounds()
+        let next = CGPoint(
+            x: bounds.minX + clampedX * max(1, bounds.width - 1),
+            y: bounds.minY + clampedY * max(1, bounds.height - 1)
+        )
+
+        lock.lock()
+        let prev = injectedCursorPos
+        injectedCursorPos = next
+        let btnMask = injectedButtonMask
+        lock.unlock()
+
+        let evType: CGEventType
+        let btn: CGMouseButton
+        if (btnMask & 1) != 0 {
+            evType = .leftMouseDragged; btn = .left
+        } else if (btnMask & 2) != 0 {
+            evType = .rightMouseDragged; btn = .right
+        } else if (btnMask & 4) != 0 {
+            evType = .otherMouseDragged; btn = .center
+        } else {
+            evType = .mouseMoved; btn = .left
+        }
+
+        CGWarpMouseCursorPosition(next)
+        if let ev = CGEvent(mouseEventSource: nil, mouseType: evType, mouseCursorPosition: next, mouseButton: btn) {
+            ev.setIntegerValueField(.eventSourceUserData, value: KvmHidMap.syntheticEventTag)
+            ev.setDoubleValueField(.mouseEventDeltaX, value: Double(next.x - prev.x))
+            ev.setDoubleValueField(.mouseEventDeltaY, value: Double(next.y - prev.y))
+            ev.post(tap: .cghidEventTap)
+        }
     }
 
     private func injectMouseMoveRel(dx: Float, dy: Float) {
@@ -1305,6 +1356,10 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
             return
         }
 
+        let mainBounds = CGDisplayBounds(CGMainDisplayID())
+        let scrW = Float(max(800, mainBounds.width))
+        let scrH = Float(max(600, mainBounds.height))
+
         lock.lock()
         hostReconnectGeneration += 1
         let gen = hostReconnectGeneration
@@ -1316,6 +1371,11 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         hostTargetIP = targetIP
         hostTargetTcpPort = peer.tcpPort > 0 ? peer.tcpPort : Int(KvmWire.tcpPort)
         hostTargetUdpPort = peer.udpPort > 0 ? peer.udpPort : Int(KvmWire.udpPort)
+        hostScreenW = scrW
+        hostScreenH = scrH
+        hostNormX = 0.5
+        hostNormY = 0.5
+        hostMouseDirty = true
         recentEscTimes.removeAll()
         lock.unlock()
 
@@ -1338,8 +1398,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         let flushTmr = hostUdpFlushTimer; hostUdpFlushTimer = nil
         let hbTmr = hostHeartbeatTimer; hostHeartbeatTimer = nil
         hostSessionPrefix = []
-        hostPendingDx = 0
-        hostPendingDy = 0
+        hostMouseDirty = false
         lock.unlock()
 
         flushTmr?.cancel()
@@ -1361,15 +1420,29 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         }
     }
 
-    /// Ask the peer that is currently controlling THIS Mac to release control back to itself (e.g. Mac user clicked DP).
+    /// Ask the peer that is currently controlling THIS Mac to release control back to itself,
+    /// AND immediately drop the local incoming session so Mac's UI transitions to Idle in 0ms!
     func requestRemoteRelease(switchBackVcp: Int, reason: String) {
         lock.lock()
         let inFD = incomingTcpFD
+        let wasControlled = inFD >= 0
+        incomingTcpFD = -1
+        incomingPeerId = ""
+        incomingPeerName = ""
+        incomingSessionPrefix = []
         lock.unlock()
-        guard inFD >= 0 else { return }
-        let msg = ReleaseRequestMsg(switchDisplayVcp: switchBackVcp, reason: reason)
-        if let data = try? JSONEncoder().encode(msg) {
-            _ = sendFrame(fd: inFD, type: KvmWire.msgReleaseRequest, payload: data)
+
+        if inFD >= 0 {
+            let msg = ReleaseRequestMsg(switchDisplayVcp: switchBackVcp, reason: reason)
+            if let data = try? JSONEncoder().encode(msg) {
+                _ = sendFrame(fd: inFD, type: KvmWire.msgReleaseRequest, payload: data)
+            }
+            Darwin.shutdown(inFD, SHUT_RDWR)
+            Darwin.close(inFD)
+        }
+        releaseAllInjectedInputs()
+        if wasControlled {
+            onPhaseChanged?(.idle)
         }
     }
 
@@ -1598,14 +1671,13 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
             lock.unlock()
             return
         }
-        let dx = hostPendingDx
-        let dy = hostPendingDy
-        if dx == 0 && dy == 0 {
+        if !hostMouseDirty {
             lock.unlock()
             return
         }
-        hostPendingDx = 0
-        hostPendingDy = 0
+        hostMouseDirty = false
+        let nx = hostNormX
+        let ny = hostNormY
         hostUdpSeq &+= 1
         let seq = hostUdpSeq
         let udpFD = hostUdpFD
@@ -1616,13 +1688,13 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         if udpFD >= 0 && prefix.count == 8 {
             var pkt = [UInt8](repeating: 0, count: 24)
             for i in 0..<8 { pkt[i] = prefix[i] }
-            pkt[8] = 0x01
+            pkt[8] = 0x02 // Normalized absolute cursor [0..1] -> zero double-acceleration, zero drift!
             pkt[9] = UInt8((seq >> 24) & 0xFF)
             pkt[10] = UInt8((seq >> 16) & 0xFF)
             pkt[11] = UInt8((seq >> 8) & 0xFF)
             pkt[12] = UInt8(seq & 0xFF)
-            writeBEFloat32(dx, into: &pkt, offset: 13)
-            writeBEFloat32(dy, into: &pkt, offset: 17)
+            writeBEFloat32(nx, into: &pkt, offset: 13)
+            writeBEFloat32(ny, into: &pkt, offset: 17)
             let sent = pkt.withUnsafeBytes { Darwin.send(udpFD, $0.baseAddress!, 24, 0) }
             if sent == 24 { return }
         }
@@ -1630,9 +1702,9 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         // TCP fallback if UDP socket unavailable
         if tcpFD >= 0 {
             var payload = [UInt8](repeating: 0, count: 8)
-            writeBEFloat32(dx, into: &payload, offset: 0)
-            writeBEFloat32(dy, into: &payload, offset: 4)
-            _ = sendFrame(fd: tcpFD, type: KvmWire.msgMouseMoveRelTcp, payload: Data(payload))
+            writeBEFloat32(nx, into: &payload, offset: 0)
+            writeBEFloat32(ny, into: &payload, offset: 4)
+            _ = sendFrame(fd: tcpFD, type: KvmWire.msgMouseMoveAbsTcp, payload: Data(payload))
         }
     }
 
@@ -1761,12 +1833,16 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         switch type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             if connected {
-                let dx = Float(event.getDoubleValueField(.mouseEventDeltaX))
-                let dy = Float(event.getDoubleValueField(.mouseEventDeltaY))
-                if dx != 0 || dy != 0 {
+                let rawDx = Float(event.getDoubleValueField(.mouseEventDeltaX))
+                let rawDy = Float(event.getDoubleValueField(.mouseEventDeltaY))
+                if rawDx != 0 || rawDy != 0 {
+                    // Clamp extreme single-event spikes and map 1:1 in normalized display space
+                    let dx = max(-160, min(160, rawDx))
+                    let dy = max(-160, min(160, rawDy))
                     lock.lock()
-                    hostPendingDx += dx
-                    hostPendingDy += dy
+                    hostNormX = max(0, min(1, hostNormX + dx / hostScreenW))
+                    hostNormY = max(0, min(1, hostNormY + dy / hostScreenH))
+                    hostMouseDirty = true
                     lock.unlock()
                 }
             }
@@ -2177,28 +2253,45 @@ final class KvmManager: ObservableObject {
         syncConfigToEngine()
     }
 
-    func togglePrimaryControl() {
-        switch phase {
-        case .controlling, .waitingBoot:
-            stopControllingRemote()
-        case .controlledBy:
-            engine.requestRemoteRelease(switchBackVcp: 0, reason: "user_button")
-        case .idle:
-            if let target = primaryTargetPeer {
-                startControlling(trustedPeer: target, waitForBoot: false)
-            } else if let firstDiscovered = discoveredPeers.first {
-                pairWithPeer(firstDiscovered)
-            } else {
-                showToast("未发现可配对的局域网灵屿设备")
-                engine.probePeersNow()
-            }
+    /// Pure Start action (called ONLY by explicit "接管" buttons — never confused with Release!).
+    func startPrimaryControl() {
+        guard phase == .idle else { return }
+        if let target = primaryTargetPeer {
+            startControlling(trustedPeer: target, waitForBoot: !isPeerOnline(target.peerId), switchDisplayIfLinked: true)
+        } else if let firstDiscovered = discoveredPeers.first {
+            pairWithPeer(firstDiscovered)
+        } else {
+            showToast("未发现可配对的局域网灵屿设备")
+            engine.probePeersNow()
         }
     }
 
-    func startControlling(trustedPeer: KvmTrustedPeer, waitForBoot: Bool = false) {
+    /// Pure Release action (called by every "归还 / 释放" button — can NEVER accidentally re-engage control!).
+    func releaseControlOnly() {
+        switch phase {
+        case .controlling, .waitingBoot:
+            let backVcp = Defaults[.kvmLinkDisplaySwitch] ? Defaults[.kvmLocalInputSource] : nil
+            stopControllingRemote(switchDisplayBackVcp: backVcp)
+        case .controlledBy:
+            engine.requestRemoteRelease(switchBackVcp: 0, reason: "user_button")
+        case .idle:
+            // Already idle — do nothing! Prevents stale UI button from accidentally starting control.
+            break
+        }
+    }
+
+    func startControlling(trustedPeer: KvmTrustedPeer, waitForBoot: Bool = false, switchDisplayIfLinked: Bool = true) {
         Defaults[.kvmPreferredPeerId] = trustedPeer.peerId
         let liveIP = discoveredPeers.first(where: { $0.peerId == trustedPeer.peerId })?.ip
         engine.startHostControl(peer: trustedPeer, liveIP: liveIP, waitForBoot: waitForBoot)
+        if switchDisplayIfLinked && Defaults[.kvmLinkDisplaySwitch] {
+            let remoteVcp = Defaults[.kvmRemoteInputSource]
+            if remoteVcp > 0 {
+                Task { @MainActor in
+                    _ = await XPCHelperClient.shared.setExternalDisplayInputSource(remoteVcp)
+                }
+            }
+        }
     }
 
     func stopControllingRemote(switchDisplayBackVcp: Int? = nil) {
@@ -2221,16 +2314,17 @@ final class KvmManager: ObservableObject {
         }
 
         // Switching away to another computer's input (e.g. Mac HDMI 1 -> Windows DP)
+        Defaults[.kvmRemoteInputSource] = targetVcp
         if isBeingControlled {
-            // Remote was controlling Mac -> simply ask remote to reclaim its own mouse/keyboard!
+            // Remote was controlling Mac -> immediately release remote back to itself!
             engine.requestRemoteRelease(switchBackVcp: 0, reason: "display_switch")
             return
         }
 
         guard let target = primaryTargetPeer else { return }
         let online = isPeerOnline(target.peerId)
-        // Even if Windows is still booting into Lock Screen (offline right now), start silent-reconnect waitForBoot mode!
-        startControlling(trustedPeer: target, waitForBoot: !online)
+        // Monitor DDC is already being switched by MediaDeckManager.selectInputSource -> switchDisplayIfLinked: false
+        startControlling(trustedPeer: target, waitForBoot: !online, switchDisplayIfLinked: false)
     }
 
     // MARK: - Clipboard Sync Loop

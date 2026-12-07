@@ -79,10 +79,7 @@ namespace BoringNotchWin.Services
 
         private ScreenRecorderService()
         {
-            RecordingsDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "BoringNotch",
-                "Recordings");
+            RecordingsDirectory = Path.Combine(AppPaths.LocalDataDir, "Recordings");
             Directory.CreateDirectory(RecordingsDirectory);
 
             ConverterService.Shared.StateChanged += () =>

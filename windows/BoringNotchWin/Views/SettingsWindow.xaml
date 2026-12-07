@@ -70,7 +70,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <TextBlock DockPanel.Dock="Bottom" Text="v4.0 · 灵屿跨机键鼠完整版" FontFamily="{StaticResource NotchFont}"
+                <TextBlock DockPanel.Dock="Bottom" Text="v4.1 · 灵屿跨机键鼠丝滑版" FontFamily="{StaticResource NotchFont}"
                            FontSize="9.5" Foreground="#66FFFFFF" Margin="8,8,0,0"/>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -719,8 +719,8 @@
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
                                 <StackPanel Margin="0,0,58,0">
-                                    <TextBlock Text="切换显示器信号源时自动联动键鼠" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="在视听台点击 HDMI 1 / DP 切换信号源时，自动归还或转交键鼠控制权" Style="{StaticResource RowSubtitle}"/>
+                                    <TextBlock Text="单显示器信号源双向联动" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="点「接管/归还」或点「HDMI 1 / DP」时，显示器信号源与键鼠自动同步切换；双显示器可关闭" Style="{StaticResource RowSubtitle}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <CheckBox x:Name="KvmLinkDisplayCheck" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="OnKvmSettingChanged" Unchecked="OnKvmSettingChanged"/>
                             </Grid>
@@ -728,12 +728,24 @@
                             <Grid>
                                 <StackPanel Margin="0,0,160,0">
                                     <TextBlock Text="本机对应的显示器输入源" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="用于判断何时切回本机画面、何时切换至另一台电脑" Style="{StaticResource RowSubtitle}"/>
+                                    <TextBlock Text="归还本机控制权时自动切回此接口" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <ComboBox x:Name="KvmLocalInputCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnKvmSettingChanged">
                                     <ComboBoxItem Content="DP（Windows 默认）" Tag="15"/>
                                     <ComboBoxItem Content="HDMI 1" Tag="17"/>
                                     <ComboBoxItem Content="HDMI 2" Tag="18"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,160,0">
+                                    <TextBlock Text="目标电脑对应的显示器输入源" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="点「接管」时同步把显示器切换到此接口" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="KvmRemoteInputCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnKvmSettingChanged">
+                                    <ComboBoxItem Content="HDMI 1（Mac 默认）" Tag="17"/>
+                                    <ComboBoxItem Content="HDMI 2" Tag="18"/>
+                                    <ComboBoxItem Content="DP" Tag="15"/>
                                 </ComboBox>
                             </Grid>
                         </StackPanel>
@@ -844,7 +856,7 @@
                         <StackPanel HorizontalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="64" Height="64" Margin="0,4,0,10"/>
                             <TextBlock Text="灵屿 · LingYu" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Windows 桌面灵动岛 · v4.0 跨机键鼠完整版" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                            <TextBlock Text="Windows 桌面灵动岛 · v4.1 跨机键鼠丝滑版" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
                                        Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                             <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;局域网协议：BORING_NOTCH_PEER_V1 &amp; LINGYU_KVM_V1 · 支持锁屏输入与全显卡硬编录屏"
                                        FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#A0FFFFFF"
