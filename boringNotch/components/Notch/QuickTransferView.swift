@@ -17,6 +17,8 @@ struct QuickTransferView: View {
     @ObservedObject var manager = QuickTransferManager.shared
 
     @State private var isDropTargeted: Bool = false
+    @State private var hoveredPeerDropId: String? = nil
+    @State private var isQrDropTargeted: Bool = false
     @State private var copiedItemId: String? = nil
 
     var body: some View {
@@ -210,7 +212,9 @@ struct QuickTransferView: View {
                         )
                 )
 
-            if manager.isComposingText {
+            if let pending = manager.pendingPayload {
+                targetPickerPane(pending)
+            } else if manager.isComposingText {
                 inlineTextComposer
             } else if !manager.isRunning {
                 serverOffPlaceholder
@@ -269,54 +273,201 @@ struct QuickTransferView: View {
         .padding(8)
     }
 
+    private func targetPickerPane(_ payload: PendingTransferPayload) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.effectiveAccent)
+
+                VStack(alignment: .leading, spacing: 0.5) {
+                    Text(payload.headerPrompt)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(payload.summaryTitle)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.gray)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    manager.cancelPendingPayload()
+                } label: {
+                    Text("取消")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color.white.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            ScrollView(.vertical) {
+                VStack(spacing: 4) {
+                    ForEach(manager.sortedPeers) { peer in
+                        let trusted = manager.isPeerTrusted(peer)
+                        let tint: Color = trusted ? .cyan : .orange
+                        Button {
+                            manager.confirmPendingPayload(to: peer)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: trusted ? "bolt.shield.fill" : "bolt.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(tint)
+
+                                Text(peer.deviceName)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 4)
+
+                                Text(trusted ? "已配对" : "未配对")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(trusted ? Color.green : Color.orange)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill((trusted ? Color.green : Color.orange).opacity(0.18)))
+
+                                Text(peer.platformBadge)
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.9))
+                                    .padding(.horizontal, 4.5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.black.opacity(0.32)))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(tint.opacity(trusted ? 0.22 : 0.14))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(tint.opacity(trusted ? 0.58 : 0.42), lineWidth: 0.8)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        manager.confirmPendingPayloadToWeb()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "qrcode")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.85))
+
+                            Text("仅放入手机扫码页")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.9))
+
+                            Spacer(minLength: 4)
+
+                            Text("网页")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(.gray)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.white.opacity(0.08)))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.white.opacity(0.07))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .scrollIndicators(.never)
+        }
+        .padding(7)
+    }
+
     private var activeQRAndDropPane: some View {
-        VStack(spacing: 5) {
-            if !manager.peers.isEmpty {
+        let orderedPeers = manager.sortedPeers
+        return VStack(spacing: 5) {
+            if !orderedPeers.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
-                        ForEach(manager.peers) { peer in
+                        ForEach(orderedPeers) { peer in
+                            let trusted = manager.isPeerTrusted(peer)
+                            let isHovering = (hoveredPeerDropId == peer.id)
+                            let baseTint: Color = trusted ? .cyan : .orange
                             Button {
                                 manager.openFilePicker(for: peer)
                             } label: {
                                 HStack(spacing: 3) {
-                                    Image(systemName: "bolt.fill")
+                                    Image(systemName: trusted ? "bolt.shield.fill" : "bolt.fill")
                                         .font(.system(size: 8.5, weight: .bold))
-                                    Text("直传 \(peer.deviceName)")
+                                        .foregroundStyle(isHovering ? .white : (trusted ? .cyan : .orange))
+                                    Text(peer.deviceName)
                                         .font(.system(size: 9.5, weight: .semibold))
                                         .lineLimit(1)
                                     Text(peer.platformBadge)
                                         .font(.system(size: 8, weight: .bold))
                                         .padding(.horizontal, 4)
                                         .padding(.vertical, 0.5)
-                                        .background(Capsule().fill(Color.black.opacity(0.28)))
+                                        .background(Capsule().fill(Color.black.opacity(0.3)))
                                 }
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
+                                .padding(.horizontal, 7.5)
+                                .padding(.vertical, 3.5)
                                 .background(
                                     Capsule()
-                                        .fill(Color.cyan.opacity(0.26))
-                                        .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.55), lineWidth: 0.7))
+                                        .fill(baseTint.opacity(isHovering ? 0.58 : (trusted ? 0.26 : 0.18)))
+                                        .overlay(
+                                            Capsule().strokeBorder(
+                                                isHovering ? Color.white.opacity(0.95) : baseTint.opacity(trusted ? 0.62 : 0.48),
+                                                lineWidth: isHovering ? 1.2 : 0.75
+                                            )
+                                        )
                                 )
+                                .scaleEffect(isHovering ? 1.04 : 1.0)
+                                .animation(.easeOut(duration: 0.12), value: isHovering)
                             }
                             .buttonStyle(.plain)
-                            .help("点击选文件（或直接拖文件到此按钮）免扫码直传给 \(peer.deviceName)")
-                            .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: nil) { providers in
+                            .help("点击选文件（或直接拖文件到此胶囊）免扫码直传给 \(peer.deviceName)\(trusted ? "（已配对）" : "（未配对）")")
+                            .onDrop(
+                                of: [.fileURL, .image, .item, .data],
+                                isTargeted: Binding(
+                                    get: { hoveredPeerDropId == peer.id },
+                                    set: { targeted in
+                                        if targeted {
+                                            hoveredPeerDropId = peer.id
+                                        } else if hoveredPeerDropId == peer.id {
+                                            hoveredPeerDropId = nil
+                                        }
+                                    }
+                                )
+                            ) { providers in
                                 vm.dropEvent = true
+                                hoveredPeerDropId = nil
                                 return manager.handleDroppedProviders(providers, forPeer: peer)
                             }
                         }
                     }
                 }
                 .scrollIndicators(.never)
-                .frame(height: 20)
+                .frame(height: 23)
             }
 
             HStack(spacing: 8) {
-                // Left sub-column: crisp QR code (tap to pop up large floating QR)
+                // Left sub-column: crisp QR code (tap to pop up large floating QR, or drop files directly for Phone Web!)
                 VStack(spacing: 2) {
                     if let qr = manager.qrImage {
-                        let qrDim: CGFloat = manager.peers.isEmpty ? 82 : 66
+                        let qrDim: CGFloat = orderedPeers.isEmpty ? 82 : 65
                         Button {
                             manager.showLargeQRPopup()
                         } label: {
@@ -328,37 +479,46 @@ struct QuickTransferView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7)
+                                        .strokeBorder(
+                                            isQrDropTargeted ? Color.effectiveAccent : Color.white.opacity(0.22),
+                                            lineWidth: isQrDropTargeted ? 2 : 0.7
+                                        )
                                 )
                         }
                         .buttonStyle(.plain)
-                        .help("点击弹出放大二维码，方便远距离扫码")
+                        .help("点击放大二维码；直接拖文件到二维码可仅共享给手机扫码下载")
+                        .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isQrDropTargeted) { providers in
+                            vm.dropEvent = true
+                            return manager.handleDroppedProvidersForWeb(providers)
+                        }
                     } else {
                         ProgressView()
                             .controlSize(.small)
-                            .frame(width: 66, height: 66)
+                            .frame(width: 65, height: 65)
                     }
 
-                    Text("点码放大 · 扫码连")
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(.gray)
+                    Text(isQrDropTargeted ? "松手供扫码" : "点码放大 · 拖码供扫")
+                        .font(.system(size: 8.2))
+                        .foregroundStyle(isQrDropTargeted ? Color.effectiveAccent : .gray)
                         .lineLimit(1)
                 }
 
                 // Right sub-column: Mac -> Phone / Peer drop zone + file picker
+                let multiPeer = manager.willPromptTargetOnDrop
+                let singleAutoName = manager.singleAutoPeerName
                 VStack(spacing: 4) {
                     Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "square.and.arrow.up")
-                        .font(.system(size: manager.peers.isEmpty ? 16 : 13, weight: .medium))
+                        .font(.system(size: orderedPeers.isEmpty ? 16 : 13, weight: .medium))
                         .foregroundStyle(isDropTargeted ? Color.effectiveAccent : .white.opacity(0.85))
 
                     Text(isDropTargeted
-                         ? (manager.peers.first.map { "松手直传 \($0.deviceName)" } ?? "松手跨设备共享")
-                         : (manager.peers.first.map { "拖文件直传 \($0.deviceName)" } ?? "拖文件跨设备共享"))
+                         ? (multiPeer ? "松手选择接收设备" : (singleAutoName.map { "松手直传 \($0)" } ?? "松手跨设备共享"))
+                         : (multiPeer ? "拖文件 · 松手选设备" : (singleAutoName.map { "拖文件直传 \($0)" } ?? "拖文件跨设备共享")))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
 
-                    if manager.peers.isEmpty {
+                    if orderedPeers.isEmpty {
                         Text("电脑自动直传 · 手机扫码可下")
                             .font(.system(size: 9.5))
                             .foregroundStyle(.gray)

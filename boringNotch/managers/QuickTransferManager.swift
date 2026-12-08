@@ -111,6 +111,31 @@ private struct LanTransferSnapshotPayload: Codable {
     let peers: [QuickTransferPeer]?
 }
 
+enum PendingTransferPayload: Equatable {
+    case files([URL])
+    case text(String)
+
+    var headerPrompt: String {
+        switch self {
+        case .files(let urls):
+            return urls.count == 1 ? "发送文件给谁？" : "发送 \(urls.count) 项给谁？"
+        case .text:
+            return "发送文字给谁？"
+        }
+    }
+
+    var summaryTitle: String {
+        switch self {
+        case .files(let urls):
+            guard let first = urls.first else { return "" }
+            return urls.count == 1 ? first.lastPathComponent : "\(first.lastPathComponent) 等 \(urls.count) 项"
+        case .text(let str):
+            let flat = str.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            return flat.count > 26 ? String(flat.prefix(26)) + "…" : flat
+        }
+    }
+}
+
 @MainActor
 final class QuickTransferManager: ObservableObject {
     static let shared = QuickTransferManager()
@@ -135,9 +160,11 @@ final class QuickTransferManager: ObservableObject {
     @Published var isComposingText: Bool = false
     @Published var draftText: String = ""
     @Published var wantsKeyboardFocus: Bool = false
+    @Published private(set) var pendingPayload: PendingTransferPayload? = nil
 
     private var pollTask: Task<Void, Never>?
     private var statusClearTask: Task<Void, Never>?
+    private var hasPickerInteractionLock: Bool = false
     private var closedToastTask: Task<Void, Never>?
     private var seenItemIds: Set<String> = []
     private var hasSeededSeenIds: Bool = false
@@ -207,6 +234,7 @@ final class QuickTransferManager: ObservableObject {
     func stopServer() {
         pollTask?.cancel()
         pollTask = nil
+        setPendingPayload(nil)
         isComposingText = false
         releaseKeyboardFocus()
 
@@ -390,52 +418,169 @@ final class QuickTransferManager: ObservableObject {
         }
     }
 
-    private func preferredTrustedOnlinePeer() -> QuickTransferPeer? {
-        // Only auto-route to an explicitly KVM-paired peer (prevents rogue LAN beacons from hijacking drops!)
+    func isPeerTrusted(_ peer: QuickTransferPeer) -> Bool {
+        KvmManager.shared.trustedPeers.contains(where: { $0.peerId == peer.peerId })
+    }
+
+    var sortedPeers: [QuickTransferPeer] {
         let kvm = KvmManager.shared
+        let preferredId = Defaults[.kvmPreferredPeerId]
         let trustedIds = Set(kvm.trustedPeers.map(\.peerId))
-        if let match = peers.first(where: { trustedIds.contains($0.peerId) }) {
-            return match
+        return peers.sorted { lhs, rhs in
+            let lPref = (lhs.peerId == preferredId)
+            let rPref = (rhs.peerId == preferredId)
+            if lPref != rPref { return lPref }
+            let lTrust = trustedIds.contains(lhs.peerId)
+            let rTrust = trustedIds.contains(rhs.peerId)
+            if lTrust != rTrust { return lTrust }
+            return lhs.deviceName.localizedCaseInsensitiveCompare(rhs.deviceName) == .orderedAscending
         }
-        // Fallback: if only 1 peer is online and user hasn't enabled strict paired mode
-        if !Defaults[.transferOnlyPairedPeers], peers.count == 1 {
-            return peers.first
+    }
+
+    var singleAutoPeerName: String? {
+        preferredSingleAutoPeer()?.deviceName
+    }
+
+    var willPromptTargetOnDrop: Bool {
+        shouldShowTargetPicker()
+    }
+
+    private func setPendingPayload(_ payload: PendingTransferPayload?) {
+        pendingPayload = payload
+        if payload != nil {
+            isComposingText = false
+            releaseKeyboardFocus()
+            if !hasPickerInteractionLock {
+                hasPickerInteractionLock = true
+                SharingStateManager.shared.beginInteraction()
+            }
+        } else if hasPickerInteractionLock {
+            hasPickerInteractionLock = false
+            SharingStateManager.shared.endInteraction()
+        }
+    }
+
+    func cancelPendingPayload() {
+        setPendingPayload(nil)
+    }
+
+    func confirmPendingPayload(to peer: QuickTransferPeer) {
+        guard let payload = pendingPayload else { return }
+        setPendingPayload(nil)
+        switch payload {
+        case .files(let urls):
+            sendFiles(urls, to: peer)
+        case .text(let text):
+            sendText(text, to: peer)
+        }
+    }
+
+    func confirmPendingPayloadToWeb() {
+        guard let payload = pendingPayload else { return }
+        setPendingPayload(nil)
+        switch payload {
+        case .files(let urls):
+            shareFilesLocallyForWeb(urls, autoStarted: false)
+        case .text(let text):
+            shareTextLocallyForWeb(text, autoStarted: false)
+        }
+    }
+
+    private func preferredSingleAutoPeer() -> QuickTransferPeer? {
+        let list = sortedPeers
+        guard list.count == 1, let only = list.first else { return nil }
+        if isPeerTrusted(only) || !Defaults[.transferOnlyPairedPeers] {
+            return only
         }
         return nil
     }
 
-    func shareFiles(_ urls: [URL]) {
+    private func shouldShowTargetPicker() -> Bool {
+        let list = sortedPeers
+        if list.count >= 2 { return true }
+        // Single untrusted peer under strict dorm mode: let user deliberately pick instead of silently ignoring
+        if list.count == 1, let only = list.first, !isPeerTrusted(only), Defaults[.transferOnlyPairedPeers] {
+            return true
+        }
+        return false
+    }
+
+    func shareFilesLocallyForWeb(_ urls: [URL], autoStarted: Bool = false) {
         let paths = urls.map(\.path)
         guard !paths.isEmpty else { return }
-
-        // Only auto-push to a trusted online peer; otherwise share via QR Web!
-        if isRunning, let peer = preferredTrustedOnlinePeer() {
-            sendFiles(urls, to: peer)
-            return
-        }
-
-        let performShare: (Bool) -> Void = { [weak self] autoStarted in
+        let runShare: (Bool) -> Void = { [weak self] startedNow in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 let ok = await XPCHelperClient.shared.lanTransferShareFiles(paths)
                 if ok {
                     await self.refreshStateOnce()
-                    let msg = autoStarted
-                        ? "已开启快传并共享 \(paths.count) 项"
-                        : "已共享 \(paths.count) 项，手机扫码/附近设备可下载"
+                    let msg = startedNow
+                        ? "已开启快传并共享 \(paths.count) 项到扫码页"
+                        : "已共享 \(paths.count) 项，手机扫码可下载"
                     self.showStatus(msg)
                 } else {
                     self.showStatus("未找到可共享的文件", isError: true)
                 }
             }
         }
-
         if isRunning {
-            performShare(false)
+            runShare(autoStarted)
         } else {
             startServer { started in
-                if started {
-                    performShare(true)
+                if started { runShare(true) }
+            }
+        }
+    }
+
+    func handleDroppedProvidersForWeb(_ providers: [NSItemProvider]) -> Bool {
+        let fileProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.item.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.data.identifier)
+        }
+        guard !fileProviders.isEmpty else { return false }
+        Task { @MainActor [weak self] in
+            var urls: [URL] = []
+            for provider in fileProviders {
+                if let url = await Self.extractFileURL(from: provider) {
+                    urls.append(url)
+                } else if let tempURL = await provider.extractPromisedFileToTemp() {
+                    urls.append(tempURL)
+                }
+            }
+            if !urls.isEmpty {
+                self?.shareFilesLocallyForWeb(urls)
+            }
+        }
+        return true
+    }
+
+    func shareFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+
+        let routeFiles: (Bool) -> Void = { [weak self] autoStarted in
+            guard let self = self else { return }
+            if self.shouldShowTargetPicker() {
+                self.setPendingPayload(.files(urls))
+                return
+            }
+            if let peer = self.preferredSingleAutoPeer() {
+                self.sendFiles(urls, to: peer)
+                return
+            }
+            self.shareFilesLocallyForWeb(urls, autoStarted: autoStarted)
+        }
+
+        if isRunning {
+            routeFiles(false)
+        } else {
+            startServer { [weak self] started in
+                guard started, let self = self else { return }
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(280))
+                    await self?.refreshStateOnce()
+                    routeFiles(true)
                 }
             }
         }
@@ -584,40 +729,45 @@ final class QuickTransferManager: ObservableObject {
         sendTextToPhone(trimmed)
     }
 
+    func shareTextLocallyForWeb(_ text: String, autoStarted: Bool = false) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let ok = await XPCHelperClient.shared.lanTransferAddText(trimmed)
+            if ok {
+                await self.refreshStateOnce()
+                self.showStatus(autoStarted ? "已开启快传并发送文字" : "已发送文字到快传网页")
+            }
+        }
+    }
+
     func sendTextToPhone(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        let performSend: (Bool) -> Void = { [weak self] autoStarted in
-            Task { @MainActor [weak self] in
-                guard let self = self else { return }
-                // Avoid duplicate entries: push directly to trusted peer if online, otherwise share to Web/QR
-                if let targetPeer = self.preferredTrustedOnlinePeer() {
-                    let peerOk = await XPCHelperClient.shared.lanTransferSendTextToPeer(
-                        baseURL: targetPeer.baseURL,
-                        peerName: targetPeer.deviceName,
-                        text: trimmed
-                    )
-                    if peerOk {
-                        await self.refreshStateOnce()
-                        self.showStatus("已直传文字到 \(targetPeer.deviceName)")
-                        return
-                    }
-                }
-                let ok = await XPCHelperClient.shared.lanTransferAddText(trimmed)
-                if ok {
-                    await self.refreshStateOnce()
-                    self.showStatus(autoStarted ? "已开启快传并发送文字" : "已发送文字到快传网页")
-                }
+        let routeText: (Bool) -> Void = { [weak self] autoStarted in
+            guard let self = self else { return }
+            if self.shouldShowTargetPicker() {
+                self.setPendingPayload(.text(trimmed))
+                return
             }
+            if let targetPeer = self.preferredSingleAutoPeer() {
+                self.sendText(trimmed, to: targetPeer)
+                return
+            }
+            self.shareTextLocallyForWeb(trimmed, autoStarted: autoStarted)
         }
 
         if isRunning {
-            performSend(false)
+            routeText(false)
         } else {
-            startServer { started in
-                if started {
-                    performSend(true)
+            startServer { [weak self] started in
+                guard started, let self = self else { return }
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(260))
+                    await self?.refreshStateOnce()
+                    routeText(true)
                 }
             }
         }

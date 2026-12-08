@@ -18,6 +18,10 @@ namespace BoringNotchWin.Views
         public event Action? RequestKeyboardActivation;
         private bool _isComposing;
         private string _renderedQrUrl = "";
+        private string[]? _pendingFiles;
+        private string? _pendingText;
+
+        public bool IsPickingTarget => _pendingFiles != null || !string.IsNullOrWhiteSpace(_pendingText);
 
         public QuickTransferTabView()
         {
@@ -62,10 +66,25 @@ namespace BoringNotchWin.Views
                 TopHintText.Visibility = Visibility.Visible;
             }
 
-            if (_isComposing)
+            if (!running)
+            {
+                _pendingFiles = null;
+                _pendingText = null;
+            }
+
+            if (running && IsPickingTarget)
             {
                 OffPlaceholder.Visibility = Visibility.Collapsed;
                 RunningPane.Visibility = Visibility.Collapsed;
+                ComposePane.Visibility = Visibility.Collapsed;
+                TargetPickerPane.Visibility = Visibility.Visible;
+                RenderTargetPicker(svc.DiscoveredPeers);
+            }
+            else if (_isComposing)
+            {
+                OffPlaceholder.Visibility = Visibility.Collapsed;
+                RunningPane.Visibility = Visibility.Collapsed;
+                TargetPickerPane.Visibility = Visibility.Collapsed;
                 ComposePane.Visibility = Visibility.Visible;
                 ComposeToggleText.Text = "二维码";
                 ComposeToggleIcon.Data = (Geometry)FindResource("IconQr");
@@ -74,6 +93,7 @@ namespace BoringNotchWin.Views
             else if (running)
             {
                 OffPlaceholder.Visibility = Visibility.Collapsed;
+                TargetPickerPane.Visibility = Visibility.Collapsed;
                 RunningPane.Visibility = Visibility.Visible;
                 ComposePane.Visibility = Visibility.Collapsed;
                 ComposeToggleText.Text = "发文字";
@@ -83,6 +103,7 @@ namespace BoringNotchWin.Views
             else
             {
                 OffPlaceholder.Visibility = Visibility.Visible;
+                TargetPickerPane.Visibility = Visibility.Collapsed;
                 RunningPane.Visibility = Visibility.Collapsed;
                 ComposePane.Visibility = Visibility.Collapsed;
                 ComposeToggleText.Text = "发文字";
@@ -95,29 +116,267 @@ namespace BoringNotchWin.Views
             RenderHistory(svc.GetItemsSnapshot());
         }
 
-        private static DiscoveredPeer? ResolvePreferredAutoPeer(IReadOnlyList<DiscoveredPeer> peers)
+        private static List<DiscoveredPeer> SortPeers(IReadOnlyList<DiscoveredPeer> peers)
         {
-            if (peers.Count == 0) return null;
             var kvm = KvmService.Shared;
-            string prefId = kvm.Config.PreferredPeerId;
-            if (!string.IsNullOrWhiteSpace(prefId))
-            {
-                var pref = peers.FirstOrDefault(p => string.Equals(p.PeerId, prefId, StringComparison.OrdinalIgnoreCase));
-                if (pref != null) return pref;
-            }
-            var trusted = peers.FirstOrDefault(p => kvm.IsPeerTrusted(p.PeerId));
-            if (trusted != null) return trusted;
-
-            // In dorm privacy mode, NEVER auto-push files/clipboard to untrusted stranger peers on shared LAN
-            if (SettingsService.Shared.Current.TransferOnlyPairedPeers) return null;
-            return peers.Count == 1 ? peers[0] : null;
+            string prefId = kvm.Config.PreferredPeerId ?? "";
+            return peers
+                .OrderByDescending(p => !string.IsNullOrWhiteSpace(prefId) && string.Equals(p.PeerId, prefId, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(p => kvm.IsPeerTrusted(p.PeerId))
+                .ThenBy(p => p.DeviceName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
-        private void RenderPeers(List<DiscoveredPeer> peers)
+        private static bool ShouldShowTargetPicker(IReadOnlyList<DiscoveredPeer> sortedPeers)
+        {
+            if (sortedPeers.Count >= 2) return true;
+            if (sortedPeers.Count == 1 &&
+                !KvmService.Shared.IsPeerTrusted(sortedPeers[0].PeerId) &&
+                SettingsService.Shared.Current.TransferOnlyPairedPeers)
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private static DiscoveredPeer? ResolveSingleAutoPeer(IReadOnlyList<DiscoveredPeer> sortedPeers)
+        {
+            if (sortedPeers.Count != 1) return null;
+            var only = sortedPeers[0];
+            if (KvmService.Shared.IsPeerTrusted(only.PeerId) || !SettingsService.Shared.Current.TransferOnlyPairedPeers)
+            {
+                return only;
+            }
+            return null;
+        }
+
+        private void RenderTargetPicker(List<DiscoveredPeer> rawPeers)
+        {
+            var sorted = SortPeers(rawPeers);
+            if (_pendingFiles != null)
+            {
+                TargetPickerHeaderText.Text = _pendingFiles.Length == 1
+                    ? "发送文件给谁？"
+                    : $"发送 {_pendingFiles.Length} 项给谁？";
+                string firstName = System.IO.Path.GetFileName(_pendingFiles[0]);
+                TargetPickerSubtitleText.Text = _pendingFiles.Length == 1
+                    ? firstName
+                    : $"{firstName} 等 {_pendingFiles.Length} 项";
+            }
+            else if (!string.IsNullOrWhiteSpace(_pendingText))
+            {
+                TargetPickerHeaderText.Text = "发送文字给谁？";
+                string flat = _pendingText.Replace("\r\n", " ").Replace("\n", " ").Trim();
+                TargetPickerSubtitleText.Text = flat.Length > 24 ? flat.Substring(0, 24) + "…" : flat;
+            }
+
+            TargetPickerListPanel.Children.Clear();
+
+            foreach (var peer in sorted)
+            {
+                var target = peer;
+                bool trusted = KvmService.Shared.IsPeerTrusted(target.PeerId);
+                var tint = trusted ? Color.FromRgb(56, 189, 248) : Color.FromRgb(251, 146, 60);
+
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var bolt = new Path
+                {
+                    Data = (Geometry)FindResource("IconBolt"),
+                    Fill = new SolidColorBrush(tint),
+                    Stretch = Stretch.Uniform,
+                    Width = 9,
+                    Height = 10.5,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(bolt, 0);
+                row.Children.Add(bolt);
+
+                var nameTxt = new TextBlock
+                {
+                    Text = target.DeviceName,
+                    FontFamily = (FontFamily)FindResource("NotchFont"),
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(nameTxt, 1);
+                row.Children.Add(nameTxt);
+
+                var badges = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+                badges.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(trusted ? Color.FromArgb(46, 34, 197, 94) : Color.FromArgb(46, 251, 146, 60)),
+                    Padding = new Thickness(5, 0.5, 5, 0.5),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Child = new TextBlock
+                    {
+                        Text = trusted ? "已配对" : "未配对",
+                        FontFamily = (FontFamily)FindResource("NotchFont"),
+                        FontSize = 8.2,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(trusted ? Color.FromRgb(74, 222, 128) : Color.FromRgb(251, 146, 60))
+                    }
+                });
+                badges.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(Color.FromArgb(80, 0, 0, 0)),
+                    Padding = new Thickness(4.5, 0.5, 4.5, 0.5),
+                    Child = new TextBlock
+                    {
+                        Text = target.PlatformBadge,
+                        FontSize = 8,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = Brushes.White
+                    }
+                });
+                Grid.SetColumn(badges, 2);
+                row.Children.Add(badges);
+
+                var btn = new Button
+                {
+                    Content = row,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Style = (Style)FindResource("NotchSegmentButton"),
+                    Height = 27,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    Margin = new Thickness(0, 0, 0, 4),
+                    Background = new SolidColorBrush(Color.FromArgb((byte)(trusted ? 58 : 38), tint.R, tint.G, tint.B)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb((byte)(trusted ? 155 : 115), tint.R, tint.G, tint.B)),
+                    BorderThickness = new Thickness(0.8)
+                };
+                btn.Click += async (_, _) => await ConfirmTargetPeerAsync(target);
+                TargetPickerListPanel.Children.Add(btn);
+            }
+
+            // Bottom option: share locally for Phone QR Web only
+            var webRow = new Grid();
+            webRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            webRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            webRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var qrIcon = new Path
+            {
+                Data = (Geometry)FindResource("IconQr"),
+                Stroke = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
+                StrokeThickness = 1.7,
+                Stretch = Stretch.Uniform,
+                Width = 10,
+                Height = 10,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(qrIcon, 0);
+            webRow.Children.Add(qrIcon);
+
+            var webLabel = new TextBlock
+            {
+                Text = "仅放入手机扫码页",
+                FontFamily = (FontFamily)FindResource("NotchFont"),
+                FontSize = 10,
+                FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(Color.FromArgb(230, 255, 255, 255)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(webLabel, 1);
+            webRow.Children.Add(webLabel);
+
+            var webTag = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
+                Padding = new Thickness(5, 0.5, 5, 0.5),
+                Child = new TextBlock
+                {
+                    Text = "网页",
+                    FontFamily = (FontFamily)FindResource("NotchFont"),
+                    FontSize = 8,
+                    Foreground = new SolidColorBrush(Color.FromRgb(160, 160, 165))
+                }
+            };
+            Grid.SetColumn(webTag, 2);
+            webRow.Children.Add(webTag);
+
+            var webBtn = new Button
+            {
+                Content = webRow,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Style = (Style)FindResource("NotchSegmentButton"),
+                Height = 25,
+                Padding = new Thickness(8, 0, 8, 0),
+                Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)),
+                BorderThickness = new Thickness(0.7)
+            };
+            webBtn.Click += (_, _) => ConfirmTargetWeb();
+            TargetPickerListPanel.Children.Add(webBtn);
+        }
+
+        private async System.Threading.Tasks.Task ConfirmTargetPeerAsync(DiscoveredPeer target)
+        {
+            var files = _pendingFiles;
+            var text = _pendingText;
+            _pendingFiles = null;
+            _pendingText = null;
+            RenderState();
+
+            if (files != null && files.Length > 0)
+            {
+                var (_, msg) = await LanTransferService.Shared.SendFilesToPeerAsync(target, files);
+                TopHintText.Text = msg;
+                TopHintText.Visibility = Visibility.Visible;
+            }
+            else if (!string.IsNullOrWhiteSpace(text))
+            {
+                var (_, msg) = await LanTransferService.Shared.SendTextToPeerAsync(target, text);
+                TopHintText.Text = msg;
+                TopHintText.Visibility = Visibility.Visible;
+            }
+        }
+
+        private void ConfirmTargetWeb()
+        {
+            var files = _pendingFiles;
+            var text = _pendingText;
+            _pendingFiles = null;
+            _pendingText = null;
+
+            if (files != null && files.Length > 0)
+            {
+                LanTransferService.Shared.ShareLocalFiles(files);
+            }
+            else if (!string.IsNullOrWhiteSpace(text))
+            {
+                LanTransferService.Shared.ShareLocalText(text);
+            }
+            RenderState();
+        }
+
+        private void OnCancelTargetPickerClick(object sender, RoutedEventArgs e)
+        {
+            _pendingFiles = null;
+            _pendingText = null;
+            RenderState();
+        }
+
+        private void RenderPeers(List<DiscoveredPeer> rawPeers)
         {
             PeersStripPanel.Children.Clear();
-            var primary = ResolvePreferredAutoPeer(peers);
-            DropPromptText.Text = primary != null ? $"拖文件/文件夹直传 {primary.DeviceName}" : "拖文件/文件夹跨设备共享";
+            var peers = SortPeers(rawPeers);
+            bool multi = ShouldShowTargetPicker(peers);
+            var singleAuto = ResolveSingleAutoPeer(peers);
+
+            DropPromptText.Text = multi
+                ? "拖文件 · 松手选设备"
+                : (singleAuto != null ? $"拖文件直传 {singleAuto.DeviceName}" : "拖文件/文件夹跨设备共享");
 
             if (peers.Count == 0)
             {
@@ -135,11 +394,17 @@ namespace BoringNotchWin.Views
             foreach (var peer in peers)
             {
                 var p = peer;
+                bool trusted = KvmService.Shared.IsPeerTrusted(p.PeerId);
+                var baseTint = trusted ? Color.FromRgb(56, 189, 248) : Color.FromRgb(251, 146, 60);
+                var normalBg = new SolidColorBrush(Color.FromArgb((byte)(trusted ? 66 : 48), baseTint.R, baseTint.G, baseTint.B));
+                var normalBorder = new SolidColorBrush(Color.FromArgb((byte)(trusted ? 145 : 120), baseTint.R, baseTint.G, baseTint.B));
+                var hoverBg = new SolidColorBrush(Color.FromArgb(145, baseTint.R, baseTint.G, baseTint.B));
+
                 var contentStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 contentStack.Children.Add(new Path
                 {
                     Data = (Geometry)FindResource("IconBolt"),
-                    Fill = Brushes.White,
+                    Fill = new SolidColorBrush(trusted ? Color.FromRgb(125, 211, 252) : Color.FromRgb(253, 186, 116)),
                     Stretch = Stretch.Uniform,
                     Width = 8.5,
                     Height = 9.5,
@@ -148,7 +413,7 @@ namespace BoringNotchWin.Views
                 });
                 contentStack.Children.Add(new TextBlock
                 {
-                    Text = $"直传 {p.DeviceName}",
+                    Text = p.DeviceName,
                     FontSize = 9.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = Brushes.White,
@@ -173,13 +438,14 @@ namespace BoringNotchWin.Views
                 {
                     Content = contentStack,
                     Style = (Style)FindResource("NotchSegmentButton"),
-                    Height = 20,
-                    Padding = new Thickness(7, 0, 7, 0),
+                    Height = 22,
+                    Padding = new Thickness(7.5, 0, 7.5, 0),
                     Margin = new Thickness(0, 0, 5, 0),
-                    Background = new SolidColorBrush(Color.FromArgb(66, 56, 189, 248)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(140, 56, 189, 248)),
-                    BorderThickness = new Thickness(0.7),
-                    ToolTip = $"点击选择文件免扫码直传到 {p.DeviceName} ({p.Ip})"
+                    Background = normalBg,
+                    BorderBrush = normalBorder,
+                    BorderThickness = new Thickness(0.8),
+                    AllowDrop = true,
+                    ToolTip = $"点击选文件（或直接拖文件到此胶囊）直传给 {p.DeviceName} ({p.Ip}){(trusted ? " · 已配对" : " · 未配对")}"
                 };
                 btn.Click += async (_, _) =>
                 {
@@ -187,6 +453,38 @@ namespace BoringNotchWin.Views
                     if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
                     {
                         var (_, msg) = await LanTransferService.Shared.SendFilesToPeerAsync(p, dlg.FileNames);
+                        TopHintText.Text = msg;
+                        TopHintText.Visibility = Visibility.Visible;
+                    }
+                };
+                btn.DragOver += (_, ev) =>
+                {
+                    if (ev.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        ev.Effects = DragDropEffects.Copy;
+                        btn.Background = hoverBg;
+                        btn.BorderBrush = Brushes.White;
+                        btn.BorderThickness = new Thickness(1.2);
+                        ev.Handled = true;
+                    }
+                };
+                btn.DragLeave += (_, _) =>
+                {
+                    btn.Background = normalBg;
+                    btn.BorderBrush = normalBorder;
+                    btn.BorderThickness = new Thickness(0.8);
+                };
+                btn.Drop += async (_, ev) =>
+                {
+                    btn.Background = normalBg;
+                    btn.BorderBrush = normalBorder;
+                    btn.BorderThickness = new Thickness(0.8);
+                    if (ev.Data.GetDataPresent(DataFormats.FileDrop) &&
+                        ev.Data.GetData(DataFormats.FileDrop) is string[] dropped && dropped.Length > 0)
+                    {
+                        ev.Handled = true;
+                        ResetDropHighlight();
+                        var (_, msg) = await LanTransferService.Shared.SendFilesToPeerAsync(p, dropped);
                         TopHintText.Text = msg;
                         TopHintText.Visibility = Visibility.Visible;
                     }
@@ -430,12 +728,86 @@ namespace BoringNotchWin.Views
             popup.Show();
         }
 
+        private void OnQrDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Copy;
+                QrCodeBorder.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+                QrHintText.Text = "松手供扫码";
+                QrHintText.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+                e.Handled = true;
+            }
+        }
+
+        private void OnQrDragLeave(object sender, DragEventArgs e)
+        {
+            QrCodeBorder.BorderBrush = Brushes.Transparent;
+            QrHintText.Text = "点码放大 · 拖码供扫";
+            QrHintText.Foreground = new SolidColorBrush(Color.FromRgb(142, 142, 147));
+        }
+
+        private void OnQrDrop(object sender, DragEventArgs e)
+        {
+            QrCodeBorder.BorderBrush = Brushes.Transparent;
+            QrHintText.Text = "点码放大 · 拖码供扫";
+            QrHintText.Foreground = new SolidColorBrush(Color.FromRgb(142, 142, 147));
+            ResetDropHighlight();
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+                e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                e.Handled = true;
+                if (!LanTransferService.Shared.IsRunning)
+                {
+                    LanTransferService.Shared.StartServer(out _);
+                }
+                LanTransferService.Shared.ShareLocalFiles(files);
+            }
+        }
+
         private async void OnDropZoneClick(object sender, MouseButtonEventArgs e)
         {
             var dlg = new OpenFileDialog { Title = "选择要共享/发送的文件", Multiselect = true };
             if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
             {
                 await HandleIncomingLocalFilesAsync(dlg.FileNames);
+            }
+        }
+
+        private async System.Threading.Tasks.Task HandleIncomingTextAsync(string text)
+        {
+            string trimmed = text.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed)) return;
+
+            bool autoStarted = false;
+            if (!LanTransferService.Shared.IsRunning)
+            {
+                LanTransferService.Shared.StartServer(out _);
+                autoStarted = true;
+            }
+            if (autoStarted)
+            {
+                await System.Threading.Tasks.Task.Delay(260);
+            }
+
+            var sorted = SortPeers(LanTransferService.Shared.DiscoveredPeers);
+            if (ShouldShowTargetPicker(sorted))
+            {
+                _pendingFiles = null;
+                _pendingText = trimmed;
+                _isComposing = false;
+                RenderState();
+                return;
+            }
+
+            var peer = ResolveSingleAutoPeer(sorted);
+            if (peer != null)
+            {
+                await LanTransferService.Shared.SendTextToPeerAsync(peer, trimmed);
+            }
+            else
+            {
+                LanTransferService.Shared.ShareLocalText(trimmed);
             }
         }
 
@@ -447,21 +819,7 @@ namespace BoringNotchWin.Views
                 {
                     string txt = Clipboard.GetText();
                     if (string.IsNullOrWhiteSpace(txt)) return;
-
-                    if (!LanTransferService.Shared.IsRunning)
-                    {
-                        LanTransferService.Shared.StartServer(out _);
-                    }
-
-                    var peer = ResolvePreferredAutoPeer(LanTransferService.Shared.DiscoveredPeers);
-                    if (peer != null)
-                    {
-                        await LanTransferService.Shared.SendTextToPeerAsync(peer, txt);
-                    }
-                    else
-                    {
-                        LanTransferService.Shared.ShareLocalText(txt);
-                    }
+                    await HandleIncomingTextAsync(txt);
                     return;
                 }
 
@@ -486,6 +844,8 @@ namespace BoringNotchWin.Views
 
         private void OnToggleComposeClick(object sender, RoutedEventArgs e)
         {
+            _pendingFiles = null;
+            _pendingText = null;
             _isComposing = !_isComposing;
             RenderState();
             if (_isComposing)
@@ -500,23 +860,9 @@ namespace BoringNotchWin.Views
             string txt = DraftTextBox.Text?.Trim() ?? "";
             if (string.IsNullOrWhiteSpace(txt)) return;
 
-            if (!LanTransferService.Shared.IsRunning)
-            {
-                LanTransferService.Shared.StartServer(out _);
-            }
-
-            var peer = ResolvePreferredAutoPeer(LanTransferService.Shared.DiscoveredPeers);
-            if (peer != null)
-            {
-                await LanTransferService.Shared.SendTextToPeerAsync(peer, txt);
-            }
-            else
-            {
-                LanTransferService.Shared.ShareLocalText(txt);
-            }
-
             DraftTextBox.Text = "";
             _isComposing = false;
+            await HandleIncomingTextAsync(txt);
             RenderState();
         }
 
@@ -539,12 +885,30 @@ namespace BoringNotchWin.Views
 
         private async System.Threading.Tasks.Task HandleIncomingLocalFilesAsync(string[] files)
         {
+            if (files == null || files.Length == 0) return;
+
+            bool autoStarted = false;
             if (!LanTransferService.Shared.IsRunning)
             {
                 LanTransferService.Shared.StartServer(out _);
+                autoStarted = true;
+            }
+            if (autoStarted)
+            {
+                await System.Threading.Tasks.Task.Delay(280);
             }
 
-            var peer = ResolvePreferredAutoPeer(LanTransferService.Shared.DiscoveredPeers);
+            var sorted = SortPeers(LanTransferService.Shared.DiscoveredPeers);
+            if (ShouldShowTargetPicker(sorted))
+            {
+                _pendingText = null;
+                _pendingFiles = files;
+                _isComposing = false;
+                RenderState();
+                return;
+            }
+
+            var peer = ResolveSingleAutoPeer(sorted);
             if (peer != null)
             {
                 await LanTransferService.Shared.SendFilesToPeerAsync(peer, files);

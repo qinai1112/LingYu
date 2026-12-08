@@ -122,11 +122,15 @@
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <Border Background="White" CornerRadius="8" Padding="3" Width="68" Height="68"
-                                        Cursor="Hand" MouseLeftButtonUp="OnQrClick" ToolTip="点击弹出放大二维码">
+                                <Border x:Name="QrCodeBorder" Background="White" CornerRadius="8" Padding="3" Width="68" Height="68"
+                                        BorderBrush="Transparent" BorderThickness="2"
+                                        Cursor="Hand" AllowDrop="True"
+                                        MouseLeftButtonUp="OnQrClick"
+                                        DragOver="OnQrDragOver" DragLeave="OnQrDragLeave" Drop="OnQrDrop"
+                                        ToolTip="点击弹出放大二维码；直接拖文件到二维码可仅共享给手机扫码下载">
                                     <Image x:Name="QrCodeImage" Stretch="Uniform"/>
                                 </Border>
-                                <TextBlock Text="点码放大" FontFamily="{StaticResource NotchFont}" FontSize="8.5"
+                                <TextBlock x:Name="QrHintText" Text="点码放大 · 拖码供扫" FontFamily="{StaticResource NotchFont}" FontSize="8.2"
                                            Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,2,0,0"/>
                             </StackPanel>
 
@@ -155,6 +159,34 @@
                                 </StackPanel>
                             </Grid>
                         </Grid>
+                    </Grid>
+
+                    <!-- Inline Multi-Peer Target Picker (Shown when >=2 LAN peers online on drop / send) -->
+                    <Grid x:Name="TargetPickerPane" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="5"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,46,0">
+                                <Path Data="{StaticResource IconSend}" Stroke="#FF38BDF8" StrokeThickness="2"
+                                      Stretch="Uniform" Width="10" Height="10" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <StackPanel>
+                                    <TextBlock x:Name="TargetPickerHeaderText" Text="发送文件给谁？"
+                                               FontFamily="{StaticResource NotchFont}" FontSize="10.5" FontWeight="SemiBold"
+                                               Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="TargetPickerSubtitleText" Text=""
+                                               FontFamily="{StaticResource NotchFont}" FontSize="8.8"
+                                               Foreground="#8E8E93" TextTrimming="CharacterEllipsis" MaxWidth="156"/>
+                                </StackPanel>
+                            </StackPanel>
+                            <Button Content="取消" Style="{StaticResource NotchPillButton}" Height="20" Padding="8,0" FontSize="9.5"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnCancelTargetPickerClick"/>
+                        </Grid>
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="TargetPickerListPanel"/>
+                        </ScrollViewer>
                     </Grid>
 
                     <!-- Inline Text Composer -->

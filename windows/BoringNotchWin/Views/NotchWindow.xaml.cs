@@ -144,6 +144,7 @@ namespace BoringNotchWin.Views
         private bool ShouldKeepOpen() =>
             _allowKeyboardActivation ||
             _isDragOverNotch ||
+            (_currentTab == NotchTab.Transfer && TransferView.IsPickingTarget) ||
             (_currentTab == NotchTab.Translate && SettingsService.Shared.Current.KeepNotchOpenInTranslation);
 
         private static double GetCollapsedPillHeight() =>
