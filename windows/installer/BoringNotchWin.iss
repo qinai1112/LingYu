@@ -55,7 +55,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{sys}\sc.exe"; Parameters: "failure LingYuKvmService reset= 0 actions= """""; Flags: runhidden waituntilterminated; Tasks: kvmservice
 Filename: "{sys}\sc.exe"; Parameters: "stop LingYuKvmService"; Flags: runhidden waituntilterminated; Tasks: kvmservice
 Filename: "{sys}\sc.exe"; Parameters: "delete LingYuKvmService"; Flags: runhidden waituntilterminated; Tasks: kvmservice
-Filename: "{sys}\sc.exe"; Parameters: "create LingYuKvmService binPath= ""\"{app}\LingYu.exe\" --kvm-service"" start= auto DisplayName= ""灵屿跨机键鼠守护服务"""; Flags: runhidden waituntilterminated; Tasks: kvmservice
+Filename: "{sys}\sc.exe"; Parameters: "create LingYuKvmService binPath= ""\""{app}\LingYu.exe\"" --kvm-service"" start= auto DisplayName= ""灵屿跨机键鼠守护服务"""; Flags: runhidden waituntilterminated; Tasks: kvmservice
 Filename: "{sys}\sc.exe"; Parameters: "failure LingYuKvmService reset= 60 actions= restart/3000/restart/5000/restart/10000"; Flags: runhidden waituntilterminated; Tasks: kvmservice
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LingYu LAN KVM"""; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LingYu LAN KVM UDP"""; Flags: runhidden waituntilterminated

@@ -562,7 +562,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 KvmManager.shared.releaseControlForSystemSleepOrLock()
                 WindowCenterManager.shared.cancelSelection()
-                if ScreenRecorderManager.shared.isRecording {
+                if ScreenRecorderManager.shared.isActiveRecording {
                     ScreenRecorderManager.shared.stopSynchronouslyOnTerminate()
                 }
             }

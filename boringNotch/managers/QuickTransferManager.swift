@@ -11,6 +11,7 @@
 
 import AppKit
 import Combine
+import Defaults
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -562,7 +563,7 @@ final class QuickTransferManager: ObservableObject {
             ?? (pb.data(forType: .tiff).flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }) {
             let name = "剪贴板图片_\(Int(Date().timeIntervalSince1970)).png"
             Task { @MainActor [weak self] in
-                if let url = await TemporaryFileStorageService.shared.createTempFile(for: .data(pngData), suggestedName: name) {
+                if let url = await TemporaryFileStorageService.shared.createTempFile(for: .data(pngData, suggestedName: name)) {
                     self?.shareFiles([url])
                 }
             }
