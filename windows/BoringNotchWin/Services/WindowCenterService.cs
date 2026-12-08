@@ -9,7 +9,7 @@ using BoringNotchWin.Views;
 
 namespace BoringNotchWin.Services
 {
-    public sealed record WindowCandidate(
+    internal sealed record WindowCandidate(
         IntPtr Hwnd,
         string Title,
         string ProcessName,
@@ -94,7 +94,7 @@ namespace BoringNotchWin.Services
             });
         }
 
-        public List<WindowCandidate> EnumerateTopLevelWindows(IntPtr excludeHwnd)
+        internal List<WindowCandidate> EnumerateTopLevelWindows(IntPtr excludeHwnd)
         {
             var result = new List<WindowCandidate>();
             uint ownPid = (uint)Environment.ProcessId;
@@ -152,7 +152,7 @@ namespace BoringNotchWin.Services
             return result;
         }
 
-        public static WindowCandidate? HitTestAtPhysicalPoint(IReadOnlyList<WindowCandidate> windows, int pxX, int pxY)
+        internal static WindowCandidate? HitTestAtPhysicalPoint(IReadOnlyList<WindowCandidate> windows, int pxX, int pxY)
         {
             foreach (var w in windows)
             {
@@ -165,7 +165,7 @@ namespace BoringNotchWin.Services
             return null;
         }
 
-        public bool CenterWindow(WindowCandidate candidate, bool resizeComfortable)
+        internal bool CenterWindow(WindowCandidate candidate, bool resizeComfortable)
         {
             if (!Win32Native.IsWindow(candidate.Hwnd)) return false;
 
