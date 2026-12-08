@@ -50,6 +50,7 @@ import Foundation
     func lanTransferUpdateSecurityConfig(_ onlyPairedPeers: Bool, selfPeerId: String, trustedSecretsJSON: String, with reply: @escaping (Bool) -> Void)
     func lanTransferCancelActive(with reply: @escaping (Bool) -> Void)
     func lanTransferRefreshNetwork(with reply: @escaping (Bool) -> Void)
+    func lanTransferOpenPath(_ path: String, revealInFinder: Bool, with reply: @escaping (Bool) -> Void)
     // Screen recording trim & demo export (unsandboxed FFmpeg / VideoToolbox)
     func startVideoTrimExport(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void)
     func getVideoTrimExportStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void)

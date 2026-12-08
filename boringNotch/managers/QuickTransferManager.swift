@@ -791,26 +791,30 @@ final class QuickTransferManager: ObservableObject {
             let path = await XPCHelperClient.shared.getLanTransferSaveDirectory() ?? self.saveDirPath
             guard !path.isEmpty else { return }
             self.saveDirPath = path
-            NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
+            let ok = await XPCHelperClient.shared.lanTransferOpenPath(path, revealInFinder: false)
+            if !ok {
+                NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
+            }
         }
     }
 
     func revealInFinder(_ path: String) {
         guard !path.isEmpty else { return }
-        // Do NOT gate on sandboxed FileManager.fileExists: ~/Downloads/灵屿快传 and third-party
-        // containers (e.g. WeChat) are managed by unsandboxed XPC helper and revealed via Finder.
-        let url = URL(fileURLWithPath: path)
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        Task { @MainActor in
+            let ok = await XPCHelperClient.shared.lanTransferOpenPath(path, revealInFinder: true)
+            if !ok {
+                let url = URL(fileURLWithPath: path)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+        }
     }
 
     func openFile(_ path: String) {
         guard !path.isEmpty else { return }
-        let url = URL(fileURLWithPath: path)
-        NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
-            if error != nil {
-                Task { @MainActor in
-                    self?.showStatus("文件已移动或不存在", isError: true)
-                }
+        Task { @MainActor [weak self] in
+            let ok = await XPCHelperClient.shared.lanTransferOpenPath(path, revealInFinder: false)
+            if !ok {
+                self?.showStatus("文件已移动或不存在", isError: true)
             }
         }
     }

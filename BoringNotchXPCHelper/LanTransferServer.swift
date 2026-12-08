@@ -143,6 +143,10 @@ final class LanTransferServer {
         }
         self.trustedPeerSecrets = parsed
         stateLock.unlock()
+
+        if !selfPeerId.isEmpty {
+            LanPeerDiscovery.shared.updatePeerId(selfPeerId)
+        }
     }
 
     func cancelActiveTransfers() {

@@ -49,7 +49,7 @@ final class LanPeerDiscovery {
     private var httpPort = 0
     private var peers: [String: Peer] = [:]
 
-    private let selfPeerId: String
+    private var selfPeerId: String
 
     private init() {
         let key = "theboringteam.boringnotch.lanPeerId"
@@ -62,7 +62,28 @@ final class LanPeerDiscovery {
         }
     }
 
-    var localPeerId: String { selfPeerId }
+    var localPeerId: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return selfPeerId
+    }
+
+    func updatePeerId(_ newPeerId: String) {
+        let trimmed = newPeerId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lock.lock()
+        let changed = (self.selfPeerId != trimmed)
+        self.selfPeerId = trimmed
+        self.peers.removeValue(forKey: trimmed)
+        let running = self.isRunning
+        lock.unlock()
+        if changed {
+            UserDefaults.standard.set(trimmed, forKey: "theboringteam.boringnotch.lanPeerId")
+            if running {
+                probeNow()
+            }
+        }
+    }
 
     var localDeviceName: String {
         let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -207,13 +228,14 @@ final class LanPeerDiscovery {
         lock.lock()
         let ip = localIP
         let port = httpPort
+        let peerId = selfPeerId
         lock.unlock()
         guard port > 0 else { return }
 
         let packet = BeaconPacket(
             magic: Self.magic,
             type: type,
-            peerId: selfPeerId,
+            peerId: peerId,
             deviceName: localDeviceName,
             platform: "macOS",
             ip: ip,
@@ -302,7 +324,7 @@ final class LanPeerDiscovery {
         guard let pkt = try? JSONDecoder().decode(BeaconPacket.self, from: data),
               pkt.magic == Self.magic,
               !pkt.peerId.isEmpty,
-              pkt.peerId != selfPeerId else {
+              pkt.peerId != localPeerId else {
             return
         }
 

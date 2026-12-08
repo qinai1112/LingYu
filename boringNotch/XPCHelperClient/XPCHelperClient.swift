@@ -686,6 +686,19 @@ final class XPCHelperClient: NSObject {
         }
     }
 
+    nonisolated func lanTransferOpenPath(_ path: String, revealInFinder: Bool) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferOpenPath(path, revealInFinder: revealInFinder) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
     // MARK: - Screen Recording Trim & Demo Export
 
     nonisolated func startVideoTrimExport(jobId: String, optionsJSON: String) async -> Bool {

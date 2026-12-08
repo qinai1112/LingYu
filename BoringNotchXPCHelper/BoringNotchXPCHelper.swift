@@ -580,6 +580,34 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         reply(true)
     }
 
+    @objc func lanTransferOpenPath(_ path: String, revealInFinder: Bool, with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                reply(false)
+                return
+            }
+            let standardized = URL(fileURLWithPath: trimmed).standardizedFileURL.path
+            guard standardized.hasPrefix("/"),
+                  FileManager.default.fileExists(atPath: standardized) else {
+                reply(false)
+                return
+            }
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            task.arguments = revealInFinder ? ["-R", standardized] : [standardized]
+            task.standardOutput = Pipe()
+            task.standardError = Pipe()
+            do {
+                try task.run()
+                task.waitUntilExit()
+                reply(task.terminationStatus == 0)
+            } catch {
+                reply(false)
+            }
+        }
+    }
+
     // MARK: - Screen Recording Trim & Demo Export
 
     @objc func startVideoTrimExport(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void) {
