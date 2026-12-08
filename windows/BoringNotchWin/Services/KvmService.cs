@@ -275,7 +275,7 @@ namespace BoringNotchWin.Services
         public void RefreshAfterWake()
         {
             if (!Config.Enabled) return;
-            ProbePeersNow();
+            RefreshPeersNow();
         }
 
         // MARK: - Backend Supervisor (Prefers --kvm-agent Lock-Screen Service, falls back to in-process)

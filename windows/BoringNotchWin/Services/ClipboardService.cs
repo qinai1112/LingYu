@@ -159,7 +159,7 @@ namespace BoringNotchWin.Services
             }
             catch
             {
-                _ignoreNextUpdate = false;
+                _suppressUntilUtc = DateTime.MinValue;
             }
         }
 
