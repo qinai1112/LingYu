@@ -111,9 +111,16 @@ namespace BoringNotchWin.Services
                 _lastTickUtc = now;
 
                 MusicTrackInfo? next = await TryReadSmtcAsync(dt);
-                if (next == null || !next.HasTrack)
+                bool shouldCheckDomestic = next == null || !next.HasTrack;
+                if (shouldCheckDomestic)
                 {
-                    next = TryReadDomesticWindowFallback(dt);
+                    // Throttle domestic player process-table scanning to once every 4s when idle!
+                    if (_usingFallbackWindowPlayer || (now - _lastDomesticScanUtc).TotalSeconds >= 4.0)
+                    {
+                        _lastDomesticScanUtc = now;
+                        next = TryReadDomesticWindowFallback(dt);
+                        if (next == null) _usingFallbackWindowPlayer = false;
+                    }
                 }
                 else
                 {
@@ -151,8 +158,21 @@ namespace BoringNotchWin.Services
                     }
                 }
 
+                // Diff before firing TrackUpdated to eliminate 2Hz idle WPF animation & redraw storms!
+                var prev = CurrentTrack;
+                bool changed = prev.HasTrack != next.HasTrack
+                    || prev.IsPlaying != next.IsPlaying
+                    || !string.Equals(prev.TrackKey, next.TrackKey, StringComparison.Ordinal)
+                    || !string.Equals(prev.SourceApp, next.SourceApp, StringComparison.Ordinal)
+                    || (int)prev.DurationSeconds != (int)next.DurationSeconds
+                    || (prev.AlbumArt == null) != (next.AlbumArt == null)
+                    || (next.IsPlaying && (int)prev.PositionSeconds != (int)next.PositionSeconds);
+
                 CurrentTrack = next;
-                TrackUpdated?.Invoke(next);
+                if (changed)
+                {
+                    TrackUpdated?.Invoke(next);
+                }
             }
             catch
             {
@@ -291,15 +311,20 @@ namespace BoringNotchWin.Services
             return current;
         }
 
+        private DateTime _lastDomesticScanUtc = DateTime.MinValue;
+
         private MusicTrackInfo? TryReadDomesticWindowFallback(double dt)
         {
             foreach (var (procName, displayName) in DomesticPlayers)
             {
+                Process[]? procs = null;
                 try
                 {
-                    var procs = Process.GetProcessesByName(procName);
+                    procs = Process.GetProcessesByName(procName);
+                    MusicTrackInfo? found = null;
                     foreach (var p in procs)
                     {
+                        if (found != null) continue;
                         try
                         {
                             string raw = p.MainWindowTitle?.Trim() ?? "";
@@ -325,7 +350,7 @@ namespace BoringNotchWin.Services
                                 ? _appIconCache.GetOrAdd(exePath, Win32Native.ExtractLargeIcon)
                                 : ResolvePlayerAppIcon(procName, displayName);
 
-                            return new MusicTrackInfo
+                            found = new MusicTrackInfo
                             {
                                 Title = title,
                                 Artist = artist,
@@ -340,13 +365,18 @@ namespace BoringNotchWin.Services
                                 AccentColor = Color.FromRgb(239, 68, 68)
                             };
                         }
-                        finally
-                        {
-                            p.Dispose();
-                        }
+                        catch { }
                     }
+                    if (found != null) return found;
                 }
                 catch { }
+                finally
+                {
+                    if (procs != null)
+                    {
+                        foreach (var p in procs) { try { p.Dispose(); } catch { } }
+                    }
+                }
             }
             return null;
         }
@@ -370,24 +400,34 @@ namespace BoringNotchWin.Services
 
                 foreach (string procName in candidateProcs)
                 {
+                    Process[]? procs = null;
                     try
                     {
-                        var procs = Process.GetProcessesByName(procName);
+                        procs = Process.GetProcessesByName(procName);
+                        ImageSource? icon = null;
                         foreach (var p in procs)
                         {
+                            if (icon != null) continue;
                             try
                             {
                                 string? exe = p.MainModule?.FileName;
                                 if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
                                 {
-                                    return Win32Native.ExtractLargeIcon(exe);
+                                    icon = Win32Native.ExtractLargeIcon(exe);
                                 }
                             }
                             catch { }
-                            finally { p.Dispose(); }
                         }
+                        if (icon != null) return icon;
                     }
                     catch { }
+                    finally
+                    {
+                        if (procs != null)
+                        {
+                            foreach (var p in procs) { try { p.Dispose(); } catch { } }
+                        }
+                    }
                 }
 
                 // Fallback: if AUMID is an exe path directly

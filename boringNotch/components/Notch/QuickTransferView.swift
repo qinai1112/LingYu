@@ -551,6 +551,18 @@ struct QuickTransferView: View {
                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
+
+                if !transfer.isPhoneToMac {
+                    Button {
+                        manager.cancelActiveTransfer()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
+                    .buttonStyle(.plain)
+                    .help("取消当前传输")
+                }
             }
 
             GeometryReader { geo in
@@ -732,7 +744,7 @@ struct QuickTransferView: View {
                 )
         )
 
-        if item.isFile, let path = item.filePath, FileManager.default.fileExists(atPath: path) {
+        if item.isFile, let path = item.filePath, !path.isEmpty {
             rowContent
                 .onDrag {
                     NSItemProvider(object: URL(fileURLWithPath: path) as NSURL)

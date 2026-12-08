@@ -459,40 +459,46 @@ namespace BoringNotchWin.Services
             {
                 progressCallback?.Invoke(0.55, "正在生成 A4 矢量排版 PDF…");
                 string tmpHtml = Path.Combine(Path.GetTempPath(), $"bn_pdf_{Guid.NewGuid():N}.html");
+                string tmpProfile = Path.Combine(Path.GetTempPath(), $"bn_edge_{Guid.NewGuid():N}");
                 try
                 {
+                    Directory.CreateDirectory(tmpProfile);
                     await File.WriteAllTextAsync(tmpHtml, html, Encoding.UTF8, ct);
                     string fileUri = new Uri(tmpHtml).AbsoluteUri;
                     var psi = new ProcessStartInfo(edge,
-                        $"--headless=new --disable-gpu --no-pdf-header-footer --print-to-pdf=\"{outPdf}\" \"{fileUri}\"")
+                        $"--headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=\"{tmpProfile}\" --no-pdf-header-footer --print-to-pdf=\"{outPdf}\" \"{fileUri}\"")
                     {
                         UseShellExecute = false,
                         CreateNoWindow = true,
-                        RedirectStandardError = true,
-                        RedirectStandardOutput = true
+                        RedirectStandardError = false,
+                        RedirectStandardOutput = false
                     };
                     using var proc = Process.Start(psi);
                     if (proc != null)
                     {
-                        using var reg = ct.Register(() => { try { if (!proc.HasExited) proc.Kill(true); } catch { } });
-                        await proc.WaitForExitAsync(ct);
+                        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+                        using var reg = timeoutCts.Token.Register(() => { try { if (!proc.HasExited) proc.Kill(true); } catch { } });
+                        try { await proc.WaitForExitAsync(timeoutCts.Token); }
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
                         if (File.Exists(outPdf) && new FileInfo(outPdf).Length > 500)
                         {
                             return outPdf;
                         }
                     }
                 }
-                catch (OperationCanceledException) { throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch { }
                 finally
                 {
                     try { if (File.Exists(tmpHtml)) File.Delete(tmpHtml); } catch { }
+                    try { if (Directory.Exists(tmpProfile)) Directory.Delete(tmpProfile, true); } catch { }
                 }
             }
 
-            // Strategy B: 100% offline GDI+ A4 page rasterizer -> PDF 1.4 (never fails)
+            // Strategy B: 100% offline GDI+ A4 page rasterizer -> PDF 1.4 (runs off UI thread, never fails)
             progressCallback?.Invoke(0.65, "正在进行离线 A4 分页渲染…");
-            await RenderPlainTextToPdfFallbackAsync(plainText, outPdf, ct);
+            await Task.Run(() => RenderPlainTextToPdfFallbackAsync(plainText, outPdf, ct), ct);
             return outPdf;
         }
 
@@ -638,8 +644,31 @@ namespace BoringNotchWin.Services
             return s;
         }
 
-        private static string EscapeXml(string s) =>
-            s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&apos;");
+        private static string EscapeXml(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sb = new StringBuilder(s.Length);
+            foreach (char c in s)
+            {
+                // Strip illegal XML 1.0 control characters (keeps tab 0x09, LF 0x0A, CR 0x0D)
+                if ((c < 0x20 && c != '\t' && c != '\n' && c != '\r') ||
+                    (c >= 0xD800 && c <= 0xDFFF && !char.IsSurrogate(c)) ||
+                    c == 0xFFFE || c == 0xFFFF)
+                {
+                    continue;
+                }
+                switch (c)
+                {
+                    case '&': sb.Append("&amp;"); break;
+                    case '<': sb.Append("&lt;"); break;
+                    case '>': sb.Append("&gt;"); break;
+                    case '"': sb.Append("&quot;"); break;
+                    case '\'': sb.Append("&apos;"); break;
+                    default: sb.Append(c); break;
+                }
+            }
+            return sb.ToString();
+        }
 
         private static void WriteZipEntry(ZipArchive zip, string path, string content)
         {

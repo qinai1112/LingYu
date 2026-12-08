@@ -39,9 +39,9 @@ struct OnboardingView: View {
             case .cameraPermission:
                 PermissionRequestView(
                     icon: Image(systemName: "camera.fill"),
-                    title: "Enable Camera Access",
-                    description: "Boring Notch includes a mirror feature that lets you quickly check your appearance using your camera, right from the notch. Camera access is required only to show this live preview. You can turn the mirror feature on or off at any time in the app.",
-                    privacyNote: "Your camera is never used without your consent, and nothing is recorded or stored.",
+                    title: "开启相机预览权限",
+                    description: "灵屿内置了刘海快捷镜子功能，可在灵动岛中快速打开相机预览。该权限仅用于本地实时预览，你可以随时在设置中关闭。",
+                    privacyNote: "未经你的操作绝不会开启相机，且不会录制或上传任何画面。",
                     onAllow: {
                         Task {
                             await requestCameraPermission()
@@ -61,9 +61,9 @@ struct OnboardingView: View {
             case .calendarPermission:
                 PermissionRequestView(
                     icon: Image(systemName: "calendar"),
-                    title: "Enable Calendar Access",
-                    description: "Boring Notch can show all your upcoming events in one place. Access to your calendar is needed to display your schedule.",
-                    privacyNote: "Your calendar data is only used to show your events and is never shared.",
+                    title: "开启日历日程权限",
+                    description: "灵屿可在灵动岛中展示你接下来的日程安排。授权后即可在首页快速预览今日会议与日程。",
+                    privacyNote: "日历数据仅在本地用于展示，绝不上传或共享给第三方。",
                     onAllow: {
                         Task {
                                 await requestCalendarPermission()
@@ -83,9 +83,9 @@ struct OnboardingView: View {
                 case .remindersPermission:
                     PermissionRequestView(
                         icon: Image(systemName: "checklist"),
-                        title: "Enable Reminders Access",
-                        description: "Boring Notch can show your scheduled reminders alongside your calendar events. Access to Reminders is needed to display your reminders.",
-                        privacyNote: "Your reminders data is only used to show your reminders and is never shared.",
+                        title: "开启提醒事项权限",
+                        description: "灵屿支持将系统提醒事项与日历日程一并展示在灵动岛首页，方便随时查看待办。",
+                        privacyNote: "提醒事项仅在本地读取显示，绝不收集或共享。",
                         onAllow: {
                             Task {
                                 await requestRemindersPermission()
@@ -105,9 +105,9 @@ struct OnboardingView: View {
             case .accessibilityPermission:
                 PermissionRequestView(
                     icon: Image(systemName: "hand.raised.fill"),
-                    title: "Enable Accessibility Access",
-                    description: "Accessibility access is required to replace system notifications with the Boring Notch HUD. This allows the app to intercept media and brightness events to display custom HUD overlays.",
-                    privacyNote: "Accessibility access is used only to improve media and brightness notifications. No data is collected or shared.",
+                    title: "开启辅助功能权限（推荐）",
+                    description: "灵屿需要辅助功能权限来提供跨机键鼠控制（KVM）、划词自动取词翻译、点选窗口居中以及替换系统音量/亮度 HUD。",
+                    privacyNote: "辅助功能权限仅用于本地交互控制，不会收集或上传任何隐私数据。",
                     onAllow: {
                         Task {
                             await requestAccessibilityPermission()

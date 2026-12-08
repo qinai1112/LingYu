@@ -39,6 +39,9 @@ namespace BoringNotchWin.Views
         private bool _isHiddenForFullscreen;
         private bool _isCapturingScreen;
         private string? _activeToastMessage;
+        private double _lastAnimTargetW = -1;
+        private double _lastAnimTargetH = -1;
+        private double _lastAnimTargetRadius = -1;
         private NotchTab _currentTab = NotchTab.Home;
         private NotchTab _lastNonDeckTab = NotchTab.Home;
 
@@ -71,6 +74,7 @@ namespace BoringNotchWin.Views
             _hotkeys.ToggleNotchTriggered += ToggleExpandedFromUser;
             _hotkeys.ScreenshotTriggered += StartInteractiveScreenshot;
             _hotkeys.TranslateTriggered += () => _ = TriggerSelectionTranslateAsync();
+            _hotkeys.CenterWindowTriggered += StartWindowCenterPicker;
 
             _hoverOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
             _hoverOpenTimer.Tick += (_, _) =>
@@ -130,6 +134,7 @@ namespace BoringNotchWin.Views
             LanTransferService.Shared.IncomingToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             KvmService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
             KvmService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
+            WindowCenterService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplySettingsFromCurrent);
         }
 
@@ -206,6 +211,8 @@ namespace BoringNotchWin.Views
                 Win32Native.RemoveClipboardFormatListener(_hwnd);
             }
             _hwndSource?.RemoveHook(WndProc);
+            // Ensure WM_CLOSE (e.g. from Inno Setup installer restart manager) cleanly exits the app rather than leaving a zombie process
+            try { Application.Current?.Shutdown(); } catch { }
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -433,6 +440,12 @@ namespace BoringNotchWin.Views
             }
         }
 
+        public void StartWindowCenterPicker()
+        {
+            SetExpanded(false);
+            WindowCenterService.Shared.StartPicker();
+        }
+
         private async void OnClosedStopRecClick(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
@@ -529,6 +542,16 @@ namespace BoringNotchWin.Views
 
         private void AnimateIslandSize(double targetWidth, double targetHeight, double bottomCornerRadius)
         {
+            if (Math.Abs(targetWidth - _lastAnimTargetW) < 0.5 &&
+                Math.Abs(targetHeight - _lastAnimTargetH) < 0.5 &&
+                Math.Abs(bottomCornerRadius - _lastAnimTargetRadius) < 0.5)
+            {
+                return;
+            }
+            _lastAnimTargetW = targetWidth;
+            _lastAnimTargetH = targetHeight;
+            _lastAnimTargetRadius = bottomCornerRadius;
+
             if (double.IsNaN(IslandShell.Width)) IslandShell.Width = CollapsedPillWidth;
             if (double.IsNaN(IslandShell.Height)) IslandShell.Height = GetCollapsedPillHeight();
 
@@ -981,6 +1004,11 @@ namespace BoringNotchWin.Views
         private void OnMediaDeckToggleClick(object sender, RoutedEventArgs e)
         {
             SelectTab(_currentTab == NotchTab.MediaDeck ? _lastNonDeckTab : NotchTab.MediaDeck);
+        }
+
+        private void OnCenterWindowClick(object sender, RoutedEventArgs e)
+        {
+            StartWindowCenterPicker();
         }
 
         private void OnKvmHeaderClick(object sender, RoutedEventArgs e)

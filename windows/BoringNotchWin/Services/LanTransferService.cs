@@ -1,11 +1,14 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -15,12 +18,6 @@ using BoringNotchWin.Models;
 
 namespace BoringNotchWin.Services
 {
-    /// <summary>
-    /// Zero-admin, zero-idle LAN HTTP/1.1 streaming transfer engine implementing BORING_NOTCH_PEER_V1.
-    /// - Uses raw TcpListener (requires NO Administrator UAC / urlacl on Windows!).
-    /// - 256 KB streaming chunks for multi-GB videos/files with flat RAM.
-    /// - Full compatibility with Mac LanTransferServer + mobile QR web page + Mac <-> Windows direct push.
-    /// </summary>
     public sealed class LanTransferService : IDisposable
     {
         public static LanTransferService Shared { get; } = new LanTransferService();
@@ -29,18 +26,57 @@ namespace BoringNotchWin.Services
         private const int MaxHeaderBytes = 32_768;
         private const int MaxTextPayloadBytes = 2 * 1024 * 1024;
         private const int MaxHistoryItems = 60;
+        private const int MaxConcurrentClients = 16;
+
+        private static readonly HashSet<string> SafePreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".png", ".jpg", ".jpeg", ".webp", ".gif"
+        };
 
         private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
             ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif", ".tif", ".tiff"
         };
 
-        // Explicitly bypass system HTTP/SOCKS VPN proxies so LAN direct transfers run at full gigabit speed!
+        private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+
+        // Bypass HTTP/SOCKS proxies AND bind directly to physical LAN IPv4 for RFC1918 targets (immune to TUN VPN!)
         private static readonly HttpClient OutgoingHttp = new HttpClient(new SocketsHttpHandler
         {
             UseProxy = false,
             AutomaticDecompression = DecompressionMethods.None,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+            ConnectTimeout = TimeSpan.FromSeconds(5),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectCallback = async (context, ct) =>
+            {
+                var sock = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+                {
+                    NoDelay = true
+                };
+                try
+                {
+                    if (LanDiscoveryService.IsPrivateLanIPv4(context.DnsEndPoint.Host))
+                    {
+                        string localLan = LanDiscoveryService.DetectBestLanIPv4();
+                        if (LanDiscoveryService.IsPrivateLanIPv4(localLan) && IPAddress.TryParse(localLan, out var localAddr))
+                        {
+                            try { sock.Bind(new IPEndPoint(localAddr, 0)); } catch { }
+                        }
+                    }
+                    await sock.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, ct).ConfigureAwait(false);
+                    return new NetworkStream(sock, ownsSocket: true);
+                }
+                catch
+                {
+                    sock.Dispose();
+                    throw;
+                }
+            }
         })
         {
             Timeout = Timeout.InfiniteTimeSpan
@@ -49,24 +85,76 @@ namespace BoringNotchWin.Services
         private readonly object _lock = new();
         private readonly List<TransferItemModel> _items = new();
         private readonly LanDiscoveryService _discovery = new();
+        private readonly SemaphoreSlim _clientSlots = new(MaxConcurrentClients, MaxConcurrentClients);
 
         private TcpListener? _listener;
         private CancellationTokenSource? _cts;
+        private CancellationTokenSource? _outgoingCts;
         private int _revision;
+        private string _sessionToken = "";
 
         public bool IsRunning { get; private set; }
         public string ServerIp { get; private set; } = "";
         public int ServerPort { get; private set; }
-        public string ServerUrl => (IsRunning && ServerPort > 0) ? $"http://{ServerIp}:{ServerPort}" : "";
+        public string ServerUrl => (IsRunning && ServerPort > 0)
+            ? (string.IsNullOrEmpty(_sessionToken) ? $"http://{ServerIp}:{ServerPort}" : $"http://{ServerIp}:{ServerPort}/?t={_sessionToken}")
+            : "";
         public TransferProgressModel? ActiveTransfer { get; private set; }
         public List<DiscoveredPeer> DiscoveredPeers => _discovery.GetPeers();
 
         public event Action? StateChanged;
+        public event Action? TransferProgressChanged;
         public event Action<string>? IncomingToast;
 
         private LanTransferService()
         {
             _discovery.PeersChanged += _ => StateChanged?.Invoke();
+            NetworkChange.NetworkAddressChanged += (_, _) => RefreshNetworkIp();
+        }
+
+        public void RefreshNetworkIp()
+        {
+            if (!IsRunning) return;
+            string detected = LanDiscoveryService.DetectBestLanIPv4();
+            if (string.IsNullOrWhiteSpace(detected) || detected == ServerIp) return;
+            ServerIp = detected;
+            lock (_lock) { _revision++; }
+            _discovery.UpdateLocalIp(detected);
+            StateChanged?.Invoke();
+        }
+
+        public void CancelActiveTransfer()
+        {
+            try { _outgoingCts?.Cancel(); } catch { }
+            ActiveTransfer = null;
+            TransferProgressChanged?.Invoke();
+            StateChanged?.Invoke();
+        }
+
+        public bool RemoveItem(string itemId)
+        {
+            bool removed;
+            lock (_lock)
+            {
+                int before = _items.Count;
+                _items.RemoveAll(x => x.Id == itemId);
+                removed = _items.Count != before;
+                if (removed) _revision++;
+            }
+            if (removed) StateChanged?.Invoke();
+            return removed;
+        }
+
+        private static void CleanupOrphanedPartFiles(string dir)
+        {
+            try
+            {
+                foreach (string f in Directory.EnumerateFiles(dir, ".bn_upload_*.part"))
+                {
+                    try { File.Delete(f); } catch { }
+                }
+            }
+            catch { }
         }
 
         public List<TransferItemModel> GetItemsSnapshot()
@@ -111,11 +199,13 @@ namespace BoringNotchWin.Services
                 return false;
             }
 
-            SettingsService.Shared.EnsureTransferSaveDirectory();
+            string saveDir = SettingsService.Shared.EnsureTransferSaveDirectory();
+            CleanupOrphanedPartFiles(saveDir);
             string ip = LanDiscoveryService.DetectBestLanIPv4();
 
             _listener = bound;
             _cts = new CancellationTokenSource();
+            _sessionToken = KvmWireConstants.RandomHex(12);
             ServerIp = ip;
             ServerPort = actualPort;
             IsRunning = true;
@@ -134,6 +224,7 @@ namespace BoringNotchWin.Services
             IsRunning = false;
             _discovery.Stop();
 
+            try { _outgoingCts?.Cancel(); } catch { }
             try { _cts?.Cancel(); } catch { }
             try { _cts?.Dispose(); } catch { }
             _cts = null;
@@ -142,6 +233,7 @@ namespace BoringNotchWin.Services
             _listener = null;
 
             ServerPort = 0;
+            _sessionToken = "";
             ActiveTransfer = null;
             StateChanged?.Invoke();
         }
@@ -169,13 +261,14 @@ namespace BoringNotchWin.Services
             bool addedAny = false;
             foreach (string p in paths)
             {
-                if (!File.Exists(p)) continue;
-                var fi = new FileInfo(p);
+                var resolved = ResolvePathOrZipDirectory(p);
+                if (!resolved.HasValue || !File.Exists(resolved.Value.FilePath)) continue;
+                var fi = new FileInfo(resolved.Value.FilePath);
                 var item = new TransferItemModel
                 {
                     Id = Guid.NewGuid().ToString("N"),
                     Kind = "sharedFile",
-                    Title = fi.Name,
+                    Title = resolved.Value.DisplayName,
                     FilePath = fi.FullName,
                     FileSize = fi.Length,
                     Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
@@ -231,38 +324,109 @@ namespace BoringNotchWin.Services
             StateChanged?.Invoke();
         }
 
+        private static (string FilePath, string DisplayName, bool IsTempZip)? ResolvePathOrZipDirectory(string path)
+        {
+            if (File.Exists(path))
+                return (path, Path.GetFileName(path), false);
+            if (!Directory.Exists(path))
+                return null;
+
+            try
+            {
+                string folderName = new DirectoryInfo(path).Name;
+                string safeName = SanitizeFileName(folderName);
+                string zipDir = Path.Combine(Path.GetTempPath(), "LingYuTransferZips");
+                Directory.CreateDirectory(zipDir);
+                string zipPath = Path.Combine(zipDir, $"{Guid.NewGuid():N}_{safeName}.zip");
+                ZipFile.CreateFromDirectory(path, zipPath, CompressionLevel.Fastest, includeBaseDirectory: true);
+                return (zipPath, $"{safeName}.zip", true);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static void AttachPeerAuthHeaders(HttpRequestMessage req, DiscoveredPeer peer)
+        {
+            try
+            {
+                var kvmCfg = KvmService.Shared.Config;
+                string myPeerId = !string.IsNullOrWhiteSpace(kvmCfg.PeerId)
+                    ? kvmCfg.PeerId
+                    : SettingsService.Shared.Current.PeerId;
+                string? secret = null;
+                if (kvmCfg.TrustedPeers.TryGetValue(peer.PeerId, out var matched))
+                {
+                    secret = matched.Secret;
+                }
+                else
+                {
+                    var byIp = kvmCfg.TrustedPeers.Values.FirstOrDefault(t => t.LastIp == peer.Ip);
+                    secret = byIp?.Secret ?? (kvmCfg.TrustedPeers.Count == 1 ? kvmCfg.TrustedPeers.Values.First().Secret : null);
+                }
+                if (!string.IsNullOrWhiteSpace(secret) && !string.IsNullOrWhiteSpace(myPeerId))
+                {
+                    string ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+                    string auth = KvmWireConstants.HmacSha256Hex(secret, $"LINGYU_TRANSFER:{myPeerId}:{ts}");
+                    req.Headers.TryAddWithoutValidation("X-LingYu-Peer-Id", myPeerId);
+                    req.Headers.TryAddWithoutValidation("X-LingYu-Timestamp", ts);
+                    req.Headers.TryAddWithoutValidation("X-LingYu-Auth", auth);
+                }
+            }
+            catch { }
+        }
+
         // MARK: - Direct Peer Push (Windows -> Mac / Windows, zero QR needed)
 
         public async Task<(bool Ok, string Message)> SendFilesToPeerAsync(DiscoveredPeer peer, IEnumerable<string> filePaths)
         {
-            var files = filePaths.Where(File.Exists).ToList();
-            if (files.Count == 0) return (false, "没有可发送的文件");
+            var resolved = filePaths
+                .Select(ResolvePathOrZipDirectory)
+                .Where(x => x.HasValue)
+                .Select(x => x!.Value)
+                .ToList();
+            if (resolved.Count == 0) return (false, "没有可发送的文件或文件夹");
+
+            _outgoingCts?.Cancel();
+            _outgoingCts?.Dispose();
+            _outgoingCts = new CancellationTokenSource();
+            var ct = _outgoingCts.Token;
 
             int sentCount = 0;
-            foreach (string path in files)
+            int failedCount = 0;
+            string lastErr = "";
+
+            foreach (var entry in resolved)
             {
-                var fi = new FileInfo(path);
+                if (ct.IsCancellationRequested)
+                {
+                    if (entry.IsTempZip) { try { File.Delete(entry.FilePath); } catch { } }
+                    break;
+                }
+
+                var fi = new FileInfo(entry.FilePath);
                 string transferId = Guid.NewGuid().ToString("N");
                 long total = fi.Length;
 
                 try
                 {
-                    string encodedName = Uri.EscapeDataString(fi.Name);
+                    string encodedName = Uri.EscapeDataString(entry.DisplayName);
                     string encodedSender = Uri.EscapeDataString(SettingsService.Shared.Current.DeviceName);
                     string url = $"{peer.BaseUrl}/api/upload?name={encodedName}";
 
-                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, ChunkSize, useAsync: true);
+                    using var fs = new FileStream(entry.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read, ChunkSize, useAsync: true);
                     using var content = new ProgressStreamContent(fs, total, sent =>
                     {
                         ActiveTransfer = new TransferProgressModel
                         {
                             Id = transferId,
                             Direction = "download",
-                            FileName = fi.Name,
+                            FileName = entry.DisplayName,
                             TransferredBytes = sent,
                             TotalBytes = total
                         };
-                        StateChanged?.Invoke();
+                        TransferProgressChanged?.Invoke();
                     });
                     content.Headers.ContentLength = total;
 
@@ -270,11 +434,16 @@ namespace BoringNotchWin.Services
                     req.Headers.TryAddWithoutValidation("X-File-Name", encodedName);
                     req.Headers.TryAddWithoutValidation("X-Sender-Name", encodedSender);
                     req.Headers.TryAddWithoutValidation("X-Sender-Platform", "Windows");
+                    AttachPeerAuthHeaders(req, peer);
 
-                    using var resp = await OutgoingHttp.SendAsync(req);
+                    using var resp = await OutgoingHttp.SendAsync(req, ct);
                     if (!resp.IsSuccessStatusCode)
                     {
-                        return (false, $"发送 {fi.Name} 失败 ({(int)resp.StatusCode})");
+                        failedCount++;
+                        lastErr = (int)resp.StatusCode == 403
+                            ? "对方开启了快传隐私保护（请先完成 KVM 配对）"
+                            : $"发送 {entry.DisplayName} 失败 ({(int)resp.StatusCode})";
+                        continue;
                     }
 
                     sentCount++;
@@ -284,8 +453,8 @@ namespace BoringNotchWin.Services
                         {
                             Id = Guid.NewGuid().ToString("N"),
                             Kind = "sharedFile",
-                            Title = $"{fi.Name} → {peer.DeviceName}",
-                            FilePath = fi.FullName,
+                            Title = $"{entry.DisplayName} → {peer.DeviceName}",
+                            FilePath = entry.IsTempZip ? null : fi.FullName,
                             FileSize = total,
                             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                         });
@@ -293,18 +462,30 @@ namespace BoringNotchWin.Services
                         _revision++;
                     }
                 }
+                catch (OperationCanceledException)
+                {
+                    lastErr = "传输已取消";
+                    break;
+                }
                 catch (Exception ex)
                 {
-                    return (false, $"连接 {peer.DeviceName} 失败：{ex.Message}");
+                    failedCount++;
+                    lastErr = $"连接 {peer.DeviceName} 失败：{ex.Message}";
                 }
                 finally
                 {
+                    if (entry.IsTempZip) { try { File.Delete(entry.FilePath); } catch { } }
                     ActiveTransfer = null;
+                    TransferProgressChanged?.Invoke();
                     StateChanged?.Invoke();
                 }
             }
 
-            return (true, $"已直传 {sentCount} 个文件到 {peer.DeviceName}");
+            if (sentCount > 0 && failedCount == 0)
+                return (true, $"已直传 {sentCount} 项到 {peer.DeviceName}");
+            if (sentCount > 0)
+                return (true, $"已直传 {sentCount} 项（{failedCount} 项失败：{lastErr}）");
+            return (false, string.IsNullOrEmpty(lastErr) ? "发送失败" : lastErr);
         }
 
         public async Task<(bool Ok, string Message)> SendTextToPeerAsync(DiscoveredPeer peer, string text)
@@ -327,10 +508,14 @@ namespace BoringNotchWin.Services
                 };
                 req.Headers.TryAddWithoutValidation("X-Sender-Name", Uri.EscapeDataString(SettingsService.Shared.Current.DeviceName));
                 req.Headers.TryAddWithoutValidation("X-Sender-Platform", "Windows");
+                AttachPeerAuthHeaders(req, peer);
 
-                using var resp = await OutgoingHttp.SendAsync(req);
+                using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var resp = await OutgoingHttp.SendAsync(req, timeoutCts.Token);
                 if (!resp.IsSuccessStatusCode)
                 {
+                    if ((int)resp.StatusCode == 403)
+                        return (false, "对方开启了快传隐私保护（请先完成 KVM 配对）");
                     return (false, $"发送失败 ({(int)resp.StatusCode})");
                 }
 
@@ -366,21 +551,100 @@ namespace BoringNotchWin.Services
             }
         }
 
+        private static string SafeUnescape(string raw)
+        {
+            try { return Uri.UnescapeDataString(raw); }
+            catch { return raw; }
+        }
+
+        private static string ExtractCookieToken(Dictionary<string, string> headers)
+        {
+            if (!headers.TryGetValue("cookie", out string? raw) || string.IsNullOrEmpty(raw)) return "";
+            foreach (string part in raw.Split(';'))
+            {
+                string trimmed = part.Trim();
+                if (trimmed.StartsWith("ly_tok=", StringComparison.Ordinal))
+                    return trimmed.Substring("ly_tok=".Length);
+            }
+            return "";
+        }
+
+        private bool IsOriginAllowed(Dictionary<string, string> headers)
+        {
+            if (!headers.TryGetValue("origin", out string? origin) || string.IsNullOrWhiteSpace(origin))
+                return true;
+            return string.Equals(origin, $"http://{ServerIp}:{ServerPort}", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(origin, $"http://127.0.0.1:{ServerPort}", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(origin, $"http://localhost:{ServerPort}", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool VerifyPairedPeerHmac(Dictionary<string, string> headers)
+        {
+            if (!headers.TryGetValue("x-lingyu-peer-id", out string? peerId) || string.IsNullOrWhiteSpace(peerId)) return false;
+            if (!headers.TryGetValue("x-lingyu-timestamp", out string? tsStr) || !long.TryParse(tsStr, out long ts)) return false;
+            if (!headers.TryGetValue("x-lingyu-auth", out string? auth) || string.IsNullOrWhiteSpace(auth)) return false;
+
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (Math.Abs(now - ts) > 180) return false;
+
+            var kvmCfg = KvmService.Shared.Config;
+            if (!kvmCfg.TrustedPeers.TryGetValue(peerId, out var trusted) || string.IsNullOrWhiteSpace(trusted.Secret))
+                return false;
+            string expected = KvmWireConstants.HmacSha256Hex(trusted.Secret, $"LINGYU_TRANSFER:{peerId}:{tsStr}");
+            return KvmWireConstants.ConstantTimeEquals(expected, auth);
+        }
+
+        private bool IsAuthorized(Dictionary<string, string> headers, Dictionary<string, string> query, bool allowUnpairedPush)
+        {
+            string tok = _sessionToken;
+            if (!string.IsNullOrEmpty(tok))
+            {
+                string qTok = query.TryGetValue("t", out string? qt) ? qt : "";
+                string hTok = headers.TryGetValue("x-lingyu-token", out string? ht) ? ht : "";
+                string cTok = ExtractCookieToken(headers);
+                if (KvmWireConstants.ConstantTimeEquals(qTok, tok) ||
+                    KvmWireConstants.ConstantTimeEquals(hTok, tok) ||
+                    KvmWireConstants.ConstantTimeEquals(cTok, tok))
+                {
+                    return true;
+                }
+            }
+
+            if (VerifyPairedPeerHmac(headers)) return true;
+
+            if (allowUnpairedPush && !SettingsService.Shared.Current.TransferOnlyPairedPeers)
+                return true;
+
+            return false;
+        }
+
         private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
         {
+            if (!await _clientSlots.WaitAsync(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false))
+            {
+                try { client.Close(); } catch { }
+                return;
+            }
             using (client)
             {
                 try
                 {
                     client.NoDelay = true;
-                    client.SendBufferSize = 2 * 1024 * 1024;
-                    client.ReceiveBufferSize = 2 * 1024 * 1024;
                     using var stream = client.GetStream();
 
-                    var headerRead = await ReadHttpHeadersAsync(stream, ct);
+                    using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    headerCts.CancelAfter(TimeSpan.FromSeconds(15));
+                    var headerRead = await ReadHttpHeadersAsync(stream, headerCts.Token);
                     if (headerRead == null) return;
 
                     var (method, rawTarget, headers, bodyPrefix) = headerRead.Value;
+                    if (!IsOriginAllowed(headers))
+                    {
+                        await SendResponseAsync(stream, "403 Forbidden", "application/json; charset=utf-8",
+                            Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Origin not allowed\"}"), ct);
+                        return;
+                    }
+
                     string path = rawTarget;
                     var query = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     int qIdx = rawTarget.IndexOf('?');
@@ -393,27 +657,34 @@ namespace BoringNotchWin.Services
                             int eq = pair.IndexOf('=');
                             if (eq > 0)
                             {
-                                query[Uri.UnescapeDataString(pair.Substring(0, eq))] =
-                                    Uri.UnescapeDataString(pair.Substring(eq + 1).Replace('+', ' '));
+                                query[SafeUnescape(pair.Substring(0, eq))] =
+                                    SafeUnescape(pair.Substring(eq + 1).Replace('+', ' '));
                             }
                         }
                     }
 
                     if (method == "OPTIONS")
                     {
-                        string preflight =
-                            "HTTP/1.1 204 No Content\r\n" +
-                            "Access-Control-Allow-Origin: *\r\n" +
-                            "Access-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\r\n" +
-                            "Access-Control-Allow-Headers: Content-Type, X-File-Name, X-Sender-Name, X-Sender-Platform\r\n" +
-                            "Connection: close\r\n\r\n";
-                        await stream.WriteAsync(Encoding.ASCII.GetBytes(preflight), ct);
+                        await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"), ct);
                         return;
                     }
 
                     if (method == "GET" && (path == "/" || path == "/index.html"))
                     {
-                        await SendResponseAsync(stream, "200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(MobileWebHtml), ct);
+                        string tok = _sessionToken;
+                        string qTok = query.TryGetValue("t", out string? qt) ? qt : "";
+                        string cTok = ExtractCookieToken(headers);
+                        bool validWeb = string.IsNullOrEmpty(tok)
+                            || KvmWireConstants.ConstantTimeEquals(qTok, tok)
+                            || KvmWireConstants.ConstantTimeEquals(cTok, tok);
+                        if (!validWeb)
+                        {
+                            string denied = "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='background:#0b0c10;color:#f3f4f6;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center;padding:24px'><div><h2>🔒 访问受保护</h2><p style='color:#9ca3af'>请使用灵屿快传面板里的最新二维码扫码访问。</p></div></body></html>";
+                            await SendResponseAsync(stream, "403 Forbidden", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(denied), ct);
+                            return;
+                        }
+                        string extra = string.IsNullOrEmpty(tok) ? "" : $"Set-Cookie: ly_tok={tok}; HttpOnly; SameSite=Strict; Path=/\r\n";
+                        await SendResponseAsync(stream, "200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(MobileWebHtml), ct, extra);
                         return;
                     }
 
@@ -432,18 +703,37 @@ namespace BoringNotchWin.Services
 
                     if (method == "GET" && path == "/api/state")
                     {
+                        if (!IsAuthorized(headers, query, allowUnpairedPush: false))
+                        {
+                            await SendResponseAsync(stream, "403 Forbidden", "application/json; charset=utf-8",
+                                Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Unauthorized\"}"), ct);
+                            return;
+                        }
                         await HandleGetStateAsync(stream, query, ct);
                         return;
                     }
 
                     if (method == "POST" && path == "/api/text")
                     {
+                        if (!IsAuthorized(headers, query, allowUnpairedPush: true))
+                        {
+                            await SendResponseAsync(stream, "403 Forbidden", "application/json; charset=utf-8",
+                                Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"对方开启了快传隐私保护，仅接收已配对设备\"}"), ct);
+                            return;
+                        }
                         await HandlePostTextAsync(stream, headers, bodyPrefix, ct);
                         return;
                     }
 
                     if (method == "POST" && path == "/api/upload")
                     {
+                        if (!IsAuthorized(headers, query, allowUnpairedPush: true))
+                        {
+                            await SendResponseAsync(stream, "403 Forbidden", "application/json; charset=utf-8",
+                                Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"对方开启了快传隐私保护，仅接收已配对设备\"}"), ct);
+                            return;
+                        }
+                        client.ReceiveBufferSize = 2 * 1024 * 1024;
                         await HandlePostUploadAsync(stream, headers, query, bodyPrefix, ct);
                         return;
                     }
@@ -452,6 +742,13 @@ namespace BoringNotchWin.Services
                         (path.StartsWith("/api/download/", StringComparison.Ordinal) ||
                          path.StartsWith("/api/preview/", StringComparison.Ordinal)))
                     {
+                        if (!IsAuthorized(headers, query, allowUnpairedPush: false))
+                        {
+                            await SendResponseAsync(stream, "403 Forbidden", "text/plain; charset=utf-8",
+                                Encoding.UTF8.GetBytes("Forbidden"), ct);
+                            return;
+                        }
+                        client.SendBufferSize = 2 * 1024 * 1024;
                         bool isPreview = path.StartsWith("/api/preview/", StringComparison.Ordinal);
                         string id = path.Substring(isPreview ? "/api/preview/".Length : "/api/download/".Length);
                         await HandleFileDownloadAsync(stream, id, headers, method == "HEAD", isPreview, ct);
@@ -462,6 +759,10 @@ namespace BoringNotchWin.Services
                         Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Not Found\"}"), ct);
                 }
                 catch { }
+                finally
+                {
+                    _clientSlots.Release();
+                }
             }
         }
 
@@ -527,10 +828,16 @@ namespace BoringNotchWin.Services
                 await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 100 Continue\r\n\r\n"), ct);
             }
 
-            byte[] body = await ReadExactAsync(stream, bodyPrefix, contentLength, ct);
+            byte[]? body = await ReadExactAsync(stream, bodyPrefix, contentLength, ct);
+            if (body == null)
+            {
+                await SendResponseAsync(stream, "400 Bad Request", "application/json; charset=utf-8",
+                    Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Incomplete body\"}"), ct);
+                return;
+            }
             string rawUtf8 = Encoding.UTF8.GetString(body);
             string text = rawUtf8;
-            string? sender = headers.TryGetValue("x-sender-name", out string? sh) ? Uri.UnescapeDataString(sh) : null;
+            string? sender = headers.TryGetValue("x-sender-name", out string? sh) ? SafeUnescape(sh) : null;
             string? platform = headers.TryGetValue("x-sender-platform", out string? sp) ? sp : null;
 
             try
@@ -638,31 +945,38 @@ namespace BoringNotchWin.Services
                         }
                     }
 
-                    byte[] buf = new byte[ChunkSize];
+                    byte[] buf = ArrayPool<byte>.Shared.Rent(ChunkSize);
                     DateTime lastNotify = DateTime.UtcNow;
 
-                    while (received < contentLength)
+                    try
                     {
-                        int toRead = (int)Math.Min(buf.Length, contentLength - received);
-                        int read = await stream.ReadAsync(buf.AsMemory(0, toRead), ct);
-                        if (read <= 0) throw new IOException("Client disconnected early");
-
-                        await fs.WriteAsync(buf.AsMemory(0, read), ct);
-                        received += read;
-
-                        if ((DateTime.UtcNow - lastNotify).TotalMilliseconds >= 150 || received >= contentLength)
+                        while (received < contentLength)
                         {
-                            lastNotify = DateTime.UtcNow;
-                            ActiveTransfer = new TransferProgressModel
+                            int toRead = (int)Math.Min(ChunkSize, contentLength - received);
+                            int read = await stream.ReadAsync(buf.AsMemory(0, toRead), ct);
+                            if (read <= 0) throw new IOException("Client disconnected early");
+
+                            await fs.WriteAsync(buf.AsMemory(0, read), ct);
+                            received += read;
+
+                            if ((DateTime.UtcNow - lastNotify).TotalMilliseconds >= 150 || received >= contentLength)
                             {
-                                Id = transferId,
-                                Direction = "upload",
-                                FileName = safeName,
-                                TransferredBytes = received,
-                                TotalBytes = contentLength
-                            };
-                            StateChanged?.Invoke();
+                                lastNotify = DateTime.UtcNow;
+                                ActiveTransfer = new TransferProgressModel
+                                {
+                                    Id = transferId,
+                                    Direction = "upload",
+                                    FileName = safeName,
+                                    TransferredBytes = received,
+                                    TotalBytes = contentLength
+                                };
+                                TransferProgressChanged?.Invoke();
+                            }
                         }
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(buf);
                     }
                 }
 
@@ -717,7 +1031,8 @@ namespace BoringNotchWin.Services
             TransferItemModel? item;
             lock (_lock)
             {
-                item = _items.FirstOrDefault(x => x.Id == itemId);
+                // Strictly only serve explicitly shared files (never expose previously receivedFile items!)
+                item = _items.FirstOrDefault(x => x.Id == itemId && x.Kind == "sharedFile");
             }
 
             if (item == null || string.IsNullOrWhiteSpace(item.FilePath) || !File.Exists(item.FilePath))
@@ -749,7 +1064,8 @@ namespace BoringNotchWin.Services
             }
 
             long contentLen = Math.Max(0, end - start + 1);
-            string mime = GuessMimeType(fi.Extension);
+            bool allowInline = isInline && SafePreviewExtensions.Contains(fi.Extension);
+            string mime = allowInline ? GuessMimeType(fi.Extension) : "application/octet-stream";
             string encodedName = Uri.EscapeDataString(fi.Name);
 
             var sb = new StringBuilder();
@@ -757,9 +1073,12 @@ namespace BoringNotchWin.Services
             sb.Append($"Content-Type: {mime}\r\n");
             sb.Append($"Content-Length: {contentLen}\r\n");
             sb.Append("Accept-Ranges: bytes\r\n");
+            sb.Append("X-Content-Type-Options: nosniff\r\n");
+            sb.Append("Content-Security-Policy: default-src 'none'; sandbox\r\n");
+            sb.Append("Cache-Control: no-store\r\n");
             if (isRange) sb.Append($"Content-Range: bytes {start}-{end}/{totalLen}\r\n");
-            if (!isInline) sb.Append($"Content-Disposition: attachment; filename*=UTF-8''{encodedName}\r\n");
-            sb.Append("Access-Control-Allow-Origin: *\r\n");
+            if (allowInline) sb.Append($"Content-Disposition: inline; filename*=UTF-8''{encodedName}\r\n");
+            else sb.Append($"Content-Disposition: attachment; filename*=UTF-8''{encodedName}\r\n");
             sb.Append("Connection: close\r\n\r\n");
 
             await stream.WriteAsync(Encoding.UTF8.GetBytes(sb.ToString()), ct);
@@ -767,15 +1086,22 @@ namespace BoringNotchWin.Services
 
             using var fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, ChunkSize, useAsync: true);
             fs.Seek(start, SeekOrigin.Begin);
-            byte[] buf = new byte[ChunkSize];
-            long remaining = contentLen;
-            while (remaining > 0)
+            byte[] buf = ArrayPool<byte>.Shared.Rent(ChunkSize);
+            try
             {
-                int toRead = (int)Math.Min(buf.Length, remaining);
-                int read = await fs.ReadAsync(buf.AsMemory(0, toRead), ct);
-                if (read <= 0) break;
-                await stream.WriteAsync(buf.AsMemory(0, read), ct);
-                remaining -= read;
+                long remaining = contentLen;
+                while (remaining > 0)
+                {
+                    int toRead = (int)Math.Min(ChunkSize, remaining);
+                    int read = await fs.ReadAsync(buf.AsMemory(0, toRead), ct);
+                    if (read <= 0) break;
+                    await stream.WriteAsync(buf.AsMemory(0, read), ct);
+                    remaining -= read;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buf);
             }
         }
 
@@ -831,7 +1157,7 @@ namespace BoringNotchWin.Services
             return -1;
         }
 
-        private static async Task<byte[]> ReadExactAsync(NetworkStream stream, byte[] prefix, int totalLength, CancellationToken ct)
+        private static async Task<byte[]?> ReadExactAsync(NetworkStream stream, byte[] prefix, int totalLength, CancellationToken ct)
         {
             byte[] result = new byte[totalLength];
             int copied = Math.Min(prefix.Length, totalLength);
@@ -840,20 +1166,22 @@ namespace BoringNotchWin.Services
             while (copied < totalLength)
             {
                 int read = await stream.ReadAsync(result.AsMemory(copied, totalLength - copied), ct);
-                if (read <= 0) break;
+                if (read <= 0) return null; // Reject truncated bodies instead of returning NUL-padded garbage!
                 copied += read;
             }
             return result;
         }
 
         private static async Task SendResponseAsync(
-            NetworkStream stream, string status, string contentType, byte[] body, CancellationToken ct)
+            NetworkStream stream, string status, string contentType, byte[] body, CancellationToken ct, string extraHeaders = "")
         {
             string head =
                 $"HTTP/1.1 {status}\r\n" +
                 $"Content-Type: {contentType}\r\n" +
                 $"Content-Length: {body.Length}\r\n" +
-                "Access-Control-Allow-Origin: *\r\n" +
+                "X-Content-Type-Options: nosniff\r\n" +
+                "Cache-Control: no-store\r\n" +
+                extraHeaders +
                 "Connection: close\r\n\r\n";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(head), ct);
             if (body.Length > 0)
@@ -864,13 +1192,36 @@ namespace BoringNotchWin.Services
 
         private static string SanitizeFileName(string name)
         {
-            string clean = Path.GetFileName(name.Replace('\\', '/'));
+            string clean = Path.GetFileName((name ?? "").Replace('\\', '/'));
+            var sb = new StringBuilder(clean.Length);
+            foreach (char c in clean)
+            {
+                if (c < 0x20 || c == 0x7F) continue;
+                if ((c >= '\u202A' && c <= '\u202E') || (c >= '\u2066' && c <= '\u2069')) continue;
+                sb.Append(c);
+            }
+            clean = sb.ToString();
             foreach (char c in Path.GetInvalidFileNameChars())
             {
                 clean = clean.Replace(c, '_');
             }
-            clean = clean.Trim();
-            return string.IsNullOrWhiteSpace(clean) ? $"file_{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}" : clean;
+            clean = clean.Trim().TrimEnd('.', ' ');
+            while (clean.StartsWith('.')) clean = clean[1..];
+
+            if (clean.Length > 180)
+            {
+                string ext = Path.GetExtension(clean);
+                string stem = Path.GetFileNameWithoutExtension(clean);
+                int maxStem = Math.Max(16, 180 - ext.Length);
+                clean = (stem.Length > maxStem ? stem.Substring(0, maxStem) : stem) + ext;
+            }
+
+            string stemCheck = Path.GetFileNameWithoutExtension(clean);
+            if (string.IsNullOrWhiteSpace(clean) || clean == "." || clean == ".." || WindowsReservedNames.Contains(stemCheck))
+            {
+                return $"快传文件_{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+            }
+            return clean;
         }
 
         private static string MakeUniqueFilePath(string dir, string fileName)
@@ -927,19 +1278,26 @@ namespace BoringNotchWin.Services
 
             protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
             {
-                byte[] buffer = new byte[ChunkSize];
-                long sent = 0;
-                DateTime lastReport = DateTime.MinValue;
-                int read;
-                while ((read = await _source.ReadAsync(buffer)) > 0)
+                byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
+                try
                 {
-                    await stream.WriteAsync(buffer.AsMemory(0, read));
-                    sent += read;
-                    if ((DateTime.UtcNow - lastReport).TotalMilliseconds >= 120 || sent >= _total)
+                    long sent = 0;
+                    DateTime lastReport = DateTime.MinValue;
+                    int read;
+                    while ((read = await _source.ReadAsync(buffer.AsMemory(0, ChunkSize))) > 0)
                     {
-                        lastReport = DateTime.UtcNow;
-                        _onProgress(sent);
+                        await stream.WriteAsync(buffer.AsMemory(0, read));
+                        sent += read;
+                        if ((DateTime.UtcNow - lastReport).TotalMilliseconds >= 120 || sent >= _total)
+                        {
+                            lastReport = DateTime.UtcNow;
+                            _onProgress(sent);
+                        }
                     }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
                 }
             }
 
@@ -958,7 +1316,7 @@ namespace BoringNotchWin.Services
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
 <title>灵屿快传</title>
 <style>
-  :root{--bg:#0b0c10;--card:#151821;--accent:#38bdf8;--text:#f3f4f6;--muted:#9ca3af;}
+  :root{--bg:#0b0c10;--card:#151821;--accent:#38bdf8;--text:#f3f4f6;--muted:#9ca3af;--danger:#ef4444;}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;padding:14px;max-width:560px;margin:auto}
   .hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
@@ -966,15 +1324,19 @@ namespace BoringNotchWin.Services
   .badge{font-size:12px;color:var(--accent);background:rgba(56,189,248,.14);padding:4px 10px;border-radius:999px}
   .card{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:12px;margin-bottom:12px}
   .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--accent);color:#03131d;border:none;border-radius:10px;padding:10px 14px;font-weight:700;font-size:14px;cursor:pointer;width:100%}
+  .btn-cancel{background:rgba(239,68,68,.2);color:#fca5a5;width:auto;padding:6px 12px;font-size:12px}
   .btn:disabled{opacity:.5}
   textarea{width:100%;min-height:66px;background:#0f1117;color:var(--text);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px;font-size:14px;resize:vertical}
-  .row{display:flex;gap:8px;margin-top:8px}
+  .row{display:flex;gap:8px;margin-top:8px;align-items:center}
   .prog{height:6px;background:rgba(255,255,255,.1);border-radius:99px;overflow:hidden;margin-top:8px;display:none}
   .prog>div{height:100%;background:var(--accent);width:0%;transition:width .1s}
-  .item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+  .item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.07)}
   .item:last-child{border-bottom:none}
+  .thumb{width:42px;height:42px;object-fit:cover;border-radius:8px;flex-shrink:0;background:#1f2430}
+  .info{flex:1;min-width:0}
+  .info-title{word-break:break-all;font-size:13.5px}
   .meta{font-size:12px;color:var(--muted)}
-  .dl{background:rgba(255,255,255,.12);color:#fff;text-decoration:none;padding:6px 10px;border-radius:8px;font-size:12px;white-space:nowrap}
+  .dl{background:rgba(255,255,255,.12);color:#fff;text-decoration:none;padding:6px 10px;border-radius:8px;font-size:12px;white-space:nowrap;border:none;cursor:pointer}
 </style>
 </head>
 <body>
@@ -986,7 +1348,10 @@ namespace BoringNotchWin.Services
     <input type="file" id="fileInput" multiple style="display:none"/>
     <button class="btn" id="pickBtn">选择照片 / 视频 / 文件发送到电脑</button>
     <div class="prog" id="progBox"><div id="progBar"></div></div>
-    <div class="meta" id="uploadStatus" style="margin-top:6px">原图原画质局域网直传，不压缩</div>
+    <div class="row" style="justify-content:space-between">
+      <div class="meta" id="uploadStatus">原图原画质局域网直传，不压缩</div>
+      <button class="btn btn-cancel" id="cancelBtn" style="display:none">取消</button>
+    </div>
   </div>
   <div class="card">
     <textarea id="txtInput" placeholder="输入文字或链接发送到电脑…"></textarea>
@@ -997,49 +1362,107 @@ namespace BoringNotchWin.Services
     <div id="list" class="meta">暂无记录</div>
   </div>
 <script>
-let rev=-1;
+let rev=-1, activeXhr=null, cancelBatch=false;
 const fileInput=document.getElementById('fileInput');
+const cancelBtn=document.getElementById('cancelBtn');
 document.getElementById('pickBtn').onclick=()=>fileInput.click();
+cancelBtn.onclick=()=>{cancelBatch=true; if(activeXhr){try{activeXhr.abort();}catch{}}};
+
+function copyText(text, btn){
+  const done=()=>{const old=btn.textContent; btn.textContent='已复制'; setTimeout(()=>btn.textContent=old,1200);};
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(()=>fallbackCopy(text,done));
+  }else{fallbackCopy(text,done);}
+}
+function fallbackCopy(text, done){
+  const ta=document.createElement('textarea');
+  ta.value=text; ta.style.position='fixed'; ta.style.opacity='0';
+  document.body.appendChild(ta); ta.select();
+  try{document.execCommand('copy'); done();}catch{}
+  document.body.removeChild(ta);
+}
+
 fileInput.onchange=async()=>{
   const files=[...fileInput.files]; if(!files.length) return;
   const box=document.getElementById('progBox'), bar=document.getElementById('progBar'), st=document.getElementById('uploadStatus');
-  box.style.display='block';
+  box.style.display='block'; cancelBtn.style.display='inline-flex'; cancelBatch=false;
+  let okCount=0, failCount=0;
   for(let i=0;i<files.length;i++){
-    const f=files[i]; st.textContent=`正在发送 (${i+1}/${files.length})：${f.name}`;
-    await new Promise((resolve,reject)=>{
-      const xhr=new XMLHttpRequest();
+    if(cancelBatch) break;
+    const f=files[i]; st.textContent=`正在发送 (${i+1}/${files.length})：${f.name}`; bar.style.width='0%';
+    await new Promise((resolve)=>{
+      const xhr=new XMLHttpRequest(); activeXhr=xhr;
       xhr.open('POST','/api/upload?name='+encodeURIComponent(f.name));
       xhr.upload.onprogress=e=>{if(e.lengthComputable) bar.style.width=Math.round(e.loaded*100/e.total)+'%';};
-      xhr.onload=()=>xhr.status<300?resolve():reject();
-      xhr.onerror=reject;
+      xhr.onload=()=>{if(xhr.status>=200&&xhr.status<300) okCount++; else failCount++; resolve();};
+      xhr.onerror=()=>{failCount++; resolve();};
+      xhr.onabort=()=>{resolve();};
       xhr.send(f);
-    }).catch(()=>{st.textContent='发送失败：'+f.name;});
+    });
+    activeXhr=null;
   }
-  st.textContent='发送完成！'; bar.style.width='100%'; fileInput.value=''; poll();
+  cancelBtn.style.display='none';
+  if(cancelBatch) st.textContent=`已取消（已发送 ${okCount} 个）`;
+  else if(failCount>0) st.textContent=`完成：成功 ${okCount} 个，失败 ${failCount} 个`;
+  else { st.textContent=`发送完成（共 ${okCount} 个文件）`; bar.style.width='100%'; }
+  fileInput.value=''; poll();
 };
+
 document.getElementById('sendTxtBtn').onclick=async()=>{
   const el=document.getElementById('txtInput'), t=el.value.trim(); if(!t) return;
-  await fetch('/api/text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
-  el.value=''; poll();
+  const r=await fetch('/api/text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
+  if(r.ok){el.value=''; poll();}
 };
+
 function fmtSize(b){if(b<1024)return b+' B';if(b<1048576)return (b/1024).toFixed(1)+' KB';if(b<1073741824)return (b/1048576).toFixed(2)+' MB';return (b/1073741824).toFixed(2)+' GB';}
+
 async function poll(){
+  if(document.hidden) return;
   try{
-    const r=await fetch('/api/state?rev='+rev); const d=await r.json();
+    const r=await fetch('/api/state?rev='+rev);
+    if(!r.ok) return;
+    const d=await r.json();
     if(d.unchanged) return; rev=d.revision;
     document.getElementById('devName').textContent=d.deviceName||'电脑';
     const list=document.getElementById('list');
-    if(!d.items||!d.items.length){list.innerHTML='<div class="meta">暂无记录</div>';return;}
-    list.innerHTML=d.items.map(it=>{
-      if(it.kind==='sharedFile'||it.kind==='receivedFile'){
-        return `<div class="item"><div><div style="word-break:break-all">${it.title}</div><div class="meta">${fmtSize(it.fileSize)}</div></div><a class="dl" href="/api/download/${it.id}">下载</a></div>`;
+    list.textContent='';
+    if(!d.items||!d.items.length){
+      const empty=document.createElement('div'); empty.className='meta'; empty.textContent='暂无记录';
+      list.appendChild(empty); return;
+    }
+    for(const it of d.items){
+      const row=document.createElement('div'); row.className='item';
+      if(it.kind==='sharedFile'&&it.isImage){
+        const img=document.createElement('img'); img.className='thumb';
+        img.src='/api/preview/'+encodeURIComponent(it.id); img.loading='lazy';
+        row.appendChild(img);
       }
-      const safe=(it.text||it.title||'').replace(/</g,'&lt;');
-      return `<div class="item"><div style="word-break:break-all">${safe}</div><button class="dl" style="border:none;cursor:pointer" onclick="navigator.clipboard?.writeText(${JSON.stringify(it.text||'')})">复制</button></div>`;
-    }).join('');
+      const info=document.createElement('div'); info.className='info';
+      const title=document.createElement('div'); title.className='info-title';
+      title.textContent=(it.kind==='sharedFile'||it.kind==='receivedFile')?(it.title||''):(it.text||it.title||'');
+      info.appendChild(title);
+      if(it.kind==='sharedFile'||it.kind==='receivedFile'){
+        const meta=document.createElement('div'); meta.className='meta';
+        meta.textContent=fmtSize(it.fileSize||0)+(it.kind==='receivedFile'?' · 已收到':' · 可下载');
+        info.appendChild(meta);
+      }
+      row.appendChild(info);
+      if(it.kind==='sharedFile'){
+        const a=document.createElement('a'); a.className='dl';
+        a.href='/api/download/'+encodeURIComponent(it.id); a.textContent='下载';
+        row.appendChild(a);
+      }else if(it.kind!=='receivedFile'){
+        const btn=document.createElement('button'); btn.className='dl'; btn.textContent='复制';
+        const txt=it.text||it.title||'';
+        btn.addEventListener('click',()=>copyText(txt,btn));
+        row.appendChild(btn);
+      }
+      list.appendChild(row);
+    }
   }catch{}
 }
-poll(); setInterval(poll, 1500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) poll();});
+poll(); setInterval(poll, 1800);
 </script>
 </body>
 </html>

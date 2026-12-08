@@ -16,6 +16,7 @@ namespace BoringNotchWin.Views
     public partial class MediaDeckView : UserControl
     {
         private readonly DispatcherTimer _refreshTimer;
+        private readonly Action _kvmStateHandler;
         private bool _draggingBrightness;
         private bool _draggingContrast;
         private bool _draggingMaster;
@@ -51,7 +52,8 @@ namespace BoringNotchWin.Views
             };
 
             _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
-            _refreshTimer.Tick += async (_, _) => await RefreshAllAsync();
+            // Only poll audio on timer; DDC I2C refresh runs on open & explicit actions to avoid 4x I2C roundtrips every 1.4s
+            _refreshTimer.Tick += async (_, _) => await RefreshAudioOnlyAsync();
 
             IsVisibleChanged += async (_, e) =>
             {
@@ -67,8 +69,30 @@ namespace BoringNotchWin.Views
                 }
             };
 
-            KvmService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderKvmStrip);
+            _kvmStateHandler = () => Dispatcher.BeginInvoke(RenderKvmStrip);
+            KvmService.Shared.StateChanged += _kvmStateHandler;
+            Unloaded += (_, _) =>
+            {
+                _refreshTimer.Stop();
+                KvmService.Shared.StateChanged -= _kvmStateHandler;
+            };
             RenderKvmStrip();
+        }
+
+        public async Task RefreshAudioOnlyAsync()
+        {
+            if (_isRefreshing) return;
+            _isRefreshing = true;
+            try
+            {
+                var audio = await AudioControlService.Shared.RefreshAsync();
+                RenderAudioState(audio);
+            }
+            catch { }
+            finally
+            {
+                _isRefreshing = false;
+            }
         }
 
         public async Task RefreshAllAsync()

@@ -33,6 +33,9 @@ namespace BoringNotchWin.Services
 
         private DisplayState _state = new();
         private int _softBrightnessPercent = 100;
+        private uint _brightnessMax = 100;
+        private uint _contrastMax = 100;
+        private uint _volumeMax = 100;
         private NightOverlayWindow? _nightOverlay;
 
         private DisplayControlService()
@@ -64,6 +67,24 @@ namespace BoringNotchWin.Services
             }
         }
 
+        public void RepositionNightOverlayIfVisible()
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    if (_nightOverlay != null && _nightOverlay.IsVisible)
+                    {
+                        _nightOverlay.Left = SystemParameters.VirtualScreenLeft;
+                        _nightOverlay.Top = SystemParameters.VirtualScreenTop;
+                        _nightOverlay.Width = SystemParameters.VirtualScreenWidth;
+                        _nightOverlay.Height = SystemParameters.VirtualScreenHeight;
+                    }
+                }
+                catch { }
+            });
+        }
+
         public Task<DisplayState> RefreshAsync()
         {
             return Task.Run(() =>
@@ -84,10 +105,12 @@ namespace BoringNotchWin.Services
                         if (TryGetVcp(hPhys, VcpBrightness, out uint curB, out uint maxB) && maxB > 0)
                         {
                             supportsDdc = true;
+                            _brightnessMax = maxB;
                             brightness = (int)Math.Clamp(Math.Round(curB * 100.0 / maxB), 0, 100);
                         }
                         if (supportsDdc && TryGetVcp(hPhys, VcpContrast, out uint curC, out uint maxC) && maxC > 0)
                         {
+                            _contrastMax = maxC;
                             contrast = (int)Math.Clamp(Math.Round(curC * 100.0 / maxC), 0, 100);
                         }
                         if (supportsDdc && TryGetVcp(hPhys, VcpInputSource, out uint curIn, out _))
@@ -96,6 +119,7 @@ namespace BoringNotchWin.Services
                         }
                         if (supportsDdc && TryGetVcp(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol) && maxVol > 0)
                         {
+                            _volumeMax = maxVol;
                             monitorVolume = (int)Math.Clamp(Math.Round(curVol * 100.0 / maxVol), 0, 100);
                         }
                     });
@@ -134,7 +158,8 @@ namespace BoringNotchWin.Services
 
             if (useDdc)
             {
-                EnqueueDdcWrite(VcpBrightness, (uint)clamped);
+                uint raw = (uint)Math.Clamp(Math.Round(clamped * _brightnessMax / 100.0), 0, _brightnessMax);
+                EnqueueDdcWrite(VcpBrightness, raw);
             }
             else
             {
@@ -151,7 +176,8 @@ namespace BoringNotchWin.Services
                 if (!_state.SupportsDdc) return;
                 _state.Contrast = clamped;
             }
-            EnqueueDdcWrite(VcpContrast, (uint)clamped);
+            uint raw = (uint)Math.Clamp(Math.Round(clamped * _contrastMax / 100.0), 0, _contrastMax);
+            EnqueueDdcWrite(VcpContrast, raw);
         }
 
         public void SetInputSource(int vcpInputCode)
@@ -174,7 +200,8 @@ namespace BoringNotchWin.Services
                 if (!_state.SupportsDdc) return;
                 _state.MonitorVolume = clamped;
             }
-            EnqueueDdcWrite(VcpAudioVolume, (uint)clamped);
+            uint raw = (uint)Math.Clamp(Math.Round(clamped * _volumeMax / 100.0), 0, _volumeMax);
+            EnqueueDdcWrite(VcpAudioVolume, raw);
         }
 
         public DisplayState ToggleNightMode()
@@ -298,11 +325,20 @@ namespace BoringNotchWin.Services
         {
             while (!_disposed)
             {
-                _writeSignal.WaitOne(500);
+                // Wait indefinitely until a write is enqueued or disposed -> 0% idle wakeup!
+                _writeSignal.WaitOne();
                 if (_disposed) break;
 
                 // Small 30ms debounce window so dragging sliders batches cleanly
                 Thread.Sleep(30);
+
+                // In --kvm-agent Lock Screen mode, attach thread to active input desktop so MonitorFromPoint succeeds on Winlogon
+                IntPtr hInputDesk = OpenInputDesktopDdc(0, false, 0x000F01FF);
+                if (hInputDesk != IntPtr.Zero)
+                {
+                    SetThreadDesktopDdc(hInputDesk);
+                    CloseDesktopDdc(hInputDesk);
+                }
 
                 foreach (byte code in _pendingWrites.Keys.ToArray())
                 {
@@ -313,13 +349,27 @@ namespace BoringNotchWin.Services
                         {
                             WithPrimaryPhysicalMonitor(hPhys =>
                             {
-                                Win32Native.SetVCPFeature(hPhys, code, val);
+                                for (int attempt = 0; attempt < 3; attempt++)
+                                {
+                                    if (Win32Native.SetVCPFeature(hPhys, code, val))
+                                        break;
+                                    Thread.Sleep(45);
+                                }
                             });
                         }
                     }
                 }
             }
         }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "OpenInputDesktop", SetLastError = true)]
+        private static extern IntPtr OpenInputDesktopDdc(uint dwFlags, bool fInherit, uint dwDesiredAccess);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetThreadDesktop", SetLastError = true)]
+        private static extern bool SetThreadDesktopDdc(IntPtr hDesktop);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "CloseDesktop", SetLastError = true)]
+        private static extern bool CloseDesktopDdc(IntPtr hDesktop);
 
         private static void WithPrimaryPhysicalMonitor(Action<IntPtr> action)
         {

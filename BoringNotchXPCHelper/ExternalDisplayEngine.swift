@@ -167,13 +167,11 @@ final class ExternalDisplayEngine {
 
     func setInputSource(_ vcpValue: Int) -> Bool {
         let val = UInt16(max(0, min(255, vcpValue)))
-        stateLock.lock()
-        let useDDC = supportsDDC
-        stateLock.unlock()
-        guard useDDC else { return false }
-
         var ok = false
         ddcQueue.sync {
+            if self.cachedAVService == nil {
+                self.reacquireAVService()
+            }
             if self.writeVCP(code: Self.vcpInputSource, value: val) {
                 ok = true
             } else {
@@ -183,6 +181,7 @@ final class ExternalDisplayEngine {
         }
         if ok {
             stateLock.lock()
+            supportsDDC = true
             inputSource = Int(val)
             stateLock.unlock()
         }
@@ -361,10 +360,19 @@ final class ExternalDisplayEngine {
         }
 
         if forceHardwareRead {
-            let bRes = readVCP(code: Self.vcpBrightness)
-            let cRes = readVCP(code: Self.vcpContrast)
-            let iRes = readVCP(code: Self.vcpInputSource)
-            let vRes = readVCP(code: Self.vcpVolume)
+            var bRes = readVCP(code: Self.vcpBrightness)
+            var cRes = readVCP(code: Self.vcpContrast)
+            var iRes = readVCP(code: Self.vcpInputSource)
+            var vRes = readVCP(code: Self.vcpVolume)
+
+            if bRes == nil && cRes == nil && iRes == nil && vRes == nil {
+                // Stale AVService after sleep/hotplug — reacquire and retry once
+                reacquireAVService()
+                bRes = readVCP(code: Self.vcpBrightness)
+                cRes = readVCP(code: Self.vcpContrast)
+                iRes = readVCP(code: Self.vcpInputSource)
+                vRes = readVCP(code: Self.vcpVolume)
+            }
 
             stateLock.lock()
             displayName = resolvedName
@@ -442,9 +450,13 @@ final class ExternalDisplayEngine {
                 return fnRead(avService, 0x37, 0x51, base, 12)
             }
             if r == kIOReturnSuccess && recv[2] == 0x02 && recv[3] == 0x00 && recv[4] == code {
-                let maxVal = (UInt16(recv[6]) << 8) | UInt16(recv[7])
-                let curVal = (UInt16(recv[8]) << 8) | UInt16(recv[9])
-                return (curVal, maxVal)
+                var replyXor: UInt8 = 0x50
+                for i in 0..<10 { replyXor ^= recv[i] }
+                if recv[10] == replyXor || recv[10] == (replyXor ^ 0x6E ^ 0x50) {
+                    let maxVal = (UInt16(recv[6]) << 8) | UInt16(recv[7])
+                    let curVal = (UInt16(recv[8]) << 8) | UInt16(recv[9])
+                    return (curVal, maxVal)
+                }
             }
             usleep(30_000)
         }
@@ -465,11 +477,11 @@ final class ExternalDisplayEngine {
                 guard let base = ptr.baseAddress else { return kIOReturnBadArgument }
                 return fnWrite(avService, 0x37, 0x51, base, 6)
             }
-            usleep(12_000)
+            usleep(40_000)
             if w == kIOReturnSuccess {
                 return true
             }
-            usleep(20_000)
+            usleep(30_000)
         }
         return false
     }

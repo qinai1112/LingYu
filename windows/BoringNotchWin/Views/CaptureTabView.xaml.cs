@@ -53,11 +53,20 @@ namespace BoringNotchWin.Views
                 RenderRecordingState();
                 RenderRecordingGallery();
             };
+
+            IsVisibleChanged += (_, e) =>
+            {
+                if ((bool)e.NewValue && _isRecordingMode)
+                {
+                    _ = ScreenRecorderService.Shared.EnsureInitializedAsync();
+                }
+            };
         }
 
         public void SwitchToRecordingSubMode()
         {
             _isRecordingMode = true;
+            _ = ScreenRecorderService.Shared.EnsureInitializedAsync();
             UpdateSubModeUi();
             RenderRecordingState();
             RenderRecordingGallery();
@@ -565,6 +574,7 @@ namespace BoringNotchWin.Views
         private void OnModeRecordingClick(object sender, RoutedEventArgs e)
         {
             _isRecordingMode = true;
+            _ = ScreenRecorderService.Shared.EnsureInitializedAsync();
             UpdateSubModeUi();
             RenderRecordingState();
             RenderRecordingGallery();

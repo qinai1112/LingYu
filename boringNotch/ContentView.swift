@@ -599,7 +599,7 @@ struct ContentView: View {
                                     )
                             }
                         } else if shouldShowClosedNotchLyrics {
-                            TimelineView(.animation(minimumInterval: 0.2)) { timeline in
+                            TimelineView(.animation(minimumInterval: 0.45)) { timeline in
                                 let _ = lyricsTimeOffset
                                 let elapsed = musicManager.estimatedPlaybackPosition(at: timeline.date)
                                 let state = musicManager.lyricState(at: elapsed)

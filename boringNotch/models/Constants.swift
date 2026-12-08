@@ -142,7 +142,9 @@ extension Defaults.Keys {
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
     static let automaticallySwitchDisplay = Key<Bool>("automaticallySwitchDisplay", default: true)
-    static let releaseName = Key<String>("releaseName", default: "Flying Rabbit 🐇🪽")
+    static let releaseName = Key<String>("releaseName", default: "灵屿 LingYu")
+    static let autoCheckUpdates = Key<Bool>("autoCheckUpdates", default: true)
+    static let lastUpdateCheckTime = Key<Double>("lastUpdateCheckTime", default: 0)
     
     // MARK: Behavior
     static let minimumHoverDuration = Key<TimeInterval>("minimumHoverDuration", default: 0.3)
@@ -287,6 +289,8 @@ extension Defaults.Keys {
     static let kvmInvertScroll = Key<Bool>("kvmInvertScroll", default: true)
     static let kvmTrustedPeersJSON = Key<String>("kvmTrustedPeersJSON", default: "{}")
     static let kvmPreferredPeerId = Key<String>("kvmPreferredPeerId", default: "")
+    static let kvmOnlyPairedMode = Key<Bool>("kvmOnlyPairedMode", default: false)
+    static let transferOnlyPairedPeers = Key<Bool>("transferOnlyPairedPeers", default: false)
 
     // MARK: Calculator & Converter
     static let calculatorLastInput = Key<String>("calculatorLastInput", default: "")

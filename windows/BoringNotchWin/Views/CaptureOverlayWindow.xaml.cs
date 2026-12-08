@@ -1,14 +1,14 @@
 using System;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using BoringNotchWin.Interop;
 using BoringNotchWin.Services;
 using Drawing = System.Drawing;
 using DrawingImaging = System.Drawing.Imaging;
-using Forms = System.Windows.Forms;
 
 namespace BoringNotchWin.Views
 {
@@ -33,7 +33,11 @@ namespace BoringNotchWin.Views
                 GuideLabel.Text = "拖动框选录屏区域 · 松手立即开始硬件加速录制（右键或 Esc 取消）";
             }
 
-            _virtualPxBounds = Forms.SystemInformation.VirtualScreen;
+            _virtualPxBounds = new Drawing.Rectangle(
+                Win32Native.GetSystemMetrics(Win32Native.SM_XVIRTUALSCREEN),
+                Win32Native.GetSystemMetrics(Win32Native.SM_YVIRTUALSCREEN),
+                Math.Max(1, Win32Native.GetSystemMetrics(Win32Native.SM_CXVIRTUALSCREEN)),
+                Math.Max(1, Win32Native.GetSystemMetrics(Win32Native.SM_CYVIRTUALSCREEN)));
             _frozenBitmap = new Drawing.Bitmap(_virtualPxBounds.Width, _virtualPxBounds.Height, DrawingImaging.PixelFormat.Format32bppArgb);
             using (var g = Drawing.Graphics.FromImage(_frozenBitmap))
             {
@@ -45,7 +49,7 @@ namespace BoringNotchWin.Views
             Width = SystemParameters.VirtualScreenWidth;
             Height = SystemParameters.VirtualScreenHeight;
 
-            FrozenImage.Source = ToBitmapImage(_frozenBitmap);
+            FrozenImage.Source = ToBitmapSource(_frozenBitmap);
             Loaded += (_, _) =>
             {
                 UpdateDimMask(Rect.Empty);
@@ -55,18 +59,23 @@ namespace BoringNotchWin.Views
             Closed += (_, _) => _frozenBitmap.Dispose();
         }
 
-        private static BitmapImage ToBitmapImage(Drawing.Bitmap bmp)
+        private static BitmapSource ToBitmapSource(Drawing.Bitmap bmp)
         {
-            using var ms = new MemoryStream();
-            bmp.Save(ms, DrawingImaging.ImageFormat.Bmp);
-            ms.Position = 0;
-            var img = new BitmapImage();
-            img.BeginInit();
-            img.CacheOption = BitmapCacheOption.OnLoad;
-            img.StreamSource = ms;
-            img.EndInit();
-            img.Freeze();
-            return img;
+            IntPtr hBitmap = bmp.GetHbitmap();
+            try
+            {
+                var src = Imaging.CreateBitmapSourceFromHBitmap(
+                    hBitmap,
+                    IntPtr.Zero,
+                    Int32Rect.Empty,
+                    BitmapSizeOptions.FromEmptyOptions());
+                src.Freeze();
+                return src;
+            }
+            finally
+            {
+                Win32Native.DeleteObject(hBitmap);
+            }
         }
 
         private void UpdateDimMask(Rect selection)

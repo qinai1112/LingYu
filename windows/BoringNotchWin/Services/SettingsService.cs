@@ -16,6 +16,7 @@ namespace BoringNotchWin.Services
         private const string LegacyRunValueName = "BoringNotchWin";
 
         private readonly string _settingsPath;
+        private bool _lastAppliedStartWithWindows;
         private readonly JsonSerializerOptions _jsonOptions = new JsonSerializerOptions
         {
             WriteIndented = true,
@@ -73,12 +74,37 @@ namespace BoringNotchWin.Services
                 dirty = true;
             }
 
+            // Synchronize StartWithWindows with actual HKCU\Run registry key on first load so
+            // Inno Setup's default startup task is NEVER wiped when the user changes unrelated settings!
+            bool regAutoStart = IsStartWithWindowsRegistered();
+            if (loaded == null)
+            {
+                settings.StartWithWindows = regAutoStart;
+                dirty = true;
+            }
+            _lastAppliedStartWithWindows = regAutoStart;
+
             if (dirty)
             {
                 SaveInternal(settings);
             }
 
             return settings;
+        }
+
+        public static bool IsStartWithWindowsRegistered()
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+                if (key == null) return false;
+                object? val = key.GetValue(RunValueName);
+                return val is string s && !string.IsNullOrWhiteSpace(s);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public static string GetDefaultTransferDirectory()
@@ -112,7 +138,11 @@ namespace BoringNotchWin.Services
         public void Save()
         {
             SaveInternal(Current);
-            ApplyStartWithWindows(Current.StartWithWindows);
+            if (Current.StartWithWindows != _lastAppliedStartWithWindows)
+            {
+                ApplyStartWithWindows(Current.StartWithWindows);
+                _lastAppliedStartWithWindows = Current.StartWithWindows;
+            }
             SettingsChanged?.Invoke();
         }
 

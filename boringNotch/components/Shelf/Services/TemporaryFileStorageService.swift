@@ -65,29 +65,45 @@ class TemporaryFileStorageService {
     }
 
     func removeTemporaryFileIfNeeded(at url: URL) {
-        let tempDirectory = URL(fileURLWithPath: NSTemporaryDirectory())
+        let canonicalTempPath = URL(fileURLWithPath: NSTemporaryDirectory())
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
+        let tempPrefix = canonicalTempPath.hasSuffix("/") ? canonicalTempPath : canonicalTempPath + "/"
+        let canonicalURL = url.resolvingSymlinksInPath().standardizedFileURL
 
-        guard url.path.hasPrefix(tempDirectory.path) else {
-            print("Attempted to remove temporary file outside temp directory: \(url.path)")
+        guard canonicalURL.path.hasPrefix(tempPrefix) else {
+            print("Attempted to remove temporary file outside temp directory: \(canonicalURL.path)")
             return
         }
 
-        let folderURL = url.deletingLastPathComponent()
+        let folderURL = canonicalURL.deletingLastPathComponent()
 
         do {
-            try FileManager.default.removeItem(at: url)
-            print("Deleted file: \(url.path)")
-
+            try FileManager.default.removeItem(at: canonicalURL)
             let contents = try FileManager.default.contentsOfDirectory(atPath: folderURL.path)
-            if contents.isEmpty {
+            if contents.isEmpty && folderURL.path != canonicalTempPath {
                 try FileManager.default.removeItem(at: folderURL)
-                print("Folder was empty, deleted folder: \(folderURL.path)")
-            } else {
-                print("Folder not deleted — it still contains \(contents.count) item(s).")
             }
-
         } catch {
             print("Error: \(error.localizedDescription)")
+        }
+    }
+
+    func cleanupOrphanedTempFiles() {
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            let tempRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            guard let items = try? fm.contentsOfDirectory(at: tempRoot, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+            let cutoff = Date().addingTimeInterval(-24 * 3600)
+            for item in items {
+                let name = item.lastPathComponent
+                guard name.hasPrefix("zip_") || name == "LingYuTransferZips" else { continue }
+                if let vals = try? item.resourceValues(forKeys: [.contentModificationDateKey]),
+                   let mdate = vals.contentModificationDate, mdate < cutoff {
+                    try? fm.removeItem(at: item)
+                }
+            }
         }
     }
     
@@ -180,6 +196,8 @@ class TemporaryFileStorageService {
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
             proc.arguments = arguments
             proc.currentDirectoryURL = currentDirectory
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
             do {
                 try proc.run()
                 proc.waitUntilExit()
@@ -224,7 +242,8 @@ class TemporaryFileStorageService {
             archiveName = suggestedName ?? "Archive.zip"
         }
         let archiveURL = workingDir.appendingPathComponent(archiveName)
-        let args = ["-r", "-q", archiveURL.path] + copiedNames
+        // Use `--` and `./` prefix to prevent Info-ZIP argument injection for filenames starting with `-`
+        let args = ["-r", "-q", archiveURL.path, "--"] + copiedNames.map { "./\($0)" }
         let ok = runZip(arguments: args, currentDirectory: workingDir)
         if ok {
             // Remove the copied (uncompressed) items so the temp folder contains only the archive

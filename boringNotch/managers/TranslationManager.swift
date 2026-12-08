@@ -556,14 +556,18 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
         let targetDescription = targetLang.hasPrefix("zh") ? "自然流畅的简体中文" : "自然地道的英文"
         let systemPrompt = "你是一个专业翻译助手。请将用户提供的文本准确翻译为\(targetDescription)。只输出译文结果本身，不要添加任何解释、引号或前后缀。"
 
-        let payload: [String: Any] = [
+        let modelLower = model.lowercased()
+        let isReasoningModel = modelLower.contains("reasoner") || modelLower.hasPrefix("o1") || modelLower.hasPrefix("o3") || modelLower.contains("r1")
+        var payload: [String: Any] = [
             "model": model,
-            "temperature": 0.2,
             "messages": [
                 ["role": "system", "content": systemPrompt],
                 ["role": "user", "content": text]
             ]
         ]
+        if !isReasoningModel {
+            payload["temperature"] = 0.2
+        }
 
         var request = URLRequest(url: endpointURL)
         request.httpMethod = "POST"
@@ -574,16 +578,36 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw TranslationAPIError.message("网络响应异常")
+        var lastData = Data()
+        var lastHTTP: HTTPURLResponse?
+        for attempt in 0..<2 {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw TranslationAPIError.message("网络响应异常")
+            }
+            lastData = data
+            lastHTTP = http
+            if (200...299).contains(http.statusCode) { break }
+            if (http.statusCode == 429 || http.statusCode == 502 || http.statusCode == 503) && attempt == 0 {
+                try? await Task.sleep(for: .milliseconds(900))
+                continue
+            }
+            break
         }
 
+        guard let http = lastHTTP else {
+            throw TranslationAPIError.message("网络响应异常")
+        }
+        let data = lastData
+
         guard (200...299).contains(http.statusCode) else {
-            if let errObj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let errDict = errObj["error"] as? [String: Any],
-               let msg = errDict["message"] as? String {
-                throw TranslationAPIError.message("接口报错 (\(http.statusCode))：\(msg)")
+            if let errObj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let errDict = errObj["error"] as? [String: Any], let msg = errDict["message"] as? String {
+                    throw TranslationAPIError.message("接口报错 (\(http.statusCode))：\(msg)")
+                }
+                if let msg = errObj["error"] as? String {
+                    throw TranslationAPIError.message("接口报错 (\(http.statusCode))：\(msg)")
+                }
             }
             throw TranslationAPIError.message("接口请求失败 (HTTP \(http.statusCode))")
         }
@@ -592,10 +616,14 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
               let choices = json["choices"] as? [[String: Any]],
               let first = choices.first,
               let message = first["message"] as? [String: Any],
-              let content = message["content"] as? String else {
+              var content = message["content"] as? String else {
             throw TranslationAPIError.message("无法解析模型返回结果")
         }
 
+        // Strip <think>...</think> reasoning blocks returned by reasoning models (e.g. DeepSeek-R1)
+        if let range = content.range(of: #"(?s)<think>.*?</think>"#, options: .regularExpression) {
+            content.removeSubrange(range)
+        }
         return content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

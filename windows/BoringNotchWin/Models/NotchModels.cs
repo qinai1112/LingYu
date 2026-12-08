@@ -100,10 +100,15 @@ namespace BoringNotchWin.Models
         // Shelf & LAN Transfer (1:1 macOS Shelf + QuickTransfer)
         public bool AutoRemoveShelfAfterDrag { get; set; } = false;
         public bool AllowBackgroundLanReceive { get; set; } = false;
+        public bool TransferOnlyPairedPeers { get; set; } = false;
         public string TransferSaveDirectory { get; set; } = "";
         public int TransferPreferredPort { get; set; } = 18765;
         public string DeviceName { get; set; } = "";
         public string PeerId { get; set; } = "";
+
+        // Updates & Dorm Privacy
+        public bool AutoCheckUpdates { get; set; } = true;
+        public long LastUpdateCheckUnix { get; set; } = 0;
 
         // Capture / Screenshots / Recording (1:1 macOS ScreenshotsSettings)
         public bool ScreenshotAutoCopy { get; set; } = true;
@@ -130,6 +135,7 @@ namespace BoringNotchWin.Models
         public string HotkeyToggleNotch { get; set; } = "Alt+Space";
         public string HotkeyScreenshot { get; set; } = "Alt+A";
         public string HotkeyTranslate { get; set; } = "Alt+T";
+        public string HotkeyCenterWindow { get; set; } = "Alt+Shift+C";
     }
 
     public sealed class MusicTrackInfo : INotifyPropertyChanged

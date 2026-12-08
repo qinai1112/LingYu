@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v2.1.0)'
+        description: 'Release tag name (e.g. v4.2.0)'
         required: true
-        default: 'v2.1.0'
+        default: 'v4.2.0'
       title:
         description: 'Release title'
         required: false
@@ -48,13 +48,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ent"
           codesign -d --entitlements :- "$APP_PATH" > "$RUNNER_TEMP/ent/app.entitlements" 2>/dev/null
           codesign -d --entitlements :- "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc" > "$RUNNER_TEMP/ent/xpc.entitlements" 2>/dev/null
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Lottie.framework"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework"
+          [[ -d "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework" ]] && codesign --force --sign - "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework"
+          [[ -d "$APP_PATH/Contents/Frameworks/Lottie.framework" ]] && codesign --force --sign - "$APP_PATH/Contents/Frameworks/Lottie.framework"
+          if [[ -d "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]]; then
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework"
+          fi
           codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/xpc.entitlements" "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc"
           codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/app.entitlements" "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
@@ -83,28 +85,38 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Publish Windows Portable
+      - name: Publish Windows Setup Source + Single-File Portable
         run: |
           dotnet publish windows/BoringNotchWin/BoringNotchWin.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
             -p:PublishSingleFile=false `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:DebugType=None `
             -p:DebugSymbols=false `
-            -o "${{ runner.temp }}\LingYu-Windows-x64"
+            -o "${{ runner.temp }}\LingYu-Windows-SetupSrc"
+          dotnet publish windows/BoringNotchWin/BoringNotchWin.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o "${{ runner.temp }}\LingYu-Windows-Portable"
       - name: Package Portable ZIP + Chinese Inno Setup Installer
         shell: pwsh
         run: |
-          $outDir = "${{ runner.temp }}\LingYu-Windows-x64"
+          $setupDir = "${{ runner.temp }}\LingYu-Windows-SetupSrc"
+          $portDir = "${{ runner.temp }}\LingYu-Windows-Portable"
           New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\release-win" | Out-Null
-          Compress-Archive -Path "$outDir\*" -DestinationPath "${{ runner.temp }}\release-win\LingYu-Windows-x64-Portable.zip" -Force
+          Compress-Archive -Path "$portDir\*" -DestinationPath "${{ runner.temp }}\release-win\LingYu-Windows-x64-Portable.zip" -Force
           $iss = "windows\installer\BoringNotchWin.iss"
           if (Test-Path $iss) {
             $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
             if (Test-Path $isccPath) {
-              & $isccPath "/DSourceDir=$outDir" "/DOutputDir=${{ runner.temp }}\release-win" $iss
+              & $isccPath "/DSourceDir=$setupDir" "/DOutputDir=${{ runner.temp }}\release-win" $iss
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
           }

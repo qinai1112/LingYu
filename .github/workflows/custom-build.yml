@@ -66,13 +66,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ent"
           codesign -d --entitlements :- "$APP_PATH" > "$RUNNER_TEMP/ent/app.entitlements" 2>/dev/null
           codesign -d --entitlements :- "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc" > "$RUNNER_TEMP/ent/xpc.entitlements" 2>/dev/null
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Lottie.framework"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
-          codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework"
+          [[ -d "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework" ]] && codesign --force --sign - "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework"
+          [[ -d "$APP_PATH/Contents/Frameworks/Lottie.framework" ]] && codesign --force --sign - "$APP_PATH/Contents/Frameworks/Lottie.framework"
+          if [[ -d "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]]; then
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
+            codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework"
+          fi
           codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/xpc.entitlements" "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc"
           codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/app.entitlements" "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
@@ -110,13 +112,16 @@ jobs:
           path: ${{ runner.temp }}/LingYu-macOS-arm64.dmg
           retention-days: 14
 
-      - name: Sync Latest GitHub Release Assets
+      - name: Sync Matching GitHub Release Asset
         if: success() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          APP_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$RUNNER_TEMP/DerivedData/Build/Products/Release/LingYu.app/Contents/Info.plist" 2>/dev/null || true)
           TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
-          if [[ -n "$TAG" ]]; then
-            echo "Syncing macOS DMG to latest release: $TAG"
+          if [[ -n "$TAG" && -n "$APP_VER" && "$TAG" == "v$APP_VER" ]]; then
+            echo "Syncing macOS DMG to matching release: $TAG"
             gh release upload "$TAG" "$RUNNER_TEMP/LingYu-macOS-arm64.dmg" --clobber
+          else
+            echo "Skipping auto-sync (latest release $TAG != v$APP_VER)"
           fi

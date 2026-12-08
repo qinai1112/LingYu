@@ -172,6 +172,7 @@ final class QuickTransferManager: ObservableObject {
         isBusyToggling = true
         Task { @MainActor [weak self] in
             guard let self = self else { return }
+            await self.pushSecurityConfigNow()
             let info = await XPCHelperClient.shared.startLanTransferServer(preferredPort: Self.defaultPort)
             self.isBusyToggling = false
 
@@ -349,12 +350,65 @@ final class QuickTransferManager: ObservableObject {
         return false
     }
 
+    func syncSecurityConfigToServer() {
+        Task { @MainActor [weak self] in
+            await self?.pushSecurityConfigNow()
+        }
+    }
+
+    private func pushSecurityConfigNow() async {
+        let onlyPaired = Defaults[.transferOnlyPairedPeers]
+        let selfPeerId = KvmManager.shared.selfPeerIdValue
+        let map = KvmManager.shared.trustedPeerSecretsMap()
+        let json: String
+        if let data = try? JSONEncoder().encode(map), let str = String(data: data, encoding: .utf8) {
+            json = str
+        } else {
+            json = "{}"
+        }
+        _ = await XPCHelperClient.shared.lanTransferUpdateSecurityConfig(
+            onlyPairedPeers: onlyPaired,
+            selfPeerId: selfPeerId,
+            trustedSecretsJSON: json
+        )
+    }
+
+    func refreshNetworkStateIfRunning() {
+        guard isRunning else { return }
+        Task { @MainActor [weak self] in
+            _ = await XPCHelperClient.shared.lanTransferRefreshNetwork()
+            await self?.refreshStateOnce()
+        }
+    }
+
+    func cancelActiveTransfer() {
+        Task { @MainActor [weak self] in
+            _ = await XPCHelperClient.shared.lanTransferCancelActive()
+            await self?.refreshStateOnce()
+            self?.showStatus("已取消当前传输")
+        }
+    }
+
+    private func preferredTrustedOnlinePeer() -> QuickTransferPeer? {
+        // Only auto-route to an explicitly KVM-paired peer (prevents rogue LAN beacons from hijacking drops!)
+        let kvm = KvmManager.shared
+        let trustedIds = Set(kvm.trustedPeers.map(\.peerId))
+        if let match = peers.first(where: { trustedIds.contains($0.peerId) }) {
+            return match
+        }
+        // Fallback: if only 1 peer is online and user hasn't enabled strict paired mode
+        if !Defaults[.transferOnlyPairedPeers], peers.count == 1 {
+            return peers.first
+        }
+        return nil
+    }
+
     func shareFiles(_ urls: [URL]) {
         let paths = urls.map(\.path)
         guard !paths.isEmpty else { return }
 
-        // If a nearby Mac/Windows peer is already online, push directly without QR scanning!
-        if isRunning, let peer = peers.first {
+        // Only auto-push to a trusted online peer; otherwise share via QR Web!
+        if isRunning, let peer = preferredTrustedOnlinePeer() {
             sendFiles(urls, to: peer)
             return
         }
@@ -366,11 +420,11 @@ final class QuickTransferManager: ObservableObject {
                 if ok {
                     await self.refreshStateOnce()
                     let msg = autoStarted
-                        ? "已开启快传并共享 \(paths.count) 个文件"
-                        : "已共享 \(paths.count) 个文件，附近设备/网页可下载"
+                        ? "已开启快传并共享 \(paths.count) 项"
+                        : "已共享 \(paths.count) 项，手机扫码/附近设备可下载"
                     self.showStatus(msg)
                 } else {
-                    self.showStatus("暂不支持直接分享文件夹，请选文件", isError: true)
+                    self.showStatus("未找到可共享的文件", isError: true)
                 }
             }
         }
@@ -389,10 +443,10 @@ final class QuickTransferManager: ObservableObject {
     func openFilePicker() {
         SharingStateManager.shared.beginInteraction()
         let panel = NSOpenPanel()
-        panel.title = "选择要跨设备传输的文件"
+        panel.title = "选择要跨设备传输的文件或文件夹"
         panel.prompt = "开始传输"
         panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.canChooseFiles = true
 
         NSApp.activate(ignoringOtherApps: true)
@@ -416,10 +470,10 @@ final class QuickTransferManager: ObservableObject {
     func openFilePicker(for peer: QuickTransferPeer) {
         SharingStateManager.shared.beginInteraction()
         let panel = NSOpenPanel()
-        panel.title = "选择文件免扫码直传给 \(peer.deviceName)"
+        panel.title = "选择文件或文件夹免扫码直传给 \(peer.deviceName)"
         panel.prompt = "直传到 \(peer.deviceName)"
         panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.canChooseFiles = true
 
         NSApp.activate(ignoringOtherApps: true)
@@ -497,12 +551,24 @@ final class QuickTransferManager: ObservableObject {
     }
 
     func sendClipboardText() {
-        guard let str = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !str.isEmpty else {
-            showStatus("剪贴板里没有文字或链接", isError: true)
+        let pb = NSPasteboard.general
+        if let str = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !str.isEmpty {
+            sendTextToPhone(str)
             return
         }
-        sendTextToPhone(str)
+        // Also support sending copied screenshots/images directly!
+        if let pngData = pb.data(forType: .png)
+            ?? (pb.data(forType: .tiff).flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }) {
+            let name = "剪贴板图片_\(Int(Date().timeIntervalSince1970)).png"
+            Task { @MainActor [weak self] in
+                if let url = await TemporaryFileStorageService.shared.createTempFile(for: .data(pngData), suggestedName: name) {
+                    self?.shareFiles([url])
+                }
+            }
+            return
+        }
+        showStatus("剪贴板里没有文字、链接或图片", isError: true)
     }
 
     func sendDraftText() {
@@ -524,23 +590,23 @@ final class QuickTransferManager: ObservableObject {
         let performSend: (Bool) -> Void = { [weak self] autoStarted in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                let ok = await XPCHelperClient.shared.lanTransferAddText(trimmed)
-                var sentPeerName: String? = nil
-                if let firstPeer = self.peers.first {
+                // Avoid duplicate entries: push directly to trusted peer if online, otherwise share to Web/QR
+                if let targetPeer = self.preferredTrustedOnlinePeer() {
                     let peerOk = await XPCHelperClient.shared.lanTransferSendTextToPeer(
-                        baseURL: firstPeer.baseURL,
-                        peerName: firstPeer.deviceName,
+                        baseURL: targetPeer.baseURL,
+                        peerName: targetPeer.deviceName,
                         text: trimmed
                     )
-                    if peerOk { sentPeerName = firstPeer.deviceName }
-                }
-                if ok || sentPeerName != nil {
-                    await self.refreshStateOnce()
-                    if let name = sentPeerName {
-                        self.showStatus("已直传文字到 \(name)")
-                    } else {
-                        self.showStatus(autoStarted ? "已开启快传并发送文字" : "已发送文字到快传网页")
+                    if peerOk {
+                        await self.refreshStateOnce()
+                        self.showStatus("已直传文字到 \(targetPeer.deviceName)")
+                        return
                     }
+                }
+                let ok = await XPCHelperClient.shared.lanTransferAddText(trimmed)
+                if ok {
+                    await self.refreshStateOnce()
+                    self.showStatus(autoStarted ? "已开启快传并发送文字" : "已发送文字到快传网页")
                 }
             }
         }

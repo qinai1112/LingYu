@@ -32,22 +32,34 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore windows/BoringNotchWin/BoringNotchWin.csproj -r win-x64
 
-      - name: Publish Self-Contained Portable Build (win-x64)
+      - name: Publish Multi-File Build for Inno Setup (optimal LZMA2 solid ratio)
         run: |
           dotnet publish windows/BoringNotchWin/BoringNotchWin.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
             -p:PublishSingleFile=false `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:DebugType=None `
             -p:DebugSymbols=false `
-            -o "${{ runner.temp }}\LingYu-Windows-x64"
+            -o "${{ runner.temp }}\LingYu-Windows-SetupSrc"
+
+      - name: Publish Compressed Single-File Portable Build (win-x64)
+        run: |
+          dotnet publish windows/BoringNotchWin/BoringNotchWin.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o "${{ runner.temp }}\LingYu-Windows-Portable"
 
       - name: Verify executable and package Portable ZIP
         shell: pwsh
         run: |
-          $outDir = "${{ runner.temp }}\LingYu-Windows-x64"
+          $outDir = "${{ runner.temp }}\LingYu-Windows-Portable"
           $exe = Join-Path $outDir "LingYu.exe"
           if (-not (Test-Path $exe)) {
             Write-Error "LingYu.exe not found!"
@@ -69,7 +81,7 @@ jobs:
               $isccPath = $iscc.Source
             }
             if ($isccPath) {
-              & $isccPath "/DSourceDir=${{ runner.temp }}\LingYu-Windows-x64" "/DOutputDir=${{ runner.temp }}\installer-out" $iss
+              & $isccPath "/DSourceDir=${{ runner.temp }}\LingYu-Windows-SetupSrc" "/DOutputDir=${{ runner.temp }}\installer-out" $iss
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               Get-ChildItem "${{ runner.temp }}\installer-out" | Select-Object Name, Length
             } else {
@@ -93,15 +105,20 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Sync Latest GitHub Release Assets
+      - name: Sync Matching GitHub Release Assets
         if: success() && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          [xml]$csproj = Get-Content "windows/BoringNotchWin/BoringNotchWin.csproj"
+          $appVer = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
           $tag = gh release list --limit 1 --json tagName --jq '.[0].tagName'
-          if (-not $tag) { exit 0 }
-          Write-Host "Syncing Windows assets to latest release: $tag"
+          if (-not $tag -or $tag -ne "v$appVer") {
+            Write-Host "Skipping auto-sync (latest release $tag != v$appVer)"
+            exit 0
+          }
+          Write-Host "Syncing Windows assets to matching release: $tag"
           $zip = "${{ runner.temp }}\LingYu-Windows-x64-Portable.zip"
           $exe = "${{ runner.temp }}\installer-out\LingYu-Windows-x64-Setup.exe"
           if (Test-Path $exe) { gh release upload $tag $exe --clobber }

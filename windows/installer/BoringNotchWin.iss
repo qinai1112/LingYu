@@ -8,11 +8,11 @@
 [Setup]
 AppId={{8D6B4A73-1C2E-4E9B-8A10-5F3C9B2E7A14}
 AppName=灵屿
-AppVerName=灵屿 4.1.2
-AppVersion=4.1.2
+AppVerName=灵屿 4.2.0
+AppVersion=4.2.0
 AppPublisher=灵屿 LingYu
 AppPublisherURL=https://github.com/qinai1112/LingYu
-DefaultDirName={localappdata}\LingYu
+DefaultDirName={autopf}\LingYu
 UsePreviousAppDir=no
 DefaultGroupName=灵屿
 DisableProgramGroupPage=yes
@@ -52,31 +52,105 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LingYu"; ValueData: """{app}\LingYu.exe"""; Flags: uninsdeletevalue; Tasks: startup
 
 [Run]
+Filename: "{sys}\sc.exe"; Parameters: "failure LingYuKvmService reset= 0 actions= """""; Flags: runhidden waituntilterminated; Tasks: kvmservice
 Filename: "{sys}\sc.exe"; Parameters: "stop LingYuKvmService"; Flags: runhidden waituntilterminated; Tasks: kvmservice
 Filename: "{sys}\sc.exe"; Parameters: "delete LingYuKvmService"; Flags: runhidden waituntilterminated; Tasks: kvmservice
-Filename: "{sys}\sc.exe"; Parameters: "create LingYuKvmService binPath= ""\""{app}\LingYu.exe\"" --kvm-service"" start= auto DisplayName= ""灵屿跨机键鼠守护服务"""; Flags: runhidden waituntilterminated; Tasks: kvmservice
+Filename: "{sys}\sc.exe"; Parameters: "create LingYuKvmService binPath= ""\"{app}\LingYu.exe\" --kvm-service"" start= auto DisplayName= ""灵屿跨机键鼠守护服务"""; Flags: runhidden waituntilterminated; Tasks: kvmservice
 Filename: "{sys}\sc.exe"; Parameters: "failure LingYuKvmService reset= 60 actions= restart/3000/restart/5000/restart/10000"; Flags: runhidden waituntilterminated; Tasks: kvmservice
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LingYu LAN KVM"""; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LingYu LAN KVM UDP"""; Flags: runhidden waituntilterminated
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""LingYu LAN KVM"" dir=in action=allow protocol=TCP localport=18765-18768 profile=private,domain"; Flags: runhidden waituntilterminated
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""LingYu LAN KVM UDP"" dir=in action=allow protocol=UDP localport=18766-18769 profile=private,domain"; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LingYu LAN Inbound"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""LingYu LAN Inbound"" dir=in action=allow program=""{app}\LingYu.exe"" remoteip=localsubnet profile=any"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start LingYuKvmService"; Flags: runhidden waituntilterminated; Tasks: kvmservice
 Filename: "{win}\explorer.exe"; Parameters: """{app}\LingYu.exe"""; Description: "立即启动灵屿"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+Filename: "{sys}\sc.exe"; Parameters: "failure LingYuKvmService reset= 0 actions= """""; Flags: runhidden waituntilterminated; RunOnceId: "ClearRecLingYuKvm"
 Filename: "{sys}\sc.exe"; Parameters: "stop LingYuKvmService"; Flags: runhidden waituntilterminated; RunOnceId: "StopLingYuKvm"
 Filename: "{sys}\sc.exe"; Parameters: "delete LingYuKvmService"; Flags: runhidden waituntilterminated; RunOnceId: "DelLingYuKvm"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LingYu LAN KVM"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwTcp"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LingYu LAN KVM UDP"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwUdp"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LingYu LAN Inbound"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFwInbound"
 
 [Code]
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+procedure StopLingYuProcessesAndService();
 var
   ResultCode: Integer;
+  I: Integer;
 begin
-  Result := '';
+  // Disable service failure auto-restart before stopping so SCM never resurrects LingYu.exe mid-upgrade
+  Exec(ExpandConstant('{sys}\sc.exe'), 'failure LingYuKvmService reset= 0 actions= ""', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\sc.exe'), 'stop LingYuKvmService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  for I := 1 to 10 do
+  begin
+    Sleep(250);
+    if not Exec(ExpandConstant('{sys}\cmd.exe'), '/C sc query LingYuKvmService | findstr /I "STOPPED 1060"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Break;
+    if ResultCode = 0 then
+      Break;
+  end;
+
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM LingYu.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM BoringNotchWin.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(450);
+end;
+
+procedure CleanupLegacyLocalAppDataBinaries();
+var
+  LegacyDir, AppDir: String;
+  FindRec: TFindRec;
+  FilePath, LowerName: String;
+begin
+  LegacyDir := RemoveBackslashUnlessRoot(ExpandConstant('{localappdata}\LingYu'));
+  AppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if CompareText(LegacyDir, AppDir) = 0 then
+    Exit;
+  if not DirExists(LegacyDir) then
+    Exit;
+
+  // Safely remove only legacy binaries/runtime DLLs migrated to Program Files, preserving ALL user JSON configs, Screenshots, Recordings & tools
+  if FindFirst(LegacyDir + '\*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        begin
+          LowerName := Lowercase(FindRec.Name);
+          FilePath := LegacyDir + '\' + FindRec.Name;
+          if (LowerName = 'lingyu.exe') or
+             (LowerName = 'boringnotchwin.exe') or
+             (LowerName = 'lingyu.deps.json') or
+             (LowerName = 'lingyu.runtimeconfig.json') or
+             (Copy(LowerName, Length(LowerName) - 3, 4) = '.dll') or
+             (Copy(LowerName, Length(LowerName) - 3, 4) = '.pdb') then
+          begin
+            DeleteFile(FilePath);
+          end;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  StopLingYuProcessesAndService();
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    CleanupLegacyLocalAppDataBinaries();
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  StopLingYuProcessesAndService();
+  Result := True;
 end;

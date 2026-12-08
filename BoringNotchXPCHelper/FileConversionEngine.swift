@@ -12,6 +12,7 @@
 
 import AppKit
 import AVFoundation
+import CoreImage
 import Foundation
 import ImageIO
 import PDFKit
@@ -19,6 +20,7 @@ import UniformTypeIdentifiers
 
 final class FileConversionEngine {
     static let shared = FileConversionEngine()
+    private static let ciContext = CIContext()
 
     private final class JobState {
         var status: String = "running" // running, completed, failed, cancelled
@@ -298,9 +300,16 @@ final class FileConversionEngine {
                 if isCancelled(jobId) { return }
                 updateJob(jobId, progress: 0.05 + 0.9 * (Double(i) / max(total, 1)), stage: "正在转换第 \(i + 1)/\(inputURLs.count) 张…")
                 guard let data = transcodeImage(url: url, utType: utType, quality: quality, flattenOpaque: needsOpaque) else { continue }
-                let fileOut = folderURL.appendingPathComponent("\(url.deletingPathExtension().lastPathComponent).\(targetFormat)")
-                try? data.write(to: fileOut, options: .atomic)
-                convertedCount += 1
+                let stem = url.deletingPathExtension().lastPathComponent
+                var fileOut = folderURL.appendingPathComponent("\(stem).\(targetFormat)")
+                var dupIdx = 1
+                while FileManager.default.fileExists(atPath: fileOut.path) {
+                    fileOut = folderURL.appendingPathComponent("\(stem)_\(dupIdx).\(targetFormat)")
+                    dupIdx += 1
+                }
+                if (try? data.write(to: fileOut, options: .atomic)) != nil {
+                    convertedCount += 1
+                }
             }
 
             if convertedCount == 0 {
@@ -327,6 +336,17 @@ final class FileConversionEngine {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               var cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
+        }
+
+        // Apply EXIF Orientation so portrait phone photos never turn sideways/upside-down after conversion
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let orientRaw = props[kCGImagePropertyOrientation] as? UInt32,
+           let orient = CGImagePropertyOrientation(rawValue: orientRaw),
+           orient != .up {
+            let ci = CIImage(cgImage: cgImage).oriented(orient)
+            if let orientedCG = Self.ciContext.createCGImage(ci, from: ci.extent) {
+                cgImage = orientedCG
+            }
         }
 
         if flattenOpaque {
@@ -805,21 +825,21 @@ final class FileConversionEngine {
             return (
                 "mkv",
                 stem,
-                ["-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"],
+                ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"],
                 nil
             )
         case "webm":
             return (
                 "webm",
                 stem,
-                ["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "4", "-c:a", "libopus", "-b:a", "128k"],
+                ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "4", "-c:a", "libopus", "-b:a", "128k"],
                 nil
             )
         case "avi":
             return (
                 "avi",
                 stem,
-                ["-c:v", "mpeg4", "-q:v", "5", "-c:a", "libmp3lame", "-b:a", "192k"],
+                ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "mpeg4", "-q:v", "5", "-c:a", "libmp3lame", "-b:a", "192k"],
                 nil
             )
         case "gif":
@@ -861,20 +881,26 @@ final class FileConversionEngine {
         proc.arguments = args
 
         let outPipe = Pipe()
-        let errPipe = Pipe()
         proc.standardOutput = outPipe
-        proc.standardError = errPipe
+        proc.standardError = FileHandle.nullDevice
 
         setActiveProcess(jobId, process: proc)
         defer { setActiveProcess(jobId, process: nil) }
 
+        let bufLock = NSLock()
         var buffer = ""
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
-            guard !chunk.isEmpty, let text = String(data: chunk, encoding: .utf8) else { return }
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let text = String(data: chunk, encoding: .utf8) else { return }
+            bufLock.lock()
             buffer += text
             let lines = buffer.components(separatedBy: .newlines)
             buffer = lines.last ?? ""
+            bufLock.unlock()
 
             for line in lines.dropLast() {
                 if line.hasPrefix("out_time_us=") {
@@ -978,8 +1004,8 @@ final class FileConversionEngine {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = arguments
-        proc.standardOutput = Pipe()
-        proc.standardError = Pipe()
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
         setActiveProcess(jobId, process: proc)
         defer { setActiveProcess(jobId, process: nil) }
         do {

@@ -12,7 +12,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using BoringNotchWin.Models;
 using BoringNotchWin.Services;
-using Forms = System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace BoringNotchWin.Views
 {
@@ -53,17 +53,26 @@ namespace BoringNotchWin.Views
             ScreenshotService.Shared.PinnedChanged += OnStatsSourceChanged;
             ClipboardService.Shared.EntriesChanged += OnStatsSourceChanged;
             KvmService.Shared.StateChanged += OnKvmStateChanged;
+            UpdateCheckerService.Shared.StateChanged += OnUpdateStateChanged;
             Closed += (_, _) =>
             {
                 ScreenshotService.Shared.ItemsChanged -= OnStatsSourceChanged;
                 ScreenshotService.Shared.PinnedChanged -= OnStatsSourceChanged;
                 ClipboardService.Shared.EntriesChanged -= OnStatsSourceChanged;
                 KvmService.Shared.StateChanged -= OnKvmStateChanged;
+                UpdateCheckerService.Shared.StateChanged -= OnUpdateStateChanged;
             };
         }
 
         private void OnStatsSourceChanged() => Dispatcher.BeginInvoke(RefreshStats);
-        private void OnKvmStateChanged() => Dispatcher.BeginInvoke(RefreshKvmSection);
+        private void OnKvmStateChanged() => Dispatcher.BeginInvoke(() =>
+        {
+            if (string.Equals(_activeSection, "Kvm", StringComparison.OrdinalIgnoreCase))
+            {
+                RefreshKvmSection();
+            }
+        });
+        private void OnUpdateStateChanged() => Dispatcher.BeginInvoke(RefreshUpdateStatusUi);
 
         private void OnSourceInitialized(object? sender, EventArgs e)
         {
@@ -85,6 +94,7 @@ namespace BoringNotchWin.Views
             foreach (string item in GlobalHotkeyService.ToggleNotchPresets) HotkeyToggleCombo.Items.Add(item);
             foreach (string item in GlobalHotkeyService.ScreenshotPresets) HotkeyScreenshotCombo.Items.Add(item);
             foreach (string item in GlobalHotkeyService.TranslatePresets) HotkeyTranslateCombo.Items.Add(item);
+            foreach (string item in GlobalHotkeyService.CenterWindowPresets) HotkeyCenterWindowCombo.Items.Add(item);
             _isLoading = false;
         }
 
@@ -178,6 +188,7 @@ namespace BoringNotchWin.Views
             AutoRemoveShelfToggle.IsChecked = s.AutoRemoveShelfAfterDrag;
             DeviceNameBox.Text = s.DeviceName;
             BgLanReceiveToggle.IsChecked = s.AllowBackgroundLanReceive;
+            TransferOnlyPairedToggle.IsChecked = s.TransferOnlyPairedPeers;
             TransferPortBox.Text = s.TransferPreferredPort.ToString(CultureInfo.InvariantCulture);
             SaveDirText.Text = SettingsService.Shared.EnsureTransferSaveDirectory();
 
@@ -206,6 +217,14 @@ namespace BoringNotchWin.Views
             SelectStringItem(HotkeyToggleCombo, s.HotkeyToggleNotch);
             SelectStringItem(HotkeyScreenshotCombo, s.HotkeyScreenshot);
             SelectStringItem(HotkeyTranslateCombo, s.HotkeyTranslate);
+            SelectStringItem(HotkeyCenterWindowCombo, s.HotkeyCenterWindow);
+
+            // About & Updates
+            string ver = UpdateCheckerService.Shared.CurrentVersion;
+            VersionSidebarText.Text = $"v{ver} · 灵屿安全强化版";
+            AboutVersionText.Text = $"Windows 桌面灵动岛 · v{ver}";
+            AutoCheckUpdatesToggle.IsChecked = s.AutoCheckUpdates;
+            RefreshUpdateStatusUi();
 
             _isLoading = false;
             RefreshStats();
@@ -376,6 +395,7 @@ namespace BoringNotchWin.Views
             string name = DeviceNameBox.Text.Trim();
             if (!string.IsNullOrEmpty(name)) s.DeviceName = name;
             s.AllowBackgroundLanReceive = BgLanReceiveToggle.IsChecked == true;
+            s.TransferOnlyPairedPeers = TransferOnlyPairedToggle.IsChecked == true;
             if (int.TryParse(TransferPortBox.Text.Trim(), out int port) && port >= 1024 && port <= 65535)
                 s.TransferPreferredPort = port;
 
@@ -404,6 +424,10 @@ namespace BoringNotchWin.Views
             if (HotkeyToggleCombo.SelectedItem is string hkToggle) s.HotkeyToggleNotch = hkToggle;
             if (HotkeyScreenshotCombo.SelectedItem is string hkShot) s.HotkeyScreenshot = hkShot;
             if (HotkeyTranslateCombo.SelectedItem is string hkTrans) s.HotkeyTranslate = hkTrans;
+            if (HotkeyCenterWindowCombo.SelectedItem is string hkCenter) s.HotkeyCenterWindow = hkCenter;
+
+            // Updates
+            s.AutoCheckUpdates = AutoCheckUpdatesToggle.IsChecked == true;
 
             SettingsService.Shared.Save();
 
@@ -433,7 +457,7 @@ namespace BoringNotchWin.Views
             CommitAllSettings();
         }
 
-        private void OnAiApiKeyChanged(object sender, RoutedEventArgs e)
+        private void OnAiApiKeyLostFocus(object sender, RoutedEventArgs e)
         {
             if (_isLoading) return;
             SettingsService.Shared.Current.TranslationAIApiKey = AiApiKeyBox.Password.Trim();
@@ -470,16 +494,15 @@ namespace BoringNotchWin.Views
 
         private void OnBrowseTransferDirClick(object sender, RoutedEventArgs e)
         {
-            using var dlg = new Forms.FolderBrowserDialog
+            var dlg = new OpenFolderDialog
             {
-                Description = "选择局域网快传文件保存目录",
-                SelectedPath = SettingsService.Shared.EnsureTransferSaveDirectory(),
-                UseDescriptionForTitle = true
+                Title = "选择局域网快传文件保存目录",
+                InitialDirectory = SettingsService.Shared.EnsureTransferSaveDirectory()
             };
-            if (dlg.ShowDialog() == Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+            if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
             {
-                SettingsService.Shared.Current.TransferSaveDirectory = dlg.SelectedPath;
-                SaveDirText.Text = dlg.SelectedPath;
+                SettingsService.Shared.Current.TransferSaveDirectory = dlg.FolderName;
+                SaveDirText.Text = dlg.FolderName;
                 SettingsService.Shared.Save();
             }
         }
@@ -552,6 +575,27 @@ namespace BoringNotchWin.Views
             RefreshStats();
         }
 
+        private void RefreshUpdateStatusUi()
+        {
+            string status = UpdateCheckerService.Shared.StatusMessage;
+            UpdateStatusText.Text = status;
+            UpdateStatusText.Visibility = string.IsNullOrWhiteSpace(status) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+        {
+            CheckUpdateBtn.IsEnabled = false;
+            try
+            {
+                await UpdateCheckerService.Shared.CheckForUpdatesAsync(interactive: true);
+            }
+            finally
+            {
+                CheckUpdateBtn.IsEnabled = true;
+                RefreshUpdateStatusUi();
+            }
+        }
+
         private void OnOpenGitHubClick(object sender, RoutedEventArgs e)
         {
             try { Process.Start(new ProcessStartInfo("https://github.com/qinai1112/LingYu") { UseShellExecute = true }); } catch { }
@@ -584,6 +628,7 @@ namespace BoringNotchWin.Views
                 var kvm = KvmService.Shared;
                 var cfg = kvm.Config;
                 KvmEnabledCheck.IsChecked = cfg.Enabled;
+                KvmOnlyPairedCheck.IsChecked = cfg.OnlyPairedMode;
                 KvmLinkDisplayCheck.IsChecked = cfg.LinkDisplaySwitch;
                 KvmSyncClipboardCheck.IsChecked = cfg.SyncClipboard;
                 KvmMapCmdCheck.IsChecked = cfg.MapCmdToCtrl;
@@ -605,20 +650,18 @@ namespace BoringNotchWin.Views
                 };
                 KvmRemoteInputCombo.SelectedIndex = remoteIdx;
 
-                bool svcRunning = kvm.IsUsingLockScreenService || KvmLockScreenHost.IsServiceRunning();
-                if (svcRunning)
+                // Query Windows SCM service status asynchronously off the UI thread (never block UI on sc.exe!)
+                ApplyKvmServiceStatusUi(kvm.IsUsingLockScreenService);
+                if (!kvm.IsUsingLockScreenService)
                 {
-                    KvmLockServiceTitle.Text = "锁屏键鼠守护服务：运行中 ✓";
-                    KvmLockServiceTitle.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
-                    KvmLockServiceSubtitle.Text = "已支持 Windows 11 锁屏输密码界面、UAC 提权弹窗与正常桌面全程无缝输入。";
-                    KvmInstallServiceBtn.Content = "重新修复服务";
-                }
-                else
-                {
-                    KvmLockServiceTitle.Text = "锁屏键鼠守护服务：未运行（仅桌面态可用）";
-                    KvmLockServiceTitle.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
-                    KvmLockServiceSubtitle.Text = "当前为免安装便携模式（登录进桌面后可用）。点击右侧按钮一键注册系统服务，即可支持开机锁屏界面输密码。";
-                    KvmInstallServiceBtn.Content = "安装并启动锁屏服务";
+                    _ = System.Threading.Tasks.Task.Run(() => KvmLockScreenHost.IsServiceRunning())
+                        .ContinueWith(t => Dispatcher.BeginInvoke(() =>
+                        {
+                            if (!t.IsFaulted && string.Equals(_activeSection, "Kvm", StringComparison.OrdinalIgnoreCase))
+                            {
+                                ApplyKvmServiceStatusUi(t.Result);
+                            }
+                        }));
                 }
 
                 KvmPeersContainer.Children.Clear();
@@ -763,11 +806,30 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private void ApplyKvmServiceStatusUi(bool svcRunning)
+        {
+            if (svcRunning)
+            {
+                KvmLockServiceTitle.Text = "锁屏键鼠守护服务：运行中 ✓";
+                KvmLockServiceTitle.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                KvmLockServiceSubtitle.Text = "已支持 Windows 11 锁屏输密码界面、UAC 提权弹窗与正常桌面全程无缝输入。";
+                KvmInstallServiceBtn.Content = "重新修复服务";
+            }
+            else
+            {
+                KvmLockServiceTitle.Text = "锁屏键鼠守护服务：未运行（仅桌面态可用）";
+                KvmLockServiceTitle.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
+                KvmLockServiceSubtitle.Text = "当前为免安装便携模式（登录进桌面后可用）。点击右侧按钮一键注册系统服务，即可支持开机锁屏界面输密码。";
+                KvmInstallServiceBtn.Content = "安装并启动锁屏服务";
+            }
+        }
+
         private void OnKvmSettingChanged(object sender, RoutedEventArgs e)
         {
             if (_isLoading) return;
             var cfg = KvmService.Shared.Config;
             cfg.Enabled = KvmEnabledCheck.IsChecked == true;
+            cfg.OnlyPairedMode = KvmOnlyPairedCheck.IsChecked == true;
             cfg.LinkDisplaySwitch = KvmLinkDisplayCheck.IsChecked == true;
             cfg.SyncClipboard = KvmSyncClipboardCheck.IsChecked == true;
             cfg.MapCmdToCtrl = KvmMapCmdCheck.IsChecked == true;

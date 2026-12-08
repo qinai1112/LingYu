@@ -190,7 +190,7 @@ final class ScreenshotManager: ObservableObject {
                 if let self {
                     await self.pollOnce()
                 }
-                try? await Task.sleep(for: .milliseconds(450))
+                try? await Task.sleep(for: .milliseconds(900))
             }
         }
     }

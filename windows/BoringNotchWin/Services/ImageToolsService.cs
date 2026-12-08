@@ -185,8 +185,38 @@ namespace BoringNotchWin.Services
             }
         }
 
+        private static void ApplyExifOrientation(Drawing.Image img)
+        {
+            const int ExifOrientationId = 0x0112;
+            try
+            {
+                if (!img.PropertyIdList.Contains(ExifOrientationId)) return;
+                var prop = img.GetPropertyItem(ExifOrientationId);
+                if (prop?.Value == null || prop.Value.Length < 2) return;
+                ushort orient = BitConverter.ToUInt16(prop.Value, 0);
+                var flip = orient switch
+                {
+                    2 => Drawing.RotateFlipType.RotateNoneFlipX,
+                    3 => Drawing.RotateFlipType.Rotate180FlipNone,
+                    4 => Drawing.RotateFlipType.Rotate180FlipX,
+                    5 => Drawing.RotateFlipType.Rotate90FlipX,
+                    6 => Drawing.RotateFlipType.Rotate90FlipNone,
+                    7 => Drawing.RotateFlipType.Rotate270FlipX,
+                    8 => Drawing.RotateFlipType.Rotate270FlipNone,
+                    _ => Drawing.RotateFlipType.RotateNoneFlipNone
+                };
+                if (flip != Drawing.RotateFlipType.RotateNoneFlipNone)
+                {
+                    img.RotateFlip(flip);
+                }
+                img.RemovePropertyItem(ExifOrientationId);
+            }
+            catch { }
+        }
+
         /// <summary>
-        /// Universal image loader: tries GDI+ first and seamlessly falls back to WinRT BitmapDecoder
+        /// Universal image loader: tries GDI+ first (applying EXIF orientation so portrait photos never save sideways)
+        /// and seamlessly falls back to WinRT BitmapDecoder (respecting EXIF orientation via BitmapTransform)
         /// so modern formats (WebP, HEIC, HEIF, AVIF, TIFF) open cleanly without crashing.
         /// </summary>
         public static async Task<Drawing.Bitmap> LoadBitmapUniversalAsync(string sourcePath)
@@ -196,18 +226,24 @@ namespace BoringNotchWin.Services
                 byte[] raw = await File.ReadAllBytesAsync(sourcePath);
                 using var ms = new MemoryStream(raw);
                 using var tmp = Drawing.Image.FromStream(ms);
+                ApplyExifOrientation(tmp);
                 return new Drawing.Bitmap(tmp);
             }
             catch
             {
-                // Fallback: WinRT WIC BitmapDecoder (supports WebP / HEIC / HEIF / AVIF / TIFF / JXR)
+                // Fallback: WinRT WIC BitmapDecoder (supports WebP / HEIC / HEIF / AVIF / TIFF / JXR with EXIF orientation)
                 byte[] bytes = await File.ReadAllBytesAsync(sourcePath);
                 using var srcStream = new InMemoryRandomAccessStream();
                 await srcStream.WriteAsync(bytes.AsBuffer());
                 srcStream.Seek(0);
 
                 var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(srcStream);
-                using var softwareBmp = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+                using var softwareBmp = await decoder.GetSoftwareBitmapAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Premultiplied,
+                    new BitmapTransform(),
+                    ExifOrientationMode.RespectExifOrientation,
+                    ColorManagementMode.DoNotColorManage);
 
                 using var pngStream = new InMemoryRandomAccessStream();
                 var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(

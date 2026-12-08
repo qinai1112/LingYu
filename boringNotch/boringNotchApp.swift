@@ -9,7 +9,6 @@ import AVFoundation
 import Combine
 import Defaults
 import KeyboardShortcuts
-import Sparkle
 import SwiftUI
 
 @main
@@ -18,30 +17,27 @@ struct DynamicNotchApp: App {
     @Default(.menubarIcon) var showMenuBarIcon
     @Environment(\.openWindow) var openWindow
 
-    let updaterController: SPUStandardUpdaterController
-
-    init() {
-        updaterController = SPUStandardUpdaterController(
-            startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
-
-        // Initialize the settings window controller with the updater controller
-        SettingsWindowController.shared.setUpdaterController(updaterController)
-    }
+    init() {}
 
     var body: some Scene {
         MenuBarExtra("灵屿", systemImage: "sparkle", isInserted: $showMenuBarIcon) {
-            Button("Settings") {
+            Button("偏好设置") {
                 DispatchQueue.main.async {
                     SettingsWindowController.shared.showWindow()
                 }
             }
             .keyboardShortcut(KeyEquivalent(","), modifiers: .command)
-            CheckForUpdatesView(updater: updaterController.updater)
+            Button("点选窗口居中") {
+                DispatchQueue.main.async {
+                    WindowCenterManager.shared.startWindowSelection()
+                }
+            }
+            CheckForUpdatesView()
             Divider()
             Button("重启灵屿") {
                 ApplicationRelauncher.restart()
             }
-            Button("Quit", role: .destructive) {
+            Button("退出灵屿", role: .destructive) {
                 NSApplication.shared.terminate(self)
             }
             .keyboardShortcut(KeyEquivalent("Q"), modifiers: .command)
@@ -65,7 +61,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
     private var isScreenLocked: Bool = false
-    private var windowScreenDidChangeObserver: Any?
+    private var windowScreenDidChangeObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var dragDetectors: [String: DragDetector] = [:] // UUID -> DragDetector
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -82,6 +79,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DistributedNotificationCenter.default().removeObserver(observer)
             screenUnlockedObserver = nil
         }
+        for obs in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+        workspaceObservers.removeAll()
+        WindowCenterManager.shared.cancelSelection()
         MusicManager.shared.destroy()
         ScreenRecorderManager.shared.stopSynchronouslyOnTerminate()
         VideoEditorWindowManager.shared.closeIfOpen()
@@ -101,6 +103,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func onScreenLocked(_ notification: Notification) {
         isScreenLocked = true
+        ClipboardManager.shared.setScreenLocked(true)
+        KvmManager.shared.releaseControlForSystemSleepOrLock()
+        WindowCenterManager.shared.cancelSelection()
         if !Defaults[.showOnLockScreen] {
             cleanupWindows()
         } else {
@@ -111,6 +116,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func onScreenUnlocked(_ notification: Notification) {
         isScreenLocked = false
+        ClipboardManager.shared.setScreenLocked(false)
+        KvmManager.shared.handleSystemWake()
         if !Defaults[.showOnLockScreen] {
             adjustWindowPosition(changeAlpha: true)
         } else {
@@ -159,18 +166,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         if shouldCleanupMulti {
             windows.values.forEach { window in
+                let key = ObjectIdentifier(window)
+                if let obs = windowScreenDidChangeObservers.removeValue(forKey: key) {
+                    NotificationCenter.default.removeObserver(obs)
+                }
                 window.close()
                 NotchSpaceManager.shared.notchSpace.windows.remove(window)
             }
+            viewModels.values.forEach { $0.destroy() }
             windows.removeAll()
             viewModels.removeAll()
         } else if let window = window {
+            let key = ObjectIdentifier(window)
+            if let obs = windowScreenDidChangeObservers.removeValue(forKey: key) {
+                NotificationCenter.default.removeObserver(obs)
+            }
             window.close()
             NotchSpaceManager.shared.notchSpace.windows.remove(window)
-            if let obs = windowScreenDidChangeObserver {
-                NotificationCenter.default.removeObserver(obs)
-                windowScreenDidChangeObserver = nil
-            }
             self.window = nil
         }
     }
@@ -266,7 +278,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
 
         // Observe when the window's screen changes so we can update drag detectors
-        windowScreenDidChangeObserver = NotificationCenter.default.addObserver(
+        let obs = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeScreenNotification,
             object: window,
             queue: .main) { [weak self] _ in
@@ -274,6 +286,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.setupDragDetectors()
                 }
         }
+        windowScreenDidChangeObservers[ObjectIdentifier(window)] = obs
         return window
     }
 
@@ -508,6 +521,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        KeyboardShortcuts.onKeyDown(for: .centerWindowPicker) {
+            Task { @MainActor in
+                WindowCenterManager.shared.startWindowSelection()
+            }
+        }
+
         if !Defaults[.showOnAllDisplays] {
             let viewModel = self.vm
             let window = createBoringNotchWindow(
@@ -519,10 +538,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         setupDragDetectors()
+        TemporaryFileStorageService.shared.cleanupOrphanedTempFiles()
         ScreenshotManager.shared.start()
         ClipboardManager.shared.startMonitoring()
         KvmManager.shared.startIfEnabled()
-        NSWorkspace.shared.notificationCenter.addObserver(
+        LingYuUpdateManager.shared.checkOnLaunchIfNeeded()
+
+        let powerOffObs = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willPowerOffNotification,
             object: nil,
             queue: .main
@@ -532,6 +554,32 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 KvmManager.shared.stopSynchronously()
             }
         }
+        let sleepObs = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                KvmManager.shared.releaseControlForSystemSleepOrLock()
+                WindowCenterManager.shared.cancelSelection()
+                if ScreenRecorderManager.shared.isRecording {
+                    ScreenRecorderManager.shared.stopSynchronouslyOnTerminate()
+                }
+            }
+        }
+        let wakeObs = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.adjustWindowPosition(changeAlpha: false)
+                self?.setupDragDetectors()
+                KvmManager.shared.handleSystemWake()
+                QuickTransferManager.shared.refreshNetworkStateIfRunning()
+            }
+        }
+        workspaceObservers.append(contentsOf: [powerOffObs, sleepObs, wakeObs])
 
         if coordinator.firstLaunch {
             DispatchQueue.main.async {
@@ -592,9 +640,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // Remove windows for screens that no longer exist
             for uuid in windows.keys where !currentScreenUUIDs.contains(uuid) {
                 if let window = windows[uuid] {
+                    let key = ObjectIdentifier(window)
+                    if let obs = windowScreenDidChangeObservers.removeValue(forKey: key) {
+                        NotificationCenter.default.removeObserver(obs)
+                    }
                     window.close()
                     NotchSpaceManager.shared.notchSpace.windows.remove(window)
                     windows.removeValue(forKey: uuid)
+                    viewModels[uuid]?.destroy()
                     viewModels.removeValue(forKey: uuid)
                 }
             }

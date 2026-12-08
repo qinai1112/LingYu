@@ -39,6 +39,7 @@ namespace BoringNotchWin.Services
         public bool SyncClipboard { get; set; } = true;
         public bool MapCmdToCtrl { get; set; } = true;
         public bool InvertScroll { get; set; } = true;
+        public bool OnlyPairedMode { get; set; } = false;
         public string PreferredPeerId { get; set; } = "";
         public Dictionary<string, KvmTrustedPeerRecord> TrustedPeers { get; set; } = new();
     }

@@ -15,14 +15,6 @@
 	<string>用于在录屏时按需同步采集麦克风语音解说（默认关闭，仅手动开启时使用）。</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>用于在视听控制台按需调节单个应用的独立音量（基于系统原生 Core Audio Process Tap，无需虚拟声卡，恢复 100% 即刻释放）。</string>
-	<key>SUEnableDownloaderService</key>
-	<true/>
-	<key>SUEnableInstallerLauncherService</key>
-	<true/>
-	<key>SUFeedURL</key>
-	<string>https://TheBoredTeam.github.io/boring.notch/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string>B1Y47t8C/v8ImurYA+9arEsuCrpxwJSviekiflMElbI=</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict/>

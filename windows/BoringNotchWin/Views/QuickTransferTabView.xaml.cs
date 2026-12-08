@@ -23,6 +23,7 @@ namespace BoringNotchWin.Views
         {
             InitializeComponent();
             LanTransferService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderState);
+            LanTransferService.Shared.TransferProgressChanged += () => Dispatcher.BeginInvoke(() => RenderProgress(LanTransferService.Shared.ActiveTransfer));
             Loaded += (_, _) =>
             {
                 LanTransferService.Shared.RefreshPeersNow();
@@ -45,7 +46,7 @@ namespace BoringNotchWin.Views
 
             if (running && !string.IsNullOrEmpty(svc.ServerUrl))
             {
-                UrlCopyText.Text = svc.ServerUrl.Replace("http://", "");
+                UrlCopyText.Text = $"{svc.ServerIp}:{svc.ServerPort}";
                 UrlCopyBtn.Visibility = Visibility.Visible;
                 TopHintText.Visibility = Visibility.Collapsed;
 
@@ -94,11 +95,29 @@ namespace BoringNotchWin.Views
             RenderHistory(svc.GetItemsSnapshot());
         }
 
+        private static DiscoveredPeer? ResolvePreferredAutoPeer(IReadOnlyList<DiscoveredPeer> peers)
+        {
+            if (peers.Count == 0) return null;
+            var kvm = KvmService.Shared;
+            string prefId = kvm.Config.PreferredPeerId;
+            if (!string.IsNullOrWhiteSpace(prefId))
+            {
+                var pref = peers.FirstOrDefault(p => string.Equals(p.PeerId, prefId, StringComparison.OrdinalIgnoreCase));
+                if (pref != null) return pref;
+            }
+            var trusted = peers.FirstOrDefault(p => kvm.IsPeerTrusted(p.PeerId));
+            if (trusted != null) return trusted;
+
+            // In dorm privacy mode, NEVER auto-push files/clipboard to untrusted stranger peers on shared LAN
+            if (SettingsService.Shared.Current.TransferOnlyPairedPeers) return null;
+            return peers.Count == 1 ? peers[0] : null;
+        }
+
         private void RenderPeers(List<DiscoveredPeer> peers)
         {
             PeersStripPanel.Children.Clear();
-            var primary = peers.FirstOrDefault();
-            DropPromptText.Text = primary != null ? $"拖文件直传 {primary.DeviceName}" : "拖文件跨设备共享";
+            var primary = ResolvePreferredAutoPeer(peers);
+            DropPromptText.Text = primary != null ? $"拖文件/文件夹直传 {primary.DeviceName}" : "拖文件/文件夹跨设备共享";
 
             if (peers.Count == 0)
             {
@@ -401,6 +420,7 @@ namespace BoringNotchWin.Views
         private void OnOpenFolderClick(object sender, RoutedEventArgs e) => LanTransferService.Shared.OpenSaveDirectory();
         private void OnClearListClick(object sender, RoutedEventArgs e) => LanTransferService.Shared.ClearItems();
         private void OnRefreshPeersClick(object sender, RoutedEventArgs e) => LanTransferService.Shared.RefreshPeersNow();
+        private void OnCancelTransferClick(object sender, RoutedEventArgs e) => LanTransferService.Shared.CancelActiveTransfer();
 
         private void OnQrClick(object sender, MouseButtonEventArgs e)
         {
@@ -423,23 +443,42 @@ namespace BoringNotchWin.Views
         {
             try
             {
-                if (!Clipboard.ContainsText()) return;
-                string txt = Clipboard.GetText();
-                if (string.IsNullOrWhiteSpace(txt)) return;
-
-                if (!LanTransferService.Shared.IsRunning)
+                if (Clipboard.ContainsText())
                 {
-                    LanTransferService.Shared.StartServer(out _);
+                    string txt = Clipboard.GetText();
+                    if (string.IsNullOrWhiteSpace(txt)) return;
+
+                    if (!LanTransferService.Shared.IsRunning)
+                    {
+                        LanTransferService.Shared.StartServer(out _);
+                    }
+
+                    var peer = ResolvePreferredAutoPeer(LanTransferService.Shared.DiscoveredPeers);
+                    if (peer != null)
+                    {
+                        await LanTransferService.Shared.SendTextToPeerAsync(peer, txt);
+                    }
+                    else
+                    {
+                        LanTransferService.Shared.ShareLocalText(txt);
+                    }
+                    return;
                 }
 
-                var peer = LanTransferService.Shared.DiscoveredPeers.FirstOrDefault();
-                if (peer != null)
+                if (Clipboard.ContainsImage())
                 {
-                    await LanTransferService.Shared.SendTextToPeerAsync(peer, txt);
-                }
-                else
-                {
-                    LanTransferService.Shared.ShareLocalText(txt);
+                    var img = Clipboard.GetImage();
+                    if (img == null) return;
+                    string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "LingYuClipboardSend");
+                    System.IO.Directory.CreateDirectory(tempDir);
+                    string tempPng = System.IO.Path.Combine(tempDir, $"剪贴板图片_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
+                    await using (var fs = System.IO.File.Create(tempPng))
+                    {
+                        encoder.Save(fs);
+                    }
+                    await HandleIncomingLocalFilesAsync(new[] { tempPng });
                 }
             }
             catch { }
@@ -466,7 +505,7 @@ namespace BoringNotchWin.Views
                 LanTransferService.Shared.StartServer(out _);
             }
 
-            var peer = LanTransferService.Shared.DiscoveredPeers.FirstOrDefault();
+            var peer = ResolvePreferredAutoPeer(LanTransferService.Shared.DiscoveredPeers);
             if (peer != null)
             {
                 await LanTransferService.Shared.SendTextToPeerAsync(peer, txt);
@@ -505,7 +544,7 @@ namespace BoringNotchWin.Views
                 LanTransferService.Shared.StartServer(out _);
             }
 
-            var peer = LanTransferService.Shared.DiscoveredPeers.FirstOrDefault();
+            var peer = ResolvePreferredAutoPeer(LanTransferService.Shared.DiscoveredPeers);
             if (peer != null)
             {
                 await LanTransferService.Shared.SendFilesToPeerAsync(peer, files);

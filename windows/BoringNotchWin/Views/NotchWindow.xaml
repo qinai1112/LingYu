@@ -203,6 +203,12 @@
                                          IsHitTestVisible="False" Visibility="Collapsed"/>
                             </Grid>
 
+                            <Button x:Name="CenterWindowBtn" Style="{StaticResource NotchCircleButton}" Width="28" Height="28" Margin="0,0,2,0"
+                                    Background="Transparent" Click="OnCenterWindowClick" ToolTip="点选窗口居中（Alt+Shift+C · 按住 Shift 点击同步调适大小）">
+                                <Path Data="{StaticResource IconCenterWindow}"
+                                      Stroke="#F5FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="12.5" Height="11.5"/>
+                            </Button>
+
                             <Grid>
                                 <Button x:Name="MediaDeckBtn" Style="{StaticResource NotchCircleButton}" Width="28" Height="28"
                                         Background="Transparent" Click="OnMediaDeckToggleClick" ToolTip="外接屏与音频控制台">

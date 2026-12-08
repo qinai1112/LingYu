@@ -106,6 +106,9 @@ namespace BoringNotchWin.Services
 
         public async Task GrabSelectionAndTranslateAsync()
         {
+            // Non-destructive Ctrl+C selection capture using clipboard sequence number polling:
+            // Never calls Clipboard.Clear() so images/files on the user's clipboard are preserved if nothing is selected!
+            uint seqBefore = Win32Native.GetClipboardSequenceNumber();
             string? backupText = null;
             bool hadText = false;
             try
@@ -118,16 +121,25 @@ namespace BoringNotchWin.Services
             }
             catch { }
 
-            // Non-destructive Ctrl+C selection capture
             string? grabbed = null;
+            bool clipboardChanged = false;
             try
             {
-                ClipboardService.Shared.SuppressNextUpdate();
-                Clipboard.Clear();
+                ClipboardService.Shared.SuppressNextUpdate(650);
                 Win32Native.SimulateCtrlC();
-                await Task.Delay(110);
 
-                if (Clipboard.ContainsText())
+                // Poll up to 220ms for target app to populate the clipboard
+                for (int i = 0; i < 11; i++)
+                {
+                    await Task.Delay(20);
+                    if (Win32Native.GetClipboardSequenceNumber() != seqBefore)
+                    {
+                        clipboardChanged = true;
+                        break;
+                    }
+                }
+
+                if (clipboardChanged && Clipboard.ContainsText())
                 {
                     grabbed = Clipboard.GetText()?.Trim();
                 }
@@ -135,12 +147,12 @@ namespace BoringNotchWin.Services
             catch { }
             finally
             {
-                // Restore original clipboard cleanly
-                if (hadText && backupText != null)
+                // Restore original text clipboard only if Ctrl+C actually overwrote it
+                if (clipboardChanged && hadText && backupText != null)
                 {
                     try
                     {
-                        ClipboardService.Shared.SuppressNextUpdate();
+                        ClipboardService.Shared.SuppressNextUpdate(650);
                         Clipboard.SetText(backupText);
                     }
                     catch { }
@@ -255,12 +267,15 @@ namespace BoringNotchWin.Services
             if (dir == TranslationDirection.EnToZh) return false;
             if (dir == TranslationDirection.ZhToEn) return true;
 
-            int cjk = 0, latin = 0;
+            int cjk = 0, latin = 0, kanaOrHangul = 0;
             foreach (char c in text)
             {
-                if (c >= 0x4E00 && c <= 0x9FFF) cjk++;
+                if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0xAC00 && c <= 0xD7AF)) kanaOrHangul++;
+                else if (c >= 0x4E00 && c <= 0x9FFF) cjk++;
                 else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) latin++;
             }
+            // Japanese (Hiragana/Katakana) or Korean (Hangul) should always translate into Chinese
+            if (kanaOrHangul > 0) return false;
             return cjk > 0 && cjk >= latin / 3;
         }
 
@@ -488,29 +503,57 @@ namespace BoringNotchWin.Services
                 ? "You are a concise translator. Translate the user's text naturally into fluent English. Output ONLY the translation without explanation."
                 : "你是一位专业翻译官。请将用户输入自然准确地翻译为简体中文，只输出译文，不要附加解释。";
 
-            var payload = new
+            string lowerModel = model.ToLowerInvariant();
+            bool isReasoningModel =
+                lowerModel.Contains("reasoner") ||
+                lowerModel.Contains("deepseek-r1") ||
+                lowerModel.StartsWith("o1") ||
+                lowerModel.StartsWith("o3") ||
+                lowerModel.StartsWith("o4");
+
+            var bodyDict = new Dictionary<string, object>
             {
-                model,
-                temperature = 0.2,
-                messages = new[]
+                ["model"] = model,
+                ["messages"] = new[]
                 {
                     new { role = "system", content = sysPrompt },
                     new { role = "user", content = text }
                 }
             };
-
-            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
-            if (!string.IsNullOrWhiteSpace(apiKey))
+            if (!isReasoningModel)
             {
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                bodyDict["temperature"] = 0.2;
             }
-            req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
 
-            using var resp = await Http.SendAsync(req, ct);
-            string body = await resp.Content.ReadAsStringAsync(ct);
-            if (!resp.IsSuccessStatusCode)
+            string jsonPayload = JsonSerializer.Serialize(bodyDict);
+            HttpResponseMessage? resp = null;
+            string body = "";
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                throw new InvalidOperationException($"AI 接口返回错误 ({(int)resp.StatusCode})");
+                using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
+                if (!string.IsNullOrWhiteSpace(apiKey))
+                {
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                }
+                req.Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+
+                resp?.Dispose();
+                resp = await Http.SendAsync(req, ct);
+                body = await resp.Content.ReadAsStringAsync(ct);
+                int code = (int)resp.StatusCode;
+                if (resp.IsSuccessStatusCode || (code != 429 && code < 500) || attempt == 1)
+                {
+                    break;
+                }
+                await Task.Delay(500, ct);
+            }
+            using (resp)
+            {
+                if (resp == null || !resp.IsSuccessStatusCode)
+                {
+                    int code = resp != null ? (int)resp.StatusCode : 0;
+                    throw new InvalidOperationException($"AI 接口返回错误 ({code})");
+                }
             }
 
             using var doc = JsonDocument.Parse(body);
@@ -520,7 +563,9 @@ namespace BoringNotchWin.Services
                 msg.TryGetProperty("content", out var content) &&
                 content.ValueKind == JsonValueKind.String)
             {
-                return content.GetString()?.Trim() ?? "";
+                string raw = content.GetString() ?? "";
+                raw = Regex.Replace(raw, @"<think>[\s\S]*?</think>", "", RegexOptions.IgnoreCase);
+                return raw.Trim();
             }
             throw new InvalidOperationException("AI 接口返回格式无法解析");
         }

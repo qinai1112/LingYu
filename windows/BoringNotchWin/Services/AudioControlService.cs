@@ -536,8 +536,9 @@ namespace BoringNotchWin.Services
         private static bool IsMonitorOrHdmiName(string name)
         {
             string l = name.ToLowerInvariant();
-            return l.Contains("hdmi") || l.Contains("displayport") || l.Contains("aoc") ||
-                   l.Contains("q27g") || l.Contains("nvidia high definition") || l.Contains("amd high definition");
+            return l.Contains("hdmi") || l.Contains("displayport") || l.Contains("monitor") ||
+                   l.Contains("nvidia high definition") || l.Contains("amd high definition") ||
+                   l.Contains("intel(r) display audio");
         }
 
         private static string ShortenDeviceName(string full)
@@ -552,7 +553,7 @@ namespace BoringNotchWin.Services
         {
             string l = name.ToLowerInvariant();
             if (l.Contains("headphone") || l.Contains("耳机") || l.Contains("headset")) return "🎧";
-            if (l.Contains("bluetooth") || l.Contains("蓝牙") || l.Contains("airpods") || l.Contains("soaiy")) return "🎧";
+            if (l.Contains("bluetooth") || l.Contains("蓝牙") || l.Contains("airpods") || l.Contains("buds") || l.Contains("earbuds")) return "🎧";
             if (isHdmi) return "🖥";
             return "🔊";
         }

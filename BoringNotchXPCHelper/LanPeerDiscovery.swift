@@ -102,6 +102,9 @@ final class LanPeerDiscovery {
         readSrc.setEventHandler { [weak self] in
             self?.drainIncomingPackets()
         }
+        readSrc.setCancelHandler {
+            Darwin.close(fd)
+        }
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 2.5, repeating: 2.5, leeway: .milliseconds(250))
@@ -122,6 +125,8 @@ final class LanPeerDiscovery {
         if bindOk {
             readSrc.resume()
         } else {
+            // Do not close fd inside cancel handler for send-only fallback
+            readSrc.setCancelHandler {}
             readSrc.cancel()
         }
         timer.resume()
@@ -129,6 +134,18 @@ final class LanPeerDiscovery {
         queue.async { [weak self] in
             self?.sendBeacon(type: "probe")
             self?.sendBeacon(type: "announce")
+        }
+    }
+
+    func updateLocalIP(_ newIP: String) {
+        guard !newIP.isEmpty else { return }
+        lock.lock()
+        let changed = (self.localIP != newIP)
+        self.localIP = newIP
+        let running = self.isRunning
+        lock.unlock()
+        if changed && running {
+            probeNow()
         }
     }
 
@@ -153,13 +170,17 @@ final class LanPeerDiscovery {
         peers.removeAll()
         lock.unlock()
 
-        if wasRunning && fd >= 0 {
-            sendBeaconOnFD(fd, type: "bye")
-        }
         hTimer?.cancel()
-        rSrc?.cancel()
-        if fd >= 0 {
-            Darwin.close(fd)
+        queue.async { [weak self] in
+            if wasRunning && fd >= 0 {
+                self?.sendBeaconOnFD(fd, type: "bye")
+            }
+            if let rSrc {
+                // readSrc cancel handler closes fd safely after libdispatch unregisters it
+                rSrc.cancel()
+            } else if fd >= 0 {
+                Darwin.close(fd)
+            }
         }
     }
 
@@ -266,6 +287,17 @@ final class LanPeerDiscovery {
         }
     }
 
+    private func isRFC1918LAN(_ ip: String) -> Bool {
+        if ip.hasPrefix("192.168.") || ip.hasPrefix("10.") { return true }
+        if ip.hasPrefix("172.") {
+            let parts = ip.split(separator: ".")
+            if parts.count == 4, let second = Int(parts[1]), (16...31).contains(second) {
+                return true
+            }
+        }
+        return false
+    }
+
     private func handleIncomingData(_ data: Data, remoteIP: String) {
         guard let pkt = try? JSONDecoder().decode(BeaconPacket.self, from: data),
               pkt.magic == Self.magic,
@@ -274,9 +306,14 @@ final class LanPeerDiscovery {
             return
         }
 
+        // Always trust the real UDP source IP (prevents LAN spoofing & SSRF via forged pkt.ip)
+        guard !remoteIP.isEmpty, remoteIP != "0.0.0.0", isRFC1918LAN(remoteIP) else { return }
+
         if pkt.type == "bye" {
             lock.lock()
-            peers.removeValue(forKey: pkt.peerId)
+            if let existing = peers[pkt.peerId], existing.ip == remoteIP {
+                peers.removeValue(forKey: pkt.peerId)
+            }
             lock.unlock()
             return
         }
@@ -285,19 +322,20 @@ final class LanPeerDiscovery {
             sendBeacon(type: "announce")
         }
 
-        let resolvedIP = (pkt.ip.isEmpty || pkt.ip == "127.0.0.1") ? remoteIP : pkt.ip
-        guard !resolvedIP.isEmpty, pkt.port > 0, pkt.port <= 65535 else { return }
+        guard pkt.port > 0, pkt.port <= 65535 else { return }
 
         let peer = Peer(
             peerId: pkt.peerId,
-            deviceName: pkt.deviceName.isEmpty ? "Boring Notch" : pkt.deviceName,
+            deviceName: pkt.deviceName.isEmpty ? "灵屿设备" : pkt.deviceName,
             platform: pkt.platform.isEmpty ? "Windows" : pkt.platform,
-            ip: resolvedIP,
+            ip: remoteIP,
             port: pkt.port,
             lastSeen: Date().timeIntervalSince1970
         )
 
         lock.lock()
+        // Deduplicate stale peerId entries sharing the exact same (ip, port)
+        peers = peers.filter { $0.key == pkt.peerId || !($0.value.ip == remoteIP && $0.value.port == pkt.port) }
         peers[pkt.peerId] = peer
         lock.unlock()
     }

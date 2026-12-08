@@ -64,6 +64,7 @@ namespace BoringNotchWin.Services
         private int _hostTargetUdpPort = KvmWireConstants.UdpPort;
         private TcpClient? _hostTcp;
         private NetworkStream? _hostStream;
+        private KvmSessionCipher? _hostCipher;
         private readonly SemaphoreSlim _hostWriteLock = new(1, 1);
         private Channel<(byte MsgType, byte[] Payload)>? _hostSendChannel;
         private UdpClient? _hostUdp;
@@ -80,7 +81,8 @@ namespace BoringNotchWin.Services
 
         // Low-level Hook Thread (ONLY active during Host mode!)
         private Thread? _hookThread;
-        private uint _hookThreadId;
+        private volatile uint _hookThreadId;
+        private ManualResetEventSlim? _hookReadyEvent;
         private IntPtr _mouseHook = IntPtr.Zero;
         private IntPtr _kbdHook = IntPtr.Zero;
         private LowLevelHookProc? _mouseHookProc;
@@ -258,6 +260,24 @@ namespace BoringNotchWin.Services
 
         public void Dispose() => Stop();
 
+        public void ReleaseForSystemSleepOrLock()
+        {
+            if (IsControllingRemote)
+            {
+                StopControllingRemote(sendLeave: true, switchDisplayBackVcp: null);
+            }
+            else if (IsBeingControlled)
+            {
+                RequestActiveControllerRelease(0, "sleep");
+            }
+        }
+
+        public void RefreshAfterWake()
+        {
+            if (!Config.Enabled) return;
+            ProbePeersNow();
+        }
+
         // MARK: - Backend Supervisor (Prefers --kvm-agent Lock-Screen Service, falls back to in-process)
 
         private async Task BackendSupervisorLoopAsync(CancellationToken ct)
@@ -312,6 +332,13 @@ namespace BoringNotchWin.Services
                 using var stream = tcp.GetStream();
                 using var reader = new StreamReader(stream, Encoding.UTF8);
                 using var writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
+
+                // Authenticate against --kvm-agent IPC using per-boot random token
+                string ipcToken = KvmLockScreenHost.ReadIpcToken();
+                lock (_ipcWriteLock)
+                {
+                    writer.WriteLine(JsonSerializer.Serialize(new { cmd = "auth", token = ipcToken }));
+                }
 
                 lock (_lock)
                 {
@@ -521,14 +548,15 @@ namespace BoringNotchWin.Services
         {
             Application.Current?.Dispatcher.BeginInvoke(() =>
             {
+                // Default button is MessageBoxResult.No so typing Enter/Space NEVER approves a rogue LAN peer!
                 var res = MessageBox.Show(
                     $"设备「{args.DeviceName}」（{args.Platform}）请求建立跨机键鼠信任配对。\n\n" +
-                    $"核对码：{args.Pin}\n\n" +
-                    $"允许信任后，对方以后可在局域网内通过切换信号源或键鼠开关直接控制本机（包含锁屏界面输密码）。",
+                    $"6 位核对码：{args.Pin}\n\n" +
+                    $"⚠️ 为防误按回车，默认选项为「否（拒绝）」。仅确认是本人设备后再点「是」。",
                     "灵屿跨机键鼠 · 配对请求",
                     MessageBoxButton.YesNo,
-                    MessageBoxImage.Question,
-                    MessageBoxResult.Yes,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No,
                     MessageBoxOptions.DefaultDesktopOnly);
 
                 bool approved = res == MessageBoxResult.Yes;
@@ -786,11 +814,23 @@ namespace BoringNotchWin.Services
 
             try
             {
+                // Skip password-manager concealed / excluded clipboard items
+                if (Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing") ||
+                    Clipboard.ContainsData("Clipboard Viewer Ignore"))
+                {
+                    return;
+                }
                 if (!Clipboard.ContainsText()) return;
                 string text = Clipboard.GetText();
                 if (string.IsNullOrWhiteSpace(text)) return;
                 string hash = KvmWireConstants.Sha256Hex(text);
-                if (hash == _lastRemoteClipboardHash) return;
+                if (hash == _lastRemoteClipboardHash)
+                {
+                    // Clear echo-suppression once observed so re-copying the same text later still syncs
+                    _lastRemoteClipboardHash = "";
+                    return;
+                }
+                _lastRemoteClipboardHash = "";
 
                 if (IsControllingRemote && _hostConnected)
                 {
@@ -823,9 +863,20 @@ namespace BoringNotchWin.Services
             if (!cfg.SyncClipboard) return;
 
             _lastRemoteClipboardHash = KvmWireConstants.Sha256Hex(text);
-            Application.Current?.Dispatcher.BeginInvoke(() =>
+            Application.Current?.Dispatcher.BeginInvoke(async () =>
             {
-                try { Clipboard.SetText(text); } catch { }
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    try
+                    {
+                        Clipboard.SetText(text);
+                        return;
+                    }
+                    catch
+                    {
+                        await Task.Delay(20);
+                    }
+                }
             });
         }
 
@@ -924,36 +975,52 @@ namespace BoringNotchWin.Services
                 }
             }
 
+            KvmSessionCipher? cipher;
+            lock (_lock)
+            {
+                cipher = _hostCipher;
+                _hostCipher = null;
+            }
+
             StopHostHookCapture();
             try { sendCh?.Writer.TryComplete(); } catch { }
 
-            if (sendLeave && stream != null)
-            {
-                try
-                {
-                    byte[] leavePayload = (switchDisplayBackVcp.HasValue && switchDisplayBackVcp.Value > 0)
-                        ? JsonSerializer.SerializeToUtf8Bytes(new { switchDisplayVcp = switchDisplayBackVcp.Value })
-                        : Array.Empty<byte>();
-                    KvmWireConstants.SendFrameAsync(stream, KvmWireConstants.MsgLeaveControl, leavePayload, _hostWriteLock, CancellationToken.None)
-                        .Wait(350);
-                }
-                catch { }
-            }
-            try { tcp?.Close(); } catch { }
-            try { udp?.Close(); } catch { }
-
             if (wasActive) StateChanged?.Invoke();
 
-            if (switchDisplayBackVcp.HasValue && switchDisplayBackVcp.Value > 0)
+            // Send LEAVE_CONTROL + close sockets off the UI thread (never block WPF Dispatcher!)
+            _ = Task.Run(async () =>
             {
-                int v = switchDisplayBackVcp.Value;
-                _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(v));
-            }
+                bool leaveSent = false;
+                if (sendLeave && stream != null)
+                {
+                    try
+                    {
+                        byte[] leavePayload = (switchDisplayBackVcp.HasValue && switchDisplayBackVcp.Value > 0)
+                            ? JsonSerializer.SerializeToUtf8Bytes(new { switchDisplayVcp = switchDisplayBackVcp.Value })
+                            : Array.Empty<byte>();
+                        using var sendCts = new CancellationTokenSource(350);
+                        leaveSent = await KvmWireConstants.SendSessionFrameAsync(
+                            stream, KvmWireConstants.MsgLeaveControl, leavePayload, cipher, _hostWriteLock, sendCts.Token
+                        ).ConfigureAwait(false);
+                    }
+                    catch { }
+                }
+                try { tcp?.Close(); } catch { }
+                try { udp?.Close(); } catch { }
+                try { cipher?.Dispose(); } catch { }
+
+                // Only run local fallback DDC switch if peer did NOT receive LEAVE_CONTROL (avoids dual-end I2C clash)
+                if (!leaveSent && switchDisplayBackVcp.HasValue && switchDisplayBackVcp.Value > 0)
+                {
+                    DisplayControlService.Shared.SetInputSource(switchDisplayBackVcp.Value);
+                }
+            });
         }
 
         private async Task HostConnectionLoopAsync(int generation, string secret, bool waitForBoot)
         {
             int attempt = 0;
+            DateTime bootDeadlineUtc = DateTime.UtcNow.AddSeconds(180); // Exact 3-minute wall-clock deadline
             while (true)
             {
                 string peerId, peerName, ip;
@@ -974,6 +1041,7 @@ namespace BoringNotchWin.Services
                 attempt++;
                 TcpClient? tcp = null;
                 UdpClient? udp = null;
+                KvmSessionCipher? cipher = null;
                 try
                 {
                     tcp = new TcpClient { NoDelay = true };
@@ -989,6 +1057,7 @@ namespace BoringNotchWin.Services
                     using var chDoc = JsonDocument.Parse(chFrame.Value.Payload);
                     string nonce = chDoc.RootElement.GetProperty("nonce").GetString() ?? "";
 
+                    string clientNonce = KvmWireConstants.RandomHex(16);
                     string hmac = KvmWireConstants.HmacSha256Hex(secret, $"LINGYU_KVM_AUTH:{nonce}:{cfg.PeerId}");
                     byte[] authBytes = JsonSerializer.SerializeToUtf8Bytes(new
                     {
@@ -996,7 +1065,9 @@ namespace BoringNotchWin.Services
                         deviceName = cfg.DeviceName,
                         platform = "Windows",
                         hmac,
-                        role = "control"
+                        role = "control",
+                        clientNonce,
+                        enc = "aes-256-gcm"
                     });
                     if (!await KvmWireConstants.SendFrameAsync(stream, KvmWireConstants.MsgAuth, authBytes, _hostWriteLock, hsCts.Token).ConfigureAwait(false))
                         throw new IOException("Auth send failed");
@@ -1015,7 +1086,29 @@ namespace BoringNotchWin.Services
                         return;
                     }
 
-                    string token = resDoc.RootElement.GetProperty("sessionToken").GetString() ?? "";
+                    string token = resDoc.RootElement.TryGetProperty("sessionToken", out var tokEl) ? (tokEl.GetString() ?? "") : "";
+                    if (token.Length < 16)
+                        throw new IOException("Invalid session token");
+
+                    // Mutual server authentication check when peer supports serverHmac (v4.2+)
+                    if (resDoc.RootElement.TryGetProperty("serverHmac", out var shEl) && shEl.ValueKind == JsonValueKind.String)
+                    {
+                        string serverHmac = shEl.GetString() ?? "";
+                        string expectedServerHmac = KvmWireConstants.HmacSha256Hex(secret, $"LINGYU_KVM_SERVER_AUTH:{nonce}:{clientNonce}:{token}");
+                        if (!KvmWireConstants.ConstantTimeEquals(expectedServerHmac, serverHmac))
+                        {
+                            StatusToast?.Invoke("安全校验失败：目标主机身份验证未通过，已中断连接");
+                            StopControllingRemote(sendLeave: false);
+                            return;
+                        }
+                    }
+
+                    bool useEnc = resDoc.RootElement.TryGetProperty("enc", out var encEl) && encEl.GetString() == "aes-256-gcm";
+                    if (useEnc)
+                    {
+                        cipher = new KvmSessionCipher(KvmWireConstants.DeriveSessionKey(secret, nonce, clientNonce), isHost: true);
+                    }
+
                     int remoteUdpPort = resDoc.RootElement.TryGetProperty("udpPort", out var upEl) && upEl.TryGetInt32(out int upv) ? upv : udpPort;
                     byte[] prefix = Convert.FromHexString(token)[..8];
 
@@ -1028,7 +1121,7 @@ namespace BoringNotchWin.Services
                         mapCmdToCtrl = cfg.MapCmdToCtrl,
                         invertScroll = cfg.InvertScroll
                     });
-                    await KvmWireConstants.SendFrameAsync(stream, KvmWireConstants.MsgEnterControl, enterBytes, _hostWriteLock, CancellationToken.None).ConfigureAwait(false);
+                    await KvmWireConstants.SendSessionFrameAsync(stream, KvmWireConstants.MsgEnterControl, enterBytes, cipher, _hostWriteLock, CancellationToken.None).ConfigureAwait(false);
 
                     var sendCh = Channel.CreateUnbounded<(byte MsgType, byte[] Payload)>(
                         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
@@ -1041,15 +1134,37 @@ namespace BoringNotchWin.Services
                         {
                             tcp.Close();
                             udp.Close();
+                            cipher?.Dispose();
                             return;
                         }
                         _hostTcp = tcp;
                         _hostStream = stream;
+                        _hostCipher = cipher;
                         _hostSendChannel = sendCh;
                         _hostUdp = udp;
                         _hostUdpEndpoint = udpEp;
                         _hostSessionPrefix = prefix;
                         _hostUdpSeq = 0;
+                        if (resDoc.RootElement.TryGetProperty("screenW", out var swEl) && swEl.TryGetInt32(out int rw) && rw >= 640 &&
+                            resDoc.RootElement.TryGetProperty("screenH", out var shEl2) && shEl2.TryGetInt32(out int rh) && rh >= 480)
+                        {
+                            _hostScreenW = rw;
+                            _hostScreenH = rh;
+                        }
+                        if (resDoc.RootElement.TryGetProperty("cursorNormX", out var cxEl) && cxEl.TryGetSingle(out float cnx) &&
+                            resDoc.RootElement.TryGetProperty("cursorNormY", out var cyEl) && cyEl.TryGetSingle(out float cny) &&
+                            cnx >= 0f && cnx <= 1f && cny >= 0f && cny <= 1f)
+                        {
+                            _hostNormX = cnx;
+                            _hostNormY = cny;
+                            _hostMouseDirty = false;
+                        }
+                        // Persist verified IP after mutual auth succeeds
+                        if (_config.TrustedPeers.TryGetValue(peerId, out var tRec) && tRec.LastIp != ip)
+                        {
+                            tRec.LastIp = ip;
+                            KvmConfigStore.Save(_config);
+                        }
                         _hostConnected = true;
                         _hostLastPongUtc = DateTime.UtcNow;
                         _state = KvmSessionState.ControllingRemote;
@@ -1066,19 +1181,20 @@ namespace BoringNotchWin.Services
                         int v = bootRemoteVcp;
                         _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(v));
                     }
-                    StatusToast?.Invoke(waitForBoot ? $"已自动连接并接管 {peerName} 键鼠" : $"已接管 {peerName} 键鼠");
+                    string encTag = cipher != null ? "（已加密）" : "";
+                    StatusToast?.Invoke(waitForBoot ? $"已自动连接并接管 {peerName} 键鼠{encTag}" : $"已接管 {peerName} 键鼠{encTag}");
 
                     using var sessionCts = new CancellationTokenSource();
-                    var sendTask = Task.Run(() => HostTcpSendLoopAsync(sendCh, stream, sessionCts.Token), sessionCts.Token);
+                    var sendTask = Task.Run(() => HostTcpSendLoopAsync(sendCh, stream, cipher, sessionCts.Token), sessionCts.Token);
                     var flushTask = Task.Run(() => HostUdpFlushLoopAsync(generation, sessionCts.Token), sessionCts.Token);
-                    var hbTask = Task.Run(() => HostHeartbeatLoopAsync(generation, stream, sessionCts.Token), sessionCts.Token);
+                    var hbTask = Task.Run(() => HostHeartbeatLoopAsync(generation, stream, cipher, sessionCts.Token), sessionCts.Token);
 
                     try
                     {
                         while (true)
                         {
                             using var readCts = new CancellationTokenSource(TimeSpan.FromSeconds(7));
-                            var frame = await KvmWireConstants.ReadFrameAsync(stream, readCts.Token).ConfigureAwait(false);
+                            var frame = await KvmWireConstants.ReadSessionFrameAsync(stream, cipher, readCts.Token).ConfigureAwait(false);
                             if (frame == null) break;
 
                             switch (frame.Value.MsgType)
@@ -1127,6 +1243,7 @@ namespace BoringNotchWin.Services
                 {
                     try { tcp?.Close(); } catch { }
                     try { udp?.Close(); } catch { }
+                    try { cipher?.Dispose(); } catch { }
                 }
 
                 if (!waitForBoot && attempt >= 2)
@@ -1135,9 +1252,9 @@ namespace BoringNotchWin.Services
                     StopControllingRemote(sendLeave: false);
                     return;
                 }
-                if (waitForBoot && attempt >= 360)
+                if (waitForBoot && DateTime.UtcNow >= bootDeadlineUtc)
                 {
-                    StatusToast?.Invoke($"等待 {peerName} 上线超时 · 已取消等待");
+                    StatusToast?.Invoke($"等待 {peerName} 上线超时（已等 3 分钟）· 已取消等待");
                     StopControllingRemote(sendLeave: false);
                     return;
                 }
@@ -1145,13 +1262,13 @@ namespace BoringNotchWin.Services
             }
         }
 
-        private async Task HostTcpSendLoopAsync(Channel<(byte MsgType, byte[] Payload)> ch, NetworkStream stream, CancellationToken ct)
+        private async Task HostTcpSendLoopAsync(Channel<(byte MsgType, byte[] Payload)> ch, NetworkStream stream, KvmSessionCipher? cipher, CancellationToken ct)
         {
             try
             {
                 await foreach (var item in ch.Reader.ReadAllAsync(ct).ConfigureAwait(false))
                 {
-                    if (!await KvmWireConstants.SendFrameAsync(stream, item.MsgType, item.Payload, _hostWriteLock, ct).ConfigureAwait(false))
+                    if (!await KvmWireConstants.SendSessionFrameAsync(stream, item.MsgType, item.Payload, cipher, _hostWriteLock, ct).ConfigureAwait(false))
                         break;
                 }
             }
@@ -1167,6 +1284,7 @@ namespace BoringNotchWin.Services
 
         private async Task HostUdpFlushLoopAsync(int generation, CancellationToken ct)
         {
+            byte[] plainPkt = new byte[24];
             while (!ct.IsCancellationRequested)
             {
                 try { await Task.Delay(6, ct).ConfigureAwait(false); }
@@ -1177,6 +1295,7 @@ namespace BoringNotchWin.Services
                 UdpClient? udp;
                 IPEndPoint? ep;
                 NetworkStream? tcpStream;
+                KvmSessionCipher? cipher;
                 byte[] prefix;
 
                 lock (_lock)
@@ -1191,24 +1310,36 @@ namespace BoringNotchWin.Services
                     udp = _hostUdp;
                     ep = _hostUdpEndpoint;
                     tcpStream = _hostStream;
+                    cipher = _hostCipher;
                     prefix = _hostSessionPrefix;
                 }
 
                 if (udp != null && ep != null && prefix.Length == 8)
                 {
-                    byte[] pkt = new byte[24];
-                    Buffer.BlockCopy(prefix, 0, pkt, 0, 8);
-                    pkt[8] = 0x02; // Normalized absolute [0..1]
-                    pkt[9] = (byte)((seq >> 24) & 0xFF);
-                    pkt[10] = (byte)((seq >> 16) & 0xFF);
-                    pkt[11] = (byte)((seq >> 8) & 0xFF);
-                    pkt[12] = (byte)(seq & 0xFF);
-                    WriteBEFloat(nx, pkt, 13);
-                    WriteBEFloat(ny, pkt, 17);
                     try
                     {
-                        udp.Send(pkt, pkt.Length, ep);
-                        continue;
+                        if (cipher != null)
+                        {
+                            byte[]? encPkt = cipher.SealUdpMouse(prefix, seq, nx, ny);
+                            if (encPkt != null)
+                            {
+                                udp.Send(encPkt, encPkt.Length, ep);
+                                continue;
+                            }
+                        }
+                        else
+                        {
+                            Buffer.BlockCopy(prefix, 0, plainPkt, 0, 8);
+                            plainPkt[8] = 0x02; // Normalized absolute [0..1]
+                            plainPkt[9] = (byte)((seq >> 24) & 0xFF);
+                            plainPkt[10] = (byte)((seq >> 16) & 0xFF);
+                            plainPkt[11] = (byte)((seq >> 8) & 0xFF);
+                            plainPkt[12] = (byte)(seq & 0xFF);
+                            WriteBEFloat(nx, plainPkt, 13);
+                            WriteBEFloat(ny, plainPkt, 17);
+                            udp.Send(plainPkt, plainPkt.Length, ep);
+                            continue;
+                        }
                     }
                     catch { }
                 }
@@ -1218,12 +1349,12 @@ namespace BoringNotchWin.Services
                     byte[] payload = new byte[8];
                     WriteBEFloat(nx, payload, 0);
                     WriteBEFloat(ny, payload, 4);
-                    await KvmWireConstants.SendFrameAsync(tcpStream, KvmWireConstants.MsgMouseMoveAbsTcp, payload, _hostWriteLock, ct).ConfigureAwait(false);
+                    await KvmWireConstants.SendSessionFrameAsync(tcpStream, KvmWireConstants.MsgMouseMoveAbsTcp, payload, cipher, _hostWriteLock, ct).ConfigureAwait(false);
                 }
             }
         }
 
-        private async Task HostHeartbeatLoopAsync(int generation, NetworkStream stream, CancellationToken ct)
+        private async Task HostHeartbeatLoopAsync(int generation, NetworkStream stream, KvmSessionCipher? cipher, CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)
             {
@@ -1247,7 +1378,7 @@ namespace BoringNotchWin.Services
                 long ms = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 byte[] ts = new byte[8];
                 for (int i = 0; i < 8; i++) ts[i] = (byte)((ms >> ((7 - i) * 8)) & 0xFF);
-                await KvmWireConstants.SendFrameAsync(stream, KvmWireConstants.MsgPing, ts, _hostWriteLock, ct).ConfigureAwait(false);
+                await KvmWireConstants.SendSessionFrameAsync(stream, KvmWireConstants.MsgPing, ts, cipher, _hostWriteLock, ct).ConfigureAwait(false);
             }
         }
 
@@ -1297,6 +1428,8 @@ namespace BoringNotchWin.Services
                 catch { }
             });
 
+            _hookReadyEvent?.Dispose();
+            _hookReadyEvent = new ManualResetEventSlim(false);
             _hookThread = new Thread(RunHookMessageLoop)
             {
                 IsBackground = true,
@@ -1304,17 +1437,49 @@ namespace BoringNotchWin.Services
                 Priority = ThreadPriority.Highest
             };
             _hookThread.Start();
+            // Wait briefly for message queue creation so an immediate StopHostHookCapture never loses WM_QUIT
+            _hookReadyEvent.Wait(250);
         }
 
         private void StopHostHookCapture()
         {
+            var ready = _hookReadyEvent;
+            if (ready != null && !ready.IsSet && _hookThread?.IsAlive == true)
+            {
+                ready.Wait(150);
+            }
             uint tid = _hookThreadId;
             if (tid != 0)
             {
-                PostThreadMessage(tid, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                for (int i = 0; i < 3; i++)
+                {
+                    if (PostThreadMessage(tid, WM_QUIT, IntPtr.Zero, IntPtr.Zero)) break;
+                    Thread.Sleep(15);
+                }
             }
-            try { _hookThread?.Join(400); } catch { }
+            var thread = _hookThread;
             _hookThread = null;
+            if (thread != null && thread.IsAlive)
+            {
+                // Avoid blocking WPF UI thread: join asynchronously if on UI thread
+                if (Application.Current?.Dispatcher.CheckAccess() == true)
+                {
+                    _ = Task.Run(() =>
+                    {
+                        try { thread.Join(500); } catch { }
+                        ForceUnhookIfLeaked();
+                    });
+                }
+                else
+                {
+                    try { thread.Join(500); } catch { }
+                    ForceUnhookIfLeaked();
+                }
+            }
+            else
+            {
+                ForceUnhookIfLeaked();
+            }
             _hookThreadId = 0;
 
             Application.Current?.Dispatcher.BeginInvoke(() =>
@@ -1324,9 +1489,29 @@ namespace BoringNotchWin.Services
             });
         }
 
+        private void ForceUnhookIfLeaked()
+        {
+            IntPtr mh = Interlocked.Exchange(ref _mouseHook, IntPtr.Zero);
+            if (mh != IntPtr.Zero) { try { UnhookWindowsHookEx(mh); } catch { } }
+            IntPtr kh = Interlocked.Exchange(ref _kbdHook, IntPtr.Zero);
+            if (kh != IntPtr.Zero) { try { UnhookWindowsHookEx(kh); } catch { } }
+        }
+
         private void RunHookMessageLoop()
         {
+            // Force Win32 message queue creation BEFORE publishing _hookThreadId and BEFORE installing hooks!
+            PeekMessageW(out _, IntPtr.Zero, 0, 0, 0);
             _hookThreadId = GetCurrentThreadId();
+            _hookReadyEvent?.Set();
+
+            bool activeNow;
+            lock (_lock) activeNow = _hostActive;
+            if (!activeNow)
+            {
+                _hookThreadId = 0;
+                return;
+            }
+
             _mouseHookProc = MouseHookCallback;
             _kbdHookProc = KeyboardHookCallback;
 
@@ -1342,8 +1527,8 @@ namespace BoringNotchWin.Services
                 DispatchMessageW(ref msg);
             }
 
-            if (_mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(_mouseHook); _mouseHook = IntPtr.Zero; }
-            if (_kbdHook != IntPtr.Zero) { UnhookWindowsHookEx(_kbdHook); _kbdHook = IntPtr.Zero; }
+            ForceUnhookIfLeaked();
+            _hookThreadId = 0;
         }
 
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -1574,6 +1759,9 @@ namespace BoringNotchWin.Services
 
         [DllImport("user32.dll")]
         private static extern int GetMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+        [DllImport("user32.dll")]
+        private static extern bool PeekMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
 
         [DllImport("user32.dll")]
         private static extern bool TranslateMessage(ref MSG lpMsg);

@@ -70,7 +70,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <TextBlock DockPanel.Dock="Bottom" Text="v4.1 · 灵屿跨机键鼠丝滑版" FontFamily="{StaticResource NotchFont}"
+                <TextBlock x:Name="VersionSidebarText" DockPanel.Dock="Bottom" Text="v4.2.0 · 灵屿安全强化版" FontFamily="{StaticResource NotchFont}"
                            FontSize="9.5" Foreground="#66FFFFFF" Margin="8,8,0,0"/>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -477,6 +477,15 @@
                             </Grid>
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="快传隐私保护（仅允许已配对设备与扫码访问）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="宿舍或公共局域网推荐开启：未配对陌生电脑无法通过局域网向本机直传文件或文字，手机扫本机二维码不受影响" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="TransferOnlyPairedToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
                                 <StackPanel Margin="0,0,130,0">
                                     <TextBlock Text="快传服务首选端口" Style="{StaticResource RowTitle}"/>
                                     <TextBlock Text="默认 18765，若被占用将自动顺延可用端口" Style="{StaticResource RowSubtitle}"/>
@@ -648,7 +657,7 @@
 
                             <Grid Margin="0,0,0,10">
                                 <TextBlock Text="API Key" Style="{StaticResource RowTitle}" Width="82" HorizontalAlignment="Left"/>
-                                <PasswordBox x:Name="AiApiKeyBox" Style="{StaticResource NotchPasswordBox}" Margin="86,0,0,0" Height="26" PasswordChanged="OnAiApiKeyChanged"/>
+                                <PasswordBox x:Name="AiApiKeyBox" Style="{StaticResource NotchPasswordBox}" Margin="86,0,0,0" Height="26" LostFocus="OnAiApiKeyLostFocus"/>
                             </Grid>
 
                             <Grid>
@@ -712,9 +721,17 @@
                             <Grid>
                                 <StackPanel Margin="0,0,58,0">
                                     <TextBlock Text="开启跨机键鼠服务" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="局域网 UDP 高优鼠标流 + TCP 加密可靠键鼠通道，支持双端互为主控" Style="{StaticResource RowSubtitle}"/>
+                                    <TextBlock Text="局域网 AES-256-GCM 端到端加密键鼠通道，支持双端互为主控" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <CheckBox x:Name="KvmEnabledCheck" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="OnKvmSettingChanged" Unchecked="OnKvmSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="宿舍免打扰（仅允许已配对设备）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="开启后自动静默拒绝所有未配对设备的配对弹窗，防止同局域网他人误触骚扰" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="KvmOnlyPairedCheck" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" Checked="OnKvmSettingChanged" Unchecked="OnKvmSettingChanged"/>
                             </Grid>
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
@@ -839,6 +856,14 @@
                                 </StackPanel>
                                 <ComboBox x:Name="HotkeyTranslateCombo" Style="{StaticResource NotchComboBox}" Width="148" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged"/>
                             </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,160,0">
+                                    <TextBlock Text="点选窗口一键居中" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="呼出选窗高亮框，单击居中窗口；按住 Shift 点击调整至舒适大小并居中" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="HotkeyCenterWindowCombo" Style="{StaticResource NotchComboBox}" Width="148" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged"/>
+                            </Grid>
                         </StackPanel>
                     </Border>
 
@@ -856,18 +881,33 @@
                         <StackPanel HorizontalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="64" Height="64" Margin="0,4,0,10"/>
                             <TextBlock Text="灵屿 · LingYu" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Windows 桌面灵动岛 · v4.1 跨机键鼠丝滑版" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                            <TextBlock x:Name="AboutVersionText" Text="Windows 桌面灵动岛 · v4.2.0" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
                                        Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Center" Margin="0,3,0,10"/>
-                            <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;局域网协议：BORING_NOTCH_PEER_V1 &amp; LINGYU_KVM_V1 · 支持锁屏输入与全显卡硬编录屏"
+                            <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;端到端 AES-256-GCM 跨机键鼠 · 局域网快传 · 点选窗口居中 · 硬件加速录屏"
                                        FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#A0FFFFFF"
-                                       TextAlignment="Center" LineHeight="18" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                                       TextAlignment="Center" LineHeight="18" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                            <TextBlock x:Name="UpdateStatusText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                                       Foreground="#FF7DD3FC" HorizontalAlignment="Center" Margin="0,0,0,10" Visibility="Collapsed"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                <Button Content="打开 GitHub 仓库" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Click="OnOpenGitHubClick"/>
+                                <Button x:Name="CheckUpdateBtn" Content="检查更新" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0"
+                                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnCheckUpdateClick"/>
+                                <Button Content="打开 GitHub 仓库" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Margin="8,0,0,0" Click="OnOpenGitHubClick"/>
                                 <Button Content="打开数据目录" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Margin="8,0,0,0" Click="OnOpenAppDataClick"/>
                                 <Button Content="退出灵屿" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Margin="8,0,0,0"
                                         Background="#26EF4444" Foreground="#F0F87171" Click="OnQuitAppClick"/>
                             </StackPanel>
                         </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingsCard}">
+                        <Grid>
+                            <StackPanel Margin="0,0,48,0">
+                                <TextBlock Text="启动时自动检查灵屿新版本（GitHub Releases）" Style="{StaticResource RowTitle}"/>
+                                <TextBlock Text="每 24 小时静默比对官方仓库最新版本，发现新版时提醒下载安装包，绝不静默篡改文件" Style="{StaticResource RowSubtitle}"/>
+                            </StackPanel>
+                            <CheckBox x:Name="AutoCheckUpdatesToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                      Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                        </Grid>
                     </Border>
                 </StackPanel>
             </Grid>

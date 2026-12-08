@@ -515,7 +515,7 @@ namespace BoringNotchWin.Services
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardError = true,
-                RedirectStandardOutput = true
+                RedirectStandardOutput = false
             };
 
             using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 FFmpeg");
@@ -579,6 +579,11 @@ namespace BoringNotchWin.Services
         public async Task InstallFfmpegOneClickAsync()
         {
             if (IsDownloadingFfmpeg) return;
+            CancelActive();
+            var cts = new CancellationTokenSource();
+            _activeCts = cts;
+            var ct = cts.Token;
+
             IsDownloadingFfmpeg = true;
             Phase = ConverterPhase.Converting;
             ActiveTargetTitle = "配置 FFmpeg 引擎";
@@ -591,22 +596,22 @@ namespace BoringNotchWin.Services
             {
                 Directory.CreateDirectory(_toolsDir);
                 using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(6) };
-                http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "BoringNotchWin/2.0");
+                http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "LingYu/4.2");
 
                 const string url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
-                using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+                using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
                 resp.EnsureSuccessStatusCode();
 
                 long total = resp.Content.Headers.ContentLength ?? 0;
-                await using (var netStream = await resp.Content.ReadAsStreamAsync())
+                await using (var netStream = await resp.Content.ReadAsStreamAsync(ct))
                 await using (var fs = File.Create(tempZip))
                 {
                     byte[] buf = new byte[128 * 1024];
                     long readTotal = 0;
                     int read;
-                    while ((read = await netStream.ReadAsync(buf)) > 0)
+                    while ((read = await netStream.ReadAsync(buf, ct)) > 0)
                     {
-                        await fs.WriteAsync(buf.AsMemory(0, read));
+                        await fs.WriteAsync(buf.AsMemory(0, read), ct);
                         readTotal += read;
                         if (total > 0)
                         {
@@ -621,6 +626,7 @@ namespace BoringNotchWin.Services
                     }
                 }
 
+                ct.ThrowIfCancellationRequested();
                 Progress = 0.90;
                 StageText = "正在提取 ffmpeg.exe…";
                 StateChanged?.Invoke();
@@ -633,12 +639,18 @@ namespace BoringNotchWin.Services
                         e.Name.Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase));
                     if (entry == null) throw new InvalidOperationException("压缩包中未找到 ffmpeg.exe");
                     entry.ExtractToFile(_managedFfmpegPath, overwrite: true);
-                });
+                }, ct);
 
                 RefreshFfmpegAvailability();
                 Progress = 1.0;
                 Phase = InputPaths.Count > 0 ? ConverterPhase.Ready : ConverterPhase.Idle;
                 StageText = "FFmpeg 已就绪！";
+            }
+            catch (OperationCanceledException)
+            {
+                Phase = InputPaths.Count > 0 ? ConverterPhase.Ready : ConverterPhase.Idle;
+                Progress = 0;
+                StageText = "已取消下载";
             }
             catch (Exception ex)
             {

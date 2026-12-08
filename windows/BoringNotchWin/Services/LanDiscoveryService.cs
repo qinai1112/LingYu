@@ -164,6 +164,24 @@ namespace BoringNotchWin.Services
             }
         }
 
+        public void UpdateLocalIp(string newIp)
+        {
+            if (string.IsNullOrWhiteSpace(newIp) || newIp == _localIp) return;
+            _localIp = newIp;
+            if (_httpPort > 0) SendProbeNow();
+        }
+
+        public static bool IsPrivateLanIPv4(string? ip)
+        {
+            if (string.IsNullOrWhiteSpace(ip) || !IPAddress.TryParse(ip, out var addr)) return false;
+            if (addr.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] b = addr.GetAddressBytes();
+            if (b[0] == 10) return true;
+            if (b[0] == 192 && b[1] == 168) return true;
+            if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+            return false;
+        }
+
         private void HandleBeaconJson(string json, string remoteIp)
         {
             try
@@ -180,12 +198,17 @@ namespace BoringNotchWin.Services
                     return;
                 }
 
+                if (!IsPrivateLanIPv4(remoteIp)) return;
+
                 string type = root.TryGetProperty("type", out var typeEl) ? (typeEl.GetString() ?? "") : "";
                 if (type == "bye")
                 {
-                    if (_peers.TryRemove(peerId, out _))
+                    if (_peers.TryGetValue(peerId, out var existingBye) && existingBye.Ip == remoteIp)
                     {
-                        PeersChanged?.Invoke(GetPeers());
+                        if (_peers.TryRemove(peerId, out _))
+                        {
+                            PeersChanged?.Invoke(GetPeers());
+                        }
                     }
                     return;
                 }
@@ -195,12 +218,12 @@ namespace BoringNotchWin.Services
                     SendBeacon("announce");
                 }
 
-                string deviceName = root.TryGetProperty("deviceName", out var nameEl) ? (nameEl.GetString() ?? "Boring Notch") : "Boring Notch";
+                string deviceName = root.TryGetProperty("deviceName", out var nameEl) ? (nameEl.GetString() ?? "灵屿设备") : "灵屿设备";
+                if (string.IsNullOrWhiteSpace(deviceName) || deviceName == "Boring Notch") deviceName = "灵屿设备";
                 string platform = root.TryGetProperty("platform", out var platEl) ? (platEl.GetString() ?? "macOS") : "macOS";
-                string ip = root.TryGetProperty("ip", out var ipEl) ? (ipEl.GetString() ?? "") : "";
                 int port = root.TryGetProperty("port", out var portEl) && portEl.TryGetInt32(out int p) ? p : 18765;
 
-                if (string.IsNullOrWhiteSpace(ip) || ip == "127.0.0.1") ip = remoteIp;
+                // Always trust the real UDP source IP (prevents LAN spoofing / SSRF via forged pkt.ip)
                 if (port <= 0 || port > 65535) return;
 
                 var peer = new DiscoveredPeer
@@ -208,14 +231,29 @@ namespace BoringNotchWin.Services
                     PeerId = peerId,
                     DeviceName = deviceName,
                     Platform = platform,
-                    Ip = ip,
+                    Ip = remoteIp,
                     Port = port,
                     LastSeenUtc = DateTime.UtcNow
                 };
 
-                bool isNew = !_peers.ContainsKey(peerId);
+                bool changed = !_peers.TryGetValue(peerId, out var prev)
+                    || prev.Ip != remoteIp
+                    || prev.Port != port
+                    || prev.DeviceName != deviceName
+                    || prev.Platform != platform;
+
+                foreach (var kv in _peers)
+                {
+                    if (!string.Equals(kv.Key, peerId, StringComparison.OrdinalIgnoreCase) &&
+                        kv.Value.Ip == remoteIp && kv.Value.Port == port)
+                    {
+                        _peers.TryRemove(kv.Key, out _);
+                        changed = true;
+                    }
+                }
+
                 _peers[peerId] = peer;
-                if (isNew)
+                if (changed)
                 {
                     PeersChanged?.Invoke(GetPeers());
                 }
@@ -277,13 +315,13 @@ namespace BoringNotchWin.Services
                 {
                     if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                     string ip = ua.Address.ToString();
-                    if (ip.StartsWith("127.") || ip.StartsWith("169.254.") || ip.StartsWith("198.18.") || ip.StartsWith("100.64."))
+                    if (ip.StartsWith("127.") || ip.StartsWith("169.254.") || ip.StartsWith("198.18.") || ip.StartsWith("198.19.") || ip.StartsWith("100.64."))
                         continue;
 
                     int score = 0;
                     if (ip.StartsWith("192.168.")) score += 50;
                     else if (ip.StartsWith("10.")) score += 35;
-                    else if (ip.StartsWith("172.")) score += 30;
+                    else if (IsPrivateLanIPv4(ip)) score += 30;
                     if (hasGateway) score += 30;
                     if (nic.NetworkInterfaceType == NetworkInterfaceType.Ethernet) score += 15;
                     else if (nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) score += 12;
@@ -318,7 +356,7 @@ namespace BoringNotchWin.Services
                 {
                     if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask == null) continue;
                     string ipStr = ua.Address.ToString();
-                    if (ipStr.StartsWith("127.") || ipStr.StartsWith("169.254.") || ipStr.StartsWith("198.18.")) continue;
+                    if (ipStr.StartsWith("127.") || ipStr.StartsWith("169.254.") || ipStr.StartsWith("198.18.") || ipStr.StartsWith("198.19.") || ipStr.StartsWith("100.64.")) continue;
 
                     byte[] ipBytes = ua.Address.GetAddressBytes();
                     byte[] maskBytes = ua.IPv4Mask.GetAddressBytes();

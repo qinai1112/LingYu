@@ -227,6 +227,31 @@ namespace BoringNotchWin.Services
 
         // MARK: - Mode 2: Session 1 SYSTEM Interactive Agent (--kvm-agent)
 
+        public static string IpcTokenPath => Path.Combine(AppPaths.SharedProgramDataDir, "ipc.tok");
+
+        public static string ReadIpcToken()
+        {
+            try
+            {
+                if (File.Exists(IpcTokenPath))
+                    return File.ReadAllText(IpcTokenPath).Trim();
+            }
+            catch { }
+            return "";
+        }
+
+        private static string WriteFreshIpcToken()
+        {
+            string tok = KvmWireConstants.RandomHex(24);
+            try
+            {
+                Directory.CreateDirectory(AppPaths.SharedProgramDataDir);
+                File.WriteAllText(IpcTokenPath, tok, Encoding.UTF8);
+            }
+            catch { }
+            return tok;
+        }
+
         public static void RunAsSessionAgent()
         {
             using var singleAgentMutex = new Mutex(true, @"Global\LingYu_KvmAgent_Active_v1", out bool created);
@@ -235,6 +260,7 @@ namespace BoringNotchWin.Services
             using var receiver = new KvmReceiverCore(isServiceAgent: true);
             var ipcClients = new ConcurrentDictionary<Guid, StreamWriter>();
             var cts = new CancellationTokenSource();
+            string ipcToken = WriteFreshIpcToken();
 
             void BroadcastIpc(object payload)
             {
@@ -257,16 +283,25 @@ namespace BoringNotchWin.Services
 
             receiver.PeersChanged += peers => BroadcastIpc(new { ev = "peers", peers });
             receiver.ControlledStateChanged += (pid, name) => BroadcastIpc(new { ev = "controlled", peerId = pid, peerName = name });
-            receiver.PairPromptRequested += args => BroadcastIpc(new
+            receiver.PairPromptRequested += args =>
             {
-                ev = "pair_prompt",
-                requestId = args.RequestId,
-                peerId = args.PeerId,
-                deviceName = args.DeviceName,
-                platform = args.Platform,
-                pin = args.Pin,
-                secret = args.Secret
-            });
+                // On Lock Screen or when desktop app is not attached, reject immediately instead of stalling 45s!
+                if (ipcClients.IsEmpty)
+                {
+                    receiver.ResolvePairPrompt(args.RequestId, false);
+                    return;
+                }
+                BroadcastIpc(new
+                {
+                    ev = "pair_prompt",
+                    requestId = args.RequestId,
+                    peerId = args.PeerId,
+                    deviceName = args.DeviceName,
+                    platform = args.Platform,
+                    pin = args.Pin,
+                    secret = args.Secret
+                });
+            };
             receiver.RemoteClipboardReceived += text => BroadcastIpc(new { ev = "clipboard", text });
             receiver.ReleaseLocalHostRequested += (vcp, reason) => BroadcastIpc(new { ev = "release_host", switchDisplayVcp = vcp, reason });
             receiver.ToastMessage += msg => BroadcastIpc(new { ev = "toast", message = msg });
@@ -311,6 +346,16 @@ namespace BoringNotchWin.Services
                                 using var stream = client.GetStream();
                                 using var reader = new StreamReader(stream, Encoding.UTF8);
                                 using var writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
+
+                                // Authenticate localhost IPC client via per-boot random token before granting control
+                                using var authCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                                authCts.CancelAfter(TimeSpan.FromSeconds(5));
+                                string? firstLine = await reader.ReadLineAsync(authCts.Token).ConfigureAwait(false);
+                                if (string.IsNullOrWhiteSpace(firstLine) || !ValidateIpcAuthLine(firstLine, ipcToken))
+                                {
+                                    return;
+                                }
+
                                 ipcClients[cid] = writer;
 
                                 // Push initial state snapshot immediately on desktop app connect
@@ -346,6 +391,22 @@ namespace BoringNotchWin.Services
             {
                 try { ipcListener.Stop(); } catch { }
                 receiver.Stop();
+            }
+        }
+
+        private static bool ValidateIpcAuthLine(string line, string expectedToken)
+        {
+            if (string.IsNullOrEmpty(expectedToken)) return true;
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                string cmd = doc.RootElement.TryGetProperty("cmd", out var c) ? (c.GetString() ?? "") : "";
+                string tok = doc.RootElement.TryGetProperty("token", out var t) ? (t.GetString() ?? "") : "";
+                return cmd == "auth" && KvmWireConstants.ConstantTimeEquals(tok, expectedToken);
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -433,14 +494,17 @@ namespace BoringNotchWin.Services
                 string script =
                     $"mkdir \"{programDataDir}\" 2>nul & " +
                     $"icacls \"{programDataDir}\" /grant *S-1-5-32-545:(OI)(CI)M /T /Q & " +
+                    $"sc failure {ServiceName} reset= 0 actions= \"\" >nul 2>&1 & " +
                     $"sc stop {ServiceName} >nul 2>&1 & " +
+                    $"timeout /t 2 /nobreak >nul & " +
                     $"sc delete {ServiceName} >nul 2>&1 & " +
                     $"timeout /t 1 /nobreak >nul & " +
                     $"sc create {ServiceName} binPath= \"\\\"{exe}\\\" --kvm-service\" start= auto DisplayName= \"{ServiceDisplayName}\" & " +
                     $"sc failure {ServiceName} reset= 60 actions= restart/3000/restart/5000/restart/10000 & " +
                     $"netsh advfirewall firewall delete rule name=\"LingYu LAN KVM\" >nul 2>&1 & " +
-                    $"netsh advfirewall firewall add rule name=\"LingYu LAN KVM\" dir=in action=allow protocol=TCP localport=18765-18768 profile=private,domain & " +
-                    $"netsh advfirewall firewall add rule name=\"LingYu LAN KVM UDP\" dir=in action=allow protocol=UDP localport=18766-18769 profile=private,domain & " +
+                    $"netsh advfirewall firewall delete rule name=\"LingYu LAN KVM UDP\" >nul 2>&1 & " +
+                    $"netsh advfirewall firewall delete rule name=\"LingYu LAN Inbound\" >nul 2>&1 & " +
+                    $"netsh advfirewall firewall add rule name=\"LingYu LAN Inbound\" dir=in action=allow program=\"{exe}\" remoteip=localsubnet profile=any & " +
                     $"sc start {ServiceName}";
 
                 var psi = new ProcessStartInfo("cmd.exe", $"/c {script}")

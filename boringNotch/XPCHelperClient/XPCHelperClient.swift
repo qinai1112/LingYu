@@ -10,7 +10,9 @@ final class XPCHelperClient: NSObject {
     private var remoteService: RemoteXPCService<BoringNotchXPCHelperProtocol>?
     private var connection: NSXPCConnection?
     private var lastKnownAuthorization: Bool?
+    private let monitorLock = NSLock()
     private var monitoringTask: Task<Void, Never>?
+    private var monitorRefCount: Int = 0
     
     deinit {
         connection?.invalidate()
@@ -27,17 +29,22 @@ final class XPCHelperClient: NSObject {
         
         let conn = NSXPCConnection(serviceName: serviceName)
         
-        conn.interruptionHandler = { [weak self] in
+        conn.interruptionHandler = { [weak self, weak conn] in
+            conn?.invalidate()
             Task { @MainActor in
-                self?.connection = nil
-                self?.remoteService = nil
+                if self?.connection === conn {
+                    self?.connection = nil
+                    self?.remoteService = nil
+                }
             }
         }
         
-        conn.invalidationHandler = { [weak self] in
+        conn.invalidationHandler = { [weak self, weak conn] in
             Task { @MainActor in
-                self?.connection = nil
-                self?.remoteService = nil
+                if self?.connection === conn {
+                    self?.connection = nil
+                    self?.remoteService = nil
+                }
             }
         }
         
@@ -71,27 +78,38 @@ final class XPCHelperClient: NSObject {
 
     // MARK: - Monitoring
     nonisolated func startMonitoringAccessibilityAuthorization(every interval: TimeInterval = 3.0) {
-        // Ensure only one monitor exists
-        stopMonitoringAccessibilityAuthorization()
+        monitorLock.lock()
+        monitorRefCount += 1
+        if monitoringTask != nil {
+            monitorLock.unlock()
+            return
+        }
         monitoringTask = Task.detached { [weak self] in
             guard let self = self else { return }
             while !Task.isCancelled {
-                // Call the helper method periodically which will notify on change
                 _ = await self.isAccessibilityAuthorized()
                 do {
                     try await Task.sleep(for: .seconds(interval))
                 } catch { break }
             }
         }
+        monitorLock.unlock()
     }
 
     nonisolated func stopMonitoringAccessibilityAuthorization() {
-        monitoringTask?.cancel()
-        monitoringTask = nil
+        monitorLock.lock()
+        monitorRefCount = max(0, monitorRefCount - 1)
+        if monitorRefCount == 0 {
+            monitoringTask?.cancel()
+            monitoringTask = nil
+        }
+        monitorLock.unlock()
     }
 
     // Expose whether the client is actively monitoring (useful for tests/debug)
     var isMonitoring: Bool {
+        monitorLock.lock()
+        defer { monitorLock.unlock() }
         return monitoringTask != nil
     }
     
@@ -621,6 +639,45 @@ final class XPCHelperClient: NSObject {
             }
             return try await service.withContinuation { service, continuation in
                 service.lanTransferSendTextToPeer(baseURL, peerName: peerName, text: text) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func lanTransferUpdateSecurityConfig(onlyPairedPeers: Bool, selfPeerId: String, trustedSecretsJSON: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferUpdateSecurityConfig(onlyPairedPeers, selfPeerId: selfPeerId, trustedSecretsJSON: trustedSecretsJSON) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func lanTransferCancelActive() async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferCancelActive { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func lanTransferRefreshNetwork() async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.lanTransferRefreshNetwork { ok in
                     continuation.resume(returning: ok)
                 }
             }

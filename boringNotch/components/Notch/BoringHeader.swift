@@ -127,6 +127,29 @@ struct BoringHeader: View {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()
                             QuickTransferManager.shared.releaseKeyboardFocus()
+                            withAnimation(.spring(response: 0.35, dampingFraction: 1.0, blendDuration: 0)) {
+                                vm.close()
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                WindowCenterManager.shared.startWindowSelection()
+                            }
+                        }) {
+                            Capsule()
+                                .fill(.black)
+                                .frame(width: 28, height: 28)
+                                .overlay {
+                                    Image(systemName: "rectangle.center.inset.filled")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.92))
+                                }
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .help("点选窗口居中（左键居中 · Shift+左键居中并适配尺寸）")
+
+                        Button(action: {
+                            TranslationManager.shared.releaseKeyboardFocus()
+                            CalculatorManager.shared.releaseKeyboardFocus()
+                            QuickTransferManager.shared.releaseKeyboardFocus()
                             coordinator.toggleMediaDeck()
                         }) {
                             Capsule()

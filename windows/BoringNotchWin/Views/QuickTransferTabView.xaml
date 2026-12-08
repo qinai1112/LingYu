@@ -194,9 +194,14 @@
                         <StackPanel>
                             <Grid>
                                 <TextBlock x:Name="ProgressFileText" Text="传输中…" FontFamily="{StaticResource NotchFont}" FontSize="10.5" FontWeight="Medium"
-                                           Foreground="White" TextTrimming="CharacterEllipsis" MaxWidth="230"/>
-                                <TextBlock x:Name="ProgressPctText" Text="0%" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold"
-                                           Foreground="#FF7DD3FC" HorizontalAlignment="Right"/>
+                                           Foreground="White" TextTrimming="CharacterEllipsis" MaxWidth="190"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ProgressPctText" Text="0%" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold"
+                                               Foreground="#FF7DD3FC" VerticalAlignment="Center"/>
+                                    <Button x:Name="CancelTransferBtn" Content="取消" Style="{StaticResource NotchPillButton}"
+                                            Height="17" Padding="6,0" FontSize="9" Margin="6,0,0,0"
+                                            Background="#30EF4444" Foreground="#FFF87171" Click="OnCancelTransferClick" ToolTip="取消当前文件传输"/>
+                                </StackPanel>
                             </Grid>
                             <Border x:Name="ProgressTrack" Height="5" CornerRadius="2.5" Background="#24FFFFFF" Margin="0,5,0,3" ClipToBounds="True">
                                 <Border x:Name="ProgressFill" Height="5" CornerRadius="2.5" Background="#FF38BDF8" HorizontalAlignment="Left" Width="0"/>

@@ -153,6 +153,16 @@ final class ClipboardManager: ObservableObject {
         isMonitoring = false
     }
 
+    func setScreenLocked(_ locked: Bool) {
+        if locked {
+            pollTask?.cancel()
+            pollTask = nil
+            isMonitoring = false
+        } else if Defaults[.enableClipboardHistory] {
+            startMonitoring()
+        }
+    }
+
     func setEnabled(_ enabled: Bool) {
         Defaults[.enableClipboardHistory] = enabled
         if enabled {

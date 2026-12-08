@@ -10,19 +10,14 @@ import Defaults
 import EventKit
 import KeyboardShortcuts
 import LaunchAtLogin
-import Sparkle
 import SwiftUI
 import SwiftUIIntrospect
 
 struct SettingsView: View {
     @State private var selectedTab = "General"
-    @State private var accentColorUpdateTrigger = UUID()
+    @State private var accentColor: Color = .effectiveAccent
 
-    let updaterController: SPUStandardUpdaterController?
-
-    init(updaterController: SPUStandardUpdaterController? = nil) {
-        self.updaterController = updaterController
-    }
+    init() {}
 
     var body: some View {
         NavigationSplitView {
@@ -58,7 +53,7 @@ struct SettingsView: View {
                     Label("剪贴板", systemImage: "doc.on.clipboard")
                 }
                 NavigationLink(value: "KVM") {
-                    Label("跨机键鼠", systemImage: "keyboard")
+                    Label("跨机键鼠", systemImage: "rectangle.on.rectangle")
                 }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
@@ -107,15 +102,7 @@ struct SettingsView: View {
                 case "Advanced":
                     Advanced()
                 case "About":
-                    if let controller = updaterController {
-                        About(updaterController: controller)
-                    } else {
-                        // Fallback with a default controller
-                        About(
-                            updaterController: SPUStandardUpdaterController(
-                                startingUpdater: false, updaterDelegate: nil,
-                                userDriverDelegate: nil))
-                    }
+                    About()
                 default:
                     GeneralSettings()
                 }
@@ -134,10 +121,9 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 700)
         .background(Color(NSColor.windowBackgroundColor))
-        .tint(.effectiveAccent)
-        .id(accentColorUpdateTrigger)
+        .tint(accentColor)
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("AccentColorChanged"))) { _ in
-            accentColorUpdateTrigger = UUID()
+            accentColor = .effectiveAccent
         }
         .onAppear {
             if let tab = SettingsWindowController.shared.pendingSelectedTab {
@@ -363,10 +349,6 @@ struct GeneralSettings: View {
                         Text("\(minimumHoverDuration, specifier: "%.1f")s")
                             .foregroundStyle(.secondary)
                     }
-                }
-                .onChange(of: minimumHoverDuration) {
-                    NotificationCenter.default.post(
-                        name: Notification.Name.notchHeightChanged, object: nil)
                 }
             }
         } header: {
@@ -904,26 +886,25 @@ func lighterColor(from nsColor: NSColor, amount: CGFloat = 0.14) -> Color {
 
 struct About: View {
     @State private var showBuildNumber: Bool = false
-    let updaterController: SPUStandardUpdaterController
     @Environment(\.openWindow) var openWindow
     var body: some View {
         VStack {
             Form {
                 Section {
                     HStack {
-                        Text("Release name")
+                        Text("产品名称")
                         Spacer()
-                        Text(Defaults[.releaseName])
+                        Text("灵屿 LingYu")
                             .foregroundStyle(.secondary)
                     }
                     HStack {
-                        Text("Version")
+                        Text("当前版本")
                         Spacer()
                         if showBuildNumber {
                             Text("(\(Bundle.main.buildVersionNumber ?? ""))")
                                 .foregroundStyle(.secondary)
                         }
-                        Text(Bundle.main.releaseVersionNumber ?? "未知")
+                        Text("v\(Bundle.main.releaseVersionNumber ?? "4.2.0")")
                             .foregroundStyle(.secondary)
                     }
                     .onTapGesture {
@@ -932,15 +913,15 @@ struct About: View {
                         }
                     }
                 } header: {
-                    Text("Version info")
+                    Text("版本信息")
                 }
 
-                UpdaterSettingsView(updater: updaterController.updater)
+                UpdaterSettingsView()
 
                 HStack(spacing: 30) {
                     Spacer(minLength: 0)
                     Button {
-                        if let url = URL(string: "https://github.com/TheBoredTeam/boring.notch") {
+                        if let url = URL(string: "https://github.com/qinai1112/LingYu") {
                             NSWorkspace.shared.open(url)
                         }
                     } label: {
@@ -959,7 +940,7 @@ struct About: View {
             }
             VStack(spacing: 0) {
                 Divider()
-                Text("由 not so boring not.people 用心打造 🫶🏻")
+                Text("灵屿 LingYu · 跨平台灵动岛效率中心（基于 GPL-3.0 开源）")
                     .foregroundStyle(.secondary)
                     .padding(.top, 5)
                     .padding(.bottom, 7)
@@ -969,13 +950,9 @@ struct About: View {
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .toolbar {
-            //            Button("Welcome window") {
-            //                openWindow(id: "onboarding")
-            //            }
-            //            .controlSize(.extraLarge)
-            CheckForUpdatesView(updater: updaterController.updater)
+            CheckForUpdatesView()
         }
-        .navigationTitle("About")
+        .navigationTitle("关于灵屿")
     }
 }
 
@@ -1103,7 +1080,7 @@ struct TranslationSettings: View {
                     }
                 }
             } header: {
-                Text("自定义 AI 接口（预留）")
+                Text("自定义 AI 接口")
             } footer: {
                 Text("支持任意 OpenAI 兼容格式接口。将上方「翻译引擎」切换为「自定义 AI 接口」即可启用。")
                     .font(.caption)
@@ -1150,8 +1127,12 @@ struct TranslationSettings: View {
         .navigationTitle("翻译")
         .modifier(AppleTranslationSettingsDownloadModifier())
         .task {
+            XPCHelperClient.shared.startMonitoringAccessibilityAuthorization()
             await manager.refreshApplePackStatus()
             accessibilityAuthorized = await XPCHelperClient.shared.isAccessibilityAuthorized()
+        }
+        .onDisappear {
+            XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
         }
         .onReceive(NotificationCenter.default.publisher(for: .accessibilityAuthorizationChanged)) { notification in
             if let granted = notification.userInfo?["granted"] as? Bool {
@@ -1360,10 +1341,6 @@ struct Shelf: View {
         quickShareService.availableProviders.first(where: { $0.id == quickShareProvider })
     }
     
-    init() {
-        Task { await QuickShareService.shared.discoverAvailableProviders() }
-    }
-    
     var body: some View {
         Form {
             Section {
@@ -1455,6 +1432,9 @@ struct Shelf: View {
         }
         .accentColor(.effectiveAccent)
         .navigationTitle("Shelf")
+        .task {
+            await QuickShareService.shared.discoverAvailableProviders()
+        }
     }
 }
 
@@ -1733,12 +1713,12 @@ struct Appearance: View {
                         }
                         Divider()
                         Button {
-                            if selectedListVisualizer != nil {
-                                let visualizer = selectedListVisualizer!
+                            if let visualizer = selectedListVisualizer {
                                 selectedListVisualizer = nil
-                                customVisualizers.remove(
-                                    at: customVisualizers.firstIndex(of: visualizer)!)
-                                if visualizer == selectedVisualizer && customVisualizers.count > 0 {
+                                if let idx = customVisualizers.firstIndex(of: visualizer) {
+                                    customVisualizers.remove(at: idx)
+                                }
+                                if visualizer == selectedVisualizer && !customVisualizers.isEmpty {
                                     selectedVisualizer = customVisualizers[0]
                                 }
                             }
@@ -1783,10 +1763,18 @@ struct Appearance: View {
                             }
 
                             Button {
+                                let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmedName.isEmpty,
+                                      let parsedURL = URL(string: trimmedURL),
+                                      let scheme = parsedURL.scheme?.lowercased(),
+                                      (scheme == "http" || scheme == "https") else {
+                                    return
+                                }
                                 let visualizer: CustomVisualizer = .init(
                                     UUID: UUID(),
-                                    name: name,
-                                    url: URL(string: url)!,
+                                    name: trimmedName,
+                                    url: parsedURL,
                                     speed: speed
                                 )
 
@@ -1799,6 +1787,7 @@ struct Appearance: View {
                                 Text("Add")
                                     .frame(maxWidth: .infinity, alignment: .center)
                             }
+                            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme == nil)
                             .buttonStyle(BorderedProminentButtonStyle())
                         }
                     }
@@ -1808,7 +1797,7 @@ struct Appearance: View {
                 }
             } header: {
                 HStack(spacing: 0) {
-                    Text("Custom vizualizers (Lottie)")
+                    Text("Custom visualizers (Lottie)")
                     if !Defaults[.customVisualizers].isEmpty {
                         Text(" – \(Defaults[.customVisualizers].count)")
                             .foregroundStyle(.secondary)
@@ -1937,7 +1926,6 @@ struct Advanced: View {
                                         selectedPresetColor = preset
                                         customAccentColor = preset.color
                                         saveCustomColor(preset.color)
-                                        forceUiUpdate()
                                     }
                                 }
                                 Spacer()
@@ -1964,7 +1952,6 @@ struct Advanced: View {
                                         customAccentColor = newColor
                                         selectedPresetColor = nil
                                         saveCustomColor(newColor)
-                                        forceUiUpdate()
                                     }
                                 ), supportsOpacity: false) {
                                     ZStack {
@@ -2181,6 +2168,7 @@ struct Shortcuts: View {
                 KeyboardShortcuts.Recorder("Toggle Notch Open:", name: .toggleNotchOpen)
                 KeyboardShortcuts.Recorder("划词 / 剪贴板翻译：", name: .translateSelection)
                 KeyboardShortcuts.Recorder("开始 / 停止录屏：", name: .toggleScreenRecording)
+                KeyboardShortcuts.Recorder("点选窗口居中：", name: .centerWindowPicker)
             }
         }
         .accentColor(.effectiveAccent)
@@ -2253,13 +2241,25 @@ struct KvmSettings: View {
     @Default(.kvmMapCmdToCtrl) var kvmMapCmdToCtrl
     @Default(.kvmInvertScroll) var kvmInvertScroll
     @Default(.kvmPreferredPeerId) var kvmPreferredPeerId
+    @Default(.kvmOnlyPairedMode) var kvmOnlyPairedMode
+    @Default(.transferOnlyPairedPeers) var transferOnlyPairedPeers
 
     var body: some View {
         Form {
-            Section(header: Text("跨机键鼠共享 (LingYu KVM)"), footer: Text("通过局域网 UDP 实时队列 + TCP 可靠加密通道，一套键鼠双向控制 Mac 与 Windows。连按 3 次 Esc 随时可强制归还本机控制权。")) {
+            Section(header: Text("跨机键鼠共享 (LingYu KVM)"), footer: Text("通过局域网 UDP 实时队列 + AES-256-GCM 加密会话通道，一套键鼠双向控制 Mac 与 Windows。连按 3 次 Esc 随时可强制归还本机控制权。")) {
                 Toggle("开启跨机键鼠服务（局域网发现与互控）", isOn: $kvmEnabled)
                     .onChange(of: kvmEnabled) { _, _ in
                         kvm.startIfEnabled()
+                    }
+
+                Toggle("宿舍免打扰：仅响应已配对设备（自动静默忽略陌生配对请求）", isOn: $kvmOnlyPairedMode)
+                    .onChange(of: kvmOnlyPairedMode) { _, _ in
+                        kvm.syncConfigToEngine()
+                    }
+
+                Toggle("快传隐私保护：局域网电脑直传仅接收已配对设备（手机扫码仍可用）", isOn: $transferOnlyPairedPeers)
+                    .onChange(of: transferOnlyPairedPeers) { _, _ in
+                        QuickTransferManager.shared.syncSecurityConfigToServer()
                     }
 
                 Toggle("接管/释放时自动切换显示器信号源（仅点信号源不触发接管）", isOn: $kvmLinkDisplaySwitch)
@@ -2320,7 +2320,7 @@ struct KvmSettings: View {
                 }
 
                 if kvm.discoveredPeers.isEmpty && kvm.trustedPeers.isEmpty {
-                    Text("暂未发现其他灵屿设备，请确保 Windows 端已启动灵屿 v4.0 且处于同一局域网。")
+                    Text("暂未发现其他灵屿设备，请确保对方已启动灵屿 v4.2+ 且处于同一局域网。")
                         .foregroundStyle(.secondary)
                         .font(.callout)
                 }

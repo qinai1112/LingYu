@@ -127,12 +127,31 @@ namespace BoringNotchWin.Services
         {
             if (!track.HasTrack || !ShouldFetchLyrics(track))
             {
+                if (string.IsNullOrEmpty(_currentTrackKey) && _currentLines.Count == 0)
+                    return; // Already cleared — do not fire redundant LyricsLoaded events while idle!
                 _activeFetchCts?.Cancel();
                 _currentTrackKey = "";
                 _currentLines = new List<LyricLine>();
                 LyricsLoaded?.Invoke(_currentLines);
                 return;
             }
+
+            bool lyricsEnabled = SettingsService.Shared.Current.EnableLyrics;
+            if (!lyricsEnabled && !needsFallbackCover)
+            {
+                if (!string.IsNullOrEmpty(_currentTrackKey) || _currentLines.Count > 0)
+                {
+                    _currentTrackKey = "";
+                    _currentLines = new List<LyricLine>();
+                    LyricsLoaded?.Invoke(_currentLines);
+                }
+                return;
+            }
+
+            // Cap in-memory cache sizes to prevent unbounded RAM growth
+            if (_cache.Count > 60) _cache.Clear();
+            if (_coverCache.Count > 40) _coverCache.Clear();
+            if (_durationCache.Count > 60) _durationCache.Clear();
 
             string key = track.TrackKey;
             bool sameTrack = string.Equals(key, _currentTrackKey, StringComparison.Ordinal);

@@ -12,9 +12,11 @@
 //    into ~/Downloads/BoringNotch快传 with auto-numbered unique filenames.
 //
 
+import CryptoKit
 import Darwin
 import Foundation
 import Network
+import Security
 import UniformTypeIdentifiers
 
 final class LanTransferServer {
@@ -78,21 +80,109 @@ final class LanTransferServer {
     private let ioQueue = DispatchQueue(label: "theboringteam.boringnotch.lantransfer.io", qos: .userInitiated, attributes: .concurrent)
 
     private var listener: NWListener?
+    private var pathMonitor: NWPathMonitor?
     private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    private var activeOutgoingFDs: Set<Int32> = []
+    private var outgoingCancelled: Bool = false
     private var isRunning: Bool = false
     private var currentIP: String = ""
     private var currentPort: Int = 0
+    private var sessionToken: String = ""
+    private var onlyPairedPeers: Bool = false
+    private var selfKvmPeerId: String = ""
+    private var trustedPeerSecrets: [String: String] = [:]
     private var revision: Int = 0
     private var items: [TransferItem] = []
     private var activeTransfers: [String: ActiveTransfer] = [:]
+    private var cachedDeviceName: String = ""
 
     private static let maxHistoryItems = 60
+    private static let maxConcurrentConnections = 16
     private static let headerMaxBytes = 32_768
     private static let chunkSize = 524_288 // 512 KB high-speed LAN streaming chunks
     private static let maxTextPayloadBytes = 2 * 1024 * 1024 // 2 MB text cap
+    private static let safePreviewExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif"]
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "bmp", "tiff", "tif"]
 
-    private init() {}
+    private init() {
+        let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        cachedDeviceName = name.isEmpty ? "Mac" : name
+    }
+
+    private static func randomTokenHex(bytes: Int = 12) -> String {
+        var raw = [UInt8](repeating: 0, count: bytes)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes, &raw)
+        return raw.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func hmacHex(secret: String, message: String) -> String {
+        let key = SymmetricKey(data: Data(secret.utf8))
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key)
+        return mac.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
+        let ab = Array(a.utf8)
+        let bb = Array(b.utf8)
+        guard ab.count == bb.count, !ab.isEmpty else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<ab.count { diff |= (ab[i] ^ bb[i]) }
+        return diff == 0
+    }
+
+    func updateSecurityConfig(onlyPairedPeers: Bool, selfPeerId: String, trustedSecretsJSON: String) {
+        var parsed: [String: String] = [:]
+        if let data = trustedSecretsJSON.data(using: .utf8),
+           let dict = try? JSONDecoder().decode([String: String].self, from: data) {
+            parsed = dict
+        }
+        stateLock.lock()
+        self.onlyPairedPeers = onlyPairedPeers
+        if !selfPeerId.isEmpty {
+            self.selfKvmPeerId = selfPeerId
+        }
+        self.trustedPeerSecrets = parsed
+        stateLock.unlock()
+    }
+
+    func cancelActiveTransfers() {
+        stateLock.lock()
+        outgoingCancelled = true
+        let fds = Array(activeOutgoingFDs)
+        activeOutgoingFDs.removeAll()
+        activeTransfers.removeAll()
+        stateLock.unlock()
+        for fd in fds where fd >= 0 {
+            Darwin.shutdown(fd, SHUT_RDWR)
+        }
+    }
+
+    func refreshNetworkState() {
+        let detected = detectBestLANIPv4() ?? ""
+        guard !detected.isEmpty else { return }
+        stateLock.lock()
+        let running = isRunning
+        let changed = (currentIP != detected)
+        if running && changed {
+            currentIP = detected
+            revision += 1
+        }
+        stateLock.unlock()
+        if running && changed {
+            LanPeerDiscovery.shared.updateLocalIP(detected)
+        }
+    }
+
+    private func cleanupOrphanedPartFiles(in dir: URL) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for url in entries {
+            let name = url.lastPathComponent
+            if name.hasPrefix(".bn_upload_") && name.hasSuffix(".part") {
+                try? fm.removeItem(at: url)
+            }
+        }
+    }
 
     // MARK: - Save Directory
 
@@ -115,7 +205,9 @@ final class LanTransferServer {
         if isRunning, let _ = listener, currentPort > 0 {
             let ip = detectBestLANIPv4() ?? (currentIP.isEmpty ? "127.0.0.1" : currentIP)
             currentIP = ip
-            let url = "http://\(ip):\(currentPort)"
+            let tok = sessionToken.isEmpty ? Self.randomTokenHex() : sessionToken
+            sessionToken = tok
+            let url = "http://\(ip):\(currentPort)/?t=\(tok)"
             let portStr = "\(currentPort)"
             stateLock.unlock()
             return [
@@ -143,13 +235,25 @@ final class LanTransferServer {
             if let startedListener = attempt.listener, let boundPort = attempt.boundPort {
                 let detectedIP = detectBestLANIPv4() ?? "127.0.0.1"
                 let saveDir = ensureSaveDirectoryPath()
-                let url = "http://\(detectedIP):\(boundPort)"
+                cleanupOrphanedPartFiles(in: saveDirectoryURL)
+                let tok = Self.randomTokenHex()
+                let url = "http://\(detectedIP):\(boundPort)/?t=\(tok)"
+
+                let monitor = NWPathMonitor()
+                monitor.pathUpdateHandler = { [weak self] _ in
+                    self?.refreshNetworkState()
+                }
+                monitor.start(queue: networkQueue)
 
                 stateLock.lock()
                 listener = startedListener
+                pathMonitor?.cancel()
+                pathMonitor = monitor
                 isRunning = true
+                outgoingCancelled = false
                 currentIP = detectedIP
                 currentPort = Int(boundPort)
+                sessionToken = tok
                 revision += 1
                 stateLock.unlock()
 
@@ -182,7 +286,7 @@ final class LanTransferServer {
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
         let params = NWParameters(tls: nil, tcp: tcpOptions)
-        params.allowLocalEndpointReuse = true
+        params.allowLocalEndpointReuse = false
 
         let nwListener: NWListener
         do {
@@ -282,14 +386,21 @@ final class LanTransferServer {
     func stopServer() -> Bool {
         stateLock.lock()
         let currentListener = listener
+        let monitor = pathMonitor
         listener = nil
+        pathMonitor = nil
         isRunning = false
         currentPort = 0
+        sessionToken = ""
+        outgoingCancelled = true
+        let outFDs = Array(activeOutgoingFDs)
+        activeOutgoingFDs.removeAll()
         activeTransfers.removeAll()
         let conns = Array(activeConnections.values)
         activeConnections.removeAll()
         stateLock.unlock()
 
+        monitor?.cancel()
         LanPeerDiscovery.shared.stop()
         currentListener?.stateUpdateHandler = nil
         currentListener?.newConnectionHandler = nil
@@ -297,6 +408,9 @@ final class LanTransferServer {
         for conn in conns {
             conn.stateUpdateHandler = nil
             conn.cancel()
+        }
+        for fd in outFDs where fd >= 0 {
+            Darwin.shutdown(fd, SHUT_RDWR)
         }
         return true
     }
@@ -308,7 +422,8 @@ final class LanTransferServer {
         let running = isRunning
         let ip = running ? (currentIP.isEmpty ? (detectBestLANIPv4() ?? "127.0.0.1") : currentIP) : currentIP
         let port = currentPort
-        let url = (running && port > 0 && !ip.isEmpty) ? "http://\(ip):\(port)" : ""
+        let tok = sessionToken
+        let url = (running && port > 0 && !ip.isEmpty) ? (tok.isEmpty ? "http://\(ip):\(port)" : "http://\(ip):\(port)/?t=\(tok)") : ""
         let rev = revision
         let currentItems = items
         let active = activeTransfers.values.sorted(by: { $0.updatedAt > $1.updatedAt }).first
@@ -330,22 +445,81 @@ final class LanTransferServer {
         return String(data: data, encoding: .utf8)
     }
 
+    private func zipDirectoryIfNeeded(_ path: String) -> (filePath: String, displayName: String, isTempZip: Bool)? {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: path, isDirectory: &isDir) else { return nil }
+        let srcURL = URL(fileURLWithPath: path)
+        if !isDir.boolValue {
+            return (path, srcURL.lastPathComponent, false)
+        }
+        // Auto-zip directory into an isolated temp archive
+        let tempRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("LingYuTransferZips", isDirectory: true)
+        try? fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        let safeFolderName = sanitizeFileName(srcURL.lastPathComponent)
+        let zipName = "\(safeFolderName).zip"
+        let zipURL = tempRoot.appendingPathComponent("\(UUID().uuidString)_\(zipName)")
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        proc.currentDirectoryURL = srcURL.deletingLastPathComponent()
+        proc.arguments = ["-r", "-q", zipURL.path, "--", "./\(srcURL.lastPathComponent)"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0, fm.fileExists(atPath: zipURL.path) {
+                return (zipURL.path, zipName, true)
+            }
+        } catch {}
+        try? fm.removeItem(at: zipURL)
+        return nil
+    }
+
+    private func buildPeerAuthHeaders(targetBaseURL: String) -> [(String, String)] {
+        stateLock.lock()
+        let peerId = selfKvmPeerId.isEmpty ? LanPeerDiscovery.shared.localPeerId : selfKvmPeerId
+        let secrets = trustedPeerSecrets
+        stateLock.unlock()
+
+        // Match target peer by discovered IP/port or single trusted secret
+        var matchedSecret: String?
+        if let url = URL(string: targetBaseURL), let host = url.host {
+            let discovered = LanPeerDiscovery.shared.currentPeers()
+            if let dp = discovered.first(where: { $0.ip == host }),
+               let sec = secrets[dp.peerId], !sec.isEmpty {
+                matchedSecret = sec
+            }
+        }
+        if matchedSecret == nil && secrets.count == 1 {
+            matchedSecret = secrets.values.first
+        }
+        guard let secret = matchedSecret, !secret.isEmpty, !peerId.isEmpty else { return [] }
+        let ts = "\(Int(Date().timeIntervalSince1970))"
+        let auth = Self.hmacHex(secret: secret, message: "LINGYU_TRANSFER:\(peerId):\(ts)")
+        return [
+            ("X-LingYu-Peer-Id", peerId),
+            ("X-LingYu-Timestamp", ts),
+            ("X-LingYu-Auth", auth)
+        ]
+    }
+
     func shareFiles(_ filePaths: [String]) -> Bool {
         let fm = FileManager.default
         var added: [TransferItem] = []
 
-        for path in filePaths {
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else { continue }
-            let url = URL(fileURLWithPath: path)
-            let attrs = try? fm.attributesOfItem(atPath: path)
+        for rawPath in filePaths {
+            guard let resolved = zipDirectoryIfNeeded(rawPath) else { continue }
+            let attrs = try? fm.attributesOfItem(atPath: resolved.filePath)
             let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
 
             let item = TransferItem(
                 id: UUID().uuidString,
                 kind: "sharedFile",
-                title: url.lastPathComponent,
-                filePath: path,
+                title: resolved.displayName,
+                filePath: resolved.filePath,
                 fileSize: size,
                 text: nil,
                 senderName: nil,
@@ -431,23 +605,35 @@ final class LanTransferServer {
 
     func sendFilesToPeer(baseURL: String, peerName: String, filePaths: [String]) -> Bool {
         let fm = FileManager.default
-        let validPaths = filePaths.filter { path in
-            var isDir: ObjCBool = false
-            return fm.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
-        }
-        guard !validPaths.isEmpty else { return false }
+        let resolvedInputs = filePaths.compactMap { zipDirectoryIfNeeded($0) }
+        guard !resolvedInputs.isEmpty else { return false }
+
+        stateLock.lock()
+        outgoingCancelled = false
+        stateLock.unlock()
 
         let senderEncoded = encodeRFC5987(LanPeerDiscovery.shared.localDeviceName)
+        let authHeaders = buildPeerAuthHeaders(targetBaseURL: baseURL)
         var sentAny = false
 
-        for path in validPaths {
+        for entry in resolvedInputs {
+            stateLock.lock()
+            let cancelled = outgoingCancelled
+            stateLock.unlock()
+            if cancelled {
+                if entry.isTempZip { try? fm.removeItem(atPath: entry.filePath) }
+                break
+            }
+
+            let path = entry.filePath
             let fileURL = URL(fileURLWithPath: path)
-            let fileName = fileURL.lastPathComponent
+            let fileName = entry.displayName
             let attrs = try? fm.attributesOfItem(atPath: path)
             let totalSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
             let encodedName = encodeRFC5987(fileName)
 
             guard let targetURL = URL(string: "\(baseURL)/api/upload?name=\(encodedName)") else {
+                if entry.isTempZip { try? fm.removeItem(atPath: path) }
                 continue
             }
 
@@ -461,6 +647,9 @@ final class LanTransferServer {
             request.setValue(encodedName, forHTTPHeaderField: "X-File-Name")
             request.setValue(senderEncoded, forHTTPHeaderField: "X-Sender-Name")
             request.setValue("macOS", forHTTPHeaderField: "X-Sender-Platform")
+            for (k, v) in authHeaders {
+                request.setValue(v, forHTTPHeaderField: k)
+            }
 
             let sem = DispatchSemaphore(value: 0)
             var uploadOk = false
@@ -477,6 +666,7 @@ final class LanTransferServer {
                     totalSize: totalSize,
                     encodedName: encodedName,
                     senderEncoded: senderEncoded,
+                    extraHeaders: authHeaders,
                     onProgress: { [weak self] sent in
                         self?.updateActiveTransfer(id: transferId, direction: "download", fileName: fileName, transferred: sent, total: totalSize)
                     }
@@ -505,13 +695,17 @@ final class LanTransferServer {
             }
             removeActiveTransfer(id: transferId)
 
+            if entry.isTempZip {
+                try? fm.removeItem(atPath: path)
+            }
+
             if uploadOk {
                 sentAny = true
                 let item = TransferItem(
                     id: UUID().uuidString,
                     kind: "sharedFile",
                     title: "\(fileName) → \(peerName)",
-                    filePath: path,
+                    filePath: entry.isTempZip ? nil : path,
                     fileSize: totalSize,
                     text: nil,
                     senderName: nil,
@@ -544,29 +738,45 @@ final class LanTransferServer {
         guard let body = try? JSONEncoder().encode(OutgoingText(text: trimmed, sender: sender, platform: "macOS")) else {
             return false
         }
+        let authHeaders = buildPeerAuthHeaders(targetBaseURL: baseURL)
 
-        var request = URLRequest(url: targetURL)
-        request.httpMethod = "POST"
-        request.httpBody = body
-        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.setValue(encodeRFC5987(sender), forHTTPHeaderField: "X-Sender-Name")
-        request.setValue("macOS", forHTTPHeaderField: "X-Sender-Platform")
-
-        let sem = DispatchSemaphore(value: 0)
         var ok = false
-        let config = URLSessionConfiguration.ephemeral
-        config.connectionProxyDictionary = Self.disabledProxyDictionary
-        config.timeoutIntervalForRequest = 10
-        let session = URLSession(configuration: config)
-        let task = session.dataTask(with: request) { _, response, error in
-            if error == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                ok = true
+        if let host = targetURL.host,
+           let portVal = targetURL.port ?? (targetURL.scheme == "http" ? 80 : nil),
+           let directOk = postTextDirectLAN(
+                host: host,
+                port: UInt16(portVal),
+                body: body,
+                senderEncoded: encodeRFC5987(sender),
+                extraHeaders: authHeaders
+           ) {
+            ok = directOk
+        } else {
+            var request = URLRequest(url: targetURL)
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            request.setValue(encodeRFC5987(sender), forHTTPHeaderField: "X-Sender-Name")
+            request.setValue("macOS", forHTTPHeaderField: "X-Sender-Platform")
+            for (k, v) in authHeaders {
+                request.setValue(v, forHTTPHeaderField: k)
             }
-            sem.signal()
+
+            let sem = DispatchSemaphore(value: 0)
+            let config = URLSessionConfiguration.ephemeral
+            config.connectionProxyDictionary = Self.disabledProxyDictionary
+            config.timeoutIntervalForRequest = 10
+            let session = URLSession(configuration: config)
+            let task = session.dataTask(with: request) { _, response, error in
+                if error == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                    ok = true
+                }
+                sem.signal()
+            }
+            task.resume()
+            _ = sem.wait(timeout: .now() + 10)
+            session.finishTasksAndInvalidate()
         }
-        task.resume()
-        _ = sem.wait(timeout: .now() + 10)
-        session.finishTasksAndInvalidate()
 
         if ok {
             let titlePreview = String(trimmed.replacingOccurrences(of: "\n", with: " ").prefix(52))
@@ -602,6 +812,95 @@ final class LanTransferServer {
         ]
     }
 
+    private func connectDirectLAN(host: String, port: UInt16, timeoutMs: Int32 = 5000) -> Int32? {
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        guard host.withCString({ inet_pton(AF_INET, $0, &addr.sin_addr) }) == 1 else {
+            return nil
+        }
+
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard fd >= 0 else { return -1 }
+
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
+
+        if isRFC1918(host), let bestIf = detectBestLANInterface() {
+            var ifIdx = if_nametoindex(bestIf.ifName)
+            if ifIdx > 0 {
+                setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &ifIdx, socklen_t(MemoryLayout<UInt32>.size))
+            }
+        }
+
+        // Non-blocking connect with poll() so dead peers fail in 5s instead of 75s
+        let origFlags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, origFlags | O_NONBLOCK)
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                Darwin.connect(fd, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if rc != 0 && errno != EINPROGRESS {
+            Darwin.close(fd)
+            return -1
+        }
+        if rc != 0 {
+            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            let pr = Darwin.poll(&pfd, 1, timeoutMs)
+            if pr <= 0 {
+                Darwin.close(fd)
+                return -1
+            }
+            var soErr: Int32 = 0
+            var errLen = socklen_t(MemoryLayout<Int32>.size)
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &errLen)
+            if soErr != 0 {
+                Darwin.close(fd)
+                return -1
+            }
+        }
+        _ = fcntl(fd, F_SETFL, origFlags)
+        return fd
+    }
+
+    private func postTextDirectLAN(
+        host: String,
+        port: UInt16,
+        body: Data,
+        senderEncoded: String,
+        extraHeaders: [(String, String)]
+    ) -> Bool? {
+        guard let fd = connectDirectLAN(host: host, port: port, timeoutMs: 5000) else { return nil }
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+
+        var tv = timeval(tv_sec: 10, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var header =
+            "POST /api/text HTTP/1.1\r\n" +
+            "Host: \(host):\(port)\r\n" +
+            "Content-Type: application/json; charset=utf-8\r\n" +
+            "Content-Length: \(body.count)\r\n" +
+            "X-Sender-Name: \(senderEncoded)\r\n" +
+            "X-Sender-Platform: macOS\r\n"
+        for (k, v) in extraHeaders {
+            header += "\(k): \(v)\r\n"
+        }
+        header += "Connection: close\r\n\r\n"
+
+        guard sendAll(fd: fd, data: Data(header.utf8)), sendAll(fd: fd, data: body) else { return false }
+        var respBuf = [UInt8](repeating: 0, count: 1024)
+        let n = Darwin.recv(fd, &respBuf, respBuf.count, 0)
+        guard n > 0 else { return false }
+        let respText = String(decoding: respBuf[0..<n], as: UTF8.self)
+        return respText.hasPrefix("HTTP/1.1 200") || respText.hasPrefix("HTTP/1.0 200") || respText.contains(" 200 ")
+    }
+
     /// Direct kernel-bound TCP upload streaming over physical LAN (en0/en1) with 2 MB socket buffer & TCP_NODELAY.
     /// Returns nil only if `host` is not a direct IPv4 literal (caller falls back to URLSession).
     private func uploadFileDirectLAN(
@@ -612,66 +911,60 @@ final class LanTransferServer {
         totalSize: Int64,
         encodedName: String,
         senderEncoded: String,
+        extraHeaders: [(String, String)],
         onProgress: (Int64) -> Void
     ) -> Bool? {
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = port.bigEndian
-        guard host.withCString({ inet_pton(AF_INET, $0, &addr.sin_addr) }) == 1 else {
+        guard let fd = connectDirectLAN(host: host, port: port, timeoutMs: 5000) else {
             return nil
         }
+        guard fd >= 0 else { return false }
 
         guard let fh = try? FileHandle(forReadingFrom: fileURL) else {
+            Darwin.close(fd)
             return false
         }
-        defer { try? fh.close() }
-
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
-        guard fd >= 0 else { return false }
-        defer { Darwin.close(fd) }
-
-        var one: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
+        stateLock.lock()
+        activeOutgoingFDs.insert(fd)
+        stateLock.unlock()
+        defer {
+            stateLock.lock()
+            activeOutgoingFDs.remove(fd)
+            stateLock.unlock()
+            try? fh.close()
+            Darwin.close(fd)
+        }
 
         var sndBuf: Int32 = 2 * 1024 * 1024
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndBuf, socklen_t(MemoryLayout<Int32>.size))
 
-        var timeout = timeval(tv_sec: 30, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var sndTimeout = timeval(tv_sec: 30, tv_usec: 0)
+        var rcvTimeout = timeval(tv_sec: 60, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sndTimeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rcvTimeout, socklen_t(MemoryLayout<timeval>.size))
 
-        // Bind strictly to physical LAN interface (en0/en1) when peer is private RFC1918 IPv4 -> 100% immune to VPN/TUN
-        if isRFC1918(host), let bestIf = detectBestLANInterface() {
-            var ifIdx = if_nametoindex(bestIf.ifName)
-            if ifIdx > 0 {
-                setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &ifIdx, socklen_t(MemoryLayout<UInt32>.size))
-            }
-        }
-
-        let connOk = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                Darwin.connect(fd, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-            }
-        }
-        guard connOk else { return false }
-
-        let header =
+        var header =
             "POST \(requestPath) HTTP/1.1\r\n" +
             "Host: \(host):\(port)\r\n" +
             "Content-Type: application/octet-stream\r\n" +
             "Content-Length: \(totalSize)\r\n" +
             "X-File-Name: \(encodedName)\r\n" +
             "X-Sender-Name: \(senderEncoded)\r\n" +
-            "X-Sender-Platform: macOS\r\n" +
-            "Connection: close\r\n\r\n"
+            "X-Sender-Platform: macOS\r\n"
+        for (k, v) in extraHeaders {
+            header += "\(k): \(v)\r\n"
+        }
+        header += "Connection: close\r\n\r\n"
 
         guard sendAll(fd: fd, data: Data(header.utf8)) else { return false }
 
         var sentTotal: Int64 = 0
         var lastNotify = CFAbsoluteTimeGetCurrent()
         while sentTotal < totalSize {
+            stateLock.lock()
+            let cancelled = outgoingCancelled
+            stateLock.unlock()
+            if cancelled { return false }
+
             let chunk: Data
             do {
                 guard let readData = try fh.read(upToCount: Self.chunkSize), !readData.isEmpty else {
@@ -732,7 +1025,7 @@ final class LanTransferServer {
     private func acceptConnection(_ connection: NWConnection) {
         let connKey = ObjectIdentifier(connection)
         stateLock.lock()
-        guard isRunning else {
+        guard isRunning, activeConnections.count < Self.maxConcurrentConnections else {
             stateLock.unlock()
             connection.cancel()
             return
@@ -750,7 +1043,18 @@ final class LanTransferServer {
         }
 
         connection.start(queue: networkQueue)
-        readRequestHeaders(connection: connection, buffer: Data())
+        // Slowloris guard: close connection if full HTTP headers don't arrive within 15s
+        var headerDone = false
+        let deadlineItem = DispatchWorkItem { [weak self] in
+            if !headerDone {
+                self?.closeConnection(connection)
+            }
+        }
+        networkQueue.asyncAfter(deadline: .now() + 15.0, execute: deadlineItem)
+        readRequestHeaders(connection: connection, buffer: Data(), onHeaderComplete: {
+            headerDone = true
+            deadlineItem.cancel()
+        })
     }
 
     private func unregisterConnection(_ key: ObjectIdentifier) {
@@ -766,11 +1070,12 @@ final class LanTransferServer {
 
     private static let headerDelimiter = Data([0x0D, 0x0A, 0x0D, 0x0A]) // \r\n\r\n
 
-    private func readRequestHeaders(connection: NWConnection, buffer: Data) {
+    private func readRequestHeaders(connection: NWConnection, buffer: Data, onHeaderComplete: @escaping () -> Void) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] content, _, isComplete, error in
             guard let self = self else { return }
 
             if error != nil {
+                onHeaderComplete()
                 self.closeConnection(connection)
                 return
             }
@@ -781,6 +1086,7 @@ final class LanTransferServer {
             }
 
             if let range = accumulated.range(of: Self.headerDelimiter) {
+                onHeaderComplete()
                 let headerData = accumulated[..<range.lowerBound]
                 let bodyPrefix = Data(accumulated[range.upperBound...])
                 self.handleParsedHeader(connection: connection, headerData: Data(headerData), bodyPrefix: bodyPrefix)
@@ -788,12 +1094,83 @@ final class LanTransferServer {
             }
 
             if accumulated.count > Self.headerMaxBytes || isComplete {
+                onHeaderComplete()
                 self.sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8))
                 return
             }
 
-            self.readRequestHeaders(connection: connection, buffer: accumulated)
+            self.readRequestHeaders(connection: connection, buffer: accumulated, onHeaderComplete: onHeaderComplete)
         }
+    }
+
+    private func extractCookieToken(_ cookieHeader: String?) -> String? {
+        guard let cookieHeader, !cookieHeader.isEmpty else { return nil }
+        for part in cookieHeader.split(separator: ";") {
+            let trimmed = part.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("ly_tok=") {
+                return String(trimmed.dropFirst("ly_tok=".count))
+            }
+        }
+        return nil
+    }
+
+    private func isOriginAllowed(_ headers: [String: String]) -> Bool {
+        guard let origin = headers["origin"], !origin.isEmpty else { return true }
+        stateLock.lock()
+        let ip = currentIP
+        let port = currentPort
+        stateLock.unlock()
+        let allowed = [
+            "http://\(ip):\(port)",
+            "http://127.0.0.1:\(port)",
+            "http://localhost:\(port)"
+        ]
+        return allowed.contains(where: { origin.caseInsensitiveCompare($0) == .orderedSame })
+    }
+
+    private func verifyPairedPeerHMAC(_ headers: [String: String]) -> Bool {
+        guard let peerId = headers["x-lingyu-peer-id"], !peerId.isEmpty,
+              let tsStr = headers["x-lingyu-timestamp"], let ts = Int(tsStr),
+              let auth = headers["x-lingyu-auth"], !auth.isEmpty else {
+            return false
+        }
+        let now = Int(Date().timeIntervalSince1970)
+        guard abs(now - ts) <= 180 else { return false }
+
+        stateLock.lock()
+        let secret = trustedPeerSecrets[peerId]
+        stateLock.unlock()
+        guard let secret, !secret.isEmpty else { return false }
+        let expected = Self.hmacHex(secret: secret, message: "LINGYU_TRANSFER:\(peerId):\(tsStr)")
+        return Self.constantTimeEquals(expected, auth)
+    }
+
+    private func isAuthorized(headers: [String: String], queryItems: [URLQueryItem], allowUnpairedPush: Bool) -> Bool {
+        stateLock.lock()
+        let tok = sessionToken
+        let onlyPaired = onlyPairedPeers
+        stateLock.unlock()
+
+        // 1. Valid QR session token (query / header / HttpOnly cookie)
+        if !tok.isEmpty {
+            let qTok = queryItems.first(where: { $0.name == "t" })?.value ?? ""
+            let hTok = headers["x-lingyu-token"] ?? ""
+            let cTok = extractCookieToken(headers["cookie"]) ?? ""
+            if Self.constantTimeEquals(qTok, tok) || Self.constantTimeEquals(hTok, tok) || Self.constantTimeEquals(cTok, tok) {
+                return true
+            }
+        }
+
+        // 2. Paired KVM peer HMAC auth
+        if verifyPairedPeerHMAC(headers) {
+            return true
+        }
+
+        // 3. Unpaired direct push is only allowed when user has NOT enabled "onlyPairedPeers"
+        if allowUnpairedPush && !onlyPaired {
+            return true
+        }
+        return false
     }
 
     private func handleParsedHeader(connection: NWConnection, headerData: Data, bodyPrefix: Data) {
@@ -825,13 +1202,18 @@ final class LanTransferServer {
             headers[key] = val
         }
 
+        // Block cross-site browser requests (no CORS: *)
+        guard isOriginAllowed(headers) else {
+            sendSimpleResponse(connection: connection, status: "403 Forbidden", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"Origin not allowed\"}".utf8))
+            return
+        }
+
         let components = URLComponents(string: "http://localhost" + rawTarget)
         let path = components?.path ?? rawTarget
         let queryItems = components?.queryItems ?? []
 
-        // Handle CORS preflight cleanly
         if method == "OPTIONS" {
-            let head = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-File-Name, X-Sender-Name, X-Sender-Platform\r\nConnection: close\r\n\r\n"
+            let head = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
             connection.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] _ in
                 self?.closeConnection(connection)
             })
@@ -858,11 +1240,24 @@ final class LanTransferServer {
         }
 
         if method == "GET" && (path == "/" || path == "/index.html") {
+            stateLock.lock()
+            let tok = sessionToken
+            stateLock.unlock()
+            let qTok = queryItems.first(where: { $0.name == "t" })?.value ?? ""
+            let cTok = extractCookieToken(headers["cookie"]) ?? ""
+            let validWeb = tok.isEmpty || Self.constantTimeEquals(qTok, tok) || Self.constantTimeEquals(cTok, tok)
+            guard validWeb else {
+                let deniedHtml = "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='background:#0b0d12;color:#f3f5f8;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center'><div><h2>🔒 访问受保护</h2><p style='color:#8b95a7'>请使用灵屿快传面板里的最新二维码扫码访问。</p></div></body></html>"
+                sendSimpleResponse(connection: connection, status: "403 Forbidden", contentType: "text/html; charset=utf-8", body: Data(deniedHtml.utf8))
+                return
+            }
+            let extra = tok.isEmpty ? [] : ["Set-Cookie: ly_tok=\(tok); HttpOnly; SameSite=Strict; Path=/"]
             sendSimpleResponse(
                 connection: connection,
                 status: "200 OK",
                 contentType: "text/html; charset=utf-8",
-                body: Data(Self.mobileWebHTML.utf8)
+                body: Data(Self.mobileWebHTML.utf8),
+                extraHeaders: extra
             )
             return
         }
@@ -876,21 +1271,37 @@ final class LanTransferServer {
         }
 
         if method == "GET" && path == "/api/state" {
+            guard isAuthorized(headers: headers, queryItems: queryItems, allowUnpairedPush: false) else {
+                sendSimpleResponse(connection: connection, status: "403 Forbidden", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"Unauthorized\"}".utf8))
+                return
+            }
             handleGetWebState(connection: connection, queryItems: queryItems)
             return
         }
 
         if method == "POST" && path == "/api/text" {
+            guard isAuthorized(headers: headers, queryItems: queryItems, allowUnpairedPush: true) else {
+                sendSimpleResponse(connection: connection, status: "403 Forbidden", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"对方已开启快传隐私保护，仅接收已配对设备\"}".utf8))
+                return
+            }
             handlePostText(connection: connection, headers: headers, bodyPrefix: bodyPrefix)
             return
         }
 
         if method == "POST" && path == "/api/upload" {
+            guard isAuthorized(headers: headers, queryItems: queryItems, allowUnpairedPush: true) else {
+                sendSimpleResponse(connection: connection, status: "403 Forbidden", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"对方已开启快传隐私保护，仅接收已配对设备\"}".utf8))
+                return
+            }
             handlePostUpload(connection: connection, headers: headers, queryItems: queryItems, bodyPrefix: bodyPrefix)
             return
         }
 
         if (method == "GET" || method == "HEAD") && (path.hasPrefix("/api/download/") || path.hasPrefix("/api/preview/")) {
+            guard isAuthorized(headers: headers, queryItems: queryItems, allowUnpairedPush: false) else {
+                sendSimpleResponse(connection: connection, status: "403 Forbidden", contentType: "text/plain; charset=utf-8", body: Data("Forbidden".utf8))
+                return
+            }
             let isPreview = path.hasPrefix("/api/preview/")
             let prefix = isPreview ? "/api/preview/" : "/api/download/"
             let itemId = String(path.dropFirst(prefix.count))
@@ -936,7 +1347,7 @@ final class LanTransferServer {
             )
         }
 
-        let deviceName = Host.current().localizedName ?? "Mac"
+        let deviceName = cachedDeviceName
         let payload = WebStatePayload(unchanged: false, revision: rev, deviceName: deviceName, items: webItems)
         let data = (try? JSONEncoder().encode(payload)) ?? Data("{\"unchanged\":false,\"revision\":0,\"deviceName\":\"Mac\",\"items\":[]}".utf8)
         sendSimpleResponse(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: data)
@@ -1223,7 +1634,8 @@ final class LanTransferServer {
         isInlinePreview: Bool
     ) {
         stateLock.lock()
-        let found = items.first(where: { $0.id == itemId })
+        // Only explicitly shared files may be downloaded or previewed (never expose receivedFile items!)
+        let found = items.first(where: { $0.id == itemId && $0.kind == "sharedFile" })
         stateLock.unlock()
 
         guard let item = found, let filePath = item.filePath, FileManager.default.fileExists(atPath: filePath) else {
@@ -1266,7 +1678,9 @@ final class LanTransferServer {
         }
 
         let contentLength: Int64 = (totalSize == 0) ? 0 : (endByte - startByte + 1)
-        let mimeType = mimeTypeForURL(fileURL)
+        let ext = fileURL.pathExtension.lowercased()
+        let allowInline = isInlinePreview && Self.safePreviewExtensions.contains(ext)
+        let mimeType = allowInline ? mimeTypeForURL(fileURL) : "application/octet-stream"
         let statusLine = isPartial ? "HTTP/1.1 206 Partial Content" : "HTTP/1.1 200 OK"
 
         var headerLines = [
@@ -1274,13 +1688,15 @@ final class LanTransferServer {
             "Content-Type: \(mimeType)",
             "Content-Length: \(contentLength)",
             "Accept-Ranges: bytes",
+            "X-Content-Type-Options: nosniff",
+            "Content-Security-Policy: default-src 'none'; sandbox",
             "Cache-Control: no-store",
             "Connection: close"
         ]
         if isPartial {
             headerLines.append("Content-Range: bytes \(startByte)-\(endByte)/\(totalSize)")
         }
-        if isInlinePreview {
+        if allowInline {
             headerLines.append("Content-Disposition: inline; filename*=UTF-8''\(encodeRFC5987(item.title))")
         } else {
             let asciiFallback = asciiFilenameFallback(item.title)
@@ -1414,17 +1830,19 @@ final class LanTransferServer {
 
     // MARK: - HTTP Response & Progress Helpers
 
-    private func sendSimpleResponse(connection: NWConnection, status: String, contentType: String, body: Data) {
-        let header = [
+    private func sendSimpleResponse(connection: NWConnection, status: String, contentType: String, body: Data, extraHeaders: [String] = []) {
+        var lines = [
             "HTTP/1.1 \(status)",
             "Content-Type: \(contentType)",
             "Content-Length: \(body.count)",
-            "Cache-Control: no-store",
-            "Access-Control-Allow-Origin: *",
-            "Connection: close",
-            "",
-            ""
-        ].joined(separator: "\r\n")
+            "X-Content-Type-Options: nosniff",
+            "Cache-Control: no-store"
+        ]
+        lines.append(contentsOf: extraHeaders)
+        lines.append("Connection: close")
+        lines.append("")
+        lines.append("")
+        let header = lines.joined(separator: "\r\n")
 
         var packet = Data(header.utf8)
         packet.append(body)
@@ -1464,11 +1882,35 @@ final class LanTransferServer {
 
     private func sanitizeFileName(_ raw: String) -> String {
         let base = URL(fileURLWithPath: raw).lastPathComponent
-        let cleaned = base
+        // Strip ASCII control chars, NUL, and Unicode BiDi override spoofing chars
+        let filteredScalars = base.unicodeScalars.filter { scalar in
+            let v = scalar.value
+            if v < 0x20 || v == 0x7F { return false }
+            if (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v) { return false }
+            return true
+        }
+        var cleaned = String(String.UnicodeScalarView(filteredScalars))
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "\\", with: "_")
             .replacingOccurrences(of: ":", with: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasPrefix(".") {
+            cleaned.removeFirst()
+        }
+        // Clamp to 200 UTF-8 bytes while preserving extension
+        if cleaned.utf8.count > 200 {
+            let ext = URL(fileURLWithPath: cleaned).pathExtension
+            let stem = URL(fileURLWithPath: cleaned).deletingPathExtension().lastPathComponent
+            let suffix = ext.isEmpty ? "" : ".\(ext)"
+            let budget = max(16, 200 - suffix.utf8.count)
+            var clipped = ""
+            for ch in stem {
+                let next = clipped + String(ch)
+                if next.utf8.count > budget { break }
+                clipped = next
+            }
+            cleaned = clipped + suffix
+        }
         if cleaned.isEmpty || cleaned == "." || cleaned == ".." {
             return "快传文件_\(Int(Date().timeIntervalSince1970))"
         }

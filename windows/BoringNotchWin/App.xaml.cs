@@ -7,12 +7,20 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using BoringNotchWin.Services;
 using BoringNotchWin.Views;
+using Microsoft.Win32;
 
 namespace BoringNotchWin
 {
     public partial class App : Application
     {
+        private const string SingleInstanceMutexName = @"Local\LingYu_SingleInstance_v1";
+        private const string ActivateEventName = @"Local\LingYu_Activate_v1";
+
         private Mutex? _singleInstanceMutex;
+        private EventWaitHandle? _activateEvent;
+        private CancellationTokenSource? _activateCts;
+        private bool _isPrimaryInstance;
+
         private TrayIconService? _tray;
         private NotchWindow? _notchWindow;
         private SettingsWindow? _settingsWindow;
@@ -29,12 +37,22 @@ namespace BoringNotchWin
                 ev.SetObserved();
             };
 
-            _singleInstanceMutex = new Mutex(true, @"Global\BoringNotchWin_SingleInstance_v1", out bool createdNew);
+            _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
             if (!createdNew)
             {
+                // Signal existing instance to expand its notch, then exit cleanly without touching singletons
+                try
+                {
+                    using var wake = EventWaitHandle.OpenExisting(ActivateEventName);
+                    wake.Set();
+                }
+                catch { }
                 Shutdown();
                 return;
             }
+            _isPrimaryInstance = true;
+
+            StartActivateListener();
 
             ApplyAccentColorResource();
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplyAccentColorResource);
@@ -61,6 +79,7 @@ namespace BoringNotchWin
             {
                 _tray = new TrayIconService();
                 _tray.ToggleNotchRequested += () => Dispatcher.Invoke(() => _notchWindow?.ToggleExpandedFromUser());
+                _tray.CenterWindowRequested += () => Dispatcher.Invoke(() => _notchWindow?.StartWindowCenterPicker());
                 _tray.OpenSettingsRequested += () => Dispatcher.Invoke(() => ShowSettings(null));
                 _tray.DockPositionChanged += pos => Dispatcher.Invoke(() =>
                 {
@@ -88,6 +107,11 @@ namespace BoringNotchWin
 
             try { KvmService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("KvmServiceStart", ex); }
 
+            // Subscribe system lifecycle events (sleep/wake, lock screen, display DPI/resolution changes)
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            SystemEvents.SessionSwitch += OnSessionSwitch;
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+
             SessionEnding += (_, _) =>
             {
                 try { KvmService.Shared.NotifyShutdown(); } catch { }
@@ -97,6 +121,102 @@ namespace BoringNotchWin
             {
                 try { await MusicService.Shared.StartAsync(); }
                 catch (Exception ex) { WriteCrashLog("MusicServiceStart", ex); }
+            });
+
+            // Lightweight Option-A GitHub Release update check (once per 24h, zero auto-overwrite)
+            UpdateCheckerService.Shared.CheckOnLaunchIfNeeded();
+        }
+
+        private void StartActivateListener()
+        {
+            try
+            {
+                _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
+                _activateCts = new CancellationTokenSource();
+                var token = _activateCts.Token;
+                var ev = _activateEvent;
+                var listener = new Thread(() =>
+                {
+                    WaitHandle[] handles = { ev, token.WaitHandle };
+                    while (!token.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            int idx = WaitHandle.WaitAny(handles);
+                            if (idx == 0)
+                            {
+                                Dispatcher.BeginInvoke(() => _notchWindow?.SetExpanded(true));
+                            }
+                            else
+                            {
+                                break;
+                            }
+                        }
+                        catch
+                        {
+                            break;
+                        }
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = "LingYu.ActivateListener"
+                };
+                listener.Start();
+            }
+            catch { }
+        }
+
+        private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Suspend)
+            {
+                try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
+                try
+                {
+                    if (ScreenRecorderService.Shared.IsRecording)
+                    {
+                        _ = ScreenRecorderService.Shared.StopRecordingAsync();
+                    }
+                }
+                catch { }
+            }
+            else if (e.Mode == PowerModes.Resume)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(1200);
+                    try { LanTransferService.Shared.RefreshPeersNow(); } catch { }
+                    try { KvmService.Shared.RefreshAfterWake(); } catch { }
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        try { _notchWindow?.RepositionToDock(); } catch { }
+                        try { DisplayControlService.Shared.RepositionNightOverlayIfVisible(); } catch { }
+                    });
+                });
+            }
+        }
+
+        private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionLock ||
+                e.Reason == SessionSwitchReason.ConsoleDisconnect ||
+                e.Reason == SessionSwitchReason.RemoteDisconnect)
+            {
+                try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
+            }
+            else if (e.Reason == SessionSwitchReason.SessionUnlock)
+            {
+                try { KvmService.Shared.RefreshAfterWake(); } catch { }
+            }
+        }
+
+        private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                try { _notchWindow?.RepositionToDock(); } catch { }
+                try { DisplayControlService.Shared.RepositionNightOverlayIfVisible(); } catch { }
             });
         }
 
@@ -163,16 +283,28 @@ namespace BoringNotchWin
 
         protected override void OnExit(ExitEventArgs e)
         {
-            try { KvmService.Shared.Stop(); } catch { }
-            try { ScreenRecorderService.Shared.Dispose(); } catch { }
-            try { ScreenshotService.Shared.CloseAllPins(); } catch { }
-            try { TranslationService.Shared.Dispose(); } catch { }
-            try { ConverterService.Shared.CancelActive(); } catch { }
-            try { LanTransferService.Shared.StopServer(); } catch { }
-            try { DisplayControlService.Shared.Dispose(); } catch { }
-            try { MusicService.Shared.Dispose(); } catch { }
-            try { _tray?.Dispose(); } catch { }
-            try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+            if (_isPrimaryInstance)
+            {
+                try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
+                try { SystemEvents.SessionSwitch -= OnSessionSwitch; } catch { }
+                try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
+
+                try { _activateCts?.Cancel(); } catch { }
+                try { _activateEvent?.Dispose(); } catch { }
+                try { _activateCts?.Dispose(); } catch { }
+
+                try { WindowCenterService.Shared.CancelPicker(); } catch { }
+                try { KvmService.Shared.Stop(); } catch { }
+                try { ScreenRecorderService.Shared.Dispose(); } catch { }
+                try { ScreenshotService.Shared.CloseAllPins(); } catch { }
+                try { TranslationService.Shared.Dispose(); } catch { }
+                try { ConverterService.Shared.CancelActive(); } catch { }
+                try { LanTransferService.Shared.StopServer(); } catch { }
+                try { DisplayControlService.Shared.Dispose(); } catch { }
+                try { MusicService.Shared.Dispose(); } catch { }
+                try { _tray?.Dispose(); } catch { }
+                try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+            }
             try { _singleInstanceMutex?.Dispose(); } catch { }
             base.OnExit(e);
         }

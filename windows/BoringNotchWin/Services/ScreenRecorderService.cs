@@ -10,12 +10,12 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using BoringNotchWin.Interop;
 using BoringNotchWin.Models;
 using BoringNotchWin.Views;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using Drawing = System.Drawing;
-using Forms = System.Windows.Forms;
 
 namespace BoringNotchWin.Services
 {
@@ -52,8 +52,11 @@ namespace BoringNotchWin.Services
         private string _lastFfmpegErr = "";
 
         private bool _probed;
+        private bool _initialized;
+        private Task? _initTask;
+        private readonly object _initLock = new();
         private string _detectedEncoder = "libx264";
-        private string _encoderBadge = "检测显卡编码器…";
+        private string _encoderBadge = "就绪（首次打开检测 GPU）";
         private bool _supportsDdagrab;
 
         public string RecordingsDirectory { get; }
@@ -84,17 +87,29 @@ namespace BoringNotchWin.Services
 
             ConverterService.Shared.StateChanged += () =>
             {
-                if (ConverterService.Shared.IsFfmpegAvailable && !_probed)
+                if (ConverterService.Shared.IsFfmpegAvailable && _initialized && !_probed)
                 {
                     _ = ProbeCapabilitiesAsync();
                 }
             };
+        }
 
-            _ = Task.Run(async () =>
+        /// <summary>
+        /// Lazy one-shot initialization: defers 4x FFmpeg GPU probes and thumbnail decoding until Capture tab opens or recording starts.
+        /// </summary>
+        public Task EnsureInitializedAsync()
+        {
+            lock (_initLock)
             {
-                await ProbeCapabilitiesAsync();
-                await LoadSavedRecordingsAsync();
-            });
+                if (_initTask != null) return _initTask;
+                _initialized = true;
+                _initTask = Task.Run(async () =>
+                {
+                    await ProbeCapabilitiesAsync();
+                    await LoadSavedRecordingsAsync();
+                });
+                return _initTask;
+            }
         }
 
         public async Task ProbeCapabilitiesAsync()
@@ -153,8 +168,8 @@ namespace BoringNotchWin.Services
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    RedirectStandardError = true,
-                    RedirectStandardOutput = true
+                    RedirectStandardError = false,
+                    RedirectStandardOutput = false
                 };
                 using var proc = Process.Start(psi);
                 if (proc == null) return false;
@@ -240,9 +255,10 @@ namespace BoringNotchWin.Services
                     CreateNoWindow = true,
                     RedirectStandardInput = true,
                     RedirectStandardError = true,
-                    RedirectStandardOutput = true
+                    RedirectStandardOutput = false
                 };
 
+                var videoSw = Stopwatch.StartNew();
                 var proc = Process.Start(psi);
                 if (proc == null)
                 {
@@ -252,13 +268,14 @@ namespace BoringNotchWin.Services
                 _ffmpegProc = proc;
 
                 // Drain stderr continuously so FFmpeg pipe buffer NEVER deadlocks on long recordings
+                var firstProc = proc;
                 _ = Task.Run(async () =>
                 {
                     try
                     {
-                        while (!proc.StandardError.EndOfStream)
+                        while (!firstProc.StandardError.EndOfStream)
                         {
-                            string? line = await proc.StandardError.ReadLineAsync();
+                            string? line = await firstProc.StandardError.ReadLineAsync();
                             if (!string.IsNullOrWhiteSpace(line)) _lastFfmpegErr = line;
                         }
                     }
@@ -269,13 +286,15 @@ namespace BoringNotchWin.Services
                 await Task.Delay(260);
                 if (proc.HasExited)
                 {
-                    // Automatic graceful retry with universal gdigrab + libx264 if hardware/ddagrab failed
+                    // Dispose failed first process cleanly before graceful gdigrab + libx264 retry
+                    try { proc.Dispose(); } catch { }
                     _ffmpegProc = null;
                     _supportsDdagrab = false;
                     _detectedEncoder = "libx264";
                     _encoderBadge = "CPU 极速编码";
-                    string fallbackArgs = $"-y -hide_banner -loglevel warning {BuildGdiGrabArgs(regionPx, Math.Min(fps, 60))} {BuildEncoderArgs()} -movflags +faststart \"{_tempVideoPath}\"";
+                    string fallbackArgs = $"-y -hide_banner -loglevel warning {BuildGdiGrabArgs(regionPx, Math.Min(fps, 60), "yuv420p")} {BuildEncoderArgs()} -movflags +faststart \"{_tempVideoPath}\"";
                     psi.Arguments = fallbackArgs;
+                    videoSw.Restart();
                     proc = Process.Start(psi);
                     if (proc == null)
                     {
@@ -283,13 +302,14 @@ namespace BoringNotchWin.Services
                         return false;
                     }
                     _ffmpegProc = proc;
+                    var fallbackProc = proc;
                     _ = Task.Run(async () =>
                     {
                         try
                         {
-                            while (!proc.StandardError.EndOfStream)
+                            while (!fallbackProc.StandardError.EndOfStream)
                             {
-                                string? line = await proc.StandardError.ReadLineAsync();
+                                string? line = await fallbackProc.StandardError.ReadLineAsync();
                                 if (!string.IsNullOrWhiteSpace(line)) _lastFfmpegErr = line;
                             }
                         }
@@ -298,14 +318,15 @@ namespace BoringNotchWin.Services
                     await Task.Delay(240);
                     if (proc.HasExited)
                     {
+                        try { proc.Dispose(); } catch { }
                         _ffmpegProc = null;
                         StatusToast?.Invoke($"录屏启动失败：{_lastFfmpegErr}");
                         return false;
                     }
                 }
 
-                // Start WASAPI System Loopback & Microphone captures (zero virtual audio driver needed!)
-                StartAudioCaptures();
+                // Start WASAPI System Loopback & Microphone captures synced to videoSw (pads startup + silent gaps!)
+                StartAudioCaptures(videoSw);
 
                 // Start optional mouse click highlight ripple overlay
                 if (s.RecordingClickHighlight)
@@ -452,13 +473,16 @@ namespace BoringNotchWin.Services
 
         private string BuildCaptureArgs(Drawing.Rectangle? regionPx, int fps)
         {
-            var primary = Forms.Screen.PrimaryScreen?.Bounds ?? new Drawing.Rectangle(0, 0, 1920, 1080);
+            int primaryW = Math.Max(640, Win32Native.GetSystemMetrics(Win32Native.SM_CXSCREEN));
+            int primaryH = Math.Max(480, Win32Native.GetSystemMetrics(Win32Native.SM_CYSCREEN));
+            var primary = new Drawing.Rectangle(0, 0, primaryW, primaryH);
+            string pixFmt = _detectedEncoder == "h264_qsv" ? "nv12" : "yuv420p";
 
             if (_supportsDdagrab)
             {
                 if (regionPx == null)
                 {
-                    return $"-filter_complex \"ddagrab=framerate={fps}:draw_mouse=1,hwdownload,format=bgra,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p\"";
+                    return $"-filter_complex \"ddagrab=framerate={fps}:draw_mouse=1,hwdownload,format=bgra,scale=trunc(iw/2)*2:trunc(ih/2)*2,format={pixFmt}\"";
                 }
 
                 var r = regionPx.Value;
@@ -472,24 +496,24 @@ namespace BoringNotchWin.Services
                     int h = Math.Max(64, r.Height & ~1);
                     if (ox + w > primary.Width) w = (primary.Width - ox) & ~1;
                     if (oy + h > primary.Height) h = (primary.Height - oy) & ~1;
-                    return $"-filter_complex \"ddagrab=framerate={fps}:offset_x={ox}:offset_y={oy}:video_size={w}x{h}:draw_mouse=1,hwdownload,format=bgra,format=yuv420p\"";
+                    return $"-filter_complex \"ddagrab=framerate={fps}:offset_x={ox}:offset_y={oy}:video_size={w}x{h}:draw_mouse=1,hwdownload,format=bgra,format={pixFmt}\"";
                 }
             }
 
-            return BuildGdiGrabArgs(regionPx, fps);
+            return BuildGdiGrabArgs(regionPx, Math.Min(fps, 60), pixFmt);
         }
 
-        private static string BuildGdiGrabArgs(Drawing.Rectangle? regionPx, int fps)
+        private static string BuildGdiGrabArgs(Drawing.Rectangle? regionPx, int fps, string pixFmt = "yuv420p")
         {
             if (regionPx == null)
             {
-                return $"-f gdigrab -framerate {fps} -draw_mouse 1 -i desktop -vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p\"";
+                return $"-f gdigrab -framerate {fps} -draw_mouse 1 -i desktop -vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2,format={pixFmt}\"";
             }
 
             var r = regionPx.Value;
             int w = Math.Max(64, r.Width & ~1);
             int h = Math.Max(64, r.Height & ~1);
-            return $"-f gdigrab -framerate {fps} -draw_mouse 1 -offset_x {r.Left} -offset_y {r.Top} -video_size {w}x{h} -i desktop -vf \"format=yuv420p\"";
+            return $"-f gdigrab -framerate {fps} -draw_mouse 1 -offset_x {r.Left} -offset_y {r.Top} -video_size {w}x{h} -i desktop -vf \"format={pixFmt}\"";
         }
 
         private string BuildEncoderArgs() => _detectedEncoder switch
@@ -500,22 +524,55 @@ namespace BoringNotchWin.Services
             _ => "-c:v libx264 -preset ultrafast -crf 21 -pix_fmt yuv420p"
         };
 
-        private void StartAudioCaptures()
+        private static void WriteZeroBytes(WaveFileWriter writer, long byteCount)
+        {
+            if (byteCount <= 0) return;
+            byte[] zeros = new byte[Math.Min(16384, byteCount)];
+            long remaining = byteCount;
+            while (remaining > 0)
+            {
+                int chunk = (int)Math.Min(zeros.Length, remaining);
+                writer.Write(zeros, 0, chunk);
+                remaining -= chunk;
+            }
+        }
+
+        private void StartAudioCaptures(Stopwatch videoClock)
         {
             if (!string.IsNullOrEmpty(_tempSysWavPath))
             {
                 try
                 {
                     var cap = new WasapiLoopbackCapture();
-                    var writer = new WaveFileWriter(_tempSysWavPath, cap.WaveFormat);
+                    var wf = cap.WaveFormat;
+                    var writer = new WaveFileWriter(_tempSysWavPath, wf);
+                    long writtenBytes = 0;
+                    int blockAlign = Math.Max(1, wf.BlockAlign);
+                    int padThreshold = Math.Max(blockAlign, wf.AverageBytesPerSecond / 15);
                     cap.DataAvailable += (_, ev) =>
                     {
+                        if (ev.BytesRecorded <= 0) return;
                         lock (_audioLock)
                         {
-                            if (_sysAudioWriter != null && ev.BytesRecorded > 0)
+                            if (_sysAudioWriter == null) return;
+                            try
                             {
-                                try { _sysAudioWriter.Write(ev.Buffer, 0, ev.BytesRecorded); } catch { }
+                                long expectedEnd = (long)(videoClock.Elapsed.TotalSeconds * wf.AverageBytesPerSecond);
+                                long expectedStart = expectedEnd - ev.BytesRecorded;
+                                long gap = expectedStart - writtenBytes;
+                                if (gap > padThreshold)
+                                {
+                                    gap -= gap % blockAlign;
+                                    if (gap > 0)
+                                    {
+                                        WriteZeroBytes(_sysAudioWriter, gap);
+                                        writtenBytes += gap;
+                                    }
+                                }
+                                _sysAudioWriter.Write(ev.Buffer, 0, ev.BytesRecorded);
+                                writtenBytes += ev.BytesRecorded;
                             }
+                            catch { }
                         }
                     };
                     _sysAudioCap = cap;
@@ -530,15 +587,35 @@ namespace BoringNotchWin.Services
                 try
                 {
                     var cap = new WasapiCapture();
-                    var writer = new WaveFileWriter(_tempMicWavPath, cap.WaveFormat);
+                    var wf = cap.WaveFormat;
+                    var writer = new WaveFileWriter(_tempMicWavPath, wf);
+                    long writtenBytes = 0;
+                    int blockAlign = Math.Max(1, wf.BlockAlign);
+                    int padThreshold = Math.Max(blockAlign, wf.AverageBytesPerSecond / 10);
                     cap.DataAvailable += (_, ev) =>
                     {
+                        if (ev.BytesRecorded <= 0) return;
                         lock (_audioLock)
                         {
-                            if (_micAudioWriter != null && ev.BytesRecorded > 0)
+                            if (_micAudioWriter == null) return;
+                            try
                             {
-                                try { _micAudioWriter.Write(ev.Buffer, 0, ev.BytesRecorded); } catch { }
+                                long expectedEnd = (long)(videoClock.Elapsed.TotalSeconds * wf.AverageBytesPerSecond);
+                                long expectedStart = expectedEnd - ev.BytesRecorded;
+                                long gap = expectedStart - writtenBytes;
+                                if (gap > padThreshold)
+                                {
+                                    gap -= gap % blockAlign;
+                                    if (gap > 0)
+                                    {
+                                        WriteZeroBytes(_micAudioWriter, gap);
+                                        writtenBytes += gap;
+                                    }
+                                }
+                                _micAudioWriter.Write(ev.Buffer, 0, ev.BytesRecorded);
+                                writtenBytes += ev.BytesRecorded;
                             }
+                            catch { }
                         }
                     };
                     _micAudioCap = cap;
@@ -588,8 +665,8 @@ namespace BoringNotchWin.Services
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    RedirectStandardError = true,
-                    RedirectStandardOutput = true
+                    RedirectStandardError = false,
+                    RedirectStandardOutput = false
                 };
                 using var proc = Process.Start(psi);
                 if (proc == null) return false;
@@ -653,7 +730,7 @@ namespace BoringNotchWin.Services
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardError = true,
-                RedirectStandardOutput = true
+                RedirectStandardOutput = false
             };
             using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 FFmpeg");
             using var reg = ct.Register(() => { try { if (!proc.HasExited) proc.Kill(true); } catch { } });
@@ -740,7 +817,7 @@ namespace BoringNotchWin.Services
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardError = true,
-                    RedirectStandardOutput = true
+                    RedirectStandardOutput = false
                 };
                 using var proc = Process.Start(psi);
                 if (proc != null)

@@ -267,13 +267,21 @@ final class FileConverterManager: ObservableObject {
                 return
             }
 
+            var nilSnapshotCount = 0
             while !Task.isCancelled && self.activeJobId == jobId {
                 try? await Task.sleep(for: .milliseconds(120))
                 guard !Task.isCancelled, self.activeJobId == jobId else { break }
 
                 guard let snapshot = await XPCHelperClient.shared.getFileConversionStatus(jobId: jobId) else {
+                    nilSnapshotCount += 1
+                    if nilSnapshotCount >= 5 {
+                        self.phase = .failed(message: "转换后台服务异常中断，请重试")
+                        self.activeJobId = nil
+                        break
+                    }
                     continue
                 }
+                nilSnapshotCount = 0
 
                 let status = snapshot["status"] ?? "running"
                 let pct = Double(snapshot["progress"] ?? "0") ?? self.progress

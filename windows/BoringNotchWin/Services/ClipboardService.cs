@@ -16,21 +16,30 @@ namespace BoringNotchWin.Services
         public static ClipboardService Shared { get; } = new ClipboardService();
 
         private readonly List<ClipboardEntry> _entries = new();
-        private bool _ignoreNextUpdate;
+        private DateTime _suppressUntilUtc = DateTime.MinValue;
         private string _lastTextHash = "";
 
         public IReadOnlyList<ClipboardEntry> Entries => _entries;
         public event Action? EntriesChanged;
 
-        private ClipboardService() { }
+        private ClipboardService()
+        {
+            SettingsService.Shared.SettingsChanged += () =>
+            {
+                TrimEntries();
+                EntriesChanged?.Invoke();
+            };
+        }
 
-        public void SuppressNextUpdate() => _ignoreNextUpdate = true;
+        public void SuppressNextUpdate(int durationMs = 450)
+        {
+            _suppressUntilUtc = DateTime.UtcNow.AddMilliseconds(durationMs);
+        }
 
         public void OnClipboardUpdated()
         {
-            if (_ignoreNextUpdate)
+            if (DateTime.UtcNow < _suppressUntilUtc)
             {
-                _ignoreNextUpdate = false;
                 return;
             }
             if (!SettingsService.Shared.Current.EnableClipboardHistory)
@@ -38,6 +47,25 @@ namespace BoringNotchWin.Services
 
             try
             {
+                // Skip password-manager concealed/private clipboard formats (1Password, Bitwarden, KeePass, etc.)
+                if (Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing") ||
+                    Clipboard.ContainsData("Clipboard Viewer Ignore"))
+                {
+                    return;
+                }
+                if (Clipboard.ContainsData("CanIncludeInClipboardHistory"))
+                {
+                    try
+                    {
+                        var raw = Clipboard.GetData("CanIncludeInClipboardHistory");
+                        if (raw is MemoryStream ms && ms.Length >= 4)
+                        {
+                            byte[] b = ms.ToArray();
+                            if (BitConverter.ToInt32(b, 0) == 0) return;
+                        }
+                    }
+                    catch { }
+                }
                 if (Clipboard.ContainsText())
                 {
                     string text = Clipboard.GetText();
@@ -111,7 +139,7 @@ namespace BoringNotchWin.Services
         {
             try
             {
-                _ignoreNextUpdate = true;
+                SuppressNextUpdate(500);
                 if (entry.IsImage && entry.ImagePngBytes != null)
                 {
                     using var ms = new MemoryStream(entry.ImagePngBytes);

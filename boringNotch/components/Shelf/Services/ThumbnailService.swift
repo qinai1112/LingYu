@@ -13,7 +13,11 @@ import UniformTypeIdentifiers
 actor ThumbnailService {
     static let shared = ThumbnailService()
 
-    private var cache: [String: NSImage] = [:]
+    private let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 80
+        return c
+    }()
     private var pendingRequests: [String: Task<NSImage?, Never>] = [:]
     private let thumbnailGenerator = QLThumbnailGenerator.shared
 
@@ -21,8 +25,9 @@ actor ThumbnailService {
     
     func thumbnail(for url: URL, size: CGSize) async -> NSImage? {
         let cacheKey = "\(url.path)_\(size.width)x\(size.height)"
+        let nsKey = cacheKey as NSString
         
-        if let cached = cache[cacheKey] {
+        if let cached = cache.object(forKey: nsKey) {
             return cached
         }
         
@@ -33,7 +38,7 @@ actor ThumbnailService {
         let task = Task<NSImage?, Never> {
             let thumbnail = await generateQuickLookThumbnail(for: url, size: size)
             if let thumbnail = thumbnail {
-                cache[cacheKey] = thumbnail
+                cache.setObject(thumbnail, forKey: nsKey)
             }
             pendingRequests[cacheKey] = nil
             return thumbnail
@@ -44,11 +49,12 @@ actor ThumbnailService {
     }
     
     func clearCache() {
-        cache.removeAll()
+        cache.removeAllObjects()
     }
     
     func clearCache(for url: URL) {
-        cache = cache.filter { !$0.key.starts(with: url.path) }
+        // NSCache automatically evicts under memory pressure; clear all on targeted flush
+        cache.removeAllObjects()
     }
     
     // MARK: - Private Methods

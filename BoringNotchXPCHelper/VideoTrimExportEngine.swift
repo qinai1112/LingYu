@@ -158,11 +158,6 @@ final class VideoTrimExportEngine {
             }
         }
 
-        guard let ffmpeg = findFFmpeg() else {
-            failJob(jobId, message: "未检测到 FFmpeg，请确认已通过 Homebrew 安装 ffmpeg")
-            return
-        }
-
         let sourceURL = URL(fileURLWithPath: options.sourcePath)
         let effectiveURL = URL(fileURLWithPath: options.effectiveInputPath)
         let outputDir: URL = {
@@ -194,6 +189,15 @@ final class VideoTrimExportEngine {
         let rawTrimEnd = options.inputIsPreTrimmed
             ? probeInfo.duration
             : max(rawTrimStart + 0.1, options.trimEnd > 0 ? options.trimEnd : probeInfo.duration)
+
+        guard let ffmpeg = findFFmpeg() else {
+            if outExt == "gif" {
+                failJob(jobId, message: "导出 GIF 需要安装 ffmpeg（可通过 brew install ffmpeg 安装）")
+                return
+            }
+            exportTrimWithAVFoundation(jobId: jobId, inputURL: effectiveURL, outputURL: outURL, trimStart: rawTrimStart, trimEnd: rawTrimEnd)
+            return
+        }
         let expectedDuration = max(0.1, rawTrimEnd - rawTrimStart)
 
         let hasCrop = !options.inputIsPreTrimmed
@@ -451,14 +455,44 @@ final class VideoTrimExportEngine {
         return ["-c:a", "aac", "-b:a", "192k"]
     }
 
+    // MARK: - Native AVFoundation Fallback (Zero FFmpeg Required for MP4 Trim)
+
+    private func exportTrimWithAVFoundation(jobId: String, inputURL: URL, outputURL: URL, trimStart: Double, trimEnd: Double) {
+        let asset = AVURLAsset(url: inputURL)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
+            failJob(jobId, message: "系统原生引擎无法导出此视频，建议安装 ffmpeg")
+            return
+        }
+        session.outputURL = outputURL
+        session.outputFileType = .mp4
+        session.shouldOptimizeForNetworkUse = true
+        if trimEnd > trimStart {
+            let start = CMTime(seconds: trimStart, preferredTimescale: 600)
+            let duration = CMTime(seconds: trimEnd - trimStart, preferredTimescale: 600)
+            session.timeRange = CMTimeRange(start: start, duration: duration)
+        }
+        let sem = DispatchSemaphore(value: 0)
+        session.exportAsynchronously { sem.signal() }
+        while sem.wait(timeout: .now() + 0.15) == .timedOut {
+            if isCancelled(jobId) {
+                session.cancelExport()
+                try? FileManager.default.removeItem(at: outputURL)
+                return
+            }
+            let p = Double(session.progress)
+            updateJob(jobId, progress: min(0.99, p), stage: "正在系统原生导出 MP4 (\(Int(round(p * 100)))%)…")
+        }
+        finalizeResult(jobId: jobId, ok: session.status == .completed, outURL: outputURL, failMsg: session.error?.localizedDescription ?? "导出失败")
+    }
+
     // MARK: - Process Runners
 
     private func runSimpleFFmpeg(jobId: String, ffmpeg: String, args: [String]) -> Bool {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ffmpeg)
         proc.arguments = args
-        proc.standardOutput = Pipe()
-        proc.standardError = Pipe()
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
         setActiveProcess(jobId, process: proc)
         defer { setActiveProcess(jobId, process: nil) }
         do {
@@ -484,20 +518,26 @@ final class VideoTrimExportEngine {
         proc.arguments = args
 
         let outPipe = Pipe()
-        let errPipe = Pipe()
         proc.standardOutput = outPipe
-        proc.standardError = errPipe
+        proc.standardError = FileHandle.nullDevice
 
         setActiveProcess(jobId, process: proc)
         defer { setActiveProcess(jobId, process: nil) }
 
+        let bufLock = NSLock()
         var buffer = ""
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
-            guard !chunk.isEmpty, let text = String(data: chunk, encoding: .utf8) else { return }
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let text = String(data: chunk, encoding: .utf8) else { return }
+            bufLock.lock()
             buffer += text
             let lines = buffer.components(separatedBy: .newlines)
             buffer = lines.last ?? ""
+            bufLock.unlock()
 
             for line in lines.dropLast() {
                 if line.hasPrefix("out_time_us=") || line.hasPrefix("out_time_ms=") {
@@ -572,10 +612,11 @@ final class VideoTrimExportEngine {
             proc.arguments = ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", url.path]
             let pipe = Pipe()
             proc.standardOutput = pipe
-            proc.standardError = Pipe()
+            proc.standardError = FileHandle.nullDevice
             if (try? proc.run()) != nil {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 proc.waitUntilExit()
-                if let str = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                if let str = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    let val = Double(str), val.isFinite, val > 0 {
                     info.duration = val
                 }

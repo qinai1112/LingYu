@@ -561,6 +561,25 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         }
     }
 
+    @objc func lanTransferUpdateSecurityConfig(_ onlyPairedPeers: Bool, selfPeerId: String, trustedSecretsJSON: String, with reply: @escaping (Bool) -> Void) {
+        LanTransferServer.shared.updateSecurityConfig(
+            onlyPairedPeers: onlyPairedPeers,
+            selfPeerId: selfPeerId,
+            trustedSecretsJSON: trustedSecretsJSON
+        )
+        reply(true)
+    }
+
+    @objc func lanTransferCancelActive(with reply: @escaping (Bool) -> Void) {
+        LanTransferServer.shared.cancelActiveTransfers()
+        reply(true)
+    }
+
+    @objc func lanTransferRefreshNetwork(with reply: @escaping (Bool) -> Void) {
+        LanTransferServer.shared.refreshNetworkState()
+        reply(true)
+    }
+
     // MARK: - Screen Recording Trim & Demo Export
 
     @objc func startVideoTrimExport(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void) {
