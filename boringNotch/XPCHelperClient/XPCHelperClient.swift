@@ -934,6 +934,37 @@ final class XPCHelperClient: NSObject {
         }
         conn.invalidate()
     }
+
+    // MARK: - Interactive Window Centering (Unsandboxed AXUIElement)
+
+    nonisolated func centerAppWindow(
+        ownerPID: Int32,
+        hintRect: CGRect,
+        visibleRect: CGRect,
+        resizeToComfort: Bool
+    ) async -> (ok: Bool, error: String) {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.centerAppWindow(
+                    ownerPID,
+                    hintX: Double(hintRect.origin.x),
+                    hintY: Double(hintRect.origin.y),
+                    hintW: Double(hintRect.size.width),
+                    hintH: Double(hintRect.size.height),
+                    visibleX: Double(visibleRect.origin.x),
+                    visibleY: Double(visibleRect.origin.y),
+                    visibleW: Double(visibleRect.size.width),
+                    visibleH: Double(visibleRect.size.height),
+                    resizeToComfort: resizeToComfort
+                ) { ok, errMsg in
+                    continuation.resume(returning: (ok, errMsg))
+                }
+            }
+        } catch {
+            return (false, "XPC 助手未响应，请重启灵屿重试")
+        }
+    }
 }
 
 extension Notification.Name {

@@ -696,4 +696,203 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         AudioControlEngine.shared.cleanupOnTerminate()
         reply(true)
     }
+
+    // MARK: - Interactive Window Centering (Unsandboxed AXUIElement)
+
+    @objc func centerAppWindow(
+        _ ownerPID: Int32,
+        hintX: Double,
+        hintY: Double,
+        hintW: Double,
+        hintH: Double,
+        visibleX: Double,
+        visibleY: Double,
+        visibleW: Double,
+        visibleH: Double,
+        resizeToComfort: Bool,
+        with reply: @escaping (Bool, String) -> Void
+    ) {
+        let hintRect = CGRect(x: hintX, y: hintY, width: hintW, height: hintH)
+        let visibleRect = CGRect(x: visibleX, y: visibleY, width: visibleW, height: visibleH)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = Self.performCenterAppWindow(
+                ownerPID: pid_t(ownerPID),
+                hintRect: hintRect,
+                visibleRect: visibleRect,
+                resizeToComfort: resizeToComfort
+            )
+            reply(res.ok, res.error)
+        }
+    }
+
+    private static func performCenterAppWindow(
+        ownerPID: pid_t,
+        hintRect: CGRect,
+        visibleRect: CGRect,
+        resizeToComfort: Bool
+    ) -> (ok: Bool, error: String) {
+        guard AXIsProcessTrusted() else {
+            return (false, "辅助功能权限尚未生效，请在「系统设置 → 辅助功能」中移除并重新勾选灵屿")
+        }
+
+        guard ownerPID > 0 else {
+            return (false, "无效的目标应用进程")
+        }
+
+        let appElem = AXUIElementCreateApplication(ownerPID)
+
+        // Chromium / Electron / WeChat compatibility: temporarily disable AXEnhancedUserInterface
+        // while setting size & position so animations/layout quirks never fight our move.
+        let enhancedAttr = "AXEnhancedUserInterface" as CFString
+        var enhancedRef: CFTypeRef?
+        let hadEnhancedUI: Bool
+        if AXUIElementCopyAttributeValue(appElem, enhancedAttr, &enhancedRef) == .success,
+           let flag = enhancedRef as? Bool, flag {
+            hadEnhancedUI = true
+            _ = AXUIElementSetAttributeValue(appElem, enhancedAttr, kCFBooleanFalse)
+        } else {
+            hadEnhancedUI = false
+        }
+        defer {
+            if hadEnhancedUI {
+                _ = AXUIElementSetAttributeValue(appElem, enhancedAttr, kCFBooleanTrue)
+            }
+        }
+
+        var axWindowsRef: CFTypeRef?
+        let listErr = AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &axWindowsRef)
+
+        var chosenWindow: AXUIElement?
+        if listErr == .success, let axWindows = axWindowsRef as? [AXUIElement], !axWindows.isEmpty {
+            var bestScore = Double.greatestFiniteMagnitude
+            for win in axWindows {
+                guard let frame = axWindowFrame(win) else { continue }
+                let dx = abs(frame.origin.x - hintRect.origin.x)
+                let dy = abs(frame.origin.y - hintRect.origin.y)
+                let dw = abs(frame.width - hintRect.width)
+                let dh = abs(frame.height - hintRect.height)
+                let score = Double(dx + dy + dw + dh)
+                if score < bestScore {
+                    bestScore = score
+                    chosenWindow = win
+                }
+            }
+            if chosenWindow == nil {
+                chosenWindow = axWindows.first
+            }
+        }
+
+        if chosenWindow == nil {
+            var focusedRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElem, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+               let focusedRef {
+                chosenWindow = (focusedRef as! AXUIElement)
+            }
+        }
+        if chosenWindow == nil {
+            var mainRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElem, kAXMainWindowAttribute as CFString, &mainRef) == .success,
+               let mainRef {
+                chosenWindow = (mainRef as! AXUIElement)
+            }
+        }
+
+        guard let axWindow = chosenWindow else {
+            return (false, "目标应用未暴露可移动窗口 (err=\(listErr.rawValue))")
+        }
+
+        var fsRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axWindow, "AXFullScreen" as CFString, &fsRef) == .success,
+           let isFS = fsRef as? Bool, isFS {
+            return (false, "全屏窗口无法居中，请先退出全屏")
+        }
+
+        let currentFrame = axWindowFrame(axWindow) ?? hintRect
+        let visX = visibleRect.origin.x
+        let visY = visibleRect.origin.y
+        let visW = visibleRect.size.width
+        let visH = visibleRect.size.height
+
+        var finalWidth = currentFrame.width
+        var finalHeight = currentFrame.height
+        var sizeModified = false
+
+        if resizeToComfort {
+            finalWidth = round(min(visW - 32.0, max(760.0, visW * 0.75)))
+            finalHeight = round(min(visH - 32.0, max(540.0, visH * 0.78)))
+            var newSize = CGSize(width: finalWidth, height: finalHeight)
+            if let sizeVal = AXValueCreate(.cgSize, &newSize) {
+                _ = AXUIElementSetAttributeValue(axWindow, kAXSizeAttribute as CFString, sizeVal)
+                sizeModified = true
+            }
+        } else if finalWidth > visW || finalHeight > visH {
+            finalWidth = min(finalWidth, visW - 24.0)
+            finalHeight = min(finalHeight, visH - 24.0)
+            var clampedSize = CGSize(width: finalWidth, height: finalHeight)
+            if let sizeVal = AXValueCreate(.cgSize, &clampedSize) {
+                _ = AXUIElementSetAttributeValue(axWindow, kAXSizeAttribute as CFString, sizeVal)
+                sizeModified = true
+            }
+        }
+
+        if sizeModified, let applied = axWindowFrame(axWindow) {
+            finalWidth = applied.width
+            finalHeight = applied.height
+        }
+
+        var targetX = round(visX + (visW - finalWidth) / 2.0)
+        var targetY = round(visY + (visH - finalHeight) / 2.0)
+        var newPos = CGPoint(x: targetX, y: targetY)
+        guard let posVal = AXValueCreate(.cgPoint, &newPos) else {
+            return (false, "坐标构建失败")
+        }
+
+        var setRes = AXUIElementSetAttributeValue(axWindow, kAXPositionAttribute as CFString, posVal)
+
+        // Second-pass precision adjustment for stubborn Electron / multi-display windows
+        if sizeModified, let postFrame = axWindowFrame(axWindow) {
+            let reX = round(visX + (visW - postFrame.width) / 2.0)
+            let reY = round(visY + (visH - postFrame.height) / 2.0)
+            if abs(postFrame.origin.x - reX) > 2 || abs(postFrame.origin.y - reY) > 2 {
+                targetX = reX
+                targetY = reY
+                var refinePos = CGPoint(x: targetX, y: targetY)
+                if let refineVal = AXValueCreate(.cgPoint, &refinePos) {
+                    setRes = AXUIElementSetAttributeValue(axWindow, kAXPositionAttribute as CFString, refineVal)
+                }
+            }
+        }
+
+        _ = AXUIElementPerformAction(axWindow, kAXRaiseAction as CFString)
+
+        if setRes == .success {
+            return (true, "")
+        }
+
+        // Some apps apply the position even while returning a non-zero AXError; verify actual frame
+        if let verifyFrame = axWindowFrame(axWindow),
+           abs(verifyFrame.origin.x - targetX) <= 12,
+           abs(verifyFrame.origin.y - targetY) <= 12 {
+            return (true, "")
+        }
+
+        return (false, "该窗口拒绝移动 (err=\(setRes.rawValue))")
+    }
+
+    private static func axWindowFrame(_ win: AXUIElement) -> CGRect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posRef, let sizeRef else {
+            return nil
+        }
+        var pt = CGPoint.zero
+        var sz = CGSize.zero
+        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pt),
+              AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz) else {
+            return nil
+        }
+        return CGRect(origin: pt, size: sz)
+    }
 }

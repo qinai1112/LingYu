@@ -70,5 +70,19 @@ import Foundation
     func setAudioAppVolume(_ appKey: String, volume: Float, muted: Bool, with reply: @escaping (Bool) -> Void)
     func resetAllAudioAppVolumes(with reply: @escaping (Bool) -> Void)
     func cleanupMediaDeckResources(with reply: @escaping (Bool) -> Void)
+    // Interactive window centering (unsandboxed AXUIElement control)
+    func centerAppWindow(
+        _ ownerPID: Int32,
+        hintX: Double,
+        hintY: Double,
+        hintW: Double,
+        hintH: Double,
+        visibleX: Double,
+        visibleY: Double,
+        visibleW: Double,
+        visibleH: Double,
+        resizeToComfort: Bool,
+        with reply: @escaping (Bool, String) -> Void
+    )
 }
 

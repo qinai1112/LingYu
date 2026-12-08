@@ -43,13 +43,20 @@ final class WindowCenterManager: ObservableObject {
             return
         }
 
-        guard AXIsProcessTrusted() else {
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
-            showFloatingToast("请先授予「辅助功能」权限后再使用点选窗口居中")
-            return
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let trusted = AXIsProcessTrusted() || (await XPCHelperClient.shared.isAccessibilityAuthorized())
+            guard trusted else {
+                XPCHelperClient.shared.requestAccessibilityAuthorization()
+                self.showFloatingToast("请先授予「辅助功能」权限后再使用点选窗口居中")
+                return
+            }
+            self.presentSelectionOverlays()
         }
+    }
 
+    private func presentSelectionOverlays() {
+        guard !isSelecting else { return }
         isSelecting = true
         NSCursor.crosshair.push()
 
@@ -117,12 +124,32 @@ final class WindowCenterManager: ObservableObject {
             showFloatingToast("未选中可移动的应用窗口")
             return
         }
-        let ok = centerWindow(target: target, resizeToComfort: resizeToComfort)
-        if ok {
+
+        let centerCocoa = Self.cgRectToCocoa(target.cgBounds)
+        let centerPt = NSPoint(x: centerCocoa.midX, y: centerCocoa.midY)
+        let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(centerPt) }) ?? NSScreen.main ?? NSScreen.screens.first
+        guard let screen = targetScreen else {
+            showFloatingToast("无法获取屏幕工作区信息")
+            return
+        }
+        let visibleCG = Self.cocoaRectToCG(screen.visibleFrame)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await XPCHelperClient.shared.centerAppWindow(
+                ownerPID: Int32(target.ownerPID),
+                hintRect: target.cgBounds,
+                visibleRect: visibleCG,
+                resizeToComfort: resizeToComfort
+            )
             let label = target.ownerName.isEmpty ? "窗口" : target.ownerName
-            showFloatingToast(resizeToComfort ? "已调整大小并居中：\(label)" : "已居中：\(label)")
-        } else {
-            showFloatingToast("无法移动「\(target.ownerName)」，请检查辅助功能权限或窗口是否处于全屏")
+            if result.ok {
+                NSRunningApplication(processIdentifier: target.ownerPID)?.activate(options: [])
+                self.showFloatingToast(resizeToComfort ? "已调整大小并居中：\(label)" : "已居中：\(label)")
+            } else {
+                let detail = result.error.isEmpty ? "请检查辅助功能权限或窗口是否处于全屏" : result.error
+                self.showFloatingToast("无法移动「\(label)」：\(detail)")
+            }
         }
     }
 
@@ -184,112 +211,6 @@ final class WindowCenterManager: ObservableObject {
             }
         }
         return nil
-    }
-
-    // MARK: - AXUIElement Centering
-
-    private func centerWindow(target: CenterableWindowTarget, resizeToComfort: Bool) -> Bool {
-        let appElem = AXUIElementCreateApplication(target.ownerPID)
-        var axWindowsRef: CFTypeRef?
-        let err = AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &axWindowsRef)
-
-        var chosenWindow: AXUIElement?
-        if err == .success, let axWindows = axWindowsRef as? [AXUIElement], !axWindows.isEmpty {
-            var bestScore = Double.greatestFiniteMagnitude
-            for win in axWindows {
-                guard let frame = axWindowFrame(win) else { continue }
-                let dx = abs(frame.origin.x - target.cgBounds.origin.x)
-                let dy = abs(frame.origin.y - target.cgBounds.origin.y)
-                let dw = abs(frame.width - target.cgBounds.width)
-                let dh = abs(frame.height - target.cgBounds.height)
-                let score = Double(dx + dy + dw + dh)
-                if score < bestScore {
-                    bestScore = score
-                    chosenWindow = win
-                }
-            }
-            if chosenWindow == nil {
-                chosenWindow = axWindows.first
-            }
-        }
-
-        if chosenWindow == nil {
-            var focusedRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(appElem, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
-               let focusedRef {
-                chosenWindow = (focusedRef as! AXUIElement)
-            }
-        }
-
-        guard let axWindow = chosenWindow else { return false }
-
-        // If the window is in native macOS FullScreen, exit fullscreen first? Skip moving fullscreen spaces.
-        var fsRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axWindow, "AXFullScreen" as CFString, &fsRef) == .success,
-           let isFS = fsRef as? Bool, isFS {
-            return false
-        }
-
-        let currentFrame = axWindowFrame(axWindow) ?? target.cgBounds
-        let centerCocoa = Self.cgRectToCocoa(currentFrame)
-        let centerPt = NSPoint(x: centerCocoa.midX, y: centerCocoa.midY)
-        let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(centerPt) }) ?? NSScreen.main ?? NSScreen.screens.first
-        guard let screen = targetScreen else { return false }
-
-        let visibleCG = Self.cocoaRectToCG(screen.visibleFrame)
-        var finalWidth = currentFrame.width
-        var finalHeight = currentFrame.height
-
-        if resizeToComfort {
-            finalWidth = round(min(visibleCG.width - 32, max(760, visibleCG.width * 0.75)))
-            finalHeight = round(min(visibleCG.height - 32, max(540, visibleCG.height * 0.78)))
-            var newSize = CGSize(width: finalWidth, height: finalHeight)
-            if let sizeVal = AXValueCreate(.cgSize, &newSize) {
-                _ = AXUIElementSetAttributeValue(axWindow, kAXSizeAttribute as CFString, sizeVal)
-            }
-            if let applied = axWindowFrame(axWindow) {
-                finalWidth = applied.width
-                finalHeight = applied.height
-            }
-        } else if finalWidth > visibleCG.width || finalHeight > visibleCG.height {
-            finalWidth = min(finalWidth, visibleCG.width - 24)
-            finalHeight = min(finalHeight, visibleCG.height - 24)
-            var clampedSize = CGSize(width: finalWidth, height: finalHeight)
-            if let sizeVal = AXValueCreate(.cgSize, &clampedSize) {
-                _ = AXUIElementSetAttributeValue(axWindow, kAXSizeAttribute as CFString, sizeVal)
-            }
-            if let applied = axWindowFrame(axWindow) {
-                finalWidth = applied.width
-                finalHeight = applied.height
-            }
-        }
-
-        let targetX = round(visibleCG.minX + (visibleCG.width - finalWidth) / 2.0)
-        let targetY = round(visibleCG.minY + (visibleCG.height - finalHeight) / 2.0)
-        var newPos = CGPoint(x: targetX, y: targetY)
-        guard let posVal = AXValueCreate(.cgPoint, &newPos) else { return false }
-
-        let setRes = AXUIElementSetAttributeValue(axWindow, kAXPositionAttribute as CFString, posVal)
-        AXUIElementPerformAction(axWindow, kAXRaiseAction as CFString)
-        NSRunningApplication(processIdentifier: target.ownerPID)?.activate(options: [])
-        return setRes == .success
-    }
-
-    private func axWindowFrame(_ win: AXUIElement) -> CGRect? {
-        var posRef: CFTypeRef?
-        var sizeRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success,
-              AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &sizeRef) == .success,
-              let posRef, let sizeRef else {
-            return nil
-        }
-        var pt = CGPoint.zero
-        var sz = CGSize.zero
-        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pt),
-              AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz) else {
-            return nil
-        }
-        return CGRect(origin: pt, size: sz)
     }
 
     // MARK: - Subtle Floating Confirmation Toast
