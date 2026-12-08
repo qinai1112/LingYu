@@ -14,7 +14,8 @@ namespace BoringNotchWin.Services
         string Title,
         string ProcessName,
         Win32Native.RECT BoundsPx,
-        IntPtr Monitor)
+        IntPtr Monitor,
+        bool IsTopmost)
     {
         public string DisplayLabel =>
             !string.IsNullOrWhiteSpace(ProcessName) && !string.IsNullOrWhiteSpace(Title)
@@ -48,13 +49,22 @@ namespace BoringNotchWin.Services
         };
 
         private WindowCenterOverlayWindow? _overlay;
+        private readonly HashSet<IntPtr> _pinnedHwnds = new();
 
         public bool IsPicking => _overlay != null;
+        public int PinnedWindowCount
+        {
+            get
+            {
+                PrunePinnedHwnds();
+                return _pinnedHwnds.Count;
+            }
+        }
         public event Action<string>? StatusToast;
 
         private WindowCenterService() { }
 
-        public void StartPicker()
+        public void StartPicker(bool startInPinMode = false)
         {
             Application.Current?.Dispatcher.BeginInvoke(() =>
             {
@@ -66,7 +76,7 @@ namespace BoringNotchWin.Services
 
                 try
                 {
-                    var win = new WindowCenterOverlayWindow();
+                    var win = new WindowCenterOverlayWindow(startInPinMode);
                     _overlay = win;
                     win.Closed += (_, _) =>
                     {
@@ -144,8 +154,9 @@ namespace BoringNotchWin.Services
                 if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(procName))
                     return true;
 
+                bool isTopmost = (exStyle & Win32Native.WS_EX_TOPMOST) != 0;
                 IntPtr mon = Win32Native.MonitorFromWindow(hwnd, Win32Native.MONITOR_DEFAULTTONEAREST);
-                result.Add(new WindowCandidate(hwnd, title, procName, bounds, mon));
+                result.Add(new WindowCandidate(hwnd, title, procName, bounds, mon, isTopmost));
                 return true;
             }, IntPtr.Zero);
 
@@ -229,10 +240,7 @@ namespace BoringNotchWin.Services
 
                 Win32Native.SetForegroundWindow(candidate.Hwnd);
 
-                string shortName = !string.IsNullOrWhiteSpace(candidate.ProcessName)
-                    ? candidate.ProcessName
-                    : candidate.Title;
-                if (shortName.Length > 18) shortName = shortName.Substring(0, 18) + "…";
+                string shortName = FormatShortName(candidate);
                 StatusToast?.Invoke(resizeComfortable
                     ? $"已调适大小并居中「{shortName}」"
                     : $"已将「{shortName}」居中");
@@ -242,6 +250,144 @@ namespace BoringNotchWin.Services
             {
                 return false;
             }
+        }
+
+        public bool IsWindowTopmost(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !Win32Native.IsWindow(hwnd)) return false;
+            long exStyle = Win32Native.GetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE);
+            return (exStyle & Win32Native.WS_EX_TOPMOST) != 0;
+        }
+
+        internal bool ToggleWindowTopmost(WindowCandidate candidate)
+        {
+            if (candidate.Hwnd == IntPtr.Zero || !Win32Native.IsWindow(candidate.Hwnd)) return false;
+            try
+            {
+                bool wasTopmost = IsWindowTopmost(candidate.Hwnd);
+                IntPtr insertAfter = wasTopmost ? Win32Native.HWND_NOTOPMOST : Win32Native.HWND_TOPMOST;
+                Win32Native.SetWindowPos(
+                    candidate.Hwnd,
+                    insertAfter,
+                    0, 0, 0, 0,
+                    Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE);
+
+                bool nowTopmost = IsWindowTopmost(candidate.Hwnd);
+                if (nowTopmost == wasTopmost)
+                {
+                    StatusToast?.Invoke("无法置顶该窗口（可能是管理员权限窗口）");
+                    return false;
+                }
+
+                if (nowTopmost)
+                {
+                    _pinnedHwnds.Add(candidate.Hwnd);
+                    Win32Native.SetForegroundWindow(candidate.Hwnd);
+                }
+                else
+                {
+                    _pinnedHwnds.Remove(candidate.Hwnd);
+                }
+
+                string shortName = FormatShortName(candidate);
+                StatusToast?.Invoke(nowTopmost
+                    ? $"📌 已置顶「{shortName}」"
+                    : $"已取消置顶「{shortName}」");
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool ToggleForegroundWindowTopmost()
+        {
+            try
+            {
+                IntPtr fg = Win32Native.GetForegroundWindow();
+                if (fg == IntPtr.Zero) return false;
+                IntPtr root = Win32Native.GetAncestor(fg, Win32Native.GA_ROOT);
+                if (root != IntPtr.Zero) fg = root;
+
+                if (!Win32Native.IsWindow(fg) || !Win32Native.IsWindowVisible(fg)) return false;
+                Win32Native.GetWindowThreadProcessId(fg, out uint pid);
+                if (pid == 0 || pid == (uint)Environment.ProcessId)
+                {
+                    StatusToast?.Invoke("请先点击要置顶的目标应用窗口");
+                    return false;
+                }
+
+                var clsBuf = new StringBuilder(128);
+                Win32Native.GetClassName(fg, clsBuf, clsBuf.Capacity);
+                if (ExcludedClasses.Contains(clsBuf.ToString()))
+                {
+                    StatusToast?.Invoke("桌面和任务栏不支持置顶");
+                    return false;
+                }
+
+                int titleLen = Win32Native.GetWindowTextLength(fg);
+                string title = "";
+                if (titleLen > 0)
+                {
+                    var tb = new StringBuilder(Math.Min(titleLen + 1, 256));
+                    Win32Native.GetWindowText(fg, tb, tb.Capacity);
+                    title = tb.ToString().Trim();
+                }
+
+                string procName = ResolveFriendlyProcessName(pid);
+                var bounds = Win32Native.GetVisibleWindowBounds(fg);
+                IntPtr mon = Win32Native.MonitorFromWindow(fg, Win32Native.MONITOR_DEFAULTTONEAREST);
+                var candidate = new WindowCandidate(fg, title, procName, bounds, mon, IsWindowTopmost(fg));
+                return ToggleWindowTopmost(candidate);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public int UnpinAllTopmostWindows()
+        {
+            PrunePinnedHwnds();
+            int count = 0;
+            foreach (var hwnd in new List<IntPtr>(_pinnedHwnds))
+            {
+                try
+                {
+                    if (Win32Native.IsWindow(hwnd) && IsWindowTopmost(hwnd))
+                    {
+                        Win32Native.SetWindowPos(
+                            hwnd,
+                            Win32Native.HWND_NOTOPMOST,
+                            0, 0, 0, 0,
+                            Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE);
+                        if (!IsWindowTopmost(hwnd))
+                        {
+                            count++;
+                        }
+                    }
+                }
+                catch { }
+            }
+            _pinnedHwnds.Clear();
+            StatusToast?.Invoke(count > 0 ? $"已取消 {count} 个窗口置顶" : "当前没有由灵屿置顶的窗口");
+            return count;
+        }
+
+        private void PrunePinnedHwnds()
+        {
+            _pinnedHwnds.RemoveWhere(h => !Win32Native.IsWindow(h) || !IsWindowTopmost(h));
+        }
+
+        private static string FormatShortName(WindowCandidate candidate)
+        {
+            string shortName = !string.IsNullOrWhiteSpace(candidate.ProcessName)
+                ? candidate.ProcessName
+                : candidate.Title;
+            if (string.IsNullOrWhiteSpace(shortName)) shortName = "窗口";
+            if (shortName.Length > 18) shortName = shortName.Substring(0, 18) + "…";
+            return shortName;
         }
 
         private static string ResolveFriendlyProcessName(uint pid)

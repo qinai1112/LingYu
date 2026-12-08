@@ -34,11 +34,24 @@ namespace BoringNotchWin.Services
         private static readonly Regex DurationRegex = new(@"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", RegexOptions.Compiled);
         private static readonly Regex TimeRegex = new(@"time=(\d+):(\d+):(\d+(?:\.\d+)?)", RegexOptions.Compiled);
 
+        private sealed class SilentWaveProvider : IWaveProvider
+        {
+            public WaveFormat WaveFormat { get; }
+            public SilentWaveProvider(WaveFormat waveFormat) => WaveFormat = waveFormat;
+            public int Read(byte[] buffer, int offset, int count)
+            {
+                Array.Clear(buffer, offset, count);
+                return count;
+            }
+        }
+
         private readonly List<RecordingItem> _items = new();
         private readonly object _audioLock = new();
+        private readonly object _syncClockLock = new();
 
         private Process? _ffmpegProc;
         private WasapiLoopbackCapture? _sysAudioCap;
+        private WasapiOut? _sysAudioKeepAlive;
         private WaveFileWriter? _sysAudioWriter;
         private WasapiCapture? _micAudioCap;
         private WaveFileWriter? _micAudioWriter;
@@ -50,6 +63,10 @@ namespace BoringNotchWin.Services
         private string? _tempMicWavPath;
         private DateTime _recordStartUtc;
         private string _lastFfmpegErr = "";
+        private double _videoOriginSec = double.NaN;
+        private double _sysAudioOriginSec = double.NaN;
+        private double _micAudioOriginSec = double.NaN;
+        private bool _nvencSupportsLowLatency = true;
 
         private bool _probed;
         private bool _initialized;
@@ -126,11 +143,13 @@ namespace BoringNotchWin.Services
             _encoderBadge = "正在检测 GPU…";
             StateChanged?.Invoke();
 
-            // Test hardware H.264 encoders in priority order (AMD AMF / NVIDIA NVENC / Intel QSV)
+            // Test hardware H.264 encoders in priority order:
+            // NVIDIA NVENC first (avoids weak Ryzen iGPU AMD AMF stealing priority on Ryzen+RTX PCs),
+            // then AMD AMF, then Intel QSV, then CPU libx264.
             (string Codec, string Badge)[] candidates =
             {
-                ("h264_amf", "AMD AMF 硬编"),
                 ("h264_nvenc", "NVIDIA NVENC 硬编"),
+                ("h264_amf", "AMD AMF 硬编"),
                 ("h264_qsv", "Intel QSV 硬编")
             };
 
@@ -152,9 +171,16 @@ namespace BoringNotchWin.Services
             _detectedEncoder = chosen;
             _encoderBadge = badge;
 
-            // Probe DXGI Desktop Duplication (ddagrab) for silky 144fps GPU capture
+            if (_detectedEncoder == "h264_nvenc")
+            {
+                _nvencSupportsLowLatency = await RunQuickProbeAsync(ffmpeg,
+                    "-hide_banner -loglevel error -f lavfi -i color=c=black:s=256x256:d=0.05 -frames:v 1 -c:v h264_nvenc -preset p2 -tune ll -bf 0 -f null -",
+                    timeoutMs: 4500);
+            }
+
+            // Probe DXGI Desktop Duplication (ddagrab) with dup_frames + setpts + CFR mode
             _supportsDdagrab = await RunQuickProbeAsync(ffmpeg,
-                "-hide_banner -loglevel error -filter_complex \"ddagrab=framerate=60:draw_mouse=1,hwdownload,format=bgra\" -frames:v 1 -f null -",
+                "-hide_banner -loglevel error -filter_complex \"ddagrab=framerate=60:draw_mouse=1:dup_frames=1,hwdownload,format=bgra,setpts=PTS-STARTPTS\" -fps_mode cfr -r 60 -frames:v 1 -f null -",
                 timeoutMs: 4500);
 
             StateChanged?.Invoke();
@@ -242,9 +268,16 @@ namespace BoringNotchWin.Services
             _tempSysWavPath = s.RecordingCaptureSystemAudio ? Path.Combine(tempDir, $"sys_{token}.wav") : null;
             _tempMicWavPath = s.RecordingCaptureMicrophone ? Path.Combine(tempDir, $"mic_{token}.wav") : null;
 
+            lock (_syncClockLock)
+            {
+                _videoOriginSec = double.NaN;
+                _sysAudioOriginSec = double.NaN;
+                _micAudioOriginSec = double.NaN;
+            }
+
             string captureArgs = BuildCaptureArgs(regionPx, fps);
             string encoderArgs = BuildEncoderArgs();
-            string fullArgs = $"-y -hide_banner -loglevel warning {captureArgs} {encoderArgs} -movflags +faststart \"{_tempVideoPath}\"";
+            string fullArgs = $"-y -hide_banner -loglevel warning -stats_period 0.1 -progress pipe:1 {captureArgs} {encoderArgs} -movflags +faststart \"{_tempVideoPath}\"";
 
             try
             {
@@ -255,7 +288,7 @@ namespace BoringNotchWin.Services
                     CreateNoWindow = true,
                     RedirectStandardInput = true,
                     RedirectStandardError = true,
-                    RedirectStandardOutput = false
+                    RedirectStandardOutput = true
                 };
 
                 var videoSw = Stopwatch.StartNew();
@@ -267,32 +300,34 @@ namespace BoringNotchWin.Services
                 }
                 _ffmpegProc = proc;
 
-                // Drain stderr continuously so FFmpeg pipe buffer NEVER deadlocks on long recordings
-                var firstProc = proc;
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        while (!firstProc.StandardError.EndOfStream)
-                        {
-                            string? line = await firstProc.StandardError.ReadLineAsync();
-                            if (!string.IsNullOrWhiteSpace(line)) _lastFfmpegErr = line;
-                        }
-                    }
-                    catch { }
-                });
+                // Start WASAPI captures right alongside FFmpeg on the exact same Stopwatch clock;
+                // MuxAudioIntoMp4Async later trims/shifts each track to match FFmpeg's true frame-0 wall-clock origin!
+                StartAudioCaptures(videoSw);
+                StartFfmpegStreamReaders(proc, videoSw, fps);
 
-                // Brief startup verification (250ms) to confirm capture pipeline didn't fail immediately
+                // Brief startup verification (260ms) to confirm capture pipeline didn't fail immediately
                 await Task.Delay(260);
                 if (proc.HasExited)
                 {
-                    // Dispose failed first process cleanly before graceful gdigrab + libx264 retry
+                    // Dispose failed first process & audio cleanly before graceful gdigrab + libx264 retry
+                    StopAudioCaptures();
                     try { proc.Dispose(); } catch { }
                     _ffmpegProc = null;
+                    try { if (!string.IsNullOrEmpty(_tempSysWavPath) && File.Exists(_tempSysWavPath)) File.Delete(_tempSysWavPath); } catch { }
+                    try { if (!string.IsNullOrEmpty(_tempMicWavPath) && File.Exists(_tempMicWavPath)) File.Delete(_tempMicWavPath); } catch { }
+
+                    lock (_syncClockLock)
+                    {
+                        _videoOriginSec = double.NaN;
+                        _sysAudioOriginSec = double.NaN;
+                        _micAudioOriginSec = double.NaN;
+                    }
+
                     _supportsDdagrab = false;
                     _detectedEncoder = "libx264";
                     _encoderBadge = "CPU 极速编码";
-                    string fallbackArgs = $"-y -hide_banner -loglevel warning {BuildGdiGrabArgs(regionPx, Math.Min(fps, 60), "yuv420p")} {BuildEncoderArgs()} -movflags +faststart \"{_tempVideoPath}\"";
+                    int fallbackFps = Math.Min(fps, 60);
+                    string fallbackArgs = $"-y -hide_banner -loglevel warning -stats_period 0.1 -progress pipe:1 {BuildGdiGrabArgs(regionPx, fallbackFps, "yuv420p")} {BuildEncoderArgs()} -movflags +faststart \"{_tempVideoPath}\"";
                     psi.Arguments = fallbackArgs;
                     videoSw.Restart();
                     proc = Process.Start(psi);
@@ -302,31 +337,18 @@ namespace BoringNotchWin.Services
                         return false;
                     }
                     _ffmpegProc = proc;
-                    var fallbackProc = proc;
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            while (!fallbackProc.StandardError.EndOfStream)
-                            {
-                                string? line = await fallbackProc.StandardError.ReadLineAsync();
-                                if (!string.IsNullOrWhiteSpace(line)) _lastFfmpegErr = line;
-                            }
-                        }
-                        catch { }
-                    });
+                    StartAudioCaptures(videoSw);
+                    StartFfmpegStreamReaders(proc, videoSw, fallbackFps);
                     await Task.Delay(240);
                     if (proc.HasExited)
                     {
+                        StopAudioCaptures();
                         try { proc.Dispose(); } catch { }
                         _ffmpegProc = null;
                         StatusToast?.Invoke($"录屏启动失败：{_lastFfmpegErr}");
                         return false;
                     }
                 }
-
-                // Start WASAPI System Loopback & Microphone captures synced to videoSw (pads startup + silent gaps!)
-                StartAudioCaptures(videoSw);
 
                 // Start optional mouse click highlight ripple overlay
                 if (s.RecordingClickHighlight)
@@ -360,6 +382,7 @@ namespace BoringNotchWin.Services
             }
             catch (Exception ex)
             {
+                StopAudioCaptures();
                 CleanupTempFiles();
                 StatusToast?.Invoke($"录屏启动异常：{ex.Message}");
                 return false;
@@ -383,10 +406,7 @@ namespace BoringNotchWin.Services
                 _rippleOverlay = null;
             });
 
-            // Stop WASAPI audio captures first
-            StopAudioCaptures();
-
-            // Gracefully stop FFmpeg with 'q' so MP4 moov atom is written cleanly
+            // Signal FFmpeg to stop FIRST and stop WASAPI captures in lockstep so video & audio end together
             var proc = _ffmpegProc;
             _ffmpegProc = null;
             if (proc != null)
@@ -402,7 +422,22 @@ namespace BoringNotchWin.Services
                             proc.StandardInput.Close();
                         }
                         catch { }
+                    }
+                }
+                catch { }
+            }
 
+            // Stop WASAPI audio captures immediately after signaling FFmpeg 'q'
+            await Task.Delay(30);
+            StopAudioCaptures();
+
+            // Wait for FFmpeg to finish writing MP4 moov atom cleanly
+            if (proc != null)
+            {
+                try
+                {
+                    if (!proc.HasExited)
+                    {
                         using var cts = new CancellationTokenSource(6000);
                         try { await proc.WaitForExitAsync(cts.Token); }
                         catch
@@ -437,7 +472,16 @@ namespace BoringNotchWin.Services
                 string? ffmpeg = ConverterService.Shared.FfmpegPath;
                 if ((hasSys || hasMic) && !string.IsNullOrEmpty(ffmpeg) && File.Exists(ffmpeg))
                 {
-                    bool muxed = await MuxAudioIntoMp4Async(ffmpeg, _tempVideoPath, hasSys ? _tempSysWavPath : null, hasMic ? _tempMicWavPath : null, finalPath);
+                    double sysOffsetSec = ComputeAudioOffsetSeconds(isSys: true);
+                    double micOffsetSec = ComputeAudioOffsetSeconds(isSys: false);
+                    bool muxed = await MuxAudioIntoMp4Async(
+                        ffmpeg,
+                        _tempVideoPath,
+                        hasSys ? _tempSysWavPath : null,
+                        sysOffsetSec,
+                        hasMic ? _tempMicWavPath : null,
+                        micOffsetSec,
+                        finalPath);
                     if (!muxed)
                     {
                         File.Copy(_tempVideoPath, finalPath, overwrite: true);
@@ -471,6 +515,88 @@ namespace BoringNotchWin.Services
             }
         }
 
+        private void StartFfmpegStreamReaders(Process proc, Stopwatch videoSw, int fps)
+        {
+            // Drain stderr continuously so FFmpeg pipe buffer NEVER deadlocks on long recordings
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (!proc.StandardError.EndOfStream)
+                    {
+                        string? line = await proc.StandardError.ReadLineAsync();
+                        if (!string.IsNullOrWhiteSpace(line)) _lastFfmpegErr = line;
+                    }
+                }
+                catch { }
+            });
+
+            // Drain -progress pipe:1 on stdout and lock the EXACT wall-clock moment of Video PTS=0
+            // (eliminates NVIDIA NVENC / CUDA 0.5-1.2s cold-start A/V offset!)
+            _ = Task.Run(async () =>
+            {
+                long latestFrame = 0;
+                long latestOutTimeUs = -1;
+                bool locked = false;
+                try
+                {
+                    while (!proc.StandardOutput.EndOfStream)
+                    {
+                        string? line = await proc.StandardOutput.ReadLineAsync();
+                        if (string.IsNullOrEmpty(line)) continue;
+                        if (locked) continue;
+
+                        if (line.StartsWith("frame=", StringComparison.Ordinal))
+                        {
+                            if (long.TryParse(line.AsSpan(6).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long f))
+                                latestFrame = f;
+                        }
+                        else if (line.StartsWith("out_time_us=", StringComparison.Ordinal))
+                        {
+                            if (long.TryParse(line.AsSpan(12).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long us) && us >= 0)
+                                latestOutTimeUs = us;
+                        }
+                        else if (line.StartsWith("out_time_ms=", StringComparison.Ordinal) && latestOutTimeUs < 0)
+                        {
+                            // FFmpeg historical quirk: out_time_ms is actually microseconds in many builds
+                            if (long.TryParse(line.AsSpan(12).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long us) && us >= 0)
+                                latestOutTimeUs = us;
+                        }
+                        else if (line.StartsWith("progress=", StringComparison.Ordinal) && latestFrame >= 1)
+                        {
+                            double elapsed = videoSw.Elapsed.TotalSeconds;
+                            double mediaSec = latestOutTimeUs >= 0
+                                ? latestOutTimeUs / 1_000_000.0
+                                : Math.Max(0, (latestFrame - 1) / (double)Math.Max(1, fps));
+                            double origin = Math.Max(0, elapsed - mediaSec);
+                            lock (_syncClockLock)
+                            {
+                                if (double.IsNaN(_videoOriginSec))
+                                {
+                                    _videoOriginSec = origin;
+                                }
+                            }
+                            locked = true;
+                        }
+                    }
+                }
+                catch { }
+            });
+        }
+
+        private double ComputeAudioOffsetSeconds(bool isSys)
+        {
+            lock (_syncClockLock)
+            {
+                double audioOrigin = isSys ? _sysAudioOriginSec : _micAudioOriginSec;
+                if (double.IsNaN(_videoOriginSec) || double.IsNaN(audioOrigin))
+                    return 0.0;
+                // Positive offset: audio started earlier than video PTS=0 -> trim start of WAV (-ss)
+                // Negative offset: audio started later than video PTS=0 -> delay WAV (adelay)
+                return Math.Clamp(_videoOriginSec - audioOrigin, -5.0, 5.0);
+            }
+        }
+
         private string BuildCaptureArgs(Drawing.Rectangle? regionPx, int fps)
         {
             int primaryW = Math.Max(640, Win32Native.GetSystemMetrics(Win32Native.SM_CXSCREEN));
@@ -482,7 +608,7 @@ namespace BoringNotchWin.Services
             {
                 if (regionPx == null)
                 {
-                    return $"-filter_complex \"ddagrab=framerate={fps}:draw_mouse=1,hwdownload,format=bgra,scale=trunc(iw/2)*2:trunc(ih/2)*2,format={pixFmt}\"";
+                    return $"-filter_complex \"ddagrab=framerate={fps}:draw_mouse=1:dup_frames=1,hwdownload,format=bgra,setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2,format={pixFmt}\" -fps_mode cfr -r {fps}";
                 }
 
                 var r = regionPx.Value;
@@ -496,7 +622,7 @@ namespace BoringNotchWin.Services
                     int h = Math.Max(64, r.Height & ~1);
                     if (ox + w > primary.Width) w = (primary.Width - ox) & ~1;
                     if (oy + h > primary.Height) h = (primary.Height - oy) & ~1;
-                    return $"-filter_complex \"ddagrab=framerate={fps}:offset_x={ox}:offset_y={oy}:video_size={w}x{h}:draw_mouse=1,hwdownload,format=bgra,format={pixFmt}\"";
+                    return $"-filter_complex \"ddagrab=framerate={fps}:offset_x={ox}:offset_y={oy}:video_size={w}x{h}:draw_mouse=1:dup_frames=1,hwdownload,format=bgra,setpts=PTS-STARTPTS,format={pixFmt}\" -fps_mode cfr -r {fps}";
                 }
             }
 
@@ -507,21 +633,23 @@ namespace BoringNotchWin.Services
         {
             if (regionPx == null)
             {
-                return $"-f gdigrab -framerate {fps} -draw_mouse 1 -i desktop -vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2,format={pixFmt}\"";
+                return $"-f gdigrab -use_wallclock_as_timestamps 1 -framerate {fps} -draw_mouse 1 -i desktop -vf \"setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2,format={pixFmt}\" -fps_mode cfr -r {fps}";
             }
 
             var r = regionPx.Value;
             int w = Math.Max(64, r.Width & ~1);
             int h = Math.Max(64, r.Height & ~1);
-            return $"-f gdigrab -framerate {fps} -draw_mouse 1 -offset_x {r.Left} -offset_y {r.Top} -video_size {w}x{h} -i desktop -vf \"format={pixFmt}\"";
+            return $"-f gdigrab -use_wallclock_as_timestamps 1 -framerate {fps} -draw_mouse 1 -offset_x {r.Left} -offset_y {r.Top} -video_size {w}x{h} -i desktop -vf \"setpts=PTS-STARTPTS,format={pixFmt}\" -fps_mode cfr -r {fps}";
         }
 
         private string BuildEncoderArgs() => _detectedEncoder switch
         {
             "h264_amf" => "-c:v h264_amf -quality speed -rc cqp -qp_i 20 -qp_p 22 -pix_fmt yuv420p",
-            "h264_nvenc" => "-c:v h264_nvenc -preset p4 -rc vbr -cq 20 -b:v 0 -pix_fmt yuv420p",
-            "h264_qsv" => "-c:v h264_qsv -preset veryfast -global_quality 22 -pix_fmt nv12",
-            _ => "-c:v libx264 -preset ultrafast -crf 21 -pix_fmt yuv420p"
+            "h264_nvenc" => _nvencSupportsLowLatency
+                ? "-c:v h264_nvenc -preset p2 -tune ll -bf 0 -rc vbr -cq 20 -b:v 0 -pix_fmt yuv420p"
+                : "-c:v h264_nvenc -preset p4 -bf 0 -rc vbr -cq 20 -b:v 0 -pix_fmt yuv420p",
+            "h264_qsv" => "-c:v h264_qsv -preset veryfast -bf 0 -global_quality 22 -pix_fmt nv12",
+            _ => "-c:v libx264 -preset ultrafast -tune zerolatency -bf 0 -crf 21 -pix_fmt yuv420p"
         };
 
         private static void WriteZeroBytes(WaveFileWriter writer, long byteCount)
@@ -546,7 +674,20 @@ namespace BoringNotchWin.Services
                     var cap = new WasapiLoopbackCapture();
                     var wf = cap.WaveFormat;
                     var writer = new WaveFileWriter(_tempSysWavPath, wf);
+
+                    // OBS-style silent WASAPI render keepalive: keeps Windows audio engine pumping
+                    // hardware-clocked loopback packets continuously even during silent desktop scenes!
+                    try
+                    {
+                        var keepAlive = new WasapiOut(AudioClientShareMode.Shared, false, 100);
+                        keepAlive.Init(new SilentWaveProvider(wf));
+                        keepAlive.Play();
+                        _sysAudioKeepAlive = keepAlive;
+                    }
+                    catch { }
+
                     long writtenBytes = 0;
+                    double firstOriginSec = double.NaN;
                     int blockAlign = Math.Max(1, wf.BlockAlign);
                     int padThreshold = Math.Max(blockAlign, wf.AverageBytesPerSecond / 15);
                     cap.DataAvailable += (_, ev) =>
@@ -557,16 +698,31 @@ namespace BoringNotchWin.Services
                             if (_sysAudioWriter == null) return;
                             try
                             {
-                                long expectedEnd = (long)(videoClock.Elapsed.TotalSeconds * wf.AverageBytesPerSecond);
-                                long expectedStart = expectedEnd - ev.BytesRecorded;
-                                long gap = expectedStart - writtenBytes;
-                                if (gap > padThreshold)
+                                double nowSec = videoClock.Elapsed.TotalSeconds;
+                                double pktDurSec = ev.BytesRecorded / (double)Math.Max(1, wf.AverageBytesPerSecond);
+                                if (double.IsNaN(firstOriginSec))
                                 {
-                                    gap -= gap % blockAlign;
-                                    if (gap > 0)
+                                    firstOriginSec = Math.Max(0, nowSec - pktDurSec);
+                                    lock (_syncClockLock)
                                     {
-                                        WriteZeroBytes(_sysAudioWriter, gap);
-                                        writtenBytes += gap;
+                                        if (double.IsNaN(_sysAudioOriginSec))
+                                            _sysAudioOriginSec = firstOriginSec;
+                                    }
+                                }
+                                else
+                                {
+                                    // Safety net in case keepalive failed or audio device momentarily stalled
+                                    long expectedEnd = (long)(Math.Max(0, nowSec - firstOriginSec) * wf.AverageBytesPerSecond);
+                                    long expectedStart = expectedEnd - ev.BytesRecorded;
+                                    long gap = expectedStart - writtenBytes;
+                                    if (gap > padThreshold)
+                                    {
+                                        gap -= gap % blockAlign;
+                                        if (gap > 0)
+                                        {
+                                            WriteZeroBytes(_sysAudioWriter, gap);
+                                            writtenBytes += gap;
+                                        }
                                     }
                                 }
                                 _sysAudioWriter.Write(ev.Buffer, 0, ev.BytesRecorded);
@@ -590,6 +746,7 @@ namespace BoringNotchWin.Services
                     var wf = cap.WaveFormat;
                     var writer = new WaveFileWriter(_tempMicWavPath, wf);
                     long writtenBytes = 0;
+                    double firstOriginSec = double.NaN;
                     int blockAlign = Math.Max(1, wf.BlockAlign);
                     int padThreshold = Math.Max(blockAlign, wf.AverageBytesPerSecond / 10);
                     cap.DataAvailable += (_, ev) =>
@@ -600,16 +757,30 @@ namespace BoringNotchWin.Services
                             if (_micAudioWriter == null) return;
                             try
                             {
-                                long expectedEnd = (long)(videoClock.Elapsed.TotalSeconds * wf.AverageBytesPerSecond);
-                                long expectedStart = expectedEnd - ev.BytesRecorded;
-                                long gap = expectedStart - writtenBytes;
-                                if (gap > padThreshold)
+                                double nowSec = videoClock.Elapsed.TotalSeconds;
+                                double pktDurSec = ev.BytesRecorded / (double)Math.Max(1, wf.AverageBytesPerSecond);
+                                if (double.IsNaN(firstOriginSec))
                                 {
-                                    gap -= gap % blockAlign;
-                                    if (gap > 0)
+                                    firstOriginSec = Math.Max(0, nowSec - pktDurSec);
+                                    lock (_syncClockLock)
                                     {
-                                        WriteZeroBytes(_micAudioWriter, gap);
-                                        writtenBytes += gap;
+                                        if (double.IsNaN(_micAudioOriginSec))
+                                            _micAudioOriginSec = firstOriginSec;
+                                    }
+                                }
+                                else
+                                {
+                                    long expectedEnd = (long)(Math.Max(0, nowSec - firstOriginSec) * wf.AverageBytesPerSecond);
+                                    long expectedStart = expectedEnd - ev.BytesRecorded;
+                                    long gap = expectedStart - writtenBytes;
+                                    if (gap > padThreshold)
+                                    {
+                                        gap -= gap % blockAlign;
+                                        if (gap > 0)
+                                        {
+                                            WriteZeroBytes(_micAudioWriter, gap);
+                                            writtenBytes += gap;
+                                        }
                                     }
                                 }
                                 _micAudioWriter.Write(ev.Buffer, 0, ev.BytesRecorded);
@@ -630,7 +801,8 @@ namespace BoringNotchWin.Services
         {
             try { _sysAudioCap?.StopRecording(); } catch { }
             try { _micAudioCap?.StopRecording(); } catch { }
-            Thread.Sleep(120);
+            try { _sysAudioKeepAlive?.Stop(); } catch { }
+            Thread.Sleep(80);
 
             lock (_audioLock)
             {
@@ -640,23 +812,49 @@ namespace BoringNotchWin.Services
                 _micAudioWriter = null;
             }
 
+            try { _sysAudioKeepAlive?.Dispose(); } catch { }
+            _sysAudioKeepAlive = null;
             try { _sysAudioCap?.Dispose(); } catch { }
             _sysAudioCap = null;
             try { _micAudioCap?.Dispose(); } catch { }
             _micAudioCap = null;
         }
 
-        private static async Task<bool> MuxAudioIntoMp4Async(string ffmpeg, string rawVideo, string? sysWav, string? micWav, string outMp4)
+        private static async Task<bool> MuxAudioIntoMp4Async(
+            string ffmpeg,
+            string rawVideo,
+            string? sysWav,
+            double sysOffsetSec,
+            string? micWav,
+            double micOffsetSec,
+            string outMp4)
         {
+            static string TrimArg(double offsetSec) =>
+                offsetSec > 0.015 ? $"-ss {offsetSec.ToString("0.000", CultureInfo.InvariantCulture)} " : "";
+
+            static int DelayMs(double offsetSec) =>
+                offsetSec < -0.015 ? (int)Math.Round(-offsetSec * 1000.0) : 0;
+
             string args;
             if (!string.IsNullOrEmpty(sysWav) && !string.IsNullOrEmpty(micWav))
             {
-                args = $"-y -hide_banner -loglevel error -i \"{rawVideo}\" -i \"{sysWav}\" -i \"{micWav}\" -filter_complex \"[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0[aout]\" -map 0:v:0 -map \"[aout]\" -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart \"{outMp4}\"";
+                string sysTrim = TrimArg(sysOffsetSec);
+                string micTrim = TrimArg(micOffsetSec);
+                int sysDelay = DelayMs(sysOffsetSec);
+                int micDelay = DelayMs(micOffsetSec);
+                string f1 = sysDelay > 0 ? $"[1:a]adelay={sysDelay}:all=1[a1];" : "[1:a]anull[a1];";
+                string f2 = micDelay > 0 ? $"[2:a]adelay={micDelay}:all=1[a2];" : "[2:a]anull[a2];";
+                args = $"-y -hide_banner -loglevel error -i \"{rawVideo}\" {sysTrim}-i \"{sysWav}\" {micTrim}-i \"{micWav}\" -filter_complex \"{f1}{f2}[a1][a2]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]\" -map 0:v:0 -map \"[aout]\" -c:v copy -c:a aac -b:a 192k -avoid_negative_ts make_zero -shortest -movflags +faststart \"{outMp4}\"";
             }
             else
             {
-                string wav = !string.IsNullOrEmpty(sysWav) ? sysWav : micWav!;
-                args = $"-y -hide_banner -loglevel error -i \"{rawVideo}\" -i \"{wav}\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart \"{outMp4}\"";
+                bool useSys = !string.IsNullOrEmpty(sysWav);
+                string wav = useSys ? sysWav! : micWav!;
+                double offset = useSys ? sysOffsetSec : micOffsetSec;
+                string trim = TrimArg(offset);
+                int delay = DelayMs(offset);
+                string af = delay > 0 ? $"-af \"adelay={delay}:all=1\" " : "";
+                args = $"-y -hide_banner -loglevel error -i \"{rawVideo}\" {trim}-i \"{wav}\" -map 0:v:0 -map 1:a:0 -c:v copy {af}-c:a aac -b:a 192k -avoid_negative_ts make_zero -shortest -movflags +faststart \"{outMp4}\"";
             }
 
             try

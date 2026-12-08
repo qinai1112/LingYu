@@ -14,6 +14,7 @@ namespace BoringNotchWin.Services
         public const int IdScreenshot = 9002;
         public const int IdTranslate = 9003;
         public const int IdCenterWindow = 9004;
+        public const int IdPinWindow = 9005;
 
         public static readonly string[] ToggleNotchPresets =
         {
@@ -35,6 +36,11 @@ namespace BoringNotchWin.Services
             "Alt+Shift+C", "Ctrl+Alt+C", "Alt+C", "F2", "禁用"
         };
 
+        public static readonly string[] PinWindowPresets =
+        {
+            "Alt+Shift+T", "Ctrl+Alt+T", "Alt+P", "F3", "禁用"
+        };
+
         private IntPtr _hwnd;
         private readonly HashSet<int> _registeredIds = new();
 
@@ -42,6 +48,7 @@ namespace BoringNotchWin.Services
         public event Action? ScreenshotTriggered;
         public event Action? TranslateTriggered;
         public event Action? CenterWindowTriggered;
+        public event Action? PinWindowTriggered;
 
         public void Attach(IntPtr hwnd)
         {
@@ -59,6 +66,7 @@ namespace BoringNotchWin.Services
             TryRegister(IdScreenshot, s.HotkeyScreenshot);
             TryRegister(IdTranslate, s.HotkeyTranslate);
             TryRegister(IdCenterWindow, s.HotkeyCenterWindow);
+            TryRegister(IdPinWindow, s.HotkeyPinWindow);
         }
 
         public bool HandleHotkeyMessage(int hotkeyId)
@@ -76,6 +84,9 @@ namespace BoringNotchWin.Services
                     return true;
                 case IdCenterWindow:
                     CenterWindowTriggered?.Invoke();
+                    return true;
+                case IdPinWindow:
+                    PinWindowTriggered?.Invoke();
                     return true;
                 default:
                     return false;

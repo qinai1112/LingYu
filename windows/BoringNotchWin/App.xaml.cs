@@ -80,6 +80,12 @@ namespace BoringNotchWin
                 _tray = new TrayIconService();
                 _tray.ToggleNotchRequested += () => Dispatcher.Invoke(() => _notchWindow?.ToggleExpandedFromUser());
                 _tray.CenterWindowRequested += () => Dispatcher.Invoke(() => _notchWindow?.StartWindowCenterPicker());
+                _tray.PinWindowPickerRequested += () => Dispatcher.Invoke(() =>
+                {
+                    _notchWindow?.SetExpanded(false);
+                    WindowCenterService.Shared.StartPicker(startInPinMode: true);
+                });
+                _tray.UnpinAllWindowsRequested += () => Dispatcher.Invoke(() => WindowCenterService.Shared.UnpinAllTopmostWindows());
                 _tray.OpenSettingsRequested += () => Dispatcher.Invoke(() => ShowSettings(null));
                 _tray.DockPositionChanged += pos => Dispatcher.Invoke(() =>
                 {

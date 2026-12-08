@@ -78,5 +78,6 @@
     <Geometry x:Key="IconRipple">M12,9 A3,3 0 1 0 12,15 A3,3 0 1 0 12,9 Z M12,5 A7,7 0 1 0 12,19 A7,7 0 1 0 12,5 Z</Geometry>
     <Geometry x:Key="IconRegion">M4,9 L4,5 C4,4.45 4.45,4 5,4 L9,4 M15,4 L19,4 C19.55,4 20,4.45 20,5 L20,9 M20,15 L20,19 C20,19.55 19.55,20 19,20 L15,20 M9,20 L5,20 C4.45,20 4,19.55 4,19 L4,15</Geometry>
     <Geometry x:Key="IconCenterWindow">M3,5 C3,4.45 3.45,4 4,4 L20,4 C20.55,4 21,4.45 21,5 L21,19 C21,19.55 20.55,20 20,20 L4,20 C3.45,20 3,19.55 3,19 Z M8,8.5 L16,8.5 L16,15.5 L8,15.5 Z</Geometry>
+    <Geometry x:Key="IconPencil">M4,20 L8.2,19 L19.2,8 C19.8,7.4 19.8,6.4 19.2,5.8 L18.2,4.8 C17.6,4.2 16.6,4.2 16,4.8 L5,15.8 Z M14.2,6.6 L17.4,9.8</Geometry>
 
 </ResourceDictionary>

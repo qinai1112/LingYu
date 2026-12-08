@@ -8,8 +8,8 @@
 [Setup]
 AppId={{8D6B4A73-1C2E-4E9B-8A10-5F3C9B2E7A14}
 AppName=灵屿
-AppVerName=灵屿 4.2.1
-AppVersion=4.2.1
+AppVerName=灵屿 4.3.0
+AppVersion=4.3.0
 AppPublisher=灵屿 LingYu
 AppPublisherURL=https://github.com/qinai1112/LingYu
 DefaultDirName={autopf}\LingYu

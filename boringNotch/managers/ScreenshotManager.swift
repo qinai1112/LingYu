@@ -35,6 +35,7 @@ final class ScreenshotManager: ObservableObject {
     static let shared = ScreenshotManager()
 
     @Published private(set) var items: [ScreenshotItem] = []
+    @Published private(set) var thumbnailRevision: Int = 0
     @Published private(set) var isCapturing: Bool = false
     @Published private(set) var isTakingScreenshot: Bool = false
     @Published var latestIngestedItem: ScreenshotItem?
@@ -449,6 +450,20 @@ final class ScreenshotManager: ObservableObject {
 
     func openScreenshotsFolder() {
         NSWorkspace.shared.open(screenshotsDirectory)
+    }
+
+    func replaceScreenshotData(at url: URL, pngData: Data, updatedImage: NSImage) {
+        let dirPath = screenshotsDirectory.standardizedFileURL.path
+        let targetPath = url.standardizedFileURL.path
+        guard targetPath.hasPrefix(dirPath) else { return }
+        do {
+            try pngData.write(to: url, options: .atomic)
+            thumbnailCache.removeValue(forKey: url)
+            thumbnailCache[url] = updatedImage
+            thumbnailRevision &+= 1
+        } catch {
+            NSLog("⚠️ ScreenshotManager: failed to replace annotated screenshot: \(error)")
+        }
     }
 
     func delete(_ item: ScreenshotItem) {

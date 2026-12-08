@@ -136,6 +136,7 @@ namespace BoringNotchWin.Models
         public string HotkeyScreenshot { get; set; } = "Alt+A";
         public string HotkeyTranslate { get; set; } = "Alt+T";
         public string HotkeyCenterWindow { get; set; } = "Alt+Shift+C";
+        public string HotkeyPinWindow { get; set; } = "Alt+Shift+T";
     }
 
     public sealed class MusicTrackInfo : INotifyPropertyChanged

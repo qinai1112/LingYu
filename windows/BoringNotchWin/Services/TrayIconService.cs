@@ -68,6 +68,8 @@ namespace BoringNotchWin.Services
 
         public event Action? ToggleNotchRequested;
         public event Action? CenterWindowRequested;
+        public event Action? PinWindowPickerRequested;
+        public event Action? UnpinAllWindowsRequested;
         public event Action? OpenSettingsRequested;
         public event Action? ExitRequested;
         public event Action<DockPosition>? DockPositionChanged;
@@ -153,6 +155,14 @@ namespace BoringNotchWin.Services
             var centerItem = new MenuItem { Header = "点选窗口居中" };
             centerItem.Click += (_, _) => CenterWindowRequested?.Invoke();
             menu.Items.Add(centerItem);
+
+            var pinItem = new MenuItem { Header = "点选窗口置顶 (Always on Top)" };
+            pinItem.Click += (_, _) => PinWindowPickerRequested?.Invoke();
+            menu.Items.Add(pinItem);
+
+            var unpinAllItem = new MenuItem { Header = "取消所有窗口置顶" };
+            unpinAllItem.Click += (_, _) => UnpinAllWindowsRequested?.Invoke();
+            menu.Items.Add(unpinAllItem);
 
             var dockMenu = new MenuItem { Header = "顶部停靠位置" };
             var dockCenter = new MenuItem { Header = "居中（默认）" };

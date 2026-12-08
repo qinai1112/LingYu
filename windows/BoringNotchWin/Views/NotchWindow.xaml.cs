@@ -75,6 +75,7 @@ namespace BoringNotchWin.Views
             _hotkeys.ScreenshotTriggered += StartInteractiveScreenshot;
             _hotkeys.TranslateTriggered += () => _ = TriggerSelectionTranslateAsync();
             _hotkeys.CenterWindowTriggered += StartWindowCenterPicker;
+            _hotkeys.PinWindowTriggered += () => WindowCenterService.Shared.ToggleForegroundWindowTopmost();
 
             _hoverOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
             _hoverOpenTimer.Tick += (_, _) =>

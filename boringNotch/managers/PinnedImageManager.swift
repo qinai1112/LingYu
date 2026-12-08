@@ -63,6 +63,13 @@ final class PinnedImageManager: ObservableObject {
         }
     }
 
+    func refreshImageIfMatching(url: URL, newImage: NSImage) {
+        let targetPath = url.standardizedFileURL.path
+        for controller in controllers.values {
+            controller.refreshImageIfMatching(path: targetPath, newImage: newImage)
+        }
+    }
+
     private func removeController(id: UUID) {
         controllers.removeValue(forKey: id)
         pinnedCount = controllers.count
@@ -174,6 +181,10 @@ private final class PinnedImageWindowController: NSObject {
         panel.close()
     }
 
+    func refreshImageIfMatching(path: String, newImage: NSImage) {
+        contentView.refreshImageIfMatching(path: path, newImage: newImage)
+    }
+
     private static func logicalImageSize(for image: NSImage, backingScale: CGFloat) -> NSSize {
         if let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
             let divisor = max(backingScale, 1.0)
@@ -247,7 +258,7 @@ private final class PinnedImagePanel: NSPanel {
 // MARK: - AppKit Interactive Pin View
 
 private final class PinnedImageContentView: NSView {
-    private let image: NSImage
+    private var image: NSImage
     private let sourceURL: URL?
     private let baseSize: NSSize
     private var currentScale: CGFloat
@@ -454,6 +465,13 @@ private final class PinnedImageContentView: NSView {
         applyScale(1.0)
     }
 
+    func refreshImageIfMatching(path: String, newImage: NSImage) {
+        guard let src = sourceURL, src.standardizedFileURL.path == path else { return }
+        image = newImage
+        imageView.image = newImage
+        showHUD("已更新标注")
+    }
+
     func copyImageToPasteboard() {
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -490,6 +508,7 @@ private final class PinnedImageContentView: NSView {
         menu.addItem(makeMenuItem("还原原始大小 (100%)", action: #selector(handleResetScale)))
 
         if sourceURL != nil {
+            menu.addItem(makeMenuItem("标注 / 打码", action: #selector(handleAnnotate)))
             menu.addItem(makeMenuItem("提取文字（OCR 复制）", action: #selector(handleExtractText)))
             menu.addItem(makeMenuItem("识图翻译", action: #selector(handleOCRTranslate)))
             menu.addItem(makeMenuItem("一键抠图（去背景）", action: #selector(handleRemoveBackground)))
@@ -532,6 +551,11 @@ private final class PinnedImageContentView: NSView {
         currentOpacity = CGFloat(sender.tag) / 100.0
         window?.alphaValue = currentOpacity
         showHUD("透明 \(sender.tag)%")
+    }
+
+    @objc private func handleAnnotate() {
+        guard let url = sourceURL else { return }
+        ScreenshotAnnotationManager.shared.openAnnotator(for: url)
     }
 
     @objc private func handleExtractText() {

@@ -267,6 +267,7 @@ private struct ScreenshotCardView: View {
                 item: item,
                 thumbnail: thumbnail,
                 onTap: onQuickLook,
+                onAnnotate: performAnnotate,
                 onPin: performPinToScreen,
                 onExtractText: performExtractText,
                 onRemoveBackground: performRemoveBackground,
@@ -303,7 +304,13 @@ private struct ScreenshotCardView: View {
 
                     Spacer()
 
-                    HStack(spacing: 3) {
+                    HStack(spacing: 2) {
+                        actionPill(
+                            icon: "pencil.tip.crop.circle",
+                            tint: .green,
+                            help: "极简标注 / 打码（矩形、箭头、马赛克、序号）",
+                            action: performAnnotate
+                        )
                         actionPill(
                             icon: "pin.fill",
                             tint: .orange,
@@ -335,7 +342,7 @@ private struct ScreenshotCardView: View {
                             action: presentToolsMenu
                         )
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 5)
                     .padding(.vertical, 4)
                     .background(
                         Capsule()
@@ -353,7 +360,7 @@ private struct ScreenshotCardView: View {
         .onHover { hovering in
             isHovering = hovering
         }
-        .task(id: item.url) {
+        .task(id: "\(item.url.path)#\(manager.thumbnailRevision)") {
             if let cached = manager.thumbnail(for: item) {
                 thumbnail = cached
             } else {
@@ -365,13 +372,17 @@ private struct ScreenshotCardView: View {
     private func actionPill(icon: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 22, height: 18)
+                .frame(width: 20, height: 18)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)
+    }
+
+    private func performAnnotate() {
+        ScreenshotAnnotationManager.shared.openAnnotator(for: item.url)
     }
 
     private func performPinToScreen() {
@@ -464,6 +475,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
     let item: ScreenshotItem
     let thumbnail: NSImage?
     let onTap: () -> Void
+    let onAnnotate: () -> Void
     let onPin: () -> Void
     let onExtractText: () -> Void
     let onRemoveBackground: () -> Void
@@ -491,6 +503,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         view.item = item
         view.thumbnail = thumbnail
         view.onTap = onTap
+        view.onAnnotate = onAnnotate
         view.onPin = onPin
         view.onExtractText = onExtractText
         view.onRemoveBackground = onRemoveBackground
@@ -509,6 +522,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         var item: ScreenshotItem!
         var thumbnail: NSImage?
         var onTap: (() -> Void)?
+        var onAnnotate: (() -> Void)?
         var onPin: (() -> Void)?
         var onExtractText: (() -> Void)?
         var onRemoveBackground: (() -> Void)?
@@ -557,6 +571,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
 
         override func rightMouseDown(with event: NSEvent) {
             let menu = NSMenu()
+            menu.addItem(makeItem(title: "标注 / 打码", action: #selector(handleAnnotate)))
             menu.addItem(makeItem(title: "钉在屏幕上（贴图）", action: #selector(handlePin)))
             menu.addItem(makeItem(title: "提取文字（OCR 复制）", action: #selector(handleExtractText)))
             menu.addItem(makeItem(title: "识图翻译", action: #selector(handleTranslate)))
@@ -590,6 +605,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
             return menuItem
         }
 
+        @objc private func handleAnnotate() { onAnnotate?() }
         @objc private func handlePin() { onPin?() }
         @objc private func handleExtractText() { onExtractText?() }
         @objc private func handleRemoveBackground() { onRemoveBackground?() }

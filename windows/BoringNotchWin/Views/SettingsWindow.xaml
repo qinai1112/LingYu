@@ -859,10 +859,18 @@
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
                                 <StackPanel Margin="0,0,160,0">
-                                    <TextBlock Text="点选窗口一键居中" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="呼出选窗高亮框，单击居中窗口；按住 Shift 点击调整至舒适大小并居中" Style="{StaticResource RowSubtitle}"/>
+                                    <TextBlock Text="点选窗口居中 / 置顶" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="呼出选窗高亮框，单击居中、Shift+点击调适大小、Ctrl+点击或切置顶模式钉住窗口" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <ComboBox x:Name="HotkeyCenterWindowCombo" Style="{StaticResource NotchComboBox}" Width="148" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,160,0">
+                                    <TextBlock Text="一键置顶当前窗口（Always on Top）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="直接将当前焦点应用窗口置顶或取消置顶，零全局钩子、兼容所有游戏" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="HotkeyPinWindowCombo" Style="{StaticResource NotchComboBox}" Width="148" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged"/>
                             </Grid>
                         </StackPanel>
                     </Border>

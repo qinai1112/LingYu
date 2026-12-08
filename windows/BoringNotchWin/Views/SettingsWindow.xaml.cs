@@ -95,6 +95,7 @@ namespace BoringNotchWin.Views
             foreach (string item in GlobalHotkeyService.ScreenshotPresets) HotkeyScreenshotCombo.Items.Add(item);
             foreach (string item in GlobalHotkeyService.TranslatePresets) HotkeyTranslateCombo.Items.Add(item);
             foreach (string item in GlobalHotkeyService.CenterWindowPresets) HotkeyCenterWindowCombo.Items.Add(item);
+            foreach (string item in GlobalHotkeyService.PinWindowPresets) HotkeyPinWindowCombo.Items.Add(item);
             _isLoading = false;
         }
 
@@ -218,6 +219,7 @@ namespace BoringNotchWin.Views
             SelectStringItem(HotkeyScreenshotCombo, s.HotkeyScreenshot);
             SelectStringItem(HotkeyTranslateCombo, s.HotkeyTranslate);
             SelectStringItem(HotkeyCenterWindowCombo, s.HotkeyCenterWindow);
+            SelectStringItem(HotkeyPinWindowCombo, s.HotkeyPinWindow);
 
             // About & Updates
             string ver = UpdateCheckerService.Shared.CurrentVersion;
@@ -425,6 +427,7 @@ namespace BoringNotchWin.Views
             if (HotkeyScreenshotCombo.SelectedItem is string hkShot) s.HotkeyScreenshot = hkShot;
             if (HotkeyTranslateCombo.SelectedItem is string hkTrans) s.HotkeyTranslate = hkTrans;
             if (HotkeyCenterWindowCombo.SelectedItem is string hkCenter) s.HotkeyCenterWindow = hkCenter;
+            if (HotkeyPinWindowCombo.SelectedItem is string hkPin) s.HotkeyPinWindow = hkPin;
 
             // Updates
             s.AutoCheckUpdates = AutoCheckUpdatesToggle.IsChecked == true;

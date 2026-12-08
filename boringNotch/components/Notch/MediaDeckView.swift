@@ -18,6 +18,64 @@ struct MediaDeckView: View {
     @ObservedObject var kvm = KvmManager.shared
     @Default(.kvmEnabled) var kvmEnabled
     @Default(.kvmLinkDisplaySwitch) var kvmLinkDisplaySwitch
+    @State private var selectedKvmPeerId: String = ""
+
+    private struct DeckKvmPeerEntry: Identifiable {
+        let id: String
+        let deviceName: String
+        let isPaired: Bool
+        let isOnline: Bool
+        let trusted: KvmTrustedPeer?
+        let discovered: KvmDiscoveredPeer?
+    }
+
+    private var allKvmPeerEntries: [DeckKvmPeerEntry] {
+        var list: [DeckKvmPeerEntry] = []
+        let pref = Defaults[.kvmPreferredPeerId]
+        let sortedTrusted = kvm.trustedPeers.sorted { a, b in
+            if a.peerId == pref && b.peerId != pref { return true }
+            if b.peerId == pref && a.peerId != pref { return false }
+            let aOn = kvm.isPeerOnline(a.peerId)
+            let bOn = kvm.isPeerOnline(b.peerId)
+            if aOn != bOn { return aOn }
+            return a.deviceName.localizedCaseInsensitiveCompare(b.deviceName) == .orderedAscending
+        }
+        for tp in sortedTrusted {
+            list.append(DeckKvmPeerEntry(
+                id: tp.peerId,
+                deviceName: tp.deviceName,
+                isPaired: true,
+                isOnline: kvm.isPeerOnline(tp.peerId),
+                trusted: tp,
+                discovered: kvm.discoveredPeers.first(where: { $0.peerId == tp.peerId })
+            ))
+        }
+        let unpaired = kvm.discoveredPeers
+            .filter { !kvm.isPeerTrusted($0.peerId) }
+            .sorted { $0.deviceName.localizedCaseInsensitiveCompare($1.deviceName) == .orderedAscending }
+        for up in unpaired {
+            list.append(DeckKvmPeerEntry(
+                id: up.peerId,
+                deviceName: up.deviceName,
+                isPaired: false,
+                isOnline: true,
+                trusted: nil,
+                discovered: up
+            ))
+        }
+        return list
+    }
+
+    private var activeKvmSelection: DeckKvmPeerEntry? {
+        let entries = allKvmPeerEntries
+        if !selectedKvmPeerId.isEmpty, let matched = entries.first(where: { $0.id == selectedKvmPeerId }) {
+            return matched
+        }
+        if let primary = kvm.primaryTargetPeer, let matched = entries.first(where: { $0.id == primary.peerId }) {
+            return matched
+        }
+        return entries.first
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -48,7 +106,7 @@ struct MediaDeckView: View {
     // MARK: - Left Pane: External Display DDC / Gamma / Keep-Awake
 
     private var displayPane: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 5) {
             // Header: Display Name + DDC/Soft badge + Night + KeepAwake
             HStack(spacing: 5) {
                 Image(systemName: "display")
@@ -176,88 +234,137 @@ struct MediaDeckView: View {
 
             Spacer(minLength: 0)
 
-            // Cross-Device KVM Quick Control Strip
+            // Cross-Device KVM Multi-Peer Quick Control Block
             if kvmEnabled {
-                HStack(spacing: 5) {
-                    let target = kvm.primaryTargetPeer
-                    let online = target.map { kvm.isPeerOnline($0.peerId) } ?? false
-                    let firstUnpaired = kvm.discoveredPeers.first { !kvm.isPeerTrusted($0.peerId) }
+                let entries = allKvmPeerEntries
+                let selected = activeKvmSelection
 
-                    Circle()
-                        .fill(
-                            kvm.isControllingRemote ? Color.green :
-                            (kvm.isBeingControlled ? Color.cyan :
-                             (online ? Color.green.opacity(0.85) : (firstUnpaired != nil ? Color.orange : Color.gray.opacity(0.45))))
-                        )
-                        .frame(width: 6, height: 6)
-
-                    Text(kvmStatusShortLabel(target: target, unpaired: firstUnpaired))
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.82))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer(minLength: 2)
-
-                    if let unpaired = firstUnpaired, target == nil {
-                        Button {
-                            kvm.pairWithPeer(unpaired)
-                        } label: {
-                            Text("配对")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.orange)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2.5)
-                                .background(Capsule().fill(Color.orange.opacity(0.18)))
+                VStack(alignment: .leading, spacing: 4) {
+                    if !kvm.isActiveSession && entries.count >= 2 {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 4) {
+                                ForEach(entries) { entry in
+                                    let isSel = (selected?.id == entry.id)
+                                    Button {
+                                        selectedKvmPeerId = entry.id
+                                        if entry.isPaired {
+                                            Defaults[.kvmPreferredPeerId] = entry.id
+                                        }
+                                    } label: {
+                                        HStack(spacing: 3.5) {
+                                            Circle()
+                                                .fill(entry.isPaired ? (entry.isOnline ? Color.green : Color.gray.opacity(0.6)) : Color.orange)
+                                                .frame(width: 5, height: 5)
+                                            Text(entry.isPaired ? entry.deviceName : "\(entry.deviceName) · 未配")
+                                                .font(.system(size: 8.8, weight: isSel ? .semibold : .medium))
+                                                .lineLimit(1)
+                                        }
+                                        .foregroundStyle(isSel ? .white : (entry.isPaired ? .white.opacity(0.75) : .orange.opacity(0.92)))
+                                        .padding(.horizontal, 6.5)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            Capsule().fill(
+                                                isSel
+                                                ? (entry.isPaired ? Color.cyan.opacity(0.28) : Color.orange.opacity(0.28))
+                                                : Color.white.opacity(0.07)
+                                            )
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(
+                                                isSel
+                                                ? (entry.isPaired ? Color.cyan.opacity(0.65) : Color.orange.opacity(0.65))
+                                                : Color.clear,
+                                                lineWidth: 0.7
+                                            )
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(entry.isPaired ? "选择已配对设备：\(entry.deviceName)" : "选择未配对设备：\(entry.deviceName)（点下方配对）")
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .help("与 \(unpaired.deviceName) 配对建立跨机键鼠连接")
-                    } else if kvm.isActiveSession {
-                        Button {
-                            kvm.releaseControlOnly()
-                        } label: {
-                            Text(kvm.isControllingRemote ? "归还" : "释放")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2.5)
-                                .background(Capsule().fill(Color.green.opacity(0.75)))
-                        }
-                        .buttonStyle(.plain)
-                        .help(kvm.isControllingRemote ? "立即归还本机键鼠（也可连按 3 次 Esc）" : "释放对方对本机的键鼠控制")
-                    } else if target != nil {
-                        Button {
-                            kvm.startPrimaryControl()
-                        } label: {
-                            Text("接管")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.green)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2.5)
-                                .background(Capsule().fill(Color.green.opacity(0.18)))
-                        }
-                        .buttonStyle(.plain)
-                        .help(kvmLinkDisplaySwitch ? "用本机键鼠接管对方（同时自动切换显示器信号源）" : "用本机键鼠接管对方电脑（仅切键鼠）")
+                        .scrollIndicators(.never)
+                        .frame(height: 18)
                     }
 
-                    // Auto-link display switch toggle
-                    Button {
-                        kvmLinkDisplaySwitch.toggle()
-                        kvm.syncConfigToEngine()
-                    } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: kvmLinkDisplaySwitch ? "link" : "link.badge.plus")
-                                .font(.system(size: 8.5, weight: .bold))
-                            Text("联动")
-                                .font(.system(size: 8.5, weight: .semibold))
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(
+                                kvm.isControllingRemote ? Color.green :
+                                (kvm.isBeingControlled ? Color.cyan :
+                                 (selected == nil ? Color.gray.opacity(0.45) :
+                                  (selected!.isPaired ? (selected!.isOnline ? Color.green.opacity(0.85) : Color.gray.opacity(0.5)) : Color.orange)))
+                            )
+                            .frame(width: 6, height: 6)
+
+                        Text(kvmStatusShortLabel(selected: selected))
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 2)
+
+                        if kvm.isActiveSession {
+                            Button {
+                                kvm.releaseControlOnly()
+                            } label: {
+                                Text(kvm.isControllingRemote ? "归还" : "释放")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2.5)
+                                    .background(Capsule().fill(Color.green.opacity(0.75)))
+                            }
+                            .buttonStyle(.plain)
+                            .help(kvm.isControllingRemote ? "立即归还本机键鼠（也可连按 3 次 Esc）" : "释放对方对本机的键鼠控制")
+                        } else if let sel = selected, let tp = sel.trusted {
+                            Button {
+                                kvm.startControlling(trustedPeer: tp, waitForBoot: !sel.isOnline, switchDisplayIfLinked: true)
+                            } label: {
+                                Text("接管")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.green)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2.5)
+                                    .background(Capsule().fill(Color.green.opacity(0.18)))
+                            }
+                            .buttonStyle(.plain)
+                            .help(kvmLinkDisplaySwitch ? "用本机键鼠接管 \(tp.deviceName)（同时自动切换显示器信号源）" : "用本机键鼠接管 \(tp.deviceName)（仅切键鼠）")
+                        } else if let sel = selected, let up = sel.discovered {
+                            Button {
+                                kvm.pairWithPeer(up)
+                            } label: {
+                                Text("配对")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2.5)
+                                    .background(Capsule().fill(Color.orange.opacity(0.18)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("与 \(up.deviceName) 配对建立跨机键鼠连接")
                         }
-                        .foregroundStyle(kvmLinkDisplaySwitch ? .cyan : .gray)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(kvmLinkDisplaySwitch ? Color.cyan.opacity(0.18) : Color.white.opacity(0.06)))
+
+                        // Auto-link display switch toggle
+                        Button {
+                            kvmLinkDisplaySwitch.toggle()
+                            kvm.syncConfigToEngine()
+                        } label: {
+                            HStack(spacing: 2) {
+                                Image(systemName: kvmLinkDisplaySwitch ? "link" : "link.badge.plus")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("联动")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                            }
+                            .foregroundStyle(kvmLinkDisplaySwitch ? .cyan : .gray)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(kvmLinkDisplaySwitch ? Color.cyan.opacity(0.18) : Color.white.opacity(0.06)))
+                        }
+                        .buttonStyle(.plain)
+                        .help(kvmLinkDisplaySwitch ? "接管/释放键鼠时自动同步切换信号源（单独点信号源不会触发接管）" : "开启：接管/释放键鼠时自动切换显示器信号源")
                     }
-                    .buttonStyle(.plain)
-                    .help(kvmLinkDisplaySwitch ? "接管/释放键鼠时自动同步切换信号源（单独点信号源不会触发接管）" : "开启：接管/释放键鼠时自动切换显示器信号源")
                 }
             }
 
@@ -450,7 +557,7 @@ struct MediaDeckView: View {
         .padding(.vertical, 4)
     }
 
-    private func kvmStatusShortLabel(target: KvmTrustedPeer?, unpaired: KvmDiscoveredPeer?) -> String {
+    private func kvmStatusShortLabel(selected: DeckKvmPeerEntry?) -> String {
         switch kvm.phase {
         case .controlling(_, let name):
             return "正控 \(name)"
@@ -459,14 +566,13 @@ struct MediaDeckView: View {
         case .controlledBy(_, let name):
             return "\(name) 控中"
         case .idle:
-            if let target {
-                let online = kvm.isPeerOnline(target.peerId)
-                return online ? "键鼠 · \(target.deviceName)" : "\(target.deviceName) (离线)"
+            guard let sel = selected else {
+                return "跨机键鼠 · 待发现"
             }
-            if let unpaired {
-                return "发现 \(unpaired.deviceName)"
+            if sel.isPaired {
+                return sel.isOnline ? "键鼠 · \(sel.deviceName)" : "\(sel.deviceName) (离线)"
             }
-            return "跨机键鼠 · 待发现"
+            return "未配对 · \(sel.deviceName)"
         }
     }
 

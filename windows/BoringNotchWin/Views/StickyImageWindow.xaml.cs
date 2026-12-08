@@ -50,6 +50,10 @@ namespace BoringNotchWin.Views
             copyItem.Click += (_, _) => CopyImageAndFlash();
             menu.Items.Add(copyItem);
 
+            var annotateItem = new MenuItem { Header = "标注 / 打码" };
+            annotateItem.Click += (_, _) => ScreenshotService.Shared.OpenAnnotator(_imagePath);
+            menu.Items.Add(annotateItem);
+
             var ocrItem = new MenuItem { Header = "离线识别文字 (OCR 复制)" };
             ocrItem.Click += async (_, _) =>
             {
@@ -151,6 +155,27 @@ namespace BoringNotchWin.Views
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Escape) Close();
+        }
+
+        public void RefreshIfPathMatches(string updatedPath)
+        {
+            if (!string.Equals(_imagePath, updatedPath, StringComparison.OrdinalIgnoreCase)) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    if (!File.Exists(_imagePath)) return;
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+                    bmp.UriSource = new Uri(_imagePath);
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    PinImage.Source = bmp;
+                }
+                catch { }
+            });
         }
 
         private void OnCloseClick(object sender, RoutedEventArgs e) => Close();

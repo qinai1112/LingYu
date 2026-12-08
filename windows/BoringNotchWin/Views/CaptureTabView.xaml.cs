@@ -137,7 +137,7 @@ namespace BoringNotchWin.Views
             var captured = item;
             var card = new Border
             {
-                Width = 154,
+                Width = 162,
                 Height = 102,
                 Margin = new Thickness(0, 0, 10, 0),
                 CornerRadius = new CornerRadius(12),
@@ -190,7 +190,7 @@ namespace BoringNotchWin.Views
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 0, 0, 6),
-                Padding = new Thickness(5, 2.5, 5, 2.5),
+                Padding = new Thickness(4, 2.5, 4, 2.5),
                 CornerRadius = new CornerRadius(10),
                 Background = new SolidColorBrush(Color.FromArgb(215, 0, 0, 0)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)),
@@ -198,8 +198,11 @@ namespace BoringNotchWin.Views
             };
 
             var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(MakeCardIcon("IconPencil", Color.FromRgb(74, 222, 128), "极简标注 / 打码（矩形、箭头、马赛克、序号）",
+                () => ScreenshotService.Shared.OpenAnnotator(captured.FilePath), width: 20));
+
             row.Children.Add(MakeCardIcon("IconPin", Color.FromRgb(251, 146, 60), "钉在屏幕上（悬浮贴图）",
-                () => ScreenshotService.Shared.PinImageToScreen(captured.FilePath)));
+                () => ScreenshotService.Shared.PinImageToScreen(captured.FilePath), width: 20));
 
             row.Children.Add(MakeCardIcon("IconOcr", Color.FromRgb(56, 189, 248), "纯文字提取（Windows 离线 OCR 复制）", async () =>
             {
@@ -214,16 +217,16 @@ namespace BoringNotchWin.Views
                 {
                     ShowStatus(res);
                 }
-            }));
+            }, width: 20));
 
             row.Children.Add(MakeCardIcon("IconTranslate", Color.FromRgb(125, 211, 252), "识别图中文字并翻译",
-                () => OcrTranslateRequested?.Invoke(captured.FilePath)));
+                () => OcrTranslateRequested?.Invoke(captured.FilePath), width: 20));
 
             row.Children.Add(MakeCardIcon("IconCopy", Colors.White, "复制图片", () =>
             {
                 ScreenshotService.Shared.CopyToClipboard(captured);
                 ShowStatus("已复制图片到剪贴板");
-            }));
+            }, width: 20));
 
             row.Children.Add(MakeCardIcon("IconQr", Color.FromRgb(192, 132, 252), "识别图中二维码", () =>
             {
@@ -237,10 +240,10 @@ namespace BoringNotchWin.Views
                 {
                     ShowStatus(res);
                 }
-            }));
+            }, width: 20));
 
             row.Children.Add(MakeCardIcon("IconFolder", Color.FromArgb(220, 255, 255, 255), "另存原图到桌面",
-                () => ScreenshotService.Shared.SaveToDesktop(captured)));
+                () => ScreenshotService.Shared.SaveToDesktop(captured), width: 20));
 
             actionCapsule.Child = row;
             overlay.Children.Add(actionCapsule);
@@ -268,6 +271,29 @@ namespace BoringNotchWin.Views
                 _dragStartPoint = ev.GetPosition(this);
                 _dragCandidatePath = captured.FilePath;
             };
+
+            var ctxMenu = new ContextMenu();
+            var annotateMenu = new MenuItem { Header = "标注 / 打码" };
+            annotateMenu.Click += (_, _) => ScreenshotService.Shared.OpenAnnotator(captured.FilePath);
+            ctxMenu.Items.Add(annotateMenu);
+            var pinMenu = new MenuItem { Header = "钉在屏幕上（悬浮贴图）" };
+            pinMenu.Click += (_, _) => ScreenshotService.Shared.PinImageToScreen(captured.FilePath);
+            ctxMenu.Items.Add(pinMenu);
+            var copyMenu = new MenuItem { Header = "复制图片" };
+            copyMenu.Click += (_, _) =>
+            {
+                ScreenshotService.Shared.CopyToClipboard(captured);
+                ShowStatus("已复制图片到剪贴板");
+            };
+            ctxMenu.Items.Add(copyMenu);
+            var saveMenu = new MenuItem { Header = "另存原图到桌面" };
+            saveMenu.Click += (_, _) => ScreenshotService.Shared.SaveToDesktop(captured);
+            ctxMenu.Items.Add(saveMenu);
+            ctxMenu.Items.Add(new Separator());
+            var delMenu = new MenuItem { Header = "删除截图" };
+            delMenu.Click += (_, _) => ScreenshotService.Shared.Delete(captured);
+            ctxMenu.Items.Add(delMenu);
+            card.ContextMenu = ctxMenu;
 
             card.MouseMove += (_, ev) =>
             {
@@ -526,15 +552,15 @@ namespace BoringNotchWin.Views
             return card;
         }
 
-        private Button MakeCardIcon(string iconKey, Color tint, string tooltip, Action onClick)
+        private Button MakeCardIcon(string iconKey, Color tint, string tooltip, Action onClick, double width = 24)
         {
             var btn = new Button
             {
                 Style = (Style)FindResource("NotchCircleButton"),
-                Width = 24,
+                Width = width,
                 Height = 19,
                 Background = Brushes.Transparent,
-                Margin = new Thickness(1, 0, 1, 0),
+                Margin = new Thickness(0.5, 0, 0.5, 0),
                 ToolTip = tooltip,
                 Content = new Path
                 {

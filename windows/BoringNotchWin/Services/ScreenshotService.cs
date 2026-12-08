@@ -177,6 +177,65 @@ namespace BoringNotchWin.Services
             catch { }
         }
 
+        public void OpenAnnotator(string imagePath)
+        {
+            if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return;
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    var win = new ScreenshotAnnotatorWindow(imagePath);
+                    win.Show();
+                    win.Activate();
+                }
+                catch (Exception ex)
+                {
+                    StatusToast?.Invoke($"无法打开标注窗口：{ex.Message}");
+                }
+            });
+        }
+
+        public void NotifyToast(string message) => StatusToast?.Invoke(message);
+
+        public bool ReplaceScreenshotBitmap(string targetPath, Drawing.Bitmap updatedBitmap)
+        {
+            if (string.IsNullOrWhiteSpace(targetPath)) return false;
+            try
+            {
+                string fullTarget = Path.GetFullPath(targetPath);
+                string fullDir = Path.GetFullPath(ScreenshotsDirectory);
+                bool insideGallery = fullTarget.StartsWith(fullDir, StringComparison.OrdinalIgnoreCase);
+
+                if (insideGallery)
+                {
+                    string tmp = fullTarget + ".tmp.png";
+                    updatedBitmap.Save(tmp, DrawingImaging.ImageFormat.Png);
+                    File.Move(tmp, fullTarget, overwrite: true);
+
+                    var rebuilt = BuildItem(fullTarget);
+                    if (rebuilt != null)
+                    {
+                        int idx = _items.FindIndex(i => string.Equals(i.FilePath, fullTarget, StringComparison.OrdinalIgnoreCase));
+                        if (idx >= 0) _items[idx] = rebuilt;
+                        else _items.Insert(0, rebuilt);
+                        ItemsChanged?.Invoke();
+                    }
+
+                    foreach (var pin in _pinnedWindows.ToList())
+                    {
+                        pin.RefreshIfPathMatches(fullTarget);
+                    }
+                }
+
+                StatusToast?.Invoke("已复制标注图片到剪贴板");
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public void CloseAllPins()
         {
             foreach (var win in _pinnedWindows.ToList())

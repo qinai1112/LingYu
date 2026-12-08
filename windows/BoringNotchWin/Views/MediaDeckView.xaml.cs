@@ -22,6 +22,15 @@ namespace BoringNotchWin.Views
         private bool _draggingMaster;
         private string? _draggingAppKey;
         private bool _isRefreshing;
+        private string _selectedKvmPeerId = "";
+
+        private sealed record DeckKvmEntry(
+            string PeerId,
+            string DeviceName,
+            bool IsPaired,
+            bool IsOnline,
+            KvmTrustedPeerRecord? Trusted,
+            KvmDiscoveredPeerRecord? Discovered);
 
         public MediaDeckView()
         {
@@ -180,6 +189,50 @@ namespace BoringNotchWin.Views
             RenderKvmStrip();
         }
 
+        private System.Collections.Generic.List<DeckKvmEntry> BuildKvmEntries()
+        {
+            var kvm = KvmService.Shared;
+            var cfg = kvm.Config;
+            string pref = cfg.PreferredPeerId ?? "";
+            var discoveredList = kvm.DiscoveredPeers;
+            var result = new System.Collections.Generic.List<DeckKvmEntry>();
+
+            var sortedTrusted = cfg.TrustedPeers.Values
+                .OrderByDescending(p => string.Equals(p.PeerId, pref, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(p => kvm.IsPeerOnline(p.PeerId))
+                .ThenBy(p => p.DeviceName, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var tp in sortedTrusted)
+            {
+                var disc = discoveredList.FirstOrDefault(d => string.Equals(d.PeerId, tp.PeerId, StringComparison.OrdinalIgnoreCase));
+                result.Add(new DeckKvmEntry(tp.PeerId, tp.DeviceName, true, kvm.IsPeerOnline(tp.PeerId), tp, disc));
+            }
+
+            foreach (var up in discoveredList
+                         .Where(d => !kvm.IsPeerTrusted(d.PeerId))
+                         .OrderBy(d => d.DeviceName, StringComparer.OrdinalIgnoreCase))
+            {
+                result.Add(new DeckKvmEntry(up.PeerId, up.DeviceName, false, true, null, up));
+            }
+            return result;
+        }
+
+        private DeckKvmEntry? ResolveSelectedKvmEntry(System.Collections.Generic.List<DeckKvmEntry> entries)
+        {
+            if (!string.IsNullOrWhiteSpace(_selectedKvmPeerId))
+            {
+                var matched = entries.FirstOrDefault(e => string.Equals(e.PeerId, _selectedKvmPeerId, StringComparison.OrdinalIgnoreCase));
+                if (matched != null) return matched;
+            }
+            var primary = KvmService.Shared.PrimaryTargetPeer;
+            if (primary != null)
+            {
+                var matched = entries.FirstOrDefault(e => string.Equals(e.PeerId, primary.PeerId, StringComparison.OrdinalIgnoreCase));
+                if (matched != null) return matched;
+            }
+            return entries.FirstOrDefault();
+        }
+
         private void RenderKvmStrip()
         {
             var kvm = KvmService.Shared;
@@ -187,9 +240,79 @@ namespace BoringNotchWin.Views
             KvmStripRow.Visibility = cfg.Enabled ? Visibility.Visible : Visibility.Collapsed;
             if (!cfg.Enabled) return;
 
-            var target = kvm.PrimaryTargetPeer;
-            bool targetOnline = target != null && kvm.IsPeerOnline(target.PeerId);
-            var unpaired = kvm.DiscoveredPeers.FirstOrDefault(p => !kvm.IsPeerTrusted(p.PeerId));
+            var entries = BuildKvmEntries();
+            var selected = ResolveSelectedKvmEntry(entries);
+
+            // Show multi-peer horizontal selector whenever >= 2 LAN peers exist (paired + unpaired roommates!)
+            if (!kvm.IsActiveSession && entries.Count >= 2)
+            {
+                KvmPeersScroll.Visibility = Visibility.Visible;
+                KvmPeersPanel.Children.Clear();
+                foreach (var entry in entries)
+                {
+                    bool isSel = selected != null && string.Equals(selected.PeerId, entry.PeerId, StringComparison.OrdinalIgnoreCase);
+                    var dotColor = entry.IsPaired
+                        ? (entry.IsOnline ? Color.FromRgb(34, 197, 94) : Color.FromRgb(142, 142, 147))
+                        : Color.FromRgb(245, 158, 11);
+
+                    var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    content.Children.Add(new Ellipse
+                    {
+                        Width = 5,
+                        Height = 5,
+                        Fill = new SolidColorBrush(dotColor),
+                        Margin = new Thickness(0, 0, 3.5, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    content.Children.Add(new TextBlock
+                    {
+                        Text = entry.IsPaired ? entry.DeviceName : $"{entry.DeviceName} · 未配",
+                        FontFamily = (FontFamily)FindResource("NotchFont"),
+                        FontSize = 8.8,
+                        FontWeight = isSel ? FontWeights.SemiBold : FontWeights.Medium,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+
+                    var btn = new Button
+                    {
+                        Content = content,
+                        Style = (Style)FindResource("NotchPillButton"),
+                        Height = 18,
+                        Padding = new Thickness(6.5, 0, 6.5, 0),
+                        Margin = new Thickness(0, 0, 4, 0),
+                        Background = new SolidColorBrush(isSel
+                            ? (entry.IsPaired ? Color.FromArgb(72, 56, 189, 248) : Color.FromArgb(72, 245, 158, 11))
+                            : Color.FromArgb(18, 255, 255, 255)),
+                        BorderBrush = new SolidColorBrush(isSel
+                            ? (entry.IsPaired ? Color.FromArgb(165, 56, 189, 248) : Color.FromArgb(165, 245, 158, 11))
+                            : Colors.Transparent),
+                        BorderThickness = new Thickness(isSel ? 0.75 : 0),
+                        Foreground = new SolidColorBrush(isSel
+                            ? Colors.White
+                            : (entry.IsPaired ? Color.FromArgb(195, 255, 255, 255) : Color.FromRgb(251, 191, 36))),
+                        ToolTip = entry.IsPaired
+                            ? $"选择已配对设备：{entry.DeviceName}"
+                            : $"选择未配对设备：{entry.DeviceName}（点下方配对）"
+                    };
+
+                    var captured = entry;
+                    btn.Click += (_, _) =>
+                    {
+                        _selectedKvmPeerId = captured.PeerId;
+                        if (captured.IsPaired)
+                        {
+                            KvmService.Shared.SetPreferredPeer(captured.PeerId);
+                        }
+                        RenderKvmStrip();
+                    };
+                    KvmPeersPanel.Children.Add(btn);
+                }
+            }
+            else
+            {
+                KvmPeersScroll.Visibility = Visibility.Collapsed;
+                KvmPeersPanel.Children.Clear();
+            }
 
             // Status dot & short text
             if (kvm.State == KvmSessionState.ControllingRemote)
@@ -207,15 +330,15 @@ namespace BoringNotchWin.Views
                 KvmStatusDot.Fill = new SolidColorBrush(Color.FromRgb(56, 189, 248));
                 KvmStatusText.Text = $"{kvm.ActivePeerName} 控中";
             }
-            else if (target != null)
+            else if (selected != null && selected.IsPaired)
             {
-                KvmStatusDot.Fill = new SolidColorBrush(targetOnline ? Color.FromRgb(34, 197, 94) : Color.FromRgb(142, 142, 147));
-                KvmStatusText.Text = targetOnline ? $"键鼠 · {target.DeviceName}" : $"{target.DeviceName} (离线)";
+                KvmStatusDot.Fill = new SolidColorBrush(selected.IsOnline ? Color.FromRgb(34, 197, 94) : Color.FromRgb(142, 142, 147));
+                KvmStatusText.Text = selected.IsOnline ? $"键鼠 · {selected.DeviceName}" : $"{selected.DeviceName} (离线)";
             }
-            else if (unpaired != null)
+            else if (selected != null)
             {
                 KvmStatusDot.Fill = new SolidColorBrush(Color.FromRgb(245, 158, 11));
-                KvmStatusText.Text = $"发现 {unpaired.DeviceName}";
+                KvmStatusText.Text = $"未配对 · {selected.DeviceName}";
             }
             else
             {
@@ -223,7 +346,7 @@ namespace BoringNotchWin.Views
                 KvmStatusText.Text = "跨机键鼠 · 待发现";
             }
 
-            // Action button — explicit Tag separates "release" vs "start" so a stale release click NEVER re-engages control!
+            // Action button — explicit Tag separates "release" vs "control:<id>" vs "pair:<id>"
             if (kvm.IsActiveSession)
             {
                 KvmActionBtn.Visibility = Visibility.Visible;
@@ -232,21 +355,21 @@ namespace BoringNotchWin.Views
                 KvmActionBtn.Foreground = new SolidColorBrush(Colors.White);
                 KvmActionBtn.Background = new SolidColorBrush(Color.FromArgb(190, 34, 197, 94));
             }
-            else if (unpaired != null && target == null)
+            else if (selected != null && selected.Trusted != null)
             {
                 KvmActionBtn.Visibility = Visibility.Visible;
-                KvmActionBtn.Tag = "start";
-                KvmActionBtn.Content = "配对";
-                KvmActionBtn.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
-                KvmActionBtn.Background = new SolidColorBrush(Color.FromArgb(46, 245, 158, 11));
-            }
-            else if (target != null)
-            {
-                KvmActionBtn.Visibility = Visibility.Visible;
-                KvmActionBtn.Tag = "start";
+                KvmActionBtn.Tag = $"control:{selected.PeerId}";
                 KvmActionBtn.Content = "接管";
                 KvmActionBtn.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
                 KvmActionBtn.Background = new SolidColorBrush(Color.FromArgb(46, 34, 197, 94));
+            }
+            else if (selected != null && selected.Discovered != null)
+            {
+                KvmActionBtn.Visibility = Visibility.Visible;
+                KvmActionBtn.Tag = $"pair:{selected.PeerId}";
+                KvmActionBtn.Content = "配对";
+                KvmActionBtn.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
+                KvmActionBtn.Background = new SolidColorBrush(Color.FromArgb(46, 245, 158, 11));
             }
             else
             {
@@ -262,9 +385,35 @@ namespace BoringNotchWin.Views
 
         private void OnKvmActionClick(object sender, RoutedEventArgs e)
         {
-            if (string.Equals(KvmActionBtn.Tag as string, "release", StringComparison.Ordinal))
+            string tag = KvmActionBtn.Tag as string ?? "";
+            if (string.Equals(tag, "release", StringComparison.Ordinal))
             {
                 KvmService.Shared.ReleaseControlOnly();
+            }
+            else if (tag.StartsWith("control:", StringComparison.Ordinal))
+            {
+                string id = tag.Substring("control:".Length);
+                if (KvmService.Shared.Config.TrustedPeers.TryGetValue(id, out var tp))
+                {
+                    KvmService.Shared.StartControllingPeer(tp, waitForBoot: !KvmService.Shared.IsPeerOnline(tp.PeerId), switchDisplayIfLinked: true);
+                }
+                else
+                {
+                    KvmService.Shared.StartPrimaryControl();
+                }
+            }
+            else if (tag.StartsWith("pair:", StringComparison.Ordinal))
+            {
+                string id = tag.Substring("pair:".Length);
+                var disc = KvmService.Shared.DiscoveredPeers.FirstOrDefault(p => string.Equals(p.PeerId, id, StringComparison.OrdinalIgnoreCase));
+                if (disc != null)
+                {
+                    _ = KvmService.Shared.PairWithPeerAsync(disc);
+                }
+                else
+                {
+                    KvmService.Shared.StartPrimaryControl();
+                }
             }
             else
             {

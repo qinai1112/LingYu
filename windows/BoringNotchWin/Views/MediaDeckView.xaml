@@ -62,7 +62,7 @@
             </Grid>
 
             <!-- Brightness -->
-            <Grid Grid.Row="1" Margin="0,0,0,7">
+            <Grid Grid.Row="1" Margin="0,0,0,5">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="18"/>
                     <ColumnDefinition Width="*"/>
@@ -77,7 +77,7 @@
             </Grid>
 
             <!-- Contrast -->
-            <Grid x:Name="ContrastRow" Grid.Row="2" Margin="0,0,0,7">
+            <Grid x:Name="ContrastRow" Grid.Row="2" Margin="0,0,0,5">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="18"/>
                     <ColumnDefinition Width="*"/>
@@ -91,33 +91,39 @@
                            Foreground="#DBFFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
 
-            <!-- Cross-Device KVM Quick Control Strip (1:1 macOS MediaDeckView) -->
-            <Grid x:Name="KvmStripRow" Grid.Row="4" Margin="0,0,0,5">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="KvmStatusDot" Width="6" Height="6" Fill="#66FFFFFF" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="KvmStatusText" Text="跨机键鼠 · 待发现"
-                               FontFamily="{StaticResource NotchFont}" FontSize="9.5" FontWeight="Medium"
-                               Foreground="#D0FFFFFF" MaxWidth="118" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="KvmActionBtn" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="6.5,0"
-                            FontSize="9" FontWeight="SemiBold" Margin="0,0,3,0" Visibility="Collapsed"
-                            Click="OnKvmActionClick" ToolTip="一键配对或切换跨机键鼠控制"/>
-                    <Button x:Name="KvmLinkToggleBtn" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="5.5,0"
-                            FontSize="8.5" FontWeight="SemiBold" Click="OnKvmLinkToggleClick"
-                            ToolTip="接管/释放键鼠时自动同步切换显示器信号源（单独点信号源不会触发接管）">
-                        <StackPanel Orientation="Horizontal">
-                            <Path x:Name="KvmLinkIcon" Data="{StaticResource IconLink}" Stroke="#FF38BDF8" StrokeThickness="2"
-                                  Stretch="Uniform" Width="8.5" Height="8.5" Margin="0,0,2.5,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="联动" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-            </Grid>
+            <!-- Cross-Device KVM Multi-Peer Quick Control Block (1:1 macOS MediaDeckView) -->
+            <StackPanel x:Name="KvmStripRow" Grid.Row="4" Margin="0,0,0,4">
+                <ScrollViewer x:Name="KvmPeersScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                              Margin="0,0,0,3" Visibility="Collapsed">
+                    <StackPanel x:Name="KvmPeersPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                </ScrollViewer>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="KvmStatusDot" Width="6" Height="6" Fill="#66FFFFFF" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="KvmStatusText" Text="跨机键鼠 · 待发现"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="9.5" FontWeight="Medium"
+                                   Foreground="#D0FFFFFF" MaxWidth="118" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="KvmActionBtn" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="6.5,0"
+                                FontSize="9" FontWeight="SemiBold" Margin="0,0,3,0" Visibility="Collapsed"
+                                Click="OnKvmActionClick" ToolTip="一键配对或切换跨机键鼠控制"/>
+                        <Button x:Name="KvmLinkToggleBtn" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="5.5,0"
+                                FontSize="8.5" FontWeight="SemiBold" Click="OnKvmLinkToggleClick"
+                                ToolTip="接管/释放键鼠时自动同步切换显示器信号源（单独点信号源不会触发接管）">
+                            <StackPanel Orientation="Horizontal">
+                                <Path x:Name="KvmLinkIcon" Data="{StaticResource IconLink}" Stroke="#FF38BDF8" StrokeThickness="2"
+                                      Stretch="Uniform" Width="8.5" Height="8.5" Margin="0,0,2.5,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="联动" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
 
             <!-- Input Source Switcher -->
             <Grid x:Name="InputSourceRow" Grid.Row="5">
