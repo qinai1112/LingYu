@@ -45,7 +45,10 @@ final class WindowCenterManager: ObservableObject {
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let trusted = AXIsProcessTrusted() || (await XPCHelperClient.shared.isAccessibilityAuthorized())
+            var trusted = AXIsProcessTrusted()
+            if !trusted {
+                trusted = await XPCHelperClient.shared.isAccessibilityAuthorized()
+            }
             guard trusted else {
                 XPCHelperClient.shared.requestAccessibilityAuthorization()
                 self.showFloatingToast("请先授予「辅助功能」权限后再使用点选窗口居中")
