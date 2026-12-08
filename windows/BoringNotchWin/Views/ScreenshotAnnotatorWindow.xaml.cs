@@ -679,7 +679,7 @@ namespace BoringNotchWin.Views
             {
                 using var finalBmp = RenderFinalCompositeBitmap();
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                string stem = Path.GetFileNameWithoutExtension(_sourcePath);
+                string stem = System.IO.Path.GetFileNameWithoutExtension(_sourcePath);
                 string dest = ImageToolsService.MakeUniqueOutputPath(desktop, $"{stem}_标注", "png");
                 finalBmp.Save(dest, DrawingImaging.ImageFormat.Png);
                 await FlashToastAsync("已另存标注图片到桌面");
