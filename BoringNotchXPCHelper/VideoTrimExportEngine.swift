@@ -169,7 +169,19 @@ final class VideoTrimExportEngine {
             if let explicit = options.outputDirectory, !explicit.isEmpty {
                 return URL(fileURLWithPath: explicit, isDirectory: true)
             }
-            return sourceURL.deletingLastPathComponent()
+            let parent = sourceURL.deletingLastPathComponent()
+            let path = parent.path
+            let isHiddenContainerOrTemp = path.contains("/Library/Containers/")
+                || path.contains("/Library/Group Containers/")
+                || path.hasPrefix("/var/folders/")
+                || path.hasPrefix("/private/var/folders/")
+                || path.hasPrefix("/tmp/")
+                || path.hasPrefix("/private/tmp/")
+            if !isHiddenContainerOrTemp && FileManager.default.isWritableFile(atPath: path) {
+                return parent
+            }
+            return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop", isDirectory: true)
         }()
 
         let stemBase = sourceURL.deletingPathExtension().lastPathComponent

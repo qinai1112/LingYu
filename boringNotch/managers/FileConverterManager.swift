@@ -169,7 +169,12 @@ final class FileConverterManager: ObservableObject {
     }
 
     func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
-        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        let fileProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.item.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.data.identifier)
+        }
         guard !fileProviders.isEmpty else { return false }
 
         Task { @MainActor [weak self] in
@@ -177,6 +182,8 @@ final class FileConverterManager: ObservableObject {
             for provider in fileProviders {
                 if let url = await Self.extractFileURL(from: provider) {
                     collected.append(url)
+                } else if let tempURL = await provider.extractPromisedFileToTemp() {
+                    collected.append(tempURL)
                 }
             }
             if !collected.isEmpty {
@@ -352,7 +359,8 @@ final class FileConverterManager: ObservableObject {
         if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
             return (name, Self.formatBytes(Int64(size)))
         }
-        return (name, "已保存至原目录")
+        let parentName = url.deletingLastPathComponent().lastPathComponent
+        return (name, parentName.isEmpty ? "已完成导出" : "已保存至 \(parentName)")
     }
 
     // MARK: - Classification & Target Matrix
@@ -439,24 +447,31 @@ final class FileConverterManager: ObservableObject {
     // MARK: - Private Utilities
 
     private func isDirectory(_ url: URL) -> Bool {
-        var isDir: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+        let safeURL = url.normalizedFilePathURL
+        return safeURL.accessSecurityScopedResource { scoped in
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: scoped.path, isDirectory: &isDir) && isDir.boolValue
+        }
     }
 
     private static func extractFileURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
+        guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { return nil }
+        return await withCheckedContinuation { continuation in
             provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                var resolved: URL?
                 if let url = item as? URL {
-                    continuation.resume(returning: url)
+                    resolved = url
                 } else if let data = item as? Data,
                           let str = String(data: data, encoding: .utf8),
                           let url = URL(string: str) {
-                    continuation.resume(returning: url)
+                    resolved = url
                 } else if let nsurl = item as? NSURL {
-                    continuation.resume(returning: nsurl as URL)
-                } else {
-                    continuation.resume(returning: nil)
+                    resolved = nsurl as URL
                 }
+                if let u = resolved {
+                    resolved = u.normalizedFilePathURL
+                }
+                continuation.resume(returning: resolved)
             }
         }
     }

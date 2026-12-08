@@ -554,7 +554,7 @@ namespace BoringNotchWin.Views
 
         private void OnOpenGitHubClick(object sender, RoutedEventArgs e)
         {
-            try { Process.Start(new ProcessStartInfo("https://github.com/qinai1112/boring.notch") { UseShellExecute = true }); } catch { }
+            try { Process.Start(new ProcessStartInfo("https://github.com/qinai1112/LingYu") { UseShellExecute = true }); } catch { }
         }
 
         private void OnOpenAppDataClick(object sender, RoutedEventArgs e)

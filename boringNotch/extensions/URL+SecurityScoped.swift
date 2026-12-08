@@ -11,6 +11,15 @@ import AppKit
 // MARK: - Error Types
 
 extension URL {
+    /// Converts Finder / pasteboard `file:///.file/id=...` file reference URLs into standard file path URLs.
+    var normalizedFilePathURL: URL {
+        let ns = self as NSURL
+        if ns.isFileReferenceURL(), let pathURL = ns.filePathURL {
+            return pathURL
+        }
+        return self
+    }
+
     func accessSecurityScopedResource<Value>(accessor: (URL) throws -> Value) rethrows -> Value {
         let didStartAccessing = startAccessingSecurityScopedResource()
         defer { 

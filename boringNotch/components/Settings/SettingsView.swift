@@ -2281,6 +2281,9 @@ struct KvmSettings: View {
                         Text(src.label).tag(src.rawValue)
                     }
                 }
+                .onChange(of: kvmRemoteInputSource) { _, _ in
+                    kvm.syncConfigToEngine()
+                }
             }
 
             Section(header: Text("跨平台操控习惯")) {

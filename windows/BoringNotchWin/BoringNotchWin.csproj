@@ -15,9 +15,9 @@
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <Product>灵屿 LingYu</Product>
     <Company>LingYu</Company>
-    <Version>4.1.1</Version>
-    <FileVersion>4.1.1.0</FileVersion>
-    <AssemblyVersion>4.1.1.0</AssemblyVersion>
+    <Version>4.1.2</Version>
+    <FileVersion>4.1.2.0</FileVersion>
+    <AssemblyVersion>4.1.2.0</AssemblyVersion>
     <LangVersion>12.0</LangVersion>
   </PropertyGroup>
 

@@ -287,6 +287,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
     private var syncClipboard: Bool = true
     private var linkDisplaySwitch: Bool = true
     private var localInputSourceVcp: Int = 0x11
+    private var remoteInputSourceVcp: Int = 0x0F
 
     // Discovery
     private var running = false
@@ -354,7 +355,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         self.injectEventSource = src
     }
 
-    func updateConfig(trusted: [String: KvmTrustedPeer], mapCmd: Bool, invert: Bool, clipSync: Bool, linkDisplay: Bool, localInputVcp: Int) {
+    func updateConfig(trusted: [String: KvmTrustedPeer], mapCmd: Bool, invert: Bool, clipSync: Bool, linkDisplay: Bool, localInputVcp: Int, remoteInputVcp: Int) {
         lock.lock()
         trustedPeers = trusted
         mapCmdToCtrl = mapCmd
@@ -362,6 +363,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         syncClipboard = clipSync
         linkDisplaySwitch = linkDisplay
         localInputSourceVcp = localInputVcp
+        remoteInputSourceVcp = remoteInputVcp
         lock.unlock()
     }
 
@@ -1427,7 +1429,11 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         recentEscTimes.removeAll()
         lock.unlock()
 
-        startHostEventTap()
+        if !waitForBoot {
+            startHostEventTap()
+        } else {
+            onToast?("等待 \(peer.deviceName) 开机上线…（上线后自动切屏并接管）")
+        }
         onPhaseChanged?(waitForBoot ? .waitingBoot(peerName: peer.deviceName) : .controlling(peerId: peer.peerId, peerName: peer.deviceName))
 
         netQueue.async { [weak self] in
@@ -1588,11 +1594,19 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                         hostUdpSeq = 0
                         hostConnected = true
                         hostLastPongTime = CFAbsoluteTimeGetCurrent()
+                        let shouldAutoSwitchOnBoot = waitForBoot && linkDisplaySwitch
+                        let bootRemoteVcp = remoteInputSourceVcp
                         lock.unlock()
 
+                        if waitForBoot {
+                            startHostEventTap()
+                        }
                         startHostTimers(generation: generation)
                         onPhaseChanged?(.controlling(peerId: peerId, peerName: peerName))
-                        onToast?("已接管 \(peerName) 键鼠")
+                        if shouldAutoSwitchOnBoot && bootRemoteVcp > 0 {
+                            onSwitchDisplayRequested?(bootRemoteVcp)
+                        }
+                        onToast?(waitForBoot ? "已自动连接并接管 \(peerName) 键鼠" : "已接管 \(peerName) 键鼠")
 
                         // Read loop for PONG, clipboard sync, and RELEASE_REQUEST from remote
                         while true {
@@ -1642,9 +1656,9 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                 return
             }
 
-            // Wait for Windows boot into Lock Screen (retry every 500ms up to 90s)
-            if waitForBoot && attempt >= 180 {
-                onToast?("等待 \(peerName) 上线超时 · 已归还本机键鼠")
+            // Wait for remote PC boot into Lock Screen (retry every 500ms up to 180s)
+            if waitForBoot && attempt >= 360 {
+                onToast?("等待 \(peerName) 上线超时 · 已取消等待")
                 stopHostControl(sendLeave: false, switchBackVcp: nil)
                 return
             }
@@ -2284,7 +2298,8 @@ final class KvmManager: ObservableObject {
             invert: Defaults[.kvmInvertScroll],
             clipSync: Defaults[.kvmSyncClipboard],
             linkDisplay: Defaults[.kvmLinkDisplaySwitch],
-            localInputVcp: Defaults[.kvmLocalInputSource]
+            localInputVcp: Defaults[.kvmLocalInputSource],
+            remoteInputVcp: Defaults[.kvmRemoteInputSource]
         )
     }
 
@@ -2339,7 +2354,10 @@ final class KvmManager: ObservableObject {
     /// Pure Release action (called by every "归还 / 释放" button — can NEVER accidentally re-engage control!).
     func releaseControlOnly() {
         switch phase {
-        case .controlling, .waitingBoot:
+        case .waitingBoot:
+            // Still waiting for remote PC to boot — display has not switched away yet, just cancel cleanly!
+            stopControllingRemote(switchDisplayBackVcp: nil)
+        case .controlling:
             let backVcp = Defaults[.kvmLinkDisplaySwitch] ? Defaults[.kvmLocalInputSource] : nil
             stopControllingRemote(switchDisplayBackVcp: backVcp)
         case .controlledBy:
@@ -2360,10 +2378,12 @@ final class KvmManager: ObservableObject {
 
     func startControlling(trustedPeer: KvmTrustedPeer, waitForBoot: Bool = false, switchDisplayIfLinked: Bool = true) {
         Defaults[.kvmPreferredPeerId] = trustedPeer.peerId
+        syncConfigToEngine()
         let liveIP = discoveredPeers.first(where: { $0.peerId == trustedPeer.peerId })?.ip
         // ONLY switch display input source if Host control actually started (e.g. Accessibility granted)!
         guard engine.startHostControl(peer: trustedPeer, liveIP: liveIP, waitForBoot: waitForBoot) else { return }
-        if switchDisplayIfLinked && Defaults[.kvmLinkDisplaySwitch] {
+        // When waiting for an offline PC to boot, defer DDC switch until it actually connects (prevents No-Signal bounce-back)!
+        if !waitForBoot && switchDisplayIfLinked && Defaults[.kvmLinkDisplaySwitch] {
             let remoteVcp = Defaults[.kvmRemoteInputSource]
             if remoteVcp > 0 {
                 Task { @MainActor in

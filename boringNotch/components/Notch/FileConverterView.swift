@@ -26,7 +26,7 @@ struct FileConverterView: View {
 
                 targetAndProgressPane
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                    .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
                         vm.dropEvent = true
                         return manager.handleDroppedProviders(providers)
                     }
@@ -213,7 +213,7 @@ struct FileConverterView: View {
                 manager.openFilePicker()
             }
         }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+        .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
             vm.dropEvent = true
             return manager.handleDroppedProviders(providers)
         }

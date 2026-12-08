@@ -194,7 +194,15 @@ final class FileConversionEngine {
 
     private func destinationDirectory(near sourceURL: URL) -> URL {
         let parent = sourceURL.deletingLastPathComponent()
-        if FileManager.default.isWritableFile(atPath: parent.path) {
+        let path = parent.path
+        // Never hide converted outputs inside third-party app sandbox containers (e.g. WeChat/QQ) or temp dirs!
+        let isHiddenContainerOrTemp = path.contains("/Library/Containers/")
+            || path.contains("/Library/Group Containers/")
+            || path.hasPrefix("/var/folders/")
+            || path.hasPrefix("/private/var/folders/")
+            || path.hasPrefix("/tmp/")
+            || path.hasPrefix("/private/tmp/")
+        if !isHiddenContainerOrTemp && FileManager.default.isWritableFile(atPath: path) {
             return parent
         }
         return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first

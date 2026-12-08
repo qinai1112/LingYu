@@ -16,19 +16,41 @@ struct Bookmark: Sendable, Equatable, Codable {
     }
 
     init(url: URL) throws {
-        guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
-            throw NSError(domain: "Bookmark", code: 1, userInfo: [NSLocalizedDescriptionKey: "Not a valid file URL or file does not exist at \(url.path)"])
+        let targetURL = url.normalizedFilePathURL
+        guard targetURL.isFileURL else {
+            throw NSError(domain: "Bookmark", code: 1, userInfo: [NSLocalizedDescriptionKey: "Not a valid file URL: \(targetURL.path)"])
         }
+        let exists = targetURL.accessSecurityScopedResource { scoped in
+            FileManager.default.fileExists(atPath: scoped.path)
+        }
+        guard exists else {
+            throw NSError(domain: "Bookmark", code: 1, userInfo: [NSLocalizedDescriptionKey: "File does not exist at \(targetURL.path)"])
+        }
+        // 1) Try standard read-write security-scoped bookmark first
         do {
-            let bookmark = try url.bookmarkData(
+            let bookmark = try targetURL.bookmarkData(
                 options: .withSecurityScope,
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
             )
-            NSLog("✅ Successfully created bookmark for \(url.path)")
+            NSLog("✅ Successfully created RW bookmark for \(targetURL.path)")
             self.data = bookmark
+            return
         } catch {
-            NSLog("❌ Failed to create bookmark for \(url.path): \(error.localizedDescription)")
+            NSLog("⚠️ RW bookmark failed for \(targetURL.path), retrying read-only: \(error.localizedDescription)")
+        }
+
+        // 2) Fallback to read-only security-scoped bookmark (WeChat/QQ 0444 files, locked files, DMG, NTFS, bundles)
+        do {
+            let readOnlyBookmark = try targetURL.bookmarkData(
+                options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+            NSLog("✅ Successfully created RO bookmark for \(targetURL.path)")
+            self.data = readOnlyBookmark
+        } catch {
+            NSLog("❌ Failed to create bookmark (RW & RO) for \(targetURL.path): \(error.localizedDescription)")
             throw error
         }
     }
@@ -43,9 +65,13 @@ struct Bookmark: Sendable, Equatable, Codable {
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             )
-            if isStale, let newData = try? url.bookmarkData(options: [.withSecurityScope]) {
-                NSLog("⚠️ Bookmark was stale for \(url.path), refreshed")
-                return (url, newData)
+            if isStale {
+                let newData = (try? url.bookmarkData(options: [.withSecurityScope]))
+                    ?? (try? url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess]))
+                if let newData {
+                    NSLog("⚠️ Bookmark was stale for \(url.path), refreshed")
+                    return (url, newData)
+                }
             }
             return (url, nil)
         } catch {

@@ -678,7 +678,13 @@ namespace BoringNotchWin.Services
         {
             var cur = State;
             var cfg = Config;
-            if (cur is KvmSessionState.ControllingRemote or KvmSessionState.WaitingBoot)
+            if (cur == KvmSessionState.WaitingBoot)
+            {
+                // Still waiting for remote PC to boot — display hasn't switched away yet, cancel cleanly!
+                StopControllingRemote(sendLeave: false, switchDisplayBackVcp: null);
+                return;
+            }
+            if (cur == KvmSessionState.ControllingRemote)
             {
                 int? backVcp = cfg.LinkDisplaySwitch ? cfg.LocalInputSource : null;
                 StopControllingRemote(sendLeave: true, switchDisplayBackVcp: backVcp);
@@ -870,10 +876,18 @@ namespace BoringNotchWin.Services
                 remoteVcp = _config.RemoteInputSource;
             }
 
-            StartHostHookCapture();
+            if (!waitForBoot)
+            {
+                StartHostHookCapture();
+            }
+            else
+            {
+                StatusToast?.Invoke($"等待 {peer.DeviceName} 开机上线…（上线后自动切屏并接管）");
+            }
             StateChanged?.Invoke();
 
-            if (shouldSwitchDisplay && remoteVcp > 0)
+            // When waiting for an offline PC to boot, defer DDC switch until it actually connects (prevents No-Signal bounce-back)!
+            if (!waitForBoot && shouldSwitchDisplay && remoteVcp > 0)
             {
                 _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(remoteVcp));
             }
@@ -1019,6 +1033,8 @@ namespace BoringNotchWin.Services
                     var sendCh = Channel.CreateUnbounded<(byte MsgType, byte[] Payload)>(
                         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
 
+                    bool autoSwitchOnBoot;
+                    int bootRemoteVcp;
                     lock (_lock)
                     {
                         if (!_hostActive || _hostGen != generation)
@@ -1037,9 +1053,20 @@ namespace BoringNotchWin.Services
                         _hostConnected = true;
                         _hostLastPongUtc = DateTime.UtcNow;
                         _state = KvmSessionState.ControllingRemote;
+                        autoSwitchOnBoot = waitForBoot && _config.LinkDisplaySwitch;
+                        bootRemoteVcp = _config.RemoteInputSource;
+                    }
+                    if (waitForBoot)
+                    {
+                        StartHostHookCapture();
                     }
                     StateChanged?.Invoke();
-                    StatusToast?.Invoke($"已接管 {peerName} 键鼠");
+                    if (autoSwitchOnBoot && bootRemoteVcp > 0)
+                    {
+                        int v = bootRemoteVcp;
+                        _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(v));
+                    }
+                    StatusToast?.Invoke(waitForBoot ? $"已自动连接并接管 {peerName} 键鼠" : $"已接管 {peerName} 键鼠");
 
                     using var sessionCts = new CancellationTokenSource();
                     var sendTask = Task.Run(() => HostTcpSendLoopAsync(sendCh, stream, sessionCts.Token), sessionCts.Token);
@@ -1108,9 +1135,9 @@ namespace BoringNotchWin.Services
                     StopControllingRemote(sendLeave: false);
                     return;
                 }
-                if (waitForBoot && attempt >= 180)
+                if (waitForBoot && attempt >= 360)
                 {
-                    StatusToast?.Invoke($"等待 {peerName} 上线超时 · 已归还本机键鼠");
+                    StatusToast?.Invoke($"等待 {peerName} 上线超时 · 已取消等待");
                     StopControllingRemote(sendLeave: false);
                     return;
                 }

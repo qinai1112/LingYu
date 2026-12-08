@@ -25,6 +25,63 @@ extension NSItemProvider {
         return nil
     }
     
+    /// Loads a promised / non-fileURL representation (e.g., dragged directly out of WeChat chat window,
+    /// Photos, Mail, Safari, or Preview) and immediately copies it into LingYu's temporary storage before
+    /// macOS cleans up the system promise file.
+    func extractPromisedFileToTemp() async -> URL? {
+        let skipped: Set<String> = [
+            UTType.fileURL.identifier,
+            UTType.url.identifier,
+            UTType.utf8PlainText.identifier,
+            UTType.plainText.identifier,
+            UTType.rtf.identifier,
+            UTType.html.identifier
+        ]
+        // Prefer concrete file/media types before generic data/item
+        let preferredTypes: [UTType] = [
+            .pdf, .png, .jpeg, .heic, .tiff, .gif, .webP, .image,
+            .mpeg4Movie, .quickTimeMovie, .movie, .audio, .archive, .zip, .content
+        ]
+        var candidateType: String?
+        for t in preferredTypes where hasItemConformingToTypeIdentifier(t.identifier) {
+            candidateType = t.identifier
+            break
+        }
+        if candidateType == nil {
+            candidateType = registeredTypeIdentifiers.first(where: { id in
+                !skipped.contains(id) && !id.hasPrefix("com.apple.pasteboard.") && !id.hasPrefix("dyn.")
+            })
+        }
+        if candidateType == nil && hasItemConformingToTypeIdentifier(UTType.item.identifier) {
+            // Avoid treating plain text drags as promised binary files
+            let isPureText = hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier)
+                || hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
+            if !isPureText {
+                candidateType = UTType.item.identifier
+            }
+        }
+        guard let typeId = candidateType else { return nil }
+
+        let suggested = self.suggestedName
+        return await withCheckedContinuation { (cont: CheckedContinuation<URL?, Never>) in
+            self.loadFileRepresentation(forTypeIdentifier: typeId) { tempURL, error in
+                guard let tempURL, error == nil else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                // Must copy synchronously before returning from loadFileRepresentation callback!
+                var targetName = tempURL.lastPathComponent
+                if let suggested, !suggested.isEmpty {
+                    let ext = tempURL.pathExtension
+                    let hasExt = !(suggested as NSString).pathExtension.isEmpty
+                    targetName = (hasExt || ext.isEmpty) ? suggested : "\(suggested).\(ext)"
+                }
+                let copied = TemporaryFileStorageService.shared.copyItemToTempSync(from: tempURL, suggestedName: targetName)
+                cont.resume(returning: copied)
+            }
+        }
+    }
+
     /// Loads raw data for the given type identifier
     func loadData() async -> Data? {
         NSLog(String(describing: self.registeredTypeIdentifiers))
@@ -37,33 +94,23 @@ extension NSItemProvider {
                     return
                 }
                 if let url = item as? URL, let data = try? Data(contentsOf: url) {
-                    if !url.absoluteString.contains("com.apple.SwiftUI.filePromises") {
-                        cont.resume(returning: nil)
-                        return
-                    }
                     self.suggestedName = self.suggestedName ?? url.lastPathComponent
-                    
-                    let fileManager = FileManager.default
-                    let folderURL = url.deletingLastPathComponent()
 
-                    do {
-                        // Delete the file first
-                        try fileManager.removeItem(at: url)
-                        print("Deleted file: \(url.path)")
-
-                        // Check folder contents
-                        let contents = try fileManager.contentsOfDirectory(atPath: folderURL.path)
-                        if contents.isEmpty {
-                            try fileManager.removeItem(at: folderURL)
-                            print("Folder was empty, deleted folder: \(folderURL.path)")
-                        } else {
-                            print("Folder not deleted — it still contains \(contents.count) item(s).")
+                    // Only clean up ephemeral SwiftUI filePromise temp files; never delete real user files!
+                    if url.absoluteString.contains("com.apple.SwiftUI.filePromises") {
+                        let fileManager = FileManager.default
+                        let folderURL = url.deletingLastPathComponent()
+                        do {
+                            try fileManager.removeItem(at: url)
+                            let contents = try fileManager.contentsOfDirectory(atPath: folderURL.path)
+                            if contents.isEmpty {
+                                try fileManager.removeItem(at: folderURL)
+                            }
+                        } catch {
+                            print("Error: \(error.localizedDescription)")
                         }
-
-                    } catch {
-                        print("Error: \(error.localizedDescription)")
                     }
-                    
+
                     cont.resume(returning: data)
                 } else if let data = item as? Data {
                     cont.resume(returning: data)
@@ -133,6 +180,9 @@ extension NSItemProvider {
                     } else if string.hasPrefix("/") {
                         resolvedURL = URL(fileURLWithPath: string)
                     }
+                }
+                if let url = resolvedURL {
+                    resolvedURL = url.normalizedFilePathURL
                 }
                 cont.resume(returning: resolvedURL)
             }

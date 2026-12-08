@@ -307,13 +307,22 @@ final class QuickTransferManager: ObservableObject {
     // MARK: - Sharing Files & Text (Mac -> Phone)
 
     func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
-        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        let fileProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+            || ($0.hasItemConformingToTypeIdentifier(UTType.data.identifier)
+                && !$0.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier)
+                && !$0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
+                && !$0.hasItemConformingToTypeIdentifier(UTType.url.identifier))
+        }
         if !fileProviders.isEmpty {
             Task { @MainActor [weak self] in
                 var urls: [URL] = []
                 for provider in fileProviders {
                     if let url = await Self.extractFileURL(from: provider) {
                         urls.append(url)
+                    } else if let tempURL = await provider.extractPromisedFileToTemp() {
+                        urls.append(tempURL)
                     }
                 }
                 if !urls.isEmpty {
@@ -326,6 +335,7 @@ final class QuickTransferManager: ObservableObject {
         // Also allow dropping plain text or URLs directly to share with phone
         let textProviders = providers.filter {
             $0.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
             || $0.hasItemConformingToTypeIdentifier(UTType.url.identifier)
         }
         if let first = textProviders.first {
@@ -442,13 +452,20 @@ final class QuickTransferManager: ObservableObject {
     }
 
     func handleDroppedProviders(_ providers: [NSItemProvider], forPeer peer: QuickTransferPeer) -> Bool {
-        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        let fileProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.item.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.data.identifier)
+        }
         if !fileProviders.isEmpty {
             Task { @MainActor [weak self] in
                 var urls: [URL] = []
                 for provider in fileProviders {
                     if let url = await Self.extractFileURL(from: provider) {
                         urls.append(url)
+                    } else if let tempURL = await provider.extractPromisedFileToTemp() {
+                        urls.append(tempURL)
                     }
                 }
                 if !urls.isEmpty {
@@ -562,21 +579,23 @@ final class QuickTransferManager: ObservableObject {
     }
 
     func revealInFinder(_ path: String) {
+        guard !path.isEmpty else { return }
+        // Do NOT gate on sandboxed FileManager.fileExists: ~/Downloads/灵屿快传 and third-party
+        // containers (e.g. WeChat) are managed by unsandboxed XPC helper and revealed via Finder.
         let url = URL(fileURLWithPath: path)
-        guard FileManager.default.fileExists(atPath: path) else {
-            showStatus("文件已移动或不存在", isError: true)
-            return
-        }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     func openFile(_ path: String) {
+        guard !path.isEmpty else { return }
         let url = URL(fileURLWithPath: path)
-        guard FileManager.default.fileExists(atPath: path) else {
-            showStatus("文件已移动或不存在", isError: true)
-            return
+        NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+            if error != nil {
+                Task { @MainActor in
+                    self?.showStatus("文件已移动或不存在", isError: true)
+                }
+            }
         }
-        NSWorkspace.shared.open(url)
     }
 
     func copyText(_ text: String, toast: String = "已复制到剪贴板") {
@@ -615,7 +634,7 @@ final class QuickTransferManager: ObservableObject {
     }
 
     func iconForFile(at path: String?) -> NSImage? {
-        guard let path, FileManager.default.fileExists(atPath: path) else { return nil }
+        guard let path, !path.isEmpty else { return nil }
         let icon = NSWorkspace.shared.icon(forFile: path)
         icon.size = NSSize(width: 28, height: 28)
         return icon
@@ -674,19 +693,23 @@ final class QuickTransferManager: ObservableObject {
     // MARK: - NSItemProvider Extraction Helpers
 
     private static func extractFileURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
+        guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { return nil }
+        return await withCheckedContinuation { continuation in
             provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                var resolved: URL?
                 if let data = item as? Data,
                    let str = String(data: data, encoding: .utf8),
                    let url = URL(string: str) {
-                    continuation.resume(returning: url)
+                    resolved = url
                 } else if let url = item as? URL {
-                    continuation.resume(returning: url)
+                    resolved = url
                 } else if let nsurl = item as? NSURL, let url = nsurl as URL? {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
+                    resolved = url
                 }
+                if let u = resolved {
+                    resolved = u.normalizedFilePathURL
+                }
+                continuation.resume(returning: resolved)
             }
         }
     }

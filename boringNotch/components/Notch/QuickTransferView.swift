@@ -36,7 +36,7 @@ struct QuickTransferView: View {
         .padding(.horizontal, 4)
         .padding(.top, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText], isTargeted: $isDropTargeted) { providers in
+        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
             vm.dropEvent = true
             return manager.handleDroppedProviders(providers)
         }
@@ -301,7 +301,7 @@ struct QuickTransferView: View {
                             }
                             .buttonStyle(.plain)
                             .help("点击选文件（或直接拖文件到此按钮）免扫码直传给 \(peer.deviceName)")
-                            .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                            .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: nil) { providers in
                                 vm.dropEvent = true
                                 return manager.handleDroppedProviders(providers, forPeer: peer)
                             }

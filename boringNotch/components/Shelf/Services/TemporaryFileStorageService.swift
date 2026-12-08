@@ -28,6 +28,42 @@ class TemporaryFileStorageService {
         }
     }
     
+    /// Copies an existing local file or folder into a unique sandbox temporary directory (zero-RAM copy).
+    /// Used as a safe fallback for cross-container / promised / read-only files that cannot be bookmarked in place.
+    func copyItemToTemp(from sourceURL: URL, suggestedName: String? = nil) async -> URL? {
+        return await withCheckedContinuation { continuation in
+            let result = copyItemToTempSync(from: sourceURL, suggestedName: suggestedName)
+            continuation.resume(returning: result)
+        }
+    }
+
+    func copyItemToTempSync(from sourceURL: URL, suggestedName: String? = nil) -> URL? {
+        let targetSrc = sourceURL.normalizedFilePathURL
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+        let dirURL = tempDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let rawName = (suggestedName?.isEmpty == false) ? suggestedName! : targetSrc.lastPathComponent
+        let cleanName = rawName.isEmpty ? "file.dat" : (rawName as NSString).lastPathComponent
+        let destURL = dirURL.appendingPathComponent(cleanName)
+
+        return targetSrc.accessSecurityScopedResource { accessibleSrc in
+            let fm = FileManager.default
+            do {
+                try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try fm.copyItem(at: accessibleSrc, to: destURL)
+                // Make single copied file owner-writable so bookmark/cleanup never hit 0444 permission issues
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: destURL.path, isDirectory: &isDir), !isDir.boolValue {
+                    try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: destURL.path)
+                }
+                return destURL
+            } catch {
+                try? fm.removeItem(at: dirURL)
+                print("❌ Failed to copy item to temp from \(accessibleSrc.path): \(error.localizedDescription)")
+                return nil
+            }
+        }
+    }
+
     func removeTemporaryFileIfNeeded(at url: URL) {
         let tempDirectory = URL(fileURLWithPath: NSTemporaryDirectory())
 
@@ -154,59 +190,41 @@ class TemporaryFileStorageService {
             }
         }
 
-        // Single-item optimization: do not copy contents into the working dir.
-        if urls.count == 1, let src = urls.first {
-            let isDir = (try? src.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            let baseName = src.lastPathComponent
-            let archiveName: String
-            if isDir {
-                // Folder: name as FolderName.zip and include the folder itself in the archive
-                archiveName = "\(baseName).zip"
-                let archiveURL = workingDir.appendingPathComponent(archiveName)
-                // Run zip from the parent directory so the folder is stored as top-level entry
-                let parent = src.deletingLastPathComponent()
-                let args = ["-r", "-q", archiveURL.path, baseName]
-                let ok = runZip(arguments: args, currentDirectory: parent)
-                if ok {
-                    return archiveURL
-                } else {
-                    return nil
-                }
-            } else {
-                // File: include the file only (no parent folders). Name should include original extension.
-                archiveName = "\(baseName).zip"
-                let archiveURL = workingDir.appendingPathComponent(archiveName)
-                let parent = src.deletingLastPathComponent()
-                // -j to junk paths and store only the file
-                let args = ["-j", "-q", archiveURL.path, baseName]
-                let ok = runZip(arguments: args, currentDirectory: parent)
-                if ok {
-                    return archiveURL
-                } else {
-                    return nil
-                }
-            }
-        }
-
-        // Multi-item: copy items into working dir (so their relative structure is preserved), zip, then remove copies.
+        // Always copy source item(s) into LingYu's own sandbox workingDir before invoking /usr/bin/zip.
+        // In App Sandbox, chdir'ing into a file's external parent directory (e.g. WeChat container) fails with EACCES.
+        var copiedNames: [String] = []
         for src in urls {
-            let dest = workingDir.appendingPathComponent(src.lastPathComponent)
+            let safeSrc = src.normalizedFilePathURL
+            let baseName = safeSrc.lastPathComponent
+            let targetName: String
+            let destCandidate = workingDir.appendingPathComponent(baseName)
+            if FileManager.default.fileExists(atPath: destCandidate.path) {
+                targetName = "\(UUID().uuidString.prefix(6))_\(baseName)"
+            } else {
+                targetName = baseName
+            }
+            let dest = workingDir.appendingPathComponent(targetName)
             do {
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    // Avoid collision by appending a suffix
-                    let unique = "\(UUID().uuidString)_\(src.lastPathComponent)"
-                    try FileManager.default.copyItem(at: src, to: workingDir.appendingPathComponent(unique))
-                } else {
-                    try FileManager.default.copyItem(at: src, to: dest)
-                }
+                try FileManager.default.copyItem(at: safeSrc, to: dest)
+                copiedNames.append(targetName)
             } catch {
-                print("⚠️ Failed to copy \(src.path) to working dir: \(error)")
+                print("⚠️ Failed to copy \(safeSrc.path) to working dir: \(error)")
             }
         }
 
-        let archiveName = suggestedName ?? "Archive.zip"
+        guard !copiedNames.isEmpty else {
+            try? FileManager.default.removeItem(at: workingDir)
+            return nil
+        }
+
+        let archiveName: String
+        if urls.count == 1, let singleName = copiedNames.first {
+            archiveName = "\(singleName).zip"
+        } else {
+            archiveName = suggestedName ?? "Archive.zip"
+        }
         let archiveURL = workingDir.appendingPathComponent(archiveName)
-        let args = ["-r", "-q", archiveURL.path, "."]
+        let args = ["-r", "-q", archiveURL.path] + copiedNames
         let ok = runZip(arguments: args, currentDirectory: workingDir)
         if ok {
             // Remove the copied (uncompressed) items so the temp folder contains only the archive
@@ -222,6 +240,7 @@ class TemporaryFileStorageService {
             }
             return archiveURL
         } else {
+            try? FileManager.default.removeItem(at: workingDir)
             return nil
         }
     }
