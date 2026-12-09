@@ -8,6 +8,7 @@
 
 import AppKit
 import Foundation
+import SwiftUI
 import UniformTypeIdentifiers
 
 extension NSItemProvider {
@@ -245,5 +246,105 @@ extension NSItemProvider {
                 }
             }
         }
+    }
+}
+
+// MARK: - macOS 15/26 SwiftUI Drop Helpers (Preserve `public.file-url` & Live Screen-Frame Anchor)
+
+extension DropInfo {
+    static let lingyuAcceptedDropTypes: [UTType] = [
+        .fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data
+    ]
+
+    /// On macOS 15/26, SwiftUI's `itemProviders(for: [.fileURL, ..., .image, .item, .data])`
+    /// strips `"public.file-url"` from Finder image/document drags and replaces it with content-only
+    /// types like `"public.jpeg"`, forcing a temp copy that loses the source directory.
+    /// Querying `[.fileURL]` FIRST (filtering out empty placeholder providers returned for non-file drags)
+    /// always preserves the real on-disk file URL while keeping full fallback support for WeChat/Safari/Photos.
+    func lingyuPreferredItemProviders() -> [NSItemProvider] {
+        let fileURLs = itemProviders(for: [.fileURL]).filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        }
+        if !fileURLs.isEmpty {
+            return fileURLs
+        }
+        let images = itemProviders(for: [.image]).filter { !$0.registeredTypeIdentifiers.isEmpty }
+        if !images.isEmpty {
+            return images
+        }
+        let urls = itemProviders(for: [.url]).filter { !$0.registeredTypeIdentifiers.isEmpty }
+        if !urls.isEmpty {
+            return urls
+        }
+        let texts = itemProviders(for: [.utf8PlainText, .plainText]).filter { !$0.registeredTypeIdentifiers.isEmpty }
+        if !texts.isEmpty {
+            return texts
+        }
+        return itemProviders(for: [.item, .data]).filter { !$0.registeredTypeIdentifiers.isEmpty }
+    }
+}
+
+/// Drop-in `DropDelegate` replacement for closure-based `.onDrop(of:isTargeted:perform:)` that preserves
+/// genuine Finder `public.file-url` paths on macOS 15/26 and optionally drives live sub-mode pill hover tracking.
+struct LingYuFileDropDelegate: DropDelegate {
+    @Binding var isTargeted: Bool
+    var trackConvertSubModePills: Bool = false
+    let onPerform: ([NSItemProvider]) -> Bool
+
+    func validateDrop(info: DropInfo) -> Bool {
+        true
+    }
+
+    func dropEntered(info: DropInfo) {
+        isTargeted = true
+        if trackConvertSubModePills {
+            let pt = NSEvent.mouseLocation
+            Task { @MainActor in
+                FileConverterManager.shared.handleDragScreenLocation(pt)
+            }
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        isTargeted = true
+        if trackConvertSubModePills {
+            let pt = NSEvent.mouseLocation
+            Task { @MainActor in
+                FileConverterManager.shared.handleDragScreenLocation(pt)
+            }
+        }
+        return DropProposal(operation: .copy)
+    }
+
+    func dropExited(info: DropInfo) {
+        isTargeted = false
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        let providers = info.lingyuPreferredItemProviders()
+        guard !providers.isEmpty else { return false }
+        return onPerform(providers)
+    }
+}
+
+/// Non-interactive transparent `NSView` anchor that lets managers query a SwiftUI control's exact live
+/// on-screen `CGRect` via `window.convertToScreen(view.convert(view.bounds, to: nil))` during active drags.
+struct ScreenAnchorView: NSViewRepresentable {
+    let onAttach: @MainActor (NSView) -> Void
+
+    final class PassThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> PassThroughView {
+        let v = PassThroughView()
+        v.wantsLayer = false
+        onAttach(v)
+        return v
+    }
+
+    func updateNSView(_ nsView: PassThroughView, context: Context) {
+        onAttach(nsView)
     }
 }

@@ -24,10 +24,13 @@ struct ArchiveContentView: View {
 
             rightActionPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
-                    vm.dropEvent = true
-                    return onDropProviders(providers)
-                }
+                .onDrop(
+                    of: DropInfo.lingyuAcceptedDropTypes,
+                    delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+                        vm.dropEvent = true
+                        return onDropProviders(providers)
+                    }
+                )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: isDropTargeted) { _, targeted in
@@ -129,10 +132,13 @@ struct ArchiveContentView: View {
                 manager.openPicker()
             }
         }
-        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
-            vm.dropEvent = true
-            return onDropProviders(providers)
-        }
+        .onDrop(
+            of: DropInfo.lingyuAcceptedDropTypes,
+            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+                vm.dropEvent = true
+                return onDropProviders(providers)
+            }
+        )
     }
 
     private var leftSubHint: String {

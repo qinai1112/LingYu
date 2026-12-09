@@ -26,12 +26,15 @@ struct FileShareView: View {
     var body: some View {
         dropArea
             .background(NSViewHost(view: $hostView))
-            .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data, .image], isTargeted: $vm.dropZoneTargeting) { providers in
-                interactionNonce = .init()
-                vm.dropEvent = true
-                Task { await handleDrop(providers) }
-                return true
-            }
+            .onDrop(
+                of: DropInfo.lingyuAcceptedDropTypes,
+                delegate: LingYuFileDropDelegate(isTargeted: $vm.dropZoneTargeting) { providers in
+                    interactionNonce = .init()
+                    vm.dropEvent = true
+                    Task { await handleDrop(providers) }
+                    return true
+                }
+            )
             .onTapGesture {
                 Task {
                     await handleClick()

@@ -117,7 +117,7 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        let providers = info.itemProviders(for: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data])
+        let providers = info.lingyuPreferredItemProviders()
         guard !providers.isEmpty else { return false }
         Task { @MainActor in
             vm.dropZoneTargeting = false

@@ -528,13 +528,15 @@ struct ContentView: View {
             }
         }
         .onDrop(
-            of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
+            of: DropInfo.lingyuAcceptedDropTypes,
             delegate: NotchUniversalDropDelegate(
                 isTargeted: $vm.generalDropTargeting,
                 onPerformFallbackDrop: { providers in
                     vm.dropEvent = true
                     if coordinator.currentView == .converter {
-                        return FileConverterManager.shared.handleDroppedProviders(providers)
+                        let preferred = FileConverterManager.shared.preferredModeForDrop()
+                        FileConverterManager.shared.clearDragHoverState()
+                        return FileConverterManager.shared.handleDroppedProviders(providers, preferredMode: preferred)
                     } else if coordinator.currentView == .transfer {
                         return QuickTransferManager.shared.handleDroppedProviders(providers)
                     } else {
@@ -764,21 +766,24 @@ struct ContentView: View {
             Color.black.opacity(0.001)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
-                    vm.dropEvent = true
-                    if coordinator.currentView == .converter {
-                        return FileConverterManager.shared.handleDroppedProviders(providers)
-                    } else if coordinator.currentView == .transfer {
-                        return QuickTransferManager.shared.handleDroppedProviders(providers)
-                    }
-                    if coordinator.currentView != .shelf {
-                        withAnimation(.smooth) {
-                            coordinator.currentView = .shelf
+                .onDrop(
+                    of: DropInfo.lingyuAcceptedDropTypes,
+                    delegate: LingYuFileDropDelegate(isTargeted: $vm.dragDetectorTargeting) { providers in
+                        vm.dropEvent = true
+                        if coordinator.currentView == .converter {
+                            return FileConverterManager.shared.handleDroppedProviders(providers)
+                        } else if coordinator.currentView == .transfer {
+                            return QuickTransferManager.shared.handleDroppedProviders(providers)
                         }
+                        if coordinator.currentView != .shelf {
+                            withAnimation(.smooth) {
+                                coordinator.currentView = .shelf
+                            }
+                        }
+                        ShelfStateViewModel.shared.load(providers)
+                        return true
                     }
-                    ShelfStateViewModel.shared.load(providers)
-                    return true
-                }
+                )
         } else {
             EmptyView()
         }
@@ -925,16 +930,16 @@ struct NotchUniversalDropDelegate: DropDelegate {
     @Binding var isTargeted: Bool
     let onPerformFallbackDrop: ([NSItemProvider]) -> Bool
 
-    private static let acceptedTypes: [UTType] = [
-        .fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data
-    ]
-
     func validateDrop(info: DropInfo) -> Bool {
-        info.hasItemsConforming(to: Self.acceptedTypes)
+        info.hasItemsConforming(to: DropInfo.lingyuAcceptedDropTypes)
     }
 
     func dropEntered(info: DropInfo) {
         isTargeted = true
+        let pt = NSEvent.mouseLocation
+        Task { @MainActor in
+            FileConverterManager.shared.handleDragScreenLocation(pt)
+        }
     }
 
     func dropExited(info: DropInfo) {
@@ -944,12 +949,16 @@ struct NotchUniversalDropDelegate: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? {
         // Always advertise .copy so macOS never turns the cursor into a forbidden symbol or blocks child drops
         isTargeted = true
+        let pt = NSEvent.mouseLocation
+        Task { @MainActor in
+            FileConverterManager.shared.handleDragScreenLocation(pt)
+        }
         return DropProposal(operation: .copy)
     }
 
     func performDrop(info: DropInfo) -> Bool {
         isTargeted = false
-        let providers = info.itemProviders(for: Self.acceptedTypes)
+        let providers = info.lingyuPreferredItemProviders()
         guard !providers.isEmpty else { return false }
         return onPerformFallbackDrop(providers)
     }

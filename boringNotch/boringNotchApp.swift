@@ -257,6 +257,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 } else {
                     self.vm.generalDropTargeting = false
                 }
+                FileConverterManager.shared.clearDragHoverState()
+            }
+        }
+        detector.onDragMove = { screenPoint in
+            Task { @MainActor in
+                FileConverterManager.shared.handleDragScreenLocation(screenPoint)
+            }
+        }
+        detector.onDragEnded = {
+            Task { @MainActor in
+                FileConverterManager.shared.clearDragHoverState()
             }
         }
         

@@ -15,6 +15,12 @@
 	<string>用于在录屏时按需同步采集麦克风语音解说（默认关闭，仅手动开启时使用）。</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>用于在视听控制台按需调节单个应用的独立音量（基于系统原生 Core Audio Process Tap，无需虚拟声卡，恢复 100% 即刻释放）。</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>用于将格式转换与压缩解压结果直接保存到原文件同目录（如下载文件夹）。</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>用于将格式转换与压缩解压结果直接保存到原文件同目录（如文稿文件夹）。</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>用于保存桌面文件的转换/归档产物以及截图导出文件。</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict/>

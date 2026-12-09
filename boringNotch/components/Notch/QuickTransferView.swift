@@ -38,10 +38,13 @@ struct QuickTransferView: View {
         .padding(.horizontal, 4)
         .padding(.top, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
-            vm.dropEvent = true
-            return manager.handleDroppedProviders(providers)
-        }
+        .onDrop(
+            of: DropInfo.lingyuAcceptedDropTypes,
+            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted) { providers in
+                vm.dropEvent = true
+                return manager.handleDroppedProviders(providers)
+            }
+        )
         .onChange(of: isDropTargeted) { _, targeted in
             vm.dropZoneTargeting = targeted || isQrDropTargeted || hoveredPeerDropId != nil
         }
@@ -449,22 +452,24 @@ struct QuickTransferView: View {
                             .buttonStyle(.plain)
                             .help("点击选文件（或直接拖文件到此胶囊）免扫码直传给 \(peer.deviceName)\(trusted ? "（已配对）" : "（未配对）")")
                             .onDrop(
-                                of: [.fileURL, .image, .item, .data],
-                                isTargeted: Binding(
-                                    get: { hoveredPeerDropId == peer.id },
-                                    set: { targeted in
-                                        if targeted {
-                                            hoveredPeerDropId = peer.id
-                                        } else if hoveredPeerDropId == peer.id {
-                                            hoveredPeerDropId = nil
+                                of: DropInfo.lingyuAcceptedDropTypes,
+                                delegate: LingYuFileDropDelegate(
+                                    isTargeted: Binding(
+                                        get: { hoveredPeerDropId == peer.id },
+                                        set: { targeted in
+                                            if targeted {
+                                                hoveredPeerDropId = peer.id
+                                            } else if hoveredPeerDropId == peer.id {
+                                                hoveredPeerDropId = nil
+                                            }
                                         }
-                                    }
-                                )
-                            ) { providers in
-                                vm.dropEvent = true
-                                hoveredPeerDropId = nil
-                                return manager.handleDroppedProviders(providers, forPeer: peer)
-                            }
+                                    )
+                                ) { providers in
+                                    vm.dropEvent = true
+                                    hoveredPeerDropId = nil
+                                    return manager.handleDroppedProviders(providers, forPeer: peer)
+                                }
+                            )
                         }
                     }
                 }
@@ -496,10 +501,13 @@ struct QuickTransferView: View {
                         }
                         .buttonStyle(.plain)
                         .help("点击放大二维码；直接拖文件到二维码可仅共享给手机扫码下载")
-                        .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isQrDropTargeted) { providers in
-                            vm.dropEvent = true
-                            return manager.handleDroppedProvidersForWeb(providers)
-                        }
+                        .onDrop(
+                            of: DropInfo.lingyuAcceptedDropTypes,
+                            delegate: LingYuFileDropDelegate(isTargeted: $isQrDropTargeted) { providers in
+                                vm.dropEvent = true
+                                return manager.handleDroppedProvidersForWeb(providers)
+                            }
+                        )
                     } else {
                         ProgressView()
                             .controlSize(.small)

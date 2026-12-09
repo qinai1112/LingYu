@@ -64,6 +64,7 @@ final class FileConverterManager: ObservableObject {
     static let shared = FileConverterManager()
 
     @Published var activeSubMode: ConvertTabSubMode = .convert
+    @Published var dragHoveredSubMode: ConvertTabSubMode? = nil
     @Published private(set) var inputURLs: [URL] = []
     @Published private(set) var sourceKind: SourceFileKind = .unsupported
     @Published private(set) var targetOptions: [ConversionTargetOption] = []
@@ -73,6 +74,8 @@ final class FileConverterManager: ObservableObject {
     @Published private(set) var stageText: String = ""
     @Published private(set) var ffmpegAvailable: Bool = true
 
+    private weak var convertPillView: NSView?
+    private weak var archivePillView: NSView?
     private var activeJobId: String?
     private var pollTask: Task<Void, Never>?
 
@@ -134,6 +137,77 @@ final class FileConverterManager: ObservableObject {
     }
 
     // MARK: - Sub-Mode Switching & Smart Routing (Format Convert <-> Archive)
+
+    func registerPillView(_ view: NSView, for mode: ConvertTabSubMode) {
+        switch mode {
+        case .convert: convertPillView = view
+        case .archive: archivePillView = view
+        }
+    }
+
+    private func liveScreenFrame(for view: NSView?) -> CGRect {
+        guard let view, let win = view.window, win.isVisible, !view.bounds.isEmpty else {
+            return .zero
+        }
+        let rectInWin = view.convert(view.bounds, to: nil)
+        return win.convertToScreen(rectInWin)
+    }
+
+    /// Drives bidirectional spring-loaded hover switching between [ 格式转换 | 压缩解压 ]
+    /// using live AppKit screen coordinates (`NSEvent.mouseLocation`) — completely immune
+    /// to macOS SwiftUI nested `_PlatformDraggingDestinationView` z-order / animation glitches!
+    func handleDragScreenLocation(_ screenPoint: CGPoint) {
+        guard BoringViewCoordinator.shared.currentView == .converter else {
+            if dragHoveredSubMode != nil { dragHoveredSubMode = nil }
+            return
+        }
+
+        let convertRect = liveScreenFrame(for: convertPillView)
+        let archiveRect = liveScreenFrame(for: archivePillView)
+
+        let archiveHit = !archiveRect.isEmpty && archiveRect.insetBy(dx: -1.5, dy: -4).contains(screenPoint)
+        let convertHit = !convertRect.isEmpty && convertRect.insetBy(dx: -1.5, dy: -4).contains(screenPoint)
+
+        if archiveHit {
+            if dragHoveredSubMode != .archive {
+                dragHoveredSubMode = .archive
+            }
+            if activeSubMode != .archive {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    switchSubMode(to: .archive, carryExistingFiles: false)
+                }
+            }
+        } else if convertHit {
+            if dragHoveredSubMode != .convert {
+                dragHoveredSubMode = .convert
+            }
+            if activeSubMode != .convert {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    switchSubMode(to: .convert, carryExistingFiles: false)
+                }
+            }
+        } else if dragHoveredSubMode != nil {
+            dragHoveredSubMode = nil
+        }
+    }
+
+    func preferredModeForDrop(at screenPoint: CGPoint = NSEvent.mouseLocation) -> ConvertTabSubMode? {
+        let archiveRect = liveScreenFrame(for: archivePillView)
+        if !archiveRect.isEmpty && archiveRect.insetBy(dx: -1.5, dy: -4).contains(screenPoint) {
+            return .archive
+        }
+        let convertRect = liveScreenFrame(for: convertPillView)
+        if !convertRect.isEmpty && convertRect.insetBy(dx: -1.5, dy: -4).contains(screenPoint) {
+            return .convert
+        }
+        return dragHoveredSubMode
+    }
+
+    func clearDragHoverState() {
+        if dragHoveredSubMode != nil {
+            dragHoveredSubMode = nil
+        }
+    }
 
     func switchSubMode(to newMode: ConvertTabSubMode, carryExistingFiles: Bool = true) {
         guard activeSubMode != newMode else { return }

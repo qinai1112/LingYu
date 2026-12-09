@@ -16,7 +16,6 @@ struct FileConverterView: View {
     @ObservedObject var manager = FileConverterManager.shared
     @ObservedObject var archiveManager = ArchiveManager.shared
     @State private var isDropTargeted: Bool = false
-    @State private var hoveredDropSubMode: ConvertTabSubMode? = nil
 
     var body: some View {
         VStack(spacing: 6) {
@@ -24,7 +23,9 @@ struct FileConverterView: View {
 
             if manager.activeSubMode == .archive {
                 ArchiveContentView { providers in
-                    manager.handleDroppedProviders(providers, preferredMode: .archive)
+                    let preferred = manager.preferredModeForDrop() ?? .archive
+                    manager.clearDragHoverState()
+                    return manager.handleDroppedProviders(providers, preferredMode: preferred)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -34,10 +35,15 @@ struct FileConverterView: View {
 
                     targetAndProgressPane
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
-                            vm.dropEvent = true
-                            return manager.handleDroppedProviders(providers)
-                        }
+                        .onDrop(
+                            of: DropInfo.lingyuAcceptedDropTypes,
+                            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+                                vm.dropEvent = true
+                                let preferred = manager.preferredModeForDrop()
+                                manager.clearDragHoverState()
+                                return manager.handleDroppedProviders(providers, preferredMode: preferred)
+                            }
+                        )
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -46,13 +52,16 @@ struct FileConverterView: View {
         .padding(.top, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: isDropTargeted) { _, targeted in
-            vm.dropZoneTargeting = targeted || (hoveredDropSubMode != nil)
+            vm.dropZoneTargeting = targeted || (manager.dragHoveredSubMode != nil)
         }
-        .onChange(of: hoveredDropSubMode) { _, hovered in
+        .onChange(of: manager.dragHoveredSubMode) { _, hovered in
             vm.dropZoneTargeting = isDropTargeted || (hovered != nil)
         }
         .onChange(of: manager.activeSubMode) { _, _ in
             isDropTargeted = false
+        }
+        .onDisappear {
+            manager.clearDragHoverState()
         }
         .onAppear {
             Task {
@@ -228,7 +237,7 @@ struct FileConverterView: View {
 
     private func subModePillButton(mode: ConvertTabSubMode, icon: String, title: String) -> some View {
         let active = manager.activeSubMode == mode
-        let dropHot = hoveredDropSubMode == mode
+        let dropHot = manager.dragHoveredSubMode == mode
         return Button {
             withAnimation(.easeInOut(duration: 0.16)) {
                 manager.switchSubMode(to: mode)
@@ -253,16 +262,20 @@ struct FileConverterView: View {
                             .strokeBorder(dropHot ? Color.effectiveAccent.opacity(0.9) : Color.clear, lineWidth: 1)
                     )
             )
+            .background(
+                ScreenAnchorView { view in
+                    manager.registerPillView(view, for: mode)
+                }
+            )
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .contentShape(Capsule())
         .onDrop(
-            of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
+            of: DropInfo.lingyuAcceptedDropTypes,
             delegate: ConvertSubModeSpringDropDelegate(
                 targetMode: mode,
-                vm: vm,
-                hoveredDropSubMode: $hoveredDropSubMode
+                vm: vm
             )
         )
     }
@@ -349,10 +362,15 @@ struct FileConverterView: View {
                 manager.openFilePicker()
             }
         }
-        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
-            vm.dropEvent = true
-            return manager.handleDroppedProviders(providers)
-        }
+        .onDrop(
+            of: DropInfo.lingyuAcceptedDropTypes,
+            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+                vm.dropEvent = true
+                let preferred = manager.preferredModeForDrop()
+                manager.clearDragHoverState()
+                return manager.handleDroppedProviders(providers, preferredMode: preferred)
+            }
+        )
     }
 
     // MARK: - Right Pane: Target Formats / Live Progress / Result
@@ -637,11 +655,6 @@ struct ConverterProgressBanner: View {
 private struct ConvertSubModeSpringDropDelegate: DropDelegate {
     let targetMode: ConvertTabSubMode
     let vm: BoringViewModel
-    @Binding var hoveredDropSubMode: ConvertTabSubMode?
-
-    private static let acceptedTypes: [UTType] = [
-        .fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data
-    ]
 
     func validateDrop(info: DropInfo) -> Bool {
         true
@@ -650,12 +663,13 @@ private struct ConvertSubModeSpringDropDelegate: DropDelegate {
     private func activateSpringHover() {
         Task { @MainActor in
             vm.dropZoneTargeting = true
-            if hoveredDropSubMode != targetMode {
-                hoveredDropSubMode = targetMode
+            let mgr = FileConverterManager.shared
+            if mgr.dragHoveredSubMode != targetMode {
+                mgr.dragHoveredSubMode = targetMode
             }
-            if FileConverterManager.shared.activeSubMode != targetMode {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    FileConverterManager.shared.switchSubMode(to: targetMode, carryExistingFiles: false)
+            if mgr.activeSubMode != targetMode {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    mgr.switchSubMode(to: targetMode, carryExistingFiles: false)
                 }
             }
         }
@@ -667,8 +681,9 @@ private struct ConvertSubModeSpringDropDelegate: DropDelegate {
 
     func dropExited(info: DropInfo) {
         Task { @MainActor in
-            if hoveredDropSubMode == targetMode {
-                hoveredDropSubMode = nil
+            let mgr = FileConverterManager.shared
+            if mgr.dragHoveredSubMode == targetMode {
+                mgr.dragHoveredSubMode = nil
             }
         }
     }
@@ -679,13 +694,14 @@ private struct ConvertSubModeSpringDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        let providers = info.itemProviders(for: Self.acceptedTypes)
+        let providers = info.lingyuPreferredItemProviders()
         guard !providers.isEmpty else { return false }
         Task { @MainActor in
-            hoveredDropSubMode = nil
+            let mgr = FileConverterManager.shared
+            mgr.clearDragHoverState()
             vm.dropZoneTargeting = false
             vm.dropEvent = true
-            _ = FileConverterManager.shared.handleDroppedProviders(providers, preferredMode: targetMode)
+            _ = mgr.handleDroppedProviders(providers, preferredMode: targetMode)
         }
         return true
     }

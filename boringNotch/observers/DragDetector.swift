@@ -18,6 +18,7 @@ final class DragDetector {
     var onDragEntersNotchRegion: VoidCallback?
     var onDragExitsNotchRegion: VoidCallback?
     var onDragMove: PositionCallback?
+    var onDragEnded: VoidCallback?
 
 
     private var mouseDownMonitor: Any?
@@ -42,7 +43,11 @@ final class DragDetector {
     private func hasValidDragContent() -> Bool {
         let validTypes: [NSPasteboard.PasteboardType] = [
             .fileURL,
+            .png,
+            .tiff,
             NSPasteboard.PasteboardType(UTType.url.identifier),
+            NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+            NSPasteboard.PasteboardType(UTType.image.identifier),
             .string
         ]
         return dragPasteboard.types?.contains(where: validTypes.contains) ?? false
@@ -107,6 +112,7 @@ final class DragDetector {
             if wasEntered {
                 self.onDragExitsNotchRegion?()
             }
+            self.onDragEnded?()
             Task { @MainActor in
                 // Safety net: ensure internal shelf drag flag can never stay stuck after mouse-up
                 if ShelfSelectionModel.shared.isDragging {
