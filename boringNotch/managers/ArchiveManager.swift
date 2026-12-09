@@ -465,6 +465,53 @@ final class ArchiveManager: ObservableObject {
         }
     }
 
+    func openPreviewWindow() {
+        guard !primaryPath.isEmpty else { return }
+        releaseKeyboardFocus()
+        ArchivePreviewManager.shared.openPreview(archivePath: primaryPath, initialPassword: extractPassword)
+    }
+
+    func startExtractSelected(archivePath: String, entryPaths: [String], password: String, toDesktop: Bool) {
+        guard !archivePath.isEmpty, !entryPaths.isEmpty, !isBusy else { return }
+
+        releaseKeyboardFocus()
+        pollTask?.cancel()
+        pollTask = nil
+
+        let jobId = UUID().uuidString
+        activeJobId = jobId
+        lastOperationWasExtract = true
+        stagedDragURL = nil
+        activeActionTitle = "提取 \(entryPaths.count) 项"
+        progress = 0.04
+        stageText = toDesktop ? "正在提取所选到桌面…" : "正在提取所选条目…"
+        phase = .running
+
+        let payload: [String: Any] = [
+            "archivePath": archivePath,
+            "entryPaths": entryPaths,
+            "password": password,
+            "toDesktop": toDesktop
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else {
+            phase = .failed(message: "参数序列化失败", code: "")
+            activeJobId = nil
+            return
+        }
+
+        pollTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let started = await XPCHelperClient.shared.startArchiveExtractSelected(jobId: jobId, optionsJSON: json)
+            guard started else {
+                self.phase = .failed(message: "无法启动选择性提取引擎", code: "")
+                self.activeJobId = nil
+                return
+            }
+            await self.pollUntilDone(jobId: jobId, isInstallJob: false)
+        }
+    }
+
     private func pollUntilDone(jobId: String, isInstallJob: Bool) async {
         var nilCount = 0
         while !Task.isCancelled && activeJobId == jobId {

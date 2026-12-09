@@ -156,7 +156,7 @@ final class FileConverterManager: ObservableObject {
         }
     }
 
-    func routeIncomingURLs(_ urls: [URL]) {
+    func routeIncomingURLs(_ urls: [URL], preferredMode: ConvertTabSubMode? = nil) {
         let localURLs = urls.filter { $0.isFileURL }.map(\.normalizedFilePathURL)
         guard !localURLs.isEmpty else { return }
 
@@ -166,12 +166,19 @@ final class FileConverterManager: ObservableObject {
         let isMixedMulti = localURLs.count > 1 && !allImages
         let singleConvertible = !hasDir && localURLs.count == 1 && !anyArchive && classify(ext: localURLs[0].pathExtension.lowercased()) != .unsupported
 
-        let shouldUseArchive =
-            hasDir
-            || anyArchive
-            || isMixedMulti
-            || activeSubMode == .archive
-            || (!singleConvertible && !allImages)
+        let shouldUseArchive: Bool
+        if preferredMode == .archive {
+            shouldUseArchive = true
+        } else if preferredMode == .convert {
+            shouldUseArchive = hasDir || anyArchive || isMixedMulti || (!singleConvertible && !allImages)
+        } else {
+            shouldUseArchive =
+                hasDir
+                || anyArchive
+                || isMixedMulti
+                || activeSubMode == .archive
+                || (!singleConvertible && !allImages)
+        }
 
         if shouldUseArchive {
             if ArchiveManager.shared.isBusy { return }
@@ -219,7 +226,7 @@ final class FileConverterManager: ObservableObject {
         }
     }
 
-    func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+    func handleDroppedProviders(_ providers: [NSItemProvider], preferredMode: ConvertTabSubMode? = nil) -> Bool {
         let fileProviders = providers.filter {
             $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
             || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
@@ -238,7 +245,7 @@ final class FileConverterManager: ObservableObject {
                 }
             }
             if !collected.isEmpty {
-                self?.routeIncomingURLs(collected)
+                self?.routeIncomingURLs(collected, preferredMode: preferredMode)
             }
         }
         return true

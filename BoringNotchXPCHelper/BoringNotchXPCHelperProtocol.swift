@@ -93,6 +93,9 @@ import Foundation
     func getArchiveJobStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void)
     func cancelArchiveJob(_ jobId: String, with reply: @escaping (Bool) -> Void)
     func prepareArchiveDragPath(_ sourcePath: String, destDir: String, with reply: @escaping (String?) -> Void)
+    func listArchiveEntries(_ archivePath: String, password: String, with reply: @escaping (String?) -> Void)
+    func extractSingleArchiveEntry(_ archivePath: String, password: String, entryPath: String, destDir: String, with reply: @escaping (String?) -> Void)
+    func startArchiveExtractSelected(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void)
 }
 
 /*

@@ -20,7 +20,9 @@
                 <Border Background="#17FFFFFF" CornerRadius="11" Padding="2" Height="23">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="ModeConvertBtn" Style="{StaticResource NotchPillButton}" Height="19" Padding="8,0" FontSize="10"
-                                Background="#28FFFFFF" Foreground="White" Click="OnSwitchToConvertClick">
+                                Background="#28FFFFFF" Foreground="White" Tag="Convert"
+                                AllowDrop="True" DragEnter="OnModePillDragEnter" DragOver="OnModePillDragOver" DragLeave="OnModePillDragLeave" Drop="OnModePillDrop"
+                                Click="OnSwitchToConvertClick">
                             <StackPanel Orientation="Horizontal">
                                 <Path x:Name="ModeConvertIcon" Data="{StaticResource IconConvert}" Fill="{DynamicResource NotchAccentBrush}"
                                       Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,4,0" VerticalAlignment="Center"/>
@@ -29,7 +31,9 @@
                         </Button>
 
                         <Button x:Name="ModeArchiveBtn" Style="{StaticResource NotchPillButton}" Height="19" Padding="8,0" FontSize="10"
-                                Margin="2,0,0,0" Background="Transparent" Foreground="#9AFFFFFF" Click="OnSwitchToArchiveClick">
+                                Margin="2,0,0,0" Background="Transparent" Foreground="#9AFFFFFF" Tag="Archive"
+                                AllowDrop="True" DragEnter="OnModePillDragEnter" DragOver="OnModePillDragOver" DragLeave="OnModePillDragLeave" Drop="OnModePillDrop"
+                                Click="OnSwitchToArchiveClick">
                             <StackPanel Orientation="Horizontal">
                                 <Path x:Name="ModeArchiveIcon" Data="{StaticResource IconArchive}" Stroke="#9AFFFFFF" StrokeThickness="1.8"
                                       Stretch="Uniform" Width="10" Height="9.5" Margin="0,0,4,0" VerticalAlignment="Center"/>
@@ -430,15 +434,22 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="5"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="BtnSmartExtract" Grid.Column="0" Style="{StaticResource NotchPillButton}" Height="26" Padding="10,0" FontSize="10.8"
+                                <Button x:Name="BtnSmartExtract" Grid.Column="0" Style="{StaticResource NotchPillButton}" Height="26" Padding="8,0" FontSize="10.5"
                                         Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnExtractHereClick">
                                     <TextBlock x:Name="BtnSmartExtractText" Text="智能解压"/>
                                 </Button>
-                                <Button Grid.Column="2" Style="{StaticResource NotchPillButton}" Height="26" Padding="10,0" FontSize="10.2"
-                                        Background="#1AFFFFFF" Foreground="#E8FFFFFF" Click="OnExtractDesktopClick" Content="解压到桌面"/>
+                                <Button Grid.Column="2" Style="{StaticResource NotchPillButton}" Height="26" Padding="9,0" FontSize="10"
+                                        Background="#1EFFFFFF" Foreground="#F0FFFFFF" Click="OnOpenArchivePreviewClick"
+                                        ToolTip="在独立浮窗浏览包内目录、搜索文件、勾选提取或直接拖出单个文件">
+                                    <TextBlock Text="预览包内"/>
+                                </Button>
+                                <Button Grid.Column="4" Style="{StaticResource NotchPillButton}" Height="26" Padding="9,0" FontSize="10"
+                                        Background="#14FFFFFF" Foreground="#D8FFFFFF" Click="OnExtractDesktopClick" Content="到桌面"/>
                             </Grid>
                         </StackPanel>
 

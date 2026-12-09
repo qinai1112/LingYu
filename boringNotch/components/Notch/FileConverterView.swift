@@ -16,6 +16,7 @@ struct FileConverterView: View {
     @ObservedObject var manager = FileConverterManager.shared
     @ObservedObject var archiveManager = ArchiveManager.shared
     @State private var isDropTargeted: Bool = false
+    @State private var hoveredDropSubMode: ConvertTabSubMode? = nil
 
     var body: some View {
         VStack(spacing: 6) {
@@ -220,6 +221,7 @@ struct FileConverterView: View {
 
     private func subModePillButton(mode: ConvertTabSubMode, icon: String, title: String) -> some View {
         let active = manager.activeSubMode == mode
+        let dropHot = hoveredDropSubMode == mode
         return Button {
             withAnimation(.easeInOut(duration: 0.16)) {
                 manager.switchSubMode(to: mode)
@@ -228,16 +230,31 @@ struct FileConverterView: View {
             HStack(spacing: 3.5) {
                 Image(systemName: icon)
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(active ? Color.effectiveAccent : .gray)
+                    .foregroundStyle((active || dropHot) ? Color.effectiveAccent : .gray)
                 Text(title)
-                    .font(.system(size: 10.2, weight: active ? .semibold : .medium))
-                    .foregroundStyle(active ? .white : .gray)
+                    .font(.system(size: 10.2, weight: (active || dropHot) ? .semibold : .medium))
+                    .foregroundStyle((active || dropHot) ? .white : .gray)
             }
             .padding(.horizontal, 7.5)
             .padding(.vertical, 2.5)
-            .background(Capsule().fill(active ? Color.white.opacity(0.16) : Color.clear))
+            .background(
+                Capsule()
+                    .fill(dropHot ? Color.effectiveAccent.opacity(0.28) : (active ? Color.white.opacity(0.16) : Color.clear))
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(dropHot ? Color.effectiveAccent.opacity(0.85) : Color.clear, lineWidth: 1)
+                    )
+            )
         }
         .buttonStyle(.plain)
+        .onDrop(
+            of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
+            delegate: ConvertSubModeSpringDropDelegate(
+                targetMode: mode,
+                vm: vm,
+                hoveredDropSubMode: $hoveredDropSubMode
+            )
+        )
     }
 
     // MARK: - Left Pane: File Drop Zone
@@ -604,5 +621,52 @@ struct ConverterProgressBanner: View {
         }
         .padding(.horizontal, 10)
         .frame(height: pillHeight, alignment: .center)
+    }
+}
+
+private struct ConvertSubModeSpringDropDelegate: DropDelegate {
+    let targetMode: ConvertTabSubMode
+    let vm: BoringViewModel
+    @Binding var hoveredDropSubMode: ConvertTabSubMode?
+
+    private static let acceptedTypes: [UTType] = [
+        .fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data
+    ]
+
+    func dropEntered(info: DropInfo) {
+        Task { @MainActor in
+            vm.dropZoneTargeting = true
+            hoveredDropSubMode = targetMode
+            if FileConverterManager.shared.activeSubMode != targetMode {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    FileConverterManager.shared.switchSubMode(to: targetMode)
+                }
+            }
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        Task { @MainActor in
+            if hoveredDropSubMode == targetMode {
+                hoveredDropSubMode = nil
+            }
+            vm.dropZoneTargeting = false
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .copy)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let providers = info.itemProviders(for: Self.acceptedTypes)
+        guard !providers.isEmpty else { return false }
+        Task { @MainActor in
+            hoveredDropSubMode = nil
+            vm.dropZoneTargeting = false
+            vm.dropEvent = true
+            _ = FileConverterManager.shared.handleDroppedProviders(providers, preferredMode: targetMode)
+        }
+        return true
     }
 }

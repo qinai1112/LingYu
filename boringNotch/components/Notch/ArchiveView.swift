@@ -535,15 +535,15 @@ struct ArchiveContentView: View {
                     .lineLimit(2)
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Button {
                     manager.startExtract(toDesktop: false)
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3.5) {
                         Image(systemName: manager.isEncrypted ? "lock.open.fill" : "arrow.up.bin.fill")
-                            .font(.system(size: 10))
-                        Text(manager.isEncrypted ? "解锁并解压" : "智能解压")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 9.5))
+                        Text(manager.isEncrypted ? "解锁解压" : "智能解压")
+                            .font(.system(size: 10.6, weight: .semibold))
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -553,16 +553,34 @@ struct ArchiveContentView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    manager.startExtract(toDesktop: true)
+                    manager.openPreviewWindow()
                 } label: {
-                    Text("解压到桌面")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.white.opacity(0.11)))
+                    HStack(spacing: 3) {
+                        Image(systemName: "list.bullet.indent")
+                            .font(.system(size: 9.5))
+                        Text("预览包内")
+                            .font(.system(size: 10.2, weight: .medium))
+                    }
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
+                .help("在独立浮窗浏览包内目录、搜索文件、勾选提取或直接拖出单个文件")
+
+                Button {
+                    manager.startExtract(toDesktop: true)
+                } label: {
+                    Text("到桌面")
+                        .font(.system(size: 10.2, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                }
+                .buttonStyle(.plain)
+                .help("智能解压并保存到桌面")
             }
         }
         .padding(.horizontal, 10)

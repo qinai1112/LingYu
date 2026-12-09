@@ -935,4 +935,20 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             reply(ArchiveEngine.shared.prepareDragPath(sourcePath: sourcePath, destDir: destDir))
         }
     }
+
+    @objc func listArchiveEntries(_ archivePath: String, password: String, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(ArchiveEngine.shared.listArchiveEntriesJSON(archivePath: archivePath, password: password))
+        }
+    }
+
+    @objc func extractSingleArchiveEntry(_ archivePath: String, password: String, entryPath: String, destDir: String, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(ArchiveEngine.shared.extractSingleEntryForDrag(archivePath: archivePath, password: password, entryPath: entryPath, destDir: destDir))
+        }
+    }
+
+    @objc func startArchiveExtractSelected(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void) {
+        reply(ArchiveEngine.shared.startExtractSelected(jobId: jobId, optionsJSON: optionsJSON))
+    }
 }

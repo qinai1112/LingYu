@@ -1071,6 +1071,45 @@ final class XPCHelperClient: NSObject {
             return nil
         }
     }
+
+    nonisolated func listArchiveEntries(archivePath: String, password: String) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.listArchiveEntries(archivePath, password: password) { json in
+                    continuation.resume(returning: json)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func extractSingleArchiveEntry(archivePath: String, password: String, entryPath: String, destDir: String) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.extractSingleArchiveEntry(archivePath, password: password, entryPath: entryPath, destDir: destDir) { outPath in
+                    continuation.resume(returning: outPath)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func startArchiveExtractSelected(jobId: String, optionsJSON: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.startArchiveExtractSelected(jobId, optionsJSON: optionsJSON) { started in
+                    continuation.resume(returning: started)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
 }
 
 extension Notification.Name {

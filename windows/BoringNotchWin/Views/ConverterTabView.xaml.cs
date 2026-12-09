@@ -23,6 +23,7 @@ namespace BoringNotchWin.Views
         private bool _manualExtractPwdRow;
         private Point _dragOutStart;
         private bool _dragOutArmed;
+        private ArchivePreviewWindow? _previewWindow;
 
         public event Action? SwitchToTransferRequested;
         public event Action? RequestKeyboardActivation;
@@ -374,6 +375,66 @@ namespace BoringNotchWin.Views
             ArchiveService.Shared.SwitchSubMode(ConvertTabSubMode.Archive);
         }
 
+        // MARK: - Spring-Loaded Drag Hover on [ 格式转换 | 压缩解压 ] Pills
+
+        private void OnModePillDragEnter(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) { e.Effects = DragDropEffects.None; return; }
+            if (sender is not Button btn || btn.Tag is not string tag ||
+                !Enum.TryParse<ConvertTabSubMode>(tag, out var targetMode))
+                return;
+
+            if (ArchiveService.Shared.ActiveSubMode != targetMode)
+            {
+                _isEditingCompressPwd = false;
+                ArchiveService.Shared.SwitchSubMode(targetMode);
+            }
+            btn.BorderBrush = (Brush)Application.Current.Resources["NotchAccentBrush"];
+            btn.BorderThickness = new Thickness(1);
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+
+        private void OnModePillDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Copy;
+                e.Handled = true;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
+        }
+
+        private void OnModePillDragLeave(object sender, DragEventArgs e)
+        {
+            if (sender is Button btn)
+            {
+                btn.BorderBrush = Brushes.Transparent;
+                btn.BorderThickness = new Thickness(0);
+            }
+        }
+
+        private void OnModePillDrop(object sender, DragEventArgs e)
+        {
+            if (sender is Button btn)
+            {
+                btn.BorderBrush = Brushes.Transparent;
+                btn.BorderThickness = new Thickness(0);
+            }
+            ResetDropStyle();
+            if (sender is Button b && b.Tag is string tag &&
+                Enum.TryParse<ConvertTabSubMode>(tag, out var targetMode) &&
+                e.Data.GetDataPresent(DataFormats.FileDrop) &&
+                e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                ArchiveService.Shared.RouteIncomingPaths(files, preferredMode: targetMode);
+                e.Handled = true;
+            }
+        }
+
         private void PickFiles()
         {
             var dlg = new OpenFileDialog
@@ -630,6 +691,20 @@ namespace BoringNotchWin.Views
         {
             SyncExtractPasswordFromUI();
             await ArchiveService.Shared.StartExtractAsync(toDesktop: true);
+        }
+
+        private void OnOpenArchivePreviewClick(object sender, RoutedEventArgs e)
+        {
+            SyncExtractPasswordFromUI();
+            string path = ArchiveService.Shared.PrimaryPath;
+            if (string.IsNullOrEmpty(path)) return;
+
+            try { _previewWindow?.Close(); } catch { }
+            var win = new ArchivePreviewWindow(path, ArchiveService.Shared.ExtractPassword);
+            win.Closed += (_, _) => { if (ReferenceEquals(_previewWindow, win)) _previewWindow = null; };
+            _previewWindow = win;
+            win.Show();
+            win.Activate();
         }
 
         private async void OnFailRetryPwdKeyDown(object sender, KeyEventArgs e)
