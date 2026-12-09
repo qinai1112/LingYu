@@ -274,6 +274,49 @@ namespace BoringNotchWin.Services
             }
         }
 
+        /// Shared output directory resolver across Windows file-processing modules (Converter / Archive / VideoTrim).
+        /// Always defaults to the original source file's parent directory; only falls back to Desktop if the source
+        /// lives inside %TEMP% / LingYu's internal AppData directory or a genuinely read-only volume.
+        public static string ResolveWritableOutputDirectory(string sourcePath)
+        {
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            if (string.IsNullOrWhiteSpace(sourcePath)) return desktop;
+
+            try
+            {
+                string trimmed = sourcePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string? parent = Path.GetDirectoryName(trimmed);
+                if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
+                    return desktop;
+
+                string fullParent = Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string appDataRoot = Path.GetFullPath(AppPaths.LocalDataDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+                bool isTempOrInternal =
+                    fullParent.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) ||
+                    fullParent.StartsWith(appDataRoot, StringComparison.OrdinalIgnoreCase);
+
+                if (!isTempOrInternal)
+                {
+                    string probe = Path.Combine(fullParent, $".lingyu_write_probe_{Guid.NewGuid():N}");
+                    try
+                    {
+                        File.WriteAllBytes(probe, Array.Empty<byte>());
+                        try { File.Delete(probe); } catch { }
+                        return fullParent;
+                    }
+                    catch
+                    {
+                        // Read-only drive or ACL-denied folder -> fallback to Desktop
+                    }
+                }
+            }
+            catch { }
+
+            return desktop;
+        }
+
         public async Task StartConversionAsync(ConverterTargetOption option)
         {
             if (InputPaths.Count == 0) return;
@@ -314,7 +357,7 @@ namespace BoringNotchWin.Services
             try
             {
                 string src = InputPaths[0];
-                string dir = Path.GetDirectoryName(src) ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string dir = ResolveWritableOutputDirectory(src);
                 string stem = Path.GetFileNameWithoutExtension(src);
                 string outPath;
 

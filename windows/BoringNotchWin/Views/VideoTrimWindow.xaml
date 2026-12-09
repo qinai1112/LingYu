@@ -135,7 +135,7 @@
                             </StackPanel>
                         </Border>
 
-                        <CheckBox x:Name="SaveToDesktopCheck" Content="导出到桌面" IsChecked="True"
+                        <CheckBox x:Name="SaveToDesktopCheck" Content="导出到桌面" IsChecked="False"
                                   Foreground="#D8FFFFFF" FontFamily="{StaticResource NotchFont}" FontSize="11"
                                   Margin="14,0,0,0" VerticalAlignment="Center"/>
                     </StackPanel>

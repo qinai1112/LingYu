@@ -86,7 +86,11 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
     let targetView: NotchViews
     let vm: BoringViewModel
 
-    func dropEntered(info: DropInfo) {
+    func validateDrop(info: DropInfo) -> Bool {
+        true
+    }
+
+    private func activateSpringHover() {
         Task { @MainActor in
             vm.dropZoneTargeting = true
             if BoringViewCoordinator.shared.currentView != targetView {
@@ -97,6 +101,10 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
         }
     }
 
+    func dropEntered(info: DropInfo) {
+        activateSpringHover()
+    }
+
     func dropExited(info: DropInfo) {
         Task { @MainActor in
             vm.dropZoneTargeting = false
@@ -104,7 +112,8 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .copy)
+        activateSpringHover()
+        return DropProposal(operation: .copy)
     }
 
     func performDrop(info: DropInfo) -> Bool {

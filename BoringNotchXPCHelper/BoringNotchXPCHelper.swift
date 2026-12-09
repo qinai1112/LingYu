@@ -411,6 +411,41 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         }
     }
 
+    @objc func saveFileNearSource(_ sourcePath: String, fileName: String, data: NSData, with reply: @escaping (String?) -> Void) {
+        let safeName = URL(fileURLWithPath: fileName).lastPathComponent
+        guard !safeName.isEmpty, safeName != ".", safeName != ".." else {
+            reply(nil)
+            return
+        }
+        let fm = FileManager.default
+        let destDir: URL
+        if sourcePath.isEmpty {
+            destDir = fm.urls(for: .desktopDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop", isDirectory: true)
+        } else {
+            destDir = FileConversionEngine.resolveWritableOutputDirectory(near: URL(fileURLWithPath: sourcePath))
+        }
+
+        let baseURL = destDir.appendingPathComponent(safeName)
+        let ext = baseURL.pathExtension
+        let stem = baseURL.deletingPathExtension().lastPathComponent
+
+        var targetURL = baseURL
+        var counter = 1
+        while fm.fileExists(atPath: targetURL.path) {
+            let candidateName = ext.isEmpty ? "\(stem) (\(counter))" : "\(stem) (\(counter)).\(ext)"
+            targetURL = destDir.appendingPathComponent(candidateName)
+            counter += 1
+        }
+
+        do {
+            try (data as Data).write(to: targetURL, options: .atomic)
+            reply(targetURL.path)
+        } catch {
+            reply(nil)
+        }
+    }
+
     @objc func captureInteractiveScreenshot(with reply: @escaping (NSData?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let tempURL = FileManager.default.temporaryDirectory

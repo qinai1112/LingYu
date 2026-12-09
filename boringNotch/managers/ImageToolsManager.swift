@@ -292,14 +292,17 @@ final class ImageToolsManager: ObservableObject {
         }
 
         if saveToDesktop {
-            if let savedPath = await XPCHelperClient.shared.saveScreenshotToDesktop(fileName: outName, data: outData) {
+            if let savedPath = await XPCHelperClient.shared.saveFileNearSource(sourcePath: url.path, fileName: outName, data: outData) {
+                let savedDir = URL(fileURLWithPath: savedPath).deletingLastPathComponent().standardizedFileURL.path
+                let srcDir = url.deletingLastPathComponent().standardizedFileURL.path
+                let locationNote = (savedDir == srcDir) ? "已存至原目录" : "已存至桌面"
                 showToast(
-                    "已存至桌面：\(sizeNote)",
+                    "\(locationNote)：\(sizeNote)",
                     actionTitle: "访达查看",
                     actionURL: URL(fileURLWithPath: savedPath)
                 )
             } else {
-                showToast("保存到桌面失败", isError: true)
+                showToast("保存图片失败", isError: true)
             }
             return
         }
@@ -354,14 +357,18 @@ final class ImageToolsManager: ObservableObject {
             fileName = "截图合集_\(formatter.string(from: Date())).pdf"
         }
 
-        if let savedPath = await XPCHelperClient.shared.saveScreenshotToDesktop(fileName: fileName, data: data) {
+        let firstPath = urls.first?.path ?? ""
+        if let savedPath = await XPCHelperClient.shared.saveFileNearSource(sourcePath: firstPath, fileName: fileName, data: data) {
+            let savedDir = URL(fileURLWithPath: savedPath).deletingLastPathComponent().standardizedFileURL.path
+            let srcDir = urls.first?.deletingLastPathComponent().standardizedFileURL.path ?? ""
+            let locationNote = (!srcDir.isEmpty && savedDir == srcDir) ? "至原目录" : "至桌面"
             showToast(
-                "已导出 \(urls.count) 页 PDF 至桌面（\(Self.formatBytes(data.count))）",
+                "已导出 \(urls.count) 页 PDF \(locationNote)（\(Self.formatBytes(data.count))）",
                 actionTitle: "访达查看",
                 actionURL: URL(fileURLWithPath: savedPath)
             )
         } else {
-            showToast("保存 PDF 到桌面失败", isError: true)
+            showToast("保存 PDF 失败", isError: true)
         }
     }
 
@@ -578,27 +585,28 @@ final class ImageToolsManager: ObservableObject {
             }
         })
 
+        let destSuffix = isScreenshot ? "桌面" : "原目录"
         let convertSubmenu = NSMenu()
-        convertSubmenu.addItem(target.item("压缩为 JPG 并存至桌面") {
+        convertSubmenu.addItem(target.item("压缩为 JPG 并存至\(destSuffix)") {
             Task { @MainActor in
                 await ImageToolsManager.shared.convertImage(url: imageURL, preset: .compressJPEG, saveToDesktop: true, addToScreenshots: false)
             }
         })
-        convertSubmenu.addItem(target.item("转为 HEIC 并存至桌面") {
+        convertSubmenu.addItem(target.item("转为 HEIC 并存至\(destSuffix)") {
             Task { @MainActor in
                 await ImageToolsManager.shared.convertImage(url: imageURL, preset: .heic, saveToDesktop: true, addToScreenshots: false)
             }
         })
-        convertSubmenu.addItem(target.item("转为 PNG 并存至桌面") {
+        convertSubmenu.addItem(target.item("转为 PNG 并存至\(destSuffix)") {
             Task { @MainActor in
                 await ImageToolsManager.shared.convertImage(url: imageURL, preset: .png, saveToDesktop: true, addToScreenshots: false)
             }
         })
-        let convertRoot = NSMenuItem(title: "转换格式并存至桌面", action: nil, keyEquivalent: "")
+        let convertRoot = NSMenuItem(title: "转换格式并存至\(destSuffix)", action: nil, keyEquivalent: "")
         convertRoot.submenu = convertSubmenu
         menu.addItem(convertRoot)
 
-        menu.addItem(target.item("导出单页 PDF 到桌面") {
+        menu.addItem(target.item("导出单页 PDF 到\(destSuffix)") {
             let stem = imageURL.deletingPathExtension().lastPathComponent
             Task { @MainActor in
                 await ImageToolsManager.shared.exportImagesToPDF(urls: [imageURL], suggestedTitle: stem)

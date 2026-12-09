@@ -354,6 +354,21 @@ final class XPCHelperClient: NSObject {
         }
     }
 
+    nonisolated func saveFileNearSource(sourcePath: String, fileName: String, data: Data) async -> String? {
+        do {
+            let service = await MainActor.run {
+                ensureRemoteService()
+            }
+            return try await service.withContinuation { service, continuation in
+                service.saveFileNearSource(sourcePath, fileName: fileName, data: data as NSData) { savedPath in
+                    continuation.resume(returning: savedPath)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
     nonisolated func captureInteractiveScreenshot() async -> Data? {
         do {
             let service = await MainActor.run {

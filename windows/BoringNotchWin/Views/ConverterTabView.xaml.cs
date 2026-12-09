@@ -24,6 +24,7 @@ namespace BoringNotchWin.Views
         private Point _dragOutStart;
         private bool _dragOutArmed;
         private ArchivePreviewWindow? _previewWindow;
+        private ConvertTabSubMode? _hoveredModePill;
 
         public event Action? SwitchToTransferRequested;
         public event Action? RequestKeyboardActivation;
@@ -52,16 +53,25 @@ namespace BoringNotchWin.Views
             var conv = ConverterService.Shared;
             bool isArchiveMode = arch.ActiveSubMode == ConvertTabSubMode.Archive;
 
-            // Mode switcher visual state
+            // Mode switcher visual state (use #01FFFFFF instead of Transparent so hit-testing stays 100% solid during drag)
             var accentBrush = (Brush)Application.Current.Resources["NotchAccentBrush"];
             var mutedBrush = new SolidColorBrush(Color.FromArgb(154, 255, 255, 255));
-            ModeConvertBtn.Background = isArchiveMode ? Brushes.Transparent : new SolidColorBrush(Color.FromArgb(42, 255, 255, 255));
-            ModeConvertBtn.Foreground = isArchiveMode ? mutedBrush : Brushes.White;
-            ModeConvertIcon.Fill = isArchiveMode ? mutedBrush : accentBrush;
+            var hitTransparent = new SolidColorBrush(Color.FromArgb(1, 255, 255, 255));
+            var activeBg = new SolidColorBrush(Color.FromArgb(42, 255, 255, 255));
+            bool convHot = _hoveredModePill == ConvertTabSubMode.Convert;
+            bool archHot = _hoveredModePill == ConvertTabSubMode.Archive;
 
-            ModeArchiveBtn.Background = isArchiveMode ? new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)) : Brushes.Transparent;
-            ModeArchiveBtn.Foreground = isArchiveMode ? Brushes.White : mutedBrush;
-            ModeArchiveIcon.Stroke = isArchiveMode ? accentBrush : mutedBrush;
+            ModeConvertBtn.Background = convHot ? new SolidColorBrush(Color.FromArgb(72, 56, 189, 248)) : (isArchiveMode ? hitTransparent : activeBg);
+            ModeConvertBtn.Foreground = (convHot || !isArchiveMode) ? Brushes.White : mutedBrush;
+            ModeConvertIcon.Fill = (convHot || !isArchiveMode) ? accentBrush : mutedBrush;
+            ModeConvertBtn.BorderBrush = convHot ? accentBrush : Brushes.Transparent;
+            ModeConvertBtn.BorderThickness = new Thickness(convHot ? 1 : 0);
+
+            ModeArchiveBtn.Background = archHot ? new SolidColorBrush(Color.FromArgb(72, 56, 189, 248)) : (isArchiveMode ? activeBg : hitTransparent);
+            ModeArchiveBtn.Foreground = (archHot || isArchiveMode) ? Brushes.White : mutedBrush;
+            ModeArchiveIcon.Stroke = (archHot || isArchiveMode) ? accentBrush : mutedBrush;
+            ModeArchiveBtn.BorderBrush = archHot ? accentBrush : Brushes.Transparent;
+            ModeArchiveBtn.BorderThickness = new Thickness(archHot ? 1 : 0);
 
             ConvertModeGrid.Visibility = isArchiveMode ? Visibility.Collapsed : Visibility.Visible;
             ArchiveModeGrid.Visibility = isArchiveMode ? Visibility.Visible : Visibility.Collapsed;
@@ -84,7 +94,7 @@ namespace BoringNotchWin.Views
             TopStatusText.Text = svc.Phase switch
             {
                 ConverterPhase.Converting => $"{(int)Math.Round(svc.Progress * 100)}%",
-                ConverterPhase.Completed => "已保存至原文件同目录",
+                ConverterPhase.Completed => FormatSavedDirLabel(svc.OutputPath, svc.InputPaths.FirstOrDefault(), withNoOverwriteNote: false),
                 _ => ""
             };
 
@@ -225,7 +235,7 @@ namespace BoringNotchWin.Views
             TopStatusText.Text = arch.Phase switch
             {
                 ArchivePhase.Running => $"{(int)Math.Round(arch.Progress * 100)}%",
-                ArchivePhase.Completed => "已保存至原目录（绝不覆盖原文件）",
+                ArchivePhase.Completed => FormatSavedDirLabel(arch.LastResult?.OutputPath, arch.PrimaryPath, withNoOverwriteNote: true),
                 _ => ""
             };
 
@@ -377,6 +387,47 @@ namespace BoringNotchWin.Views
 
         // MARK: - Spring-Loaded Drag Hover on [ 格式转换 | 压缩解压 ] Pills
 
+        private static string FormatSavedDirLabel(string? outputPath, string? sourcePath, bool withNoOverwriteNote)
+        {
+            if (string.IsNullOrWhiteSpace(outputPath))
+                return withNoOverwriteNote ? "已保存至原文件同目录（未覆盖原文件）" : "已保存至原文件同目录";
+            try
+            {
+                string outDir = IOPath.GetDirectoryName(outputPath.TrimEnd(IOPath.DirectorySeparatorChar, IOPath.AltDirectorySeparatorChar)) ?? "";
+                string srcDir = string.IsNullOrWhiteSpace(sourcePath)
+                    ? ""
+                    : (IOPath.GetDirectoryName(sourcePath.TrimEnd(IOPath.DirectorySeparatorChar, IOPath.AltDirectorySeparatorChar)) ?? "");
+                if (!string.IsNullOrEmpty(srcDir) && string.Equals(outDir, srcDir, StringComparison.OrdinalIgnoreCase))
+                    return withNoOverwriteNote ? "已保存至原文件同目录（未覆盖原文件）" : "已保存至原文件同目录";
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (!string.IsNullOrEmpty(desktop) && string.Equals(outDir, desktop, StringComparison.OrdinalIgnoreCase))
+                    return "已保存至桌面";
+                string folderName = IOPath.GetFileName(outDir);
+                return string.IsNullOrEmpty(folderName) ? "已保存至原文件同目录" : $"已保存至 {folderName}";
+            }
+            catch
+            {
+                return "已保存至原文件同目录";
+            }
+        }
+
+        private void ActivateModePillSpringHover(Button btn, ConvertTabSubMode targetMode)
+        {
+            bool changedHover = _hoveredModePill != targetMode;
+            _hoveredModePill = targetMode;
+            if (ArchiveService.Shared.ActiveSubMode != targetMode)
+            {
+                _isEditingCompressPwd = false;
+                ArchiveService.Shared.SwitchSubMode(targetMode, carryExistingFiles: false);
+            }
+            else if (changedHover)
+            {
+                RenderState();
+            }
+            btn.BorderBrush = (Brush)Application.Current.Resources["NotchAccentBrush"];
+            btn.BorderThickness = new Thickness(1);
+        }
+
         private void OnModePillDragEnter(object sender, DragEventArgs e)
         {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop)) { e.Effects = DragDropEffects.None; return; }
@@ -384,46 +435,41 @@ namespace BoringNotchWin.Views
                 !Enum.TryParse<ConvertTabSubMode>(tag, out var targetMode))
                 return;
 
-            if (ArchiveService.Shared.ActiveSubMode != targetMode)
-            {
-                _isEditingCompressPwd = false;
-                ArchiveService.Shared.SwitchSubMode(targetMode);
-            }
-            btn.BorderBrush = (Brush)Application.Current.Resources["NotchAccentBrush"];
-            btn.BorderThickness = new Thickness(1);
+            ActivateModePillSpringHover(btn, targetMode);
             e.Effects = DragDropEffects.Copy;
             e.Handled = true;
         }
 
         private void OnModePillDragOver(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
-            {
-                e.Effects = DragDropEffects.Copy;
-                e.Handled = true;
-            }
-            else
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 e.Effects = DragDropEffects.None;
+                return;
             }
+            if (sender is Button btn && btn.Tag is string tag &&
+                Enum.TryParse<ConvertTabSubMode>(tag, out var targetMode))
+            {
+                ActivateModePillSpringHover(btn, targetMode);
+            }
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
         }
 
         private void OnModePillDragLeave(object sender, DragEventArgs e)
         {
-            if (sender is Button btn)
+            if (sender is Button btn && btn.Tag is string tag &&
+                Enum.TryParse<ConvertTabSubMode>(tag, out var leftMode) &&
+                _hoveredModePill == leftMode)
             {
-                btn.BorderBrush = Brushes.Transparent;
-                btn.BorderThickness = new Thickness(0);
+                _hoveredModePill = null;
+                RenderState();
             }
         }
 
         private void OnModePillDrop(object sender, DragEventArgs e)
         {
-            if (sender is Button btn)
-            {
-                btn.BorderBrush = Brushes.Transparent;
-                btn.BorderThickness = new Thickness(0);
-            }
+            _hoveredModePill = null;
             ResetDropStyle();
             if (sender is Button b && b.Tag is string tag &&
                 Enum.TryParse<ConvertTabSubMode>(tag, out var targetMode) &&
@@ -433,6 +479,7 @@ namespace BoringNotchWin.Views
                 ArchiveService.Shared.RouteIncomingPaths(files, preferredMode: targetMode);
                 e.Handled = true;
             }
+            RenderState();
         }
 
         private void PickFiles()
@@ -818,11 +865,15 @@ namespace BoringNotchWin.Views
 
         private void OnDrop(object sender, DragEventArgs e)
         {
+            _hoveredModePill = null;
             ResetDropStyle();
             if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
                 e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
             {
-                ArchiveService.Shared.RouteIncomingPaths(files);
+                ConvertTabSubMode? preferred = ArchiveService.Shared.ActiveSubMode == ConvertTabSubMode.Archive
+                    ? ConvertTabSubMode.Archive
+                    : null;
+                ArchiveService.Shared.RouteIncomingPaths(files, preferredMode: preferred);
             }
             e.Handled = true;
         }

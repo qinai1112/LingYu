@@ -1029,7 +1029,7 @@ final class ArchiveEngine {
         let archiveURL = URL(fileURLWithPath: effectivePath)
         let targetParentDir: URL = toDesktop
             ? (FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first ?? archiveURL.deletingLastPathComponent())
-            : archiveURL.deletingLastPathComponent()
+            : FileConversionEngine.resolveWritableOutputDirectory(near: archiveURL)
         let baseName = (vol.isVolumeSet ? vol.baseArchiveName : stripArchiveBaseName(archiveURL.lastPathComponent)) + "_已选"
         let lower = archiveURL.lastPathComponent.lowercased()
         let fm = FileManager.default
@@ -1489,7 +1489,7 @@ final class ArchiveEngine {
             if !explicitOutputDir.isEmpty {
                 return URL(fileURLWithPath: explicitOutputDir, isDirectory: true)
             }
-            return firstURL.deletingLastPathComponent()
+            return FileConversionEngine.resolveWritableOutputDirectory(near: firstURL)
         }()
 
         let baseName: String = {
@@ -2119,7 +2119,7 @@ final class ArchiveEngine {
                 return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
                     ?? archiveURL.deletingLastPathComponent()
             }
-            return archiveURL.deletingLastPathComponent()
+            return FileConversionEngine.resolveWritableOutputDirectory(near: archiveURL)
         }()
 
         let lower = archiveURL.lastPathComponent.lowercased()

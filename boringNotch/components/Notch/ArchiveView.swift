@@ -24,7 +24,7 @@ struct ArchiveContentView: View {
 
             rightActionPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
+                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
                     vm.dropEvent = true
                     return onDropProviders(providers)
                 }
@@ -129,7 +129,7 @@ struct ArchiveContentView: View {
                 manager.openPicker()
             }
         }
-        .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
+        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
             vm.dropEvent = true
             return onDropProviders(providers)
         }

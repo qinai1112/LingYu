@@ -135,22 +135,24 @@ final class FileConverterManager: ObservableObject {
 
     // MARK: - Sub-Mode Switching & Smart Routing (Format Convert <-> Archive)
 
-    func switchSubMode(to newMode: ConvertTabSubMode) {
+    func switchSubMode(to newMode: ConvertTabSubMode, carryExistingFiles: Bool = true) {
         guard activeSubMode != newMode else { return }
         if newMode == .archive {
             activeSubMode = .archive
-            if !inputURLs.isEmpty && !ArchiveManager.shared.isBusy {
+            if carryExistingFiles && !inputURLs.isEmpty && !ArchiveManager.shared.isBusy {
                 ArchiveManager.shared.loadPaths(inputURLs.map(\.path))
             }
         } else {
             ArchiveManager.shared.releaseKeyboardFocus()
             activeSubMode = .convert
-            let archivePaths = ArchiveManager.shared.inputPaths
-            if !archivePaths.isEmpty && !ArchiveManager.shared.hasDirectory {
-                let urls = archivePaths.map { URL(fileURLWithPath: $0) }
-                let firstExt = urls[0].pathExtension.lowercased()
-                if classify(ext: firstExt) != .unsupported {
-                    setInputFiles(urls)
+            if carryExistingFiles {
+                let archivePaths = ArchiveManager.shared.inputPaths
+                if !archivePaths.isEmpty && !ArchiveManager.shared.hasDirectory {
+                    let urls = archivePaths.map { URL(fileURLWithPath: $0) }
+                    let firstExt = urls[0].pathExtension.lowercased()
+                    if classify(ext: firstExt) != .unsupported {
+                        setInputFiles(urls)
+                    }
                 }
             }
         }
@@ -424,6 +426,23 @@ final class FileConverterManager: ObservableObject {
         }
     }
 
+    func savedDirectoryLabel(for outputPath: String) -> String {
+        guard !outputPath.isEmpty else { return "已保存至原文件同目录" }
+        let outDir = URL(fileURLWithPath: outputPath).deletingLastPathComponent().standardizedFileURL.path
+        if let first = inputURLs.first {
+            let srcDir = first.deletingLastPathComponent().standardizedFileURL.path
+            if outDir == srcDir {
+                return "已保存至原文件同目录"
+            }
+        }
+        if let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first?.standardizedFileURL.path,
+           outDir == desktop {
+            return "已保存至桌面"
+        }
+        let dirName = URL(fileURLWithPath: outDir).lastPathComponent
+        return dirName.isEmpty ? "已保存至原文件同目录" : "已保存至 \(dirName)"
+    }
+
     func outputSummary(for path: String) -> (name: String, detail: String) {
         let url = URL(fileURLWithPath: path)
         let name = url.lastPathComponent
@@ -540,19 +559,33 @@ final class FileConverterManager: ObservableObject {
                     var resolved: URL?
                     if let url = item as? URL {
                         resolved = url
-                    } else if let data = item as? Data,
-                              let str = String(data: data, encoding: .utf8),
-                              let url = URL(string: str) {
-                        resolved = url
                     } else if let nsurl = item as? NSURL {
                         resolved = nsurl as URL
-                    } else if let str = item as? String, let url = URL(string: str) {
-                        resolved = url
+                    } else if let data = item as? Data {
+                        if let raw = String(data: data, encoding: .utf8) {
+                            let str = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0")))
+                            if let url = URL(string: str), url.isFileURL {
+                                resolved = url
+                            } else if str.hasPrefix("/") {
+                                resolved = URL(fileURLWithPath: str)
+                            }
+                        }
+                        if resolved == nil {
+                            let bookmark = Bookmark(data: data)
+                            resolved = bookmark.resolveURL()
+                        }
+                    } else if let raw = item as? String {
+                        let str = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0")))
+                        if let url = URL(string: str), url.isFileURL {
+                            resolved = url
+                        } else if str.hasPrefix("/") {
+                            resolved = URL(fileURLWithPath: str)
+                        }
                     }
                     continuation.resume(returning: resolved?.normalizedFilePathURL)
                 }
             }
-            if let loaded { return loaded }
+            if let loaded, loaded.isFileURL { return loaded }
         }
         if provider.canLoadObject(ofClass: URL.self) {
             return await withCheckedContinuation { continuation in

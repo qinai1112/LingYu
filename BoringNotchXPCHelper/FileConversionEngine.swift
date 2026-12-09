@@ -194,21 +194,47 @@ final class FileConversionEngine {
 
     // MARK: - Output Destination Helper
 
-    private func destinationDirectory(near sourceURL: URL) -> URL {
-        let parent = sourceURL.deletingLastPathComponent()
+    /// Shared output directory resolver across XPC helper engines (FileConverter, Archive, VideoTrim, ImageTools).
+    /// Always prefers the source file's parent directory; only falls back to Desktop when the source lives inside
+    /// a hidden app container / temporary staging folder or a genuinely read-only volume.
+    /// Uses a real atomic probe instead of `FileManager.isWritableFile(atPath:)` because POSIX `access(W_OK)`
+    /// falsely returns `false` on macOS TCC-protected folders (e.g. ~/Downloads, ~/Documents) prior to write!
+    static func resolveWritableOutputDirectory(near sourceURL: URL) -> URL {
+        let fm = FileManager.default
+        let desktopDir = fm.urls(for: .desktopDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop", isDirectory: true)
+
+        let parent = sourceURL.deletingLastPathComponent().standardizedFileURL
         let path = parent.path
-        // Never hide converted outputs inside third-party app sandbox containers (e.g. WeChat/QQ) or temp dirs!
+        guard !path.isEmpty, path != "/" else {
+            return desktopDir
+        }
+
+        // Never hide outputs inside sandbox containers, app internal staging folders, or OS temp dirs
         let isHiddenContainerOrTemp = path.contains("/Library/Containers/")
             || path.contains("/Library/Group Containers/")
+            || path.contains("/Library/Application Support/BoringNotch")
             || path.hasPrefix("/var/folders/")
             || path.hasPrefix("/private/var/folders/")
             || path.hasPrefix("/tmp/")
             || path.hasPrefix("/private/tmp/")
-        if !isHiddenContainerOrTemp && FileManager.default.isWritableFile(atPath: path) {
-            return parent
+
+        if !isHiddenContainerOrTemp {
+            let probe = parent.appendingPathComponent(".lingyu_write_probe_\(UUID().uuidString.prefix(8))")
+            do {
+                try Data().write(to: probe, options: .atomic)
+                try? fm.removeItem(at: probe)
+                return parent
+            } catch {
+                // Directory is genuinely read-only (e.g. mounted DMG / read-only volume) or TCC-denied -> fallback
+            }
         }
-        return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop", isDirectory: true)
+
+        return desktopDir
+    }
+
+    private func destinationDirectory(near sourceURL: URL) -> URL {
+        Self.resolveWritableOutputDirectory(near: sourceURL)
     }
 
     private func uniqueOutputURL(near sourceURL: URL, stem: String, ext: String) -> URL {

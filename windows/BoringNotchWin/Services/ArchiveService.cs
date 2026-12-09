@@ -298,26 +298,29 @@ namespace BoringNotchWin.Services
 
         // MARK: - Sub-Mode Switching & Smart Routing
 
-        public void SwitchSubMode(ConvertTabSubMode newMode)
+        public void SwitchSubMode(ConvertTabSubMode newMode, bool carryExistingFiles = true)
         {
             if (ActiveSubMode == newMode) return;
             ActiveSubMode = newMode;
-            if (newMode == ConvertTabSubMode.Archive)
+            if (carryExistingFiles)
             {
-                if (ConverterService.Shared.InputPaths.Count > 0 && !IsBusy)
+                if (newMode == ConvertTabSubMode.Archive)
                 {
-                    LoadPaths(ConverterService.Shared.InputPaths);
-                    return;
-                }
-            }
-            else
-            {
-                if (InputPaths.Count > 0 && !HasDirectory && !LooksLikeArchive(InputPaths[0]))
-                {
-                    var probePaths = InputPaths.ToList();
-                    if (ConverterService.IsConvertibleExtension(Path.GetExtension(probePaths[0])))
+                    if (ConverterService.Shared.InputPaths.Count > 0 && !IsBusy)
                     {
-                        ConverterService.Shared.LoadFiles(probePaths);
+                        LoadPaths(ConverterService.Shared.InputPaths);
+                        return;
+                    }
+                }
+                else
+                {
+                    if (InputPaths.Count > 0 && !HasDirectory && !LooksLikeArchive(InputPaths[0]))
+                    {
+                        var probePaths = InputPaths.ToList();
+                        if (ConverterService.IsConvertibleExtension(Path.GetExtension(probePaths[0])))
+                        {
+                            ConverterService.Shared.LoadFiles(probePaths);
+                        }
                     }
                 }
             }
@@ -795,8 +798,7 @@ namespace BoringNotchWin.Services
 
             var sources = InputPaths.ToList();
             string first = sources[0];
-            string outDir = Path.GetDirectoryName(first.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-                            ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string outDir = ConverterService.ResolveWritableOutputDirectory(first);
             string baseName = BuildDefaultArchiveBaseName(sources);
 
             Phase = ArchivePhase.Running;
@@ -1091,7 +1093,7 @@ namespace BoringNotchWin.Services
             string baseName = vol.IsVolumeSet ? vol.BaseName : StripArchiveBaseName(Path.GetFileName(effectivePath));
             string targetParent = toDesktop
                 ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
-                : (Path.GetDirectoryName(effectivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+                : ConverterService.ResolveWritableOutputDirectory(effectivePath);
 
             bool canNativeZip = false;
             ZipInspectInfo? zipInfo = null;
@@ -1903,7 +1905,7 @@ namespace BoringNotchWin.Services
             string baseName = (vol.IsVolumeSet ? vol.BaseName : StripArchiveBaseName(Path.GetFileName(effectivePath))) + "_已选";
             string targetParent = toDesktop
                 ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
-                : (Path.GetDirectoryName(effectivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+                : ConverterService.ResolveWritableOutputDirectory(effectivePath);
 
             CancelActive();
             var cts = new CancellationTokenSource();

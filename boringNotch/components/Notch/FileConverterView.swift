@@ -24,7 +24,7 @@ struct FileConverterView: View {
 
             if manager.activeSubMode == .archive {
                 ArchiveContentView { providers in
-                    manager.handleDroppedProviders(providers)
+                    manager.handleDroppedProviders(providers, preferredMode: .archive)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -34,7 +34,7 @@ struct FileConverterView: View {
 
                     targetAndProgressPane
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
+                        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
                             vm.dropEvent = true
                             return manager.handleDroppedProviders(providers)
                         }
@@ -46,7 +46,13 @@ struct FileConverterView: View {
         .padding(.top, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: isDropTargeted) { _, targeted in
-            vm.dropZoneTargeting = targeted
+            vm.dropZoneTargeting = targeted || (hoveredDropSubMode != nil)
+        }
+        .onChange(of: hoveredDropSubMode) { _, hovered in
+            vm.dropZoneTargeting = isDropTargeted || (hovered != nil)
+        }
+        .onChange(of: manager.activeSubMode) { _, _ in
+            isDropTargeted = false
         }
         .onAppear {
             Task {
@@ -89,8 +95,8 @@ struct FileConverterView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background(Capsule().fill(Color.effectiveAccent.opacity(0.16)))
-                } else if case .completed = archiveManager.phase {
-                    Text("已保存至原目录（未覆盖原文件）")
+                } else if case .completed(let result) = archiveManager.phase {
+                    Text(archiveManager.savedDirectoryLabel(for: result.outputPath))
                         .font(.system(size: 10))
                         .foregroundStyle(.green.opacity(0.9))
                         .lineLimit(1)
@@ -108,8 +114,8 @@ struct FileConverterView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background(Capsule().fill(Color.effectiveAccent.opacity(0.16)))
-                } else if case .completed = manager.phase {
-                    Text("已保存至原文件同目录")
+                } else if case .completed(let outPath) = manager.phase {
+                    Text(manager.savedDirectoryLabel(for: outPath))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.green.opacity(0.9))
                         .lineLimit(1)
@@ -216,7 +222,8 @@ struct FileConverterView: View {
                 }
             }
         }
-        .frame(height: 22)
+        .frame(height: 26)
+        .zIndex(10)
     }
 
     private func subModePillButton(mode: ConvertTabSubMode, icon: String, title: String) -> some View {
@@ -229,24 +236,27 @@ struct FileConverterView: View {
         } label: {
             HStack(spacing: 3.5) {
                 Image(systemName: icon)
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 9.2, weight: .semibold))
                     .foregroundStyle((active || dropHot) ? Color.effectiveAccent : .gray)
                 Text(title)
-                    .font(.system(size: 10.2, weight: (active || dropHot) ? .semibold : .medium))
+                    .font(.system(size: 10.4, weight: (active || dropHot) ? .semibold : .medium))
                     .foregroundStyle((active || dropHot) ? .white : .gray)
             }
-            .padding(.horizontal, 7.5)
-            .padding(.vertical, 2.5)
+            .padding(.horizontal, 9)
+            .frame(height: 22)
             .background(
                 Capsule()
-                    .fill(dropHot ? Color.effectiveAccent.opacity(0.28) : (active ? Color.white.opacity(0.16) : Color.clear))
+                    // Never use Color.clear on an interactive macOS drop target — 0.001 opacity keeps full capsule hit-testing!
+                    .fill(dropHot ? Color.effectiveAccent.opacity(0.28) : (active ? Color.white.opacity(0.16) : Color.white.opacity(0.001)))
                     .overlay(
                         Capsule()
-                            .strokeBorder(dropHot ? Color.effectiveAccent.opacity(0.85) : Color.clear, lineWidth: 1)
+                            .strokeBorder(dropHot ? Color.effectiveAccent.opacity(0.9) : Color.clear, lineWidth: 1)
                     )
             )
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .contentShape(Capsule())
         .onDrop(
             of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
             delegate: ConvertSubModeSpringDropDelegate(
@@ -339,7 +349,7 @@ struct FileConverterView: View {
                 manager.openFilePicker()
             }
         }
-        .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
+        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
             vm.dropEvent = true
             return manager.handleDroppedProviders(providers)
         }
@@ -633,16 +643,26 @@ private struct ConvertSubModeSpringDropDelegate: DropDelegate {
         .fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data
     ]
 
-    func dropEntered(info: DropInfo) {
+    func validateDrop(info: DropInfo) -> Bool {
+        true
+    }
+
+    private func activateSpringHover() {
         Task { @MainActor in
             vm.dropZoneTargeting = true
-            hoveredDropSubMode = targetMode
+            if hoveredDropSubMode != targetMode {
+                hoveredDropSubMode = targetMode
+            }
             if FileConverterManager.shared.activeSubMode != targetMode {
                 withAnimation(.easeInOut(duration: 0.16)) {
-                    FileConverterManager.shared.switchSubMode(to: targetMode)
+                    FileConverterManager.shared.switchSubMode(to: targetMode, carryExistingFiles: false)
                 }
             }
         }
+    }
+
+    func dropEntered(info: DropInfo) {
+        activateSpringHover()
     }
 
     func dropExited(info: DropInfo) {
@@ -650,12 +670,12 @@ private struct ConvertSubModeSpringDropDelegate: DropDelegate {
             if hoveredDropSubMode == targetMode {
                 hoveredDropSubMode = nil
             }
-            vm.dropZoneTargeting = false
         }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .copy)
+        activateSpringHover()
+        return DropProposal(operation: .copy)
     }
 
     func performDrop(info: DropInfo) -> Bool {

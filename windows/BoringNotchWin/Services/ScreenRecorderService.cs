@@ -896,7 +896,7 @@ namespace BoringNotchWin.Services
             double clipDuration = Math.Max(0.2, endSeconds - start);
             string destDir = saveToDesktop
                 ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
-                : RecordingsDirectory;
+                : (Path.GetDirectoryName(sourcePath) ?? RecordingsDirectory);
             Directory.CreateDirectory(destDir);
 
             string stem = Path.GetFileNameWithoutExtension(sourcePath);

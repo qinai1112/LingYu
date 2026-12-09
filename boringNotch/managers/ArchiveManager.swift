@@ -137,6 +137,7 @@ final class ArchiveManager: ObservableObject {
     private var pollTask: Task<Void, Never>?
     private var closedBannerTask: Task<Void, Never>?
     private var lastOperationWasExtract: Bool = false
+    private var loadGeneration: UInt64 = 0
 
     private static let archiveSingleExts: Set<String> = [
         "zip", "7z", "rar", "tar", "tgz", "tbz2", "tbz", "txz", "tzst",
@@ -189,6 +190,23 @@ final class ArchiveManager: ObservableObject {
     func fileIconForPrimary() -> NSImage? {
         guard !primaryPath.isEmpty else { return nil }
         return NSWorkspace.shared.icon(forFile: primaryPath)
+    }
+
+    func savedDirectoryLabel(for outputPath: String) -> String {
+        guard !outputPath.isEmpty else { return "已保存至原文件同目录" }
+        let outDir = URL(fileURLWithPath: outputPath).deletingLastPathComponent().standardizedFileURL.path
+        if !primaryPath.isEmpty {
+            let srcDir = URL(fileURLWithPath: primaryPath).deletingLastPathComponent().standardizedFileURL.path
+            if outDir == srcDir {
+                return "已保存至原文件同目录（未覆盖原文件）"
+            }
+        }
+        if let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first?.standardizedFileURL.path,
+           outDir == desktop {
+            return "已保存至桌面"
+        }
+        let dirName = URL(fileURLWithPath: outDir).lastPathComponent
+        return dirName.isEmpty ? "已保存至原文件同目录" : "已保存至 \(dirName)"
     }
 
     // MARK: - Static Classification Helper for Smart Auto-Routing
@@ -254,9 +272,13 @@ final class ArchiveManager: ObservableObject {
         extractPassword = ""
         isPasswordEditorOpen = false
 
+        loadGeneration &+= 1
+        let expectedGen = loadGeneration
+
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard let json = await XPCHelperClient.shared.inspectArchivePaths(paths),
+                  self.loadGeneration == expectedGen,
                   let data = json.data(using: .utf8),
                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   (dict["valid"] as? Bool) == true else {

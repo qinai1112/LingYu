@@ -1257,6 +1257,13 @@ namespace BoringNotchWin.Views
                 Enum.TryParse<NotchTab>(tag, out var targetTab) && IsDropTargetTab(targetTab) &&
                 (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText)))
             {
+                _isDragOverNotch = true;
+                _hoverCloseTimer.Stop();
+                if (!_isExpanded) SetExpanded(true);
+                if (_currentTab != targetTab)
+                {
+                    SelectTab(targetTab);
+                }
                 e.Effects = DragDropEffects.Copy;
                 e.Handled = true;
             }
