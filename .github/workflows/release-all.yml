@@ -21,7 +21,7 @@ permissions:
 jobs:
   build-macos:
     name: Build LingYu macOS (arm64 Chinese DMG)
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Resolve Swift packages
