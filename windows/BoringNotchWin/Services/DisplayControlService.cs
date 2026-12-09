@@ -138,14 +138,14 @@ namespace BoringNotchWin.Services
                         if (pass > 0) Thread.Sleep(180);
 
                         int candidateIdx = 0;
-                        ForEachActivePhysicalMonitor((hPhys, _) =>
+                        ForEachActivePhysicalMonitor((hPhys, _desc) =>
                         {
                             int myIdx = candidateIdx++;
 
                             // Probe ALL VCP codes independently so Windows HDR blocking 0x10 (Brightness)
                             // NEVER skips 0x60 (Input Source) or 0x12 (Contrast)!
                             bool bOk = TryGetVcpWithRetry(hPhys, VcpBrightness, out uint curB, out uint maxB, attempts: 3) && maxB > 0;
-                            bool iOk = TryGetVcpWithRetry(hPhys, VcpInputSource, out uint curIn, out _, attempts: 3);
+                            bool iOk = TryGetVcpWithRetry(hPhys, VcpInputSource, out uint curIn, out uint _, attempts: 3);
                             bool cOk = TryGetVcpWithRetry(hPhys, VcpContrast, out uint curC, out uint maxC, attempts: 2) && maxC > 0;
                             bool vOk = TryGetVcpWithRetry(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol, attempts: 2) && maxVol > 0;
 
@@ -444,7 +444,7 @@ namespace BoringNotchWin.Services
             if (_hasConfirmedDdc && preferredIdx >= 0)
             {
                 int idx = 0;
-                ForEachActivePhysicalMonitor((hPhys, _) =>
+                ForEachActivePhysicalMonitor((hPhys, _desc) =>
                 {
                     if (idx++ != preferredIdx) return true;
                     succeeded = TrySetVcpWithRetry(hPhys, code, val, attempts: 3);
@@ -455,7 +455,7 @@ namespace BoringNotchWin.Services
 
             // Pass 2: iterate all active physical monitors (primary first, then secondary) until one accepts VCP
             int scanIdx = 0;
-            ForEachActivePhysicalMonitor((hPhys, _) =>
+            ForEachActivePhysicalMonitor((hPhys, _desc) =>
             {
                 int myIdx = scanIdx++;
                 if (TrySetVcpWithRetry(hPhys, code, val, attempts: 3))
