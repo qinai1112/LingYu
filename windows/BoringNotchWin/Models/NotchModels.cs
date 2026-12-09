@@ -64,6 +64,76 @@ namespace BoringNotchWin.Models
         Audio = 5
     }
 
+    public enum InputTargetLanguage
+    {
+        English = 0,
+        Chinese = 1
+    }
+
+    public enum InputHudDisplayMode
+    {
+        Cursor = 0,
+        Notch = 1,
+        Both = 2,
+        Off = 3
+    }
+
+    public sealed class InputAppRule
+    {
+        public string ProcessName { get; set; } = "";
+        public string DisplayName { get; set; } = "";
+        public InputTargetLanguage Target { get; set; } = InputTargetLanguage.English;
+
+        public static List<InputAppRule> CreateDefaultRules() => new()
+        {
+            // Developer / Terminal -> English
+            new InputAppRule { ProcessName = "WindowsTerminal", DisplayName = "Windows Terminal", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "pwsh", DisplayName = "PowerShell", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "powershell", DisplayName = "Windows PowerShell", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "cmd", DisplayName = "命令提示符 CMD", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "Code", DisplayName = "VS Code", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "Cursor", DisplayName = "Cursor", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "Antigravity", DisplayName = "Antigravity", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "devenv", DisplayName = "Visual Studio", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "idea64", DisplayName = "IntelliJ IDEA", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "pycharm64", DisplayName = "PyCharm", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "webstorm64", DisplayName = "WebStorm", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "goland64", DisplayName = "GoLand", Target = InputTargetLanguage.English },
+            new InputAppRule { ProcessName = "clion64", DisplayName = "CLion", Target = InputTargetLanguage.English },
+            // Chat / Docs -> Chinese
+            new InputAppRule { ProcessName = "WeChat", DisplayName = "微信 WeChat", Target = InputTargetLanguage.Chinese },
+            new InputAppRule { ProcessName = "Weixin", DisplayName = "微信 (新版)", Target = InputTargetLanguage.Chinese },
+            new InputAppRule { ProcessName = "QQ", DisplayName = "QQ", Target = InputTargetLanguage.Chinese },
+            new InputAppRule { ProcessName = "Feishu", DisplayName = "飞书 Feishu", Target = InputTargetLanguage.Chinese },
+            new InputAppRule { ProcessName = "Lark", DisplayName = "Lark", Target = InputTargetLanguage.Chinese },
+            new InputAppRule { ProcessName = "DingTalk", DisplayName = "钉钉 DingTalk", Target = InputTargetLanguage.Chinese },
+            new InputAppRule { ProcessName = "WXWork", DisplayName = "企业微信", Target = InputTargetLanguage.Chinese },
+            new InputAppRule { ProcessName = "WINWORD", DisplayName = "Microsoft Word", Target = InputTargetLanguage.Chinese },
+            new InputAppRule { ProcessName = "wps", DisplayName = "WPS Office", Target = InputTargetLanguage.Chinese }
+        };
+    }
+
+    public sealed class InputDomainRule
+    {
+        public string Pattern { get; set; } = "";
+        public InputTargetLanguage Target { get; set; } = InputTargetLanguage.English;
+
+        public static List<InputDomainRule> CreateDefaultRules() => new()
+        {
+            new InputDomainRule { Pattern = "github.com", Target = InputTargetLanguage.English },
+            new InputDomainRule { Pattern = "stackoverflow.com", Target = InputTargetLanguage.English },
+            new InputDomainRule { Pattern = "localhost", Target = InputTargetLanguage.English },
+            new InputDomainRule { Pattern = "127.0.0.1", Target = InputTargetLanguage.English },
+            new InputDomainRule { Pattern = "learn.microsoft.com", Target = InputTargetLanguage.English },
+            new InputDomainRule { Pattern = "zhihu.com", Target = InputTargetLanguage.Chinese },
+            new InputDomainRule { Pattern = "wx.qq.com", Target = InputTargetLanguage.Chinese },
+            new InputDomainRule { Pattern = "feishu.cn", Target = InputTargetLanguage.Chinese },
+            new InputDomainRule { Pattern = "bilibili.com", Target = InputTargetLanguage.Chinese },
+            new InputDomainRule { Pattern = "docs.qq.com", Target = InputTargetLanguage.Chinese },
+            new InputDomainRule { Pattern = "xiaohongshu.com", Target = InputTargetLanguage.Chinese }
+        };
+    }
+
     public sealed class AppSettings
     {
         // General & Behavior (1:1 macOS GeneralSettings)
@@ -137,6 +207,15 @@ namespace BoringNotchWin.Models
         public string HotkeyTranslate { get; set; } = "Alt+T";
         public string HotkeyCenterWindow { get; set; } = "Alt+Shift+C";
         public string HotkeyPinWindow { get; set; } = "Alt+Shift+T";
+
+        // Smart Input Source Switcher (v4.5.0, 1:1 macOS)
+        public bool SmartInputEnabled { get; set; } = true;
+        public InputHudDisplayMode SmartInputHudMode { get; set; } = InputHudDisplayMode.Cursor;
+        public bool SmartInputShowHudOnManualSwitch { get; set; } = true;
+        public bool SmartInputAutoRemember { get; set; } = true;
+        public bool SmartInputEnableBrowserDomains { get; set; } = true;
+        public List<InputAppRule>? SmartInputAppRules { get; set; }
+        public List<InputDomainRule>? SmartInputDomainRules { get; set; }
     }
 
     public sealed class MusicTrackInfo : INotifyPropertyChanged

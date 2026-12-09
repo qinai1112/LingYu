@@ -89,6 +89,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         VideoEditorWindowManager.shared.closeIfOpen()
         ScreenshotManager.shared.stopAndRestoreSynchronously()
         ClipboardManager.shared.stopMonitoring()
+        InputSourceManager.shared.stop()
         PinnedImageManager.shared.closeAll()
         ImageToolsManager.shared.closeQRPopup()
         FileConverterManager.shared.cancelConversion()
@@ -104,6 +105,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func onScreenLocked(_ notification: Notification) {
         isScreenLocked = true
         ClipboardManager.shared.setScreenLocked(true)
+        InputSourceManager.shared.setScreenLocked(true)
         KvmManager.shared.releaseControlForSystemSleepOrLock()
         WindowCenterManager.shared.cancelSelection()
         if !Defaults[.showOnLockScreen] {
@@ -117,6 +119,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func onScreenUnlocked(_ notification: Notification) {
         isScreenLocked = false
         ClipboardManager.shared.setScreenLocked(false)
+        InputSourceManager.shared.setScreenLocked(false)
         KvmManager.shared.handleSystemWake()
         if !Defaults[.showOnLockScreen] {
             adjustWindowPosition(changeAlpha: true)
@@ -563,6 +566,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         TemporaryFileStorageService.shared.cleanupOrphanedTempFiles()
         ScreenshotManager.shared.start()
         ClipboardManager.shared.startMonitoring()
+        InputSourceManager.shared.start()
         KvmManager.shared.startIfEnabled()
         LingYuUpdateManager.shared.checkOnLaunchIfNeeded()
 

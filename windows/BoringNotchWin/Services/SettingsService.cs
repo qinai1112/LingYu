@@ -74,6 +74,17 @@ namespace BoringNotchWin.Services
                 dirty = true;
             }
 
+            if (settings.SmartInputAppRules == null)
+            {
+                settings.SmartInputAppRules = InputAppRule.CreateDefaultRules();
+                dirty = true;
+            }
+            if (settings.SmartInputDomainRules == null)
+            {
+                settings.SmartInputDomainRules = InputDomainRule.CreateDefaultRules();
+                dirty = true;
+            }
+
             // Synchronize StartWithWindows with actual HKCU\Run registry key on first load so
             // Inno Setup's default startup task is NEVER wiped when the user changes unrelated settings!
             bool regAutoStart = IsStartWithWindowsRegistered();

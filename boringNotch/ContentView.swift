@@ -31,6 +31,7 @@ struct ContentView: View {
     @ObservedObject var archiveManager = ArchiveManager.shared
     @ObservedObject var transferManager = QuickTransferManager.shared
     @ObservedObject var kvmManager = KvmManager.shared
+    @ObservedObject var inputSourceManager = InputSourceManager.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
@@ -117,6 +118,8 @@ struct ContentView: View {
             chinWidth += 110
         } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
             chinWidth += 96
+        } else if inputSourceManager.closedNotchBadge != nil && vm.notchState == .closed {
+            chinWidth += 78
         } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
             && vm.notchState == .closed && (musicManager.isPlaying || !musicManager.isPlayerIdle)
             && coordinator.musicLiveActivityEnabled && !vm.hideOnClosed
@@ -430,6 +433,9 @@ struct ContentView: View {
                     } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
                         QuickTransferProgressBanner()
                             .transition(.opacity)
+                    } else if let lang = inputSourceManager.closedNotchBadge, vm.notchState == .closed {
+                        InputSourceClosedBanner(language: lang)
+                            .transition(.opacity)
                     } else if coordinator.sneakPeek.show && Defaults[.inlineHUD] && (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery) && vm.notchState == .closed {
                           InlineHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon, hoverAnimation: $isHovering, gestureProgress: $gestureProgress)
                               .transition(.opacity)
@@ -583,6 +589,34 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
             }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: vm.effectiveClosedNotchHeight, alignment: .center)
+    }
+
+    @ViewBuilder
+    func InputSourceClosedBanner(language: InputTargetLanguage) -> some View {
+        let isChinese = language == .chinese
+        let badgeColor = isChinese
+            ? Color(red: 0.98, green: 0.62, blue: 0.16)
+            : Color(red: 0.25, green: 0.76, blue: 0.98)
+
+        HStack(spacing: 8) {
+            Circle()
+                .fill(badgeColor)
+                .frame(width: 7, height: 7)
+
+            Text(language.shortBadge)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(Capsule().fill(badgeColor))
+
+            Text(isChinese ? "中文输入" : "English")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(1)
         }
         .padding(.horizontal, 10)
         .frame(height: vm.effectiveClosedNotchHeight, alignment: .center)

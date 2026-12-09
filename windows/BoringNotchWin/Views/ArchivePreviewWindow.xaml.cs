@@ -62,7 +62,7 @@ namespace BoringNotchWin.Views
                 if (res.ErrorCode == "needsPassword")
                 {
                     UnlockPwdBox.Password = _password;
-                    Dispatcher.BeginInvoke(() => UnlockPwdBox.Focus());
+                    _ = Dispatcher.BeginInvoke(() => UnlockPwdBox.Focus());
                 }
                 return;
             }

@@ -137,6 +137,100 @@ enum TranslationDirection: String, CaseIterable, Identifiable, Defaults.Serializ
     }
 }
 
+// MARK: - Smart Input Source Switcher Models (v4.5.0)
+
+enum InputTargetLanguage: String, Codable, CaseIterable, Identifiable, Defaults.Serializable {
+    case english = "en"
+    case chinese = "zh"
+
+    var id: String { rawValue }
+
+    var shortBadge: String {
+        switch self {
+        case .english: return "EN"
+        case .chinese: return "中"
+        }
+    }
+
+    var localizedTitle: String {
+        switch self {
+        case .english: return "英文"
+        case .chinese: return "中文"
+        }
+    }
+}
+
+enum InputHudDisplayMode: String, Codable, CaseIterable, Identifiable, Defaults.Serializable {
+    case cursor = "cursor"
+    case notch = "notch"
+    case both = "both"
+    case off = "off"
+
+    var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .cursor: return "光标旁轻闪（推荐）"
+        case .notch: return "灵动岛胶囊轻闪"
+        case .both: return "光标旁 + 灵动岛双开"
+        case .off: return "静默切换（不显示提示）"
+        }
+    }
+}
+
+struct InputAppRule: Codable, Hashable, Identifiable, Defaults.Serializable {
+    var id: String { bundleId.lowercased() }
+    var bundleId: String
+    var appName: String
+    var target: InputTargetLanguage
+
+    static let defaultRules: [InputAppRule] = [
+        // Developer / Terminal -> English
+        InputAppRule(bundleId: "com.apple.Terminal", appName: "终端 Terminal", target: .english),
+        InputAppRule(bundleId: "com.googlecode.iterm2", appName: "iTerm2", target: .english),
+        InputAppRule(bundleId: "dev.warp.Warp-Stable", appName: "Warp", target: .english),
+        InputAppRule(bundleId: "com.microsoft.VSCode", appName: "VS Code", target: .english),
+        InputAppRule(bundleId: "com.todesktop.230313mzl4w4u92", appName: "Cursor", target: .english),
+        InputAppRule(bundleId: "com.apple.dt.Xcode", appName: "Xcode", target: .english),
+        InputAppRule(bundleId: "com.jetbrains.intellij", appName: "IntelliJ IDEA", target: .english),
+        InputAppRule(bundleId: "com.jetbrains.pycharm", appName: "PyCharm", target: .english),
+        InputAppRule(bundleId: "com.jetbrains.WebStorm", appName: "WebStorm", target: .english),
+        InputAppRule(bundleId: "com.jetbrains.goland", appName: "GoLand", target: .english),
+        InputAppRule(bundleId: "com.jetbrains.CLion", appName: "CLion", target: .english),
+        InputAppRule(bundleId: "com.google.antigravity", appName: "Antigravity", target: .english),
+        InputAppRule(bundleId: "dev.zed.Zed", appName: "Zed", target: .english),
+        // Chat / Docs -> Chinese
+        InputAppRule(bundleId: "com.tencent.xinWeChat", appName: "微信 WeChat", target: .chinese),
+        InputAppRule(bundleId: "com.tencent.qq", appName: "QQ", target: .chinese),
+        InputAppRule(bundleId: "com.electron.lark", appName: "飞书 Feishu", target: .chinese),
+        InputAppRule(bundleId: "com.alibaba.DingTalkMac", appName: "钉钉 DingTalk", target: .chinese),
+        InputAppRule(bundleId: "com.tencent.WeWorkMac", appName: "企业微信", target: .chinese),
+        InputAppRule(bundleId: "com.microsoft.Word", appName: "Microsoft Word", target: .chinese),
+        InputAppRule(bundleId: "com.kingsoft.wpsoffice.mac", appName: "WPS Office", target: .chinese),
+        InputAppRule(bundleId: "com.apple.Notes", appName: "备忘录 Notes", target: .chinese)
+    ]
+}
+
+struct InputDomainRule: Codable, Hashable, Identifiable, Defaults.Serializable {
+    var id: String { pattern.lowercased() }
+    var pattern: String
+    var target: InputTargetLanguage
+
+    static let defaultRules: [InputDomainRule] = [
+        InputDomainRule(pattern: "github.com", target: .english),
+        InputDomainRule(pattern: "stackoverflow.com", target: .english),
+        InputDomainRule(pattern: "localhost", target: .english),
+        InputDomainRule(pattern: "127.0.0.1", target: .english),
+        InputDomainRule(pattern: "developer.apple.com", target: .english),
+        InputDomainRule(pattern: "zhihu.com", target: .chinese),
+        InputDomainRule(pattern: "wx.qq.com", target: .chinese),
+        InputDomainRule(pattern: "feishu.cn", target: .chinese),
+        InputDomainRule(pattern: "bilibili.com", target: .chinese),
+        InputDomainRule(pattern: "docs.qq.com", target: .chinese),
+        InputDomainRule(pattern: "xiaohongshu.com", target: .chinese)
+    ]
+}
+
 extension Defaults.Keys {
     // MARK: General
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
@@ -296,6 +390,17 @@ extension Defaults.Keys {
     static let calculatorLastInput = Key<String>("calculatorLastInput", default: "")
     static let calculatorCachedRatesJSON = Key<String>("calculatorCachedRatesJSON", default: "")
     static let calculatorCachedRatesDate = Key<Double>("calculatorCachedRatesDate", default: 0)
+
+    // MARK: Smart Input Source Switcher (v4.5.0)
+    static let smartInputSourceEnabled = Key<Bool>("smartInputSourceEnabled", default: true)
+    static let smartInputHudMode = Key<InputHudDisplayMode>("smartInputHudMode", default: .cursor)
+    static let smartInputShowHudOnManualSwitch = Key<Bool>("smartInputShowHudOnManualSwitch", default: true)
+    static let smartInputAutoRemember = Key<Bool>("smartInputAutoRemember", default: true)
+    static let smartInputEnableBrowserDomains = Key<Bool>("smartInputEnableBrowserDomains", default: true)
+    static let smartInputPreferredChineseId = Key<String>("smartInputPreferredChineseId", default: "")
+    static let smartInputPreferredEnglishId = Key<String>("smartInputPreferredEnglishId", default: "")
+    static let smartInputAppRules = Key<[InputAppRule]>("smartInputAppRules", default: InputAppRule.defaultRules)
+    static let smartInputDomainRules = Key<[InputDomainRule]>("smartInputDomainRules", default: InputDomainRule.defaultRules)
     
     // MARK: Calendar
     static let calendarSelectionState = Key<CalendarSelectionState>("calendarSelectionState", default: .all)

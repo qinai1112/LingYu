@@ -70,7 +70,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <TextBlock x:Name="VersionSidebarText" DockPanel.Dock="Bottom" Text="v4.2.0 · 灵屿安全强化版" FontFamily="{StaticResource NotchFont}"
+                <TextBlock x:Name="VersionSidebarText" DockPanel.Dock="Bottom" Text="v4.5.0 · 灵屿" FontFamily="{StaticResource NotchFont}"
                            FontSize="9.5" Foreground="#66FFFFFF" Margin="8,8,0,0"/>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -144,6 +144,14 @@
                                 <Path Data="{StaticResource IconLink}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                       StrokeThickness="1.8" Stretch="Uniform" Width="13" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="跨机键鼠" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavInputSource" Style="{StaticResource NotchSidebarButton}" Tag="InputSource" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconIme}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.7" Stretch="Uniform" Width="13" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="输入法" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
 
@@ -826,6 +834,131 @@
                     </Border>
                 </StackPanel>
 
+                <!-- 8.5 SMART INPUT SOURCE -->
+                <StackPanel x:Name="SectionInputSource" Visibility="Collapsed">
+                    <TextBlock Text="智能输入法" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="自动切换与轻提示" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="启用按应用 / 网站自动切换中英文" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="在终端/IDE 与微信/文档间切换时自动切中英，原生兼容微软拼音、微信输入法、搜狗与小狼毫" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="SmartInputEnabledToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,185,0">
+                                    <TextBlock Text="切换轻提示样式（0.55s 自动淡出）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="完全鼠标穿透、绝不抢焦点，自动避让全屏游戏与跨机键鼠" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="SmartInputHudModeCombo" Style="{StaticResource NotchComboBox}" Width="174" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="光标旁轻闪（推荐）"/>
+                                    <ComboBoxItem Content="灵动岛胶囊轻闪"/>
+                                    <ComboBoxItem Content="光标旁 + 灵动岛双开"/>
+                                    <ComboBoxItem Content="静默切换（不显示）"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="手动切换中英文时也显示轻提示" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="按 Shift / Win+Space 手动切换时同样在光标旁轻闪确认" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="SmartInputManualHudToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="未配规则应用自动记忆上次输入法" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="切回任意未配规则窗口时自动恢复离开前的中英文状态" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="SmartInputAutoRememberToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,58,0">
+                                    <TextBlock Text="浏览器按网页域名/站点自动切换" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="支持 Chrome / Edge / Brave / Firefox / Arc 按站点自动切中英" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="SmartInputBrowserDomainToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <TextBlock x:Name="SmartInputStatusText" Text="零全局键盘钩子 · 反作弊安全" Style="{StaticResource RowSubtitle}" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="预览「中」" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Margin="0,0,6,0"
+                                            Background="#2CF59E0B" Foreground="#FFFBBF24" FontWeight="SemiBold" Click="OnPreviewImeZhClick"/>
+                                    <Button Content="预览「EN」" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0"
+                                            Background="#2C38BDF8" Foreground="#FF7DD3FC" FontWeight="SemiBold" Click="OnPreviewImeEnClick"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Grid Margin="0,6,0,6">
+                        <TextBlock x:Name="SmartInputAppRulesCaption" Text="应用规则" Style="{StaticResource GroupCaption}" Margin="0"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="刷新运行中应用" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10" Margin="0,0,6,0"
+                                    Click="OnRefreshRunningAppsClick"/>
+                            <Button Content="恢复默认" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10"
+                                    Click="OnResetImeRulesClick"/>
+                        </StackPanel>
+                    </Grid>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="RunningAppPickerCombo" Grid.Column="0" Style="{StaticResource NotchComboBox}" Height="26" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="NewAppTargetCombo" Grid.Column="1" Style="{StaticResource NotchComboBox}" Width="72" Height="26" Margin="0,0,6,0" SelectedIndex="0">
+                                    <ComboBoxItem Content="EN"/>
+                                    <ComboBoxItem Content="中"/>
+                                </ComboBox>
+                                <Button Grid.Column="2" Content="添加应用" Style="{StaticResource NotchPillButton}" Height="26" Padding="10,0"
+                                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnAddImeAppRuleClick"/>
+                            </Grid>
+                            <StackPanel x:Name="ImeAppRulesContainer"/>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock x:Name="SmartInputDomainRulesCaption" Text="浏览器域名 / 关键词规则" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="NewDomainPatternBox" Grid.Column="0" Style="{StaticResource NotchTextBox}" Height="26" Margin="0,0,6,0"
+                                         ToolTip="输入域名或站点关键词，例如 github.com / zhihu.com"/>
+                                <ComboBox x:Name="NewDomainTargetCombo" Grid.Column="1" Style="{StaticResource NotchComboBox}" Width="72" Height="26" Margin="0,0,6,0" SelectedIndex="0">
+                                    <ComboBoxItem Content="EN"/>
+                                    <ComboBoxItem Content="中"/>
+                                </ComboBox>
+                                <Button Grid.Column="2" Content="添加" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0"
+                                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnAddImeDomainRuleClick"/>
+                            </Grid>
+                            <StackPanel x:Name="ImeDomainRulesContainer"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingsCard}" Background="#1022C55E" BorderBrush="#2822C55E">
+                        <TextBlock Text="安全说明：本功能仅使用 Windows 官方 SetWinEventHook 前台窗口事件与 IMM32 状态查询，零全局键盘/鼠标钩子，兼容英雄联盟等主流网游反作弊系统。"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="10.8" Foreground="#D8FFFFFF" TextWrapping="Wrap"/>
+                    </Border>
+                </StackPanel>
+
                 <!-- 9. SHORTCUTS -->
                 <StackPanel x:Name="SectionShortcuts" Visibility="Collapsed">
                     <TextBlock Text="快捷键" Style="{StaticResource SectionHeading}"/>
@@ -889,7 +1022,7 @@
                         <StackPanel HorizontalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="64" Height="64" Margin="0,4,0,10"/>
                             <TextBlock Text="灵屿 · LingYu" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="AboutVersionText" Text="Windows 桌面灵动岛 · v4.2.0" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                            <TextBlock x:Name="AboutVersionText" Text="Windows 桌面灵动岛 · v4.5.0" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
                                        Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                             <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;端到端 AES-256-GCM 跨机键鼠 · 局域网快传 · 点选窗口居中 · 硬件加速录屏"
                                        FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#A0FFFFFF"

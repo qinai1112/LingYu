@@ -112,6 +112,7 @@ namespace BoringNotchWin
             }
 
             try { KvmService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("KvmServiceStart", ex); }
+            try { InputSourceService.Shared.Start(); } catch (Exception ex) { WriteCrashLog("InputSourceServiceStart", ex); }
 
             // Subscribe system lifecycle events (sleep/wake, lock screen, display DPI/resolution changes)
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -210,10 +211,12 @@ namespace BoringNotchWin
                 e.Reason == SessionSwitchReason.RemoteDisconnect)
             {
                 try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
+                try { InputSourceService.Shared.SetScreenLocked(true); } catch { }
             }
             else if (e.Reason == SessionSwitchReason.SessionUnlock)
             {
                 try { KvmService.Shared.RefreshAfterWake(); } catch { }
+                try { InputSourceService.Shared.SetScreenLocked(false); } catch { }
             }
         }
 
@@ -300,6 +303,7 @@ namespace BoringNotchWin
                 try { _activateCts?.Dispose(); } catch { }
 
                 try { WindowCenterService.Shared.CancelPicker(); } catch { }
+                try { InputSourceService.Shared.Stop(); } catch { }
                 try { KvmService.Shared.Stop(); } catch { }
                 try { ScreenRecorderService.Shared.Dispose(); } catch { }
                 try { ScreenshotService.Shared.CloseAllPins(); } catch { }

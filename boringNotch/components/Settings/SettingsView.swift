@@ -55,6 +55,9 @@ struct SettingsView: View {
                 NavigationLink(value: "KVM") {
                     Label("跨机键鼠", systemImage: "rectangle.on.rectangle")
                 }
+                NavigationLink(value: "InputSource") {
+                    Label("输入法", systemImage: "character.bubble")
+                }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
@@ -95,6 +98,8 @@ struct SettingsView: View {
                     ClipboardSettings()
                 case "KVM":
                     KvmSettings()
+                case "InputSource":
+                    InputSourceSettings()
                 case "Shortcuts":
                     Shortcuts()
                 case "Extensions":
@@ -2403,6 +2408,229 @@ struct KvmSettings: View {
         }
         .onAppear {
             kvm.refreshPeersNow()
+        }
+    }
+}
+
+struct InputSourceSettings: View {
+    @ObservedObject private var manager = InputSourceManager.shared
+
+    @Default(.smartInputSourceEnabled) var enabled
+    @Default(.smartInputHudMode) var hudMode
+    @Default(.smartInputShowHudOnManualSwitch) var showHudOnManualSwitch
+    @Default(.smartInputAutoRemember) var autoRemember
+    @Default(.smartInputEnableBrowserDomains) var enableBrowserDomains
+    @Default(.smartInputPreferredChineseId) var preferredChineseId
+    @Default(.smartInputPreferredEnglishId) var preferredEnglishId
+    @Default(.smartInputAppRules) var appRules
+    @Default(.smartInputDomainRules) var domainRules
+
+    @State private var newDomainPattern: String = ""
+    @State private var newDomainTarget: InputTargetLanguage = .english
+    @State private var runningApps: [RunningAppSummary] = []
+
+    var body: some View {
+        Form {
+            Section(header: Text("智能输入法自动切换")) {
+                Toggle("启用按应用 / 网站自动切换中英文", isOn: $enabled)
+
+                Picker("切换轻提示样式（0.55s 自动淡出）", selection: $hudMode) {
+                    ForEach(InputHudDisplayMode.allCases) { mode in
+                        Text(mode.localizedTitle).tag(mode)
+                    }
+                }
+
+                Toggle("手动切换输入法时也显示轻提示", isOn: $showHudOnManualSwitch)
+                    .disabled(!enabled || hudMode == .off)
+
+                Toggle("未配规则的应用自动记忆上次离开时的中英文状态", isOn: $autoRemember)
+                    .disabled(!enabled)
+
+                Toggle("浏览器按当前网页域名自动切换（Chrome / Safari / Arc / Edge）", isOn: $enableBrowserDomains)
+                    .disabled(!enabled)
+
+                HStack(spacing: 8) {
+                    Text("当前输入法：\(manager.currentSourceName.isEmpty ? manager.currentLanguage.localizedTitle : manager.currentSourceName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("预览「中」") {
+                        manager.previewHud(language: .chinese)
+                    }
+                    .controlSize(.small)
+                    Button("预览「EN」") {
+                        manager.previewHud(language: .english)
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            Section(header: HStack {
+                Text("中英文目标输入法源")
+                Spacer()
+                Button("刷新列表") {
+                    manager.refreshAvailableSources()
+                }
+                .controlSize(.small)
+            }) {
+                Picker("中文输入法", selection: $preferredChineseId) {
+                    Text("自动选择已启用的中文输入法").tag("")
+                    ForEach(manager.chineseSourceOptions) { src in
+                        Text(src.localizedName).tag(src.id)
+                    }
+                }
+
+                Picker("英文输入法", selection: $preferredEnglishId) {
+                    Text("自动选择 ABC / 英文键盘").tag("")
+                    ForEach(manager.englishSourceOptions) { src in
+                        Text(src.localizedName).tag(src.id)
+                    }
+                }
+            }
+
+            Section(header: HStack {
+                Text("应用规则（\(appRules.count) 条）")
+                Spacer()
+                Menu("添加正在运行的应用") {
+                    ForEach(runningApps) { app in
+                        Menu(app.appName) {
+                            Button("切为英文 (EN)") {
+                                addOrUpdateAppRule(bundleId: app.bundleId, appName: app.appName, target: .english)
+                            }
+                            Button("切为中文 (中)") {
+                                addOrUpdateAppRule(bundleId: app.bundleId, appName: app.appName, target: .chinese)
+                            }
+                        }
+                    }
+                }
+                .controlSize(.small)
+
+                Button("恢复默认") {
+                    manager.resetDefaultRules()
+                }
+                .controlSize(.small)
+            }) {
+                if appRules.isEmpty {
+                    Text("暂无应用规则，可点击右上角「添加正在运行的应用」。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(appRules) { rule in
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(rule.appName)
+                                    .font(.callout)
+                                Text(rule.bundleId)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(rule.target.localizedTitle) {
+                                toggleAppRuleTarget(bundleId: rule.bundleId)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(rule.target == .chinese ? .orange : .cyan)
+                            .controlSize(.small)
+
+                            Button(role: .destructive) {
+                                appRules.removeAll { $0.bundleId.caseInsensitiveCompare(rule.bundleId) == .orderedSame }
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+
+            Section(header: Text("浏览器域名规则（\(domainRules.count) 条）")) {
+                HStack(spacing: 8) {
+                    TextField("输入域名或关键词，如 github.com / zhihu.com", text: $newDomainPattern)
+                        .textFieldStyle(.roundedBorder)
+                    Picker("", selection: $newDomainTarget) {
+                        Text("EN").tag(InputTargetLanguage.english)
+                        Text("中").tag(InputTargetLanguage.chinese)
+                    }
+                    .labelsHidden()
+                    .frame(width: 68)
+                    Button("添加") {
+                        let cleaned = newDomainPattern.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        guard !cleaned.isEmpty else { return }
+                        addOrUpdateDomainRule(pattern: cleaned, target: newDomainTarget)
+                        newDomainPattern = ""
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(newDomainPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                ForEach(domainRules) { rule in
+                    HStack(spacing: 8) {
+                        Image(systemName: "globe")
+                            .foregroundStyle(.secondary)
+                        Text(rule.pattern)
+                            .font(.callout)
+                        Spacer()
+                        Button(rule.target.localizedTitle) {
+                            toggleDomainRuleTarget(pattern: rule.pattern)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(rule.target == .chinese ? .orange : .cyan)
+                        .controlSize(.small)
+
+                        Button(role: .destructive) {
+                            domainRules.removeAll { $0.pattern.caseInsensitiveCompare(rule.pattern) == .orderedSame }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .navigationTitle("输入法")
+        .onAppear {
+            manager.refreshAvailableSources()
+            runningApps = manager.runningRegularApps()
+        }
+    }
+
+    private func addOrUpdateAppRule(bundleId: String, appName: String, target: InputTargetLanguage) {
+        var list = appRules
+        if let idx = list.firstIndex(where: { $0.bundleId.caseInsensitiveCompare(bundleId) == .orderedSame }) {
+            list[idx].appName = appName
+            list[idx].target = target
+        } else {
+            list.insert(InputAppRule(bundleId: bundleId, appName: appName, target: target), at: 0)
+        }
+        appRules = list
+    }
+
+    private func toggleAppRuleTarget(bundleId: String) {
+        var list = appRules
+        if let idx = list.firstIndex(where: { $0.bundleId.caseInsensitiveCompare(bundleId) == .orderedSame }) {
+            list[idx].target = (list[idx].target == .english) ? .chinese : .english
+            appRules = list
+        }
+    }
+
+    private func addOrUpdateDomainRule(pattern: String, target: InputTargetLanguage) {
+        var list = domainRules
+        if let idx = list.firstIndex(where: { $0.pattern.caseInsensitiveCompare(pattern) == .orderedSame }) {
+            list[idx].target = target
+        } else {
+            list.insert(InputDomainRule(pattern: pattern, target: target), at: 0)
+        }
+        domainRules = list
+    }
+
+    private func toggleDomainRuleTarget(pattern: String) {
+        var list = domainRules
+        if let idx = list.firstIndex(where: { $0.pattern.caseInsensitiveCompare(pattern) == .orderedSame }) {
+            list[idx].target = (list[idx].target == .english) ? .chinese : .english
+            domainRules = list
         }
     }
 }

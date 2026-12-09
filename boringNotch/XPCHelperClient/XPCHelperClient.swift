@@ -1110,6 +1110,45 @@ final class XPCHelperClient: NSObject {
             return false
         }
     }
+
+    // MARK: - Smart Input Source Helpers (Unsandboxed AX Caret + Browser Domain)
+
+    nonisolated func getFocusedCaretBounds() async -> CGRect? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            guard let json = try await service.withContinuation({ service, continuation in
+                service.getFocusedCaretBounds { payload in
+                    continuation.resume(returning: payload)
+                }
+            }),
+            let data = json.data(using: .utf8),
+            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Double],
+            let x = dict["x"], let y = dict["y"], let w = dict["w"], let h = dict["h"] else {
+                return nil
+            }
+            return CGRect(x: x, y: y, width: w, height: h)
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func getActiveBrowserDomain(ownerPID: Int32) async -> (domain: String, title: String)? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            guard let json = try await service.withContinuation({ service, continuation in
+                service.getActiveBrowserDomain(ownerPID) { payload in
+                    continuation.resume(returning: payload)
+                }
+            }),
+            let data = json.data(using: .utf8),
+            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
+                return nil
+            }
+            return (dict["domain"] ?? "", dict["title"] ?? "")
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension Notification.Name {

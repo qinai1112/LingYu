@@ -30,6 +30,7 @@ namespace BoringNotchWin.Views
         private readonly DispatcherTimer _hoverCloseTimer;
         private readonly DispatcherTimer _fullscreenTimer;
         private readonly DispatcherTimer _toastTimer;
+        private readonly DispatcherTimer _imeFlashTimer;
 
         private IntPtr _hwnd;
         private HwndSource? _hwndSource;
@@ -39,6 +40,7 @@ namespace BoringNotchWin.Views
         private bool _isHiddenForFullscreen;
         private bool _isCapturingScreen;
         private string? _activeToastMessage;
+        private InputTargetLanguage? _activeImeBadge;
         private double _lastAnimTargetW = -1;
         private double _lastAnimTargetH = -1;
         private double _lastAnimTargetRadius = -1;
@@ -115,6 +117,14 @@ namespace BoringNotchWin.Views
                 UpdateClosedBanner();
             };
 
+            _imeFlashTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(720) };
+            _imeFlashTimer.Tick += (_, _) =>
+            {
+                _imeFlashTimer.Stop();
+                _activeImeBadge = null;
+                UpdateClosedBanner();
+            };
+
             SourceInitialized += OnSourceInitialized;
             Loaded += OnLoaded;
             Closed += OnWindowClosed;
@@ -145,6 +155,7 @@ namespace BoringNotchWin.Views
             WindowCenterService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             ArchiveService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateClosedBanner);
             ConverterService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateClosedBanner);
+            InputSourceService.Shared.NotchBadgeFlashed += lang => Dispatcher.BeginInvoke(() => FlashImeBadgeInNotch(lang));
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplySettingsFromCurrent);
         }
 
@@ -233,6 +244,7 @@ namespace BoringNotchWin.Views
             _hoverOpenTimer.Stop();
             _hoverCloseTimer.Stop();
             _toastTimer.Stop();
+            _imeFlashTimer.Stop();
 
             _hotkeys.UnregisterAll();
             if (_hwnd != IntPtr.Zero)
@@ -670,6 +682,15 @@ namespace BoringNotchWin.Views
             if (!_isExpanded) ApplyCollapsedAppearance();
         }
 
+        private void FlashImeBadgeInNotch(InputTargetLanguage language)
+        {
+            if (_isHiddenForFullscreen) return;
+            _activeImeBadge = language;
+            _imeFlashTimer.Stop();
+            _imeFlashTimer.Start();
+            UpdateClosedBanner();
+        }
+
         private void UpdateIndicators()
         {
             TransferLiveDot.Visibility = LanTransferService.Shared.IsRunning ? Visibility.Visible : Visibility.Collapsed;
@@ -798,6 +819,21 @@ namespace BoringNotchWin.Views
                 ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94));
                 ClosedBannerText.Text = _activeToastMessage;
                 ClosedRightBadge.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (_activeImeBadge.HasValue)
+            {
+                bool isZh = _activeImeBadge.Value == InputTargetLanguage.Chinese;
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Visible;
+                ClosedStatusDot.Fill = new SolidColorBrush(isZh ? Color.FromRgb(245, 158, 11) : Color.FromRgb(56, 189, 248));
+                ClosedBannerText.Text = isZh ? "中 · 中文输入" : "EN · English";
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                if (!_isExpanded && !SettingsService.Shared.Current.PeekModeEnabled)
+                {
+                    AnimateIslandSize(CollapsedPillWidth, pillH, radius);
+                }
                 return;
             }
 

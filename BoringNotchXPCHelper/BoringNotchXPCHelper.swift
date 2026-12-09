@@ -951,4 +951,194 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
     @objc func startArchiveExtractSelected(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void) {
         reply(ArchiveEngine.shared.startExtractSelected(jobId: jobId, optionsJSON: optionsJSON))
     }
+
+    // MARK: - Smart Input Source Helpers (Unsandboxed AX Caret + Browser Domain)
+
+    @objc func getFocusedCaretBounds(with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInteractive).async {
+            guard AXIsProcessTrusted() else {
+                reply(nil)
+                return
+            }
+            let systemWide = AXUIElementCreateSystemWide()
+            var focusedRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+                  let focusedRef else {
+                reply(nil)
+                return
+            }
+            let focusedElem = focusedRef as! AXUIElement
+
+            var rangeRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(focusedElem, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+                  let rangeRef else {
+                reply(nil)
+                return
+            }
+
+            var boundsRef: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(
+                focusedElem,
+                kAXBoundsForRangeParameterizedAttribute as CFString,
+                rangeRef,
+                &boundsRef
+            ) == .success, let boundsRef else {
+                reply(nil)
+                return
+            }
+
+            var rect = CGRect.zero
+            guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &rect),
+                  rect.origin.x.isFinite, rect.origin.y.isFinite,
+                  rect.size.width.isFinite, rect.size.height.isFinite,
+                  rect.size.height > 0, rect.size.height < 220,
+                  !(abs(rect.origin.x) < 0.5 && abs(rect.origin.y) < 0.5) else {
+                reply(nil)
+                return
+            }
+
+            let dict: [String: Double] = [
+                "x": Double(rect.origin.x),
+                "y": Double(rect.origin.y),
+                "w": Double(rect.size.width),
+                "h": Double(rect.size.height)
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: dict),
+               let json = String(data: data, encoding: .utf8) {
+                reply(json)
+            } else {
+                reply(nil)
+            }
+        }
+    }
+
+    @objc func getActiveBrowserDomain(_ ownerPID: Int32, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard ownerPID > 0, AXIsProcessTrusted() else {
+                reply(nil)
+                return
+            }
+            let appElem = AXUIElementCreateApplication(ownerPID)
+            var winRef: CFTypeRef?
+            var win: AXUIElement?
+            if AXUIElementCopyAttributeValue(appElem, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let winRef {
+                win = (winRef as! AXUIElement)
+            } else if AXUIElementCopyAttributeValue(appElem, kAXMainWindowAttribute as CFString, &winRef) == .success, let winRef {
+                win = (winRef as! AXUIElement)
+            }
+            guard let axWindow = win else {
+                reply(nil)
+                return
+            }
+
+            var title = ""
+            var titleRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axWindow, kAXTitleAttribute as CFString, &titleRef) == .success,
+               let t = titleRef as? String {
+                title = t
+            }
+
+            var foundDomain = ""
+
+            // 1. Fast path: AXDocument on window
+            var docRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axWindow, kAXDocumentAttribute as CFString, &docRef) == .success,
+               let docStr = docRef as? String,
+               let host = Self.extractHostFromPossibleURL(docStr) {
+                foundDomain = host
+            }
+
+            // 2. Bounded shallow BFS over toolbar / web area (max 96 nodes, < 3ms, zero AppleEvents permission prompt)
+            if foundDomain.isEmpty {
+                var queue: [(AXUIElement, Int)] = [(axWindow, 0)]
+                var idx = 0
+                let maxNodes = 96
+                let maxDepth = 7
+
+                while idx < queue.count && idx < maxNodes && foundDomain.isEmpty {
+                    let (elem, depth) = queue[idx]
+                    idx += 1
+
+                    var roleRef: CFTypeRef?
+                    let role = (AXUIElementCopyAttributeValue(elem, kAXRoleAttribute as CFString, &roleRef) == .success)
+                        ? (roleRef as? String ?? "")
+                        : ""
+
+                    if role == "AXWebArea" {
+                        var urlRef: CFTypeRef?
+                        if AXUIElementCopyAttributeValue(elem, "AXURL" as CFString, &urlRef) == .success {
+                            if let url = urlRef as? URL, let host = url.host, !host.isEmpty {
+                                foundDomain = host.lowercased()
+                                break
+                            } else if let str = urlRef as? String, let host = Self.extractHostFromPossibleURL(str) {
+                                foundDomain = host
+                                break
+                            }
+                        }
+                    } else if role == kAXTextFieldRole as String || role == kAXComboBoxRole as String {
+                        var valRef: CFTypeRef?
+                        if AXUIElementCopyAttributeValue(elem, kAXValueAttribute as CFString, &valRef) == .success,
+                           let valStr = valRef as? String, !valStr.isEmpty {
+                            // Check if this field looks like an address bar or already holds a URL/host
+                            var descRef: CFTypeRef?
+                            let desc = (AXUIElementCopyAttributeValue(elem, kAXDescriptionAttribute as CFString, &descRef) == .success ? (descRef as? String ?? "") : "").lowercased()
+                            var domIdRef: CFTypeRef?
+                            let domId = (AXUIElementCopyAttributeValue(elem, "AXDOMIdentifier" as CFString, &domIdRef) == .success ? (domIdRef as? String ?? "") : "").lowercased()
+                            let isAddressField = desc.contains("address") || desc.contains("地址") || desc.contains("url") || desc.contains("location") || domId.contains("url") || domId.contains("address")
+                            if isAddressField || valStr.contains("://") || valStr.contains(".") {
+                                if let host = Self.extractHostFromPossibleURL(valStr) {
+                                    foundDomain = host
+                                    break
+                                }
+                            }
+                        }
+                    }
+
+                    if depth < maxDepth {
+                        var childrenRef: CFTypeRef?
+                        if AXUIElementCopyAttributeValue(elem, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+                           let children = childrenRef as? [AXUIElement] {
+                            for child in children.prefix(24) {
+                                if queue.count >= maxNodes { break }
+                                queue.append((child, depth + 1))
+                            }
+                        }
+                    }
+                }
+            }
+
+            let payload: [String: String] = [
+                "domain": foundDomain,
+                "title": title
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload),
+               let json = String(data: data, encoding: .utf8) {
+                reply(json)
+            } else {
+                reply(nil)
+            }
+        }
+    }
+
+    private static func extractHostFromPossibleURL(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count < 512, !trimmed.contains(" ") else { return nil }
+        if let url = URL(string: trimmed), let host = url.host, !host.isEmpty {
+            return host.lowercased()
+        }
+        if !trimmed.contains("://"),
+           let url = URL(string: "https://" + trimmed),
+           let host = url.host,
+           !host.isEmpty,
+           (host.contains(".") || host.lowercased() == "localhost") {
+            // Avoid mistaking plain filenames or numbers like "1.2" as domains unless valid TLD or localhost/IP
+            let lower = host.lowercased()
+            if lower == "localhost" || lower == "127.0.0.1" { return lower }
+            let parts = lower.split(separator: ".")
+            if parts.count >= 2, let tld = parts.last, tld.count >= 2, tld.allSatisfy({ $0.isLetter || $0.isNumber }) {
+                return lower
+            }
+        }
+        return nil
+    }
 }

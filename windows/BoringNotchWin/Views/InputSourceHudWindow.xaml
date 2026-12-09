@@ -1,0 +1,40 @@
+<Window x:Class="BoringNotchWin.Views.InputSourceHudWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        IsHitTestVisible="False"
+        Width="60"
+        Height="36">
+    <Grid IsHitTestVisible="False">
+        <Border x:Name="PillBorder"
+                Width="44"
+                Height="22"
+                CornerRadius="11"
+                Background="#EB12141B"
+                BorderBrush="#9E38BDF8"
+                BorderThickness="1"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Opacity="0">
+            <Border.Effect>
+                <DropShadowEffect Color="Black" BlurRadius="8" ShadowDepth="2" Opacity="0.5"/>
+            </Border.Effect>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Ellipse x:Name="StatusDot" Width="5" Height="5" Fill="#FF38BDF8" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="BadgeText"
+                           Text="EN"
+                           FontFamily="{StaticResource NotchFont}"
+                           FontSize="11"
+                           FontWeight="Bold"
+                           Foreground="White"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>
