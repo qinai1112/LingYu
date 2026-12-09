@@ -147,27 +147,31 @@ namespace BoringNotchWin.Services
             {
                 Win32Native.EnumWindows((hwnd, _) =>
                 {
-                    if (!Win32Native.IsWindowVisible(hwnd) || Win32Native.IsWindowCloaked(hwnd)) return true;
-                    Win32Native.GetWindowThreadProcessId(hwnd, out uint pid);
-                    if (pid == 0 || pid == ownPid) return true;
-                    string title = Win32Native.ReadWindowTitle(hwnd);
-                    if (string.IsNullOrWhiteSpace(title)) return true;
-                    string procName = SafeGetProcessName(pid);
-                    if (string.IsNullOrWhiteSpace(procName)) return true;
-                    if (string.Equals(procName, "explorer", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(procName, "TextInputHost", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(procName, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
+                    try
                     {
-                        return true;
-                    }
-                    if (!dict.ContainsKey(procName))
-                    {
-                        dict[procName] = new RunningWinAppInfo
+                        if (!Win32Native.IsWindowVisible(hwnd) || Win32Native.IsWindowCloaked(hwnd)) return true;
+                        Win32Native.GetWindowThreadProcessId(hwnd, out uint pid);
+                        if (pid == 0 || pid == ownPid) return true;
+                        string title = Win32Native.ReadWindowTitle(hwnd);
+                        if (string.IsNullOrWhiteSpace(title)) return true;
+                        string procName = SafeGetProcessName(pid);
+                        if (string.IsNullOrWhiteSpace(procName)) return true;
+                        if (string.Equals(procName, "explorer", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(procName, "TextInputHost", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(procName, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
                         {
-                            ProcessName = procName,
-                            DisplayName = procName
-                        };
+                            return true;
+                        }
+                        if (!dict.ContainsKey(procName))
+                        {
+                            dict[procName] = new RunningWinAppInfo
+                            {
+                                ProcessName = procName,
+                                DisplayName = procName
+                            };
+                        }
                     }
+                    catch { }
                     return true;
                 }, IntPtr.Zero);
             }
@@ -185,8 +189,12 @@ namespace BoringNotchWin.Services
             uint dwEventThread,
             uint dwmsEventTime)
         {
-            if (hwnd == IntPtr.Zero || !_isStarted) return;
-            _ = Task.Run(() => HandleForegroundChanged(hwnd));
+            try
+            {
+                if (hwnd == IntPtr.Zero || !_isStarted) return;
+                _ = Task.Run(() => HandleForegroundChanged(hwnd));
+            }
+            catch { }
         }
 
         private void HandleForegroundChanged(IntPtr fgHwnd)

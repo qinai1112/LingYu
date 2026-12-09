@@ -21,7 +21,10 @@ namespace BoringNotchWin.Views
         private bool _draggingContrast;
         private bool _draggingMaster;
         private string? _draggingAppKey;
-        private bool _isRefreshing;
+        private bool _isRefreshingAudio;
+        private bool _isRefreshingDisplay;
+        private bool _scheduledDdcRetry;
+        private bool _userPickedInputLocally;
         private string _selectedKvmPeerId = "";
 
         private sealed record DeckKvmEntry(
@@ -68,6 +71,8 @@ namespace BoringNotchWin.Views
             {
                 if ((bool)e.NewValue)
                 {
+                    _scheduledDdcRetry = false;
+                    RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
                     RenderKvmStrip();
                     await RefreshAllAsync();
                     _refreshTimer.Start();
@@ -85,13 +90,14 @@ namespace BoringNotchWin.Views
                 _refreshTimer.Stop();
                 KvmService.Shared.StateChanged -= _kvmStateHandler;
             };
+            RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
             RenderKvmStrip();
         }
 
         public async Task RefreshAudioOnlyAsync()
         {
-            if (_isRefreshing) return;
-            _isRefreshing = true;
+            if (_isRefreshingAudio) return;
+            _isRefreshingAudio = true;
             try
             {
                 var audio = await AudioControlService.Shared.RefreshAsync();
@@ -100,29 +106,61 @@ namespace BoringNotchWin.Views
             catch { }
             finally
             {
-                _isRefreshing = false;
+                _isRefreshingAudio = false;
+            }
+        }
+
+        public async Task RefreshDisplayOnlyAsync()
+        {
+            if (_isRefreshingDisplay) return;
+            _isRefreshingDisplay = true;
+            try
+            {
+                var display = await DisplayControlService.Shared.RefreshAsync();
+                RenderDisplayState(display);
+
+                // If monitor I2C was still settling (e.g. just switched back from Mac or woke from sleep),
+                // automatically run one delayed re-probe while MediaDeck remains open.
+                if (!display.SupportsDdc && IsVisible && !_scheduledDdcRetry)
+                {
+                    _scheduledDdcRetry = true;
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(1600).ConfigureAwait(false);
+                        _ = Dispatcher.BeginInvoke(async () =>
+                        {
+                            if (IsVisible) await RefreshDisplayOnlyAsync();
+                        });
+                    });
+                }
+            }
+            catch { }
+            finally
+            {
+                _isRefreshingDisplay = false;
             }
         }
 
         public async Task RefreshAllAsync()
         {
-            if (_isRefreshing) return;
-            _isRefreshing = true;
-            try
-            {
-                var displayTask = DisplayControlService.Shared.RefreshAsync();
-                var audioTask = AudioControlService.Shared.RefreshAsync();
-                await Task.WhenAll(displayTask, audioTask);
-
-                RenderDisplayState(displayTask.Result);
-                RenderAudioState(audioTask.Result);
-            }
-            catch { }
-            finally
-            {
-                _isRefreshing = false;
-            }
+            await Task.WhenAll(RefreshDisplayOnlyAsync(), RefreshAudioOnlyAsync());
         }
+
+        private async void OnDdcBadgeClick(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            DdcBadgeText.Text = "检测中";
+            DdcBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252));
+            DdcBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(46, 56, 189, 248));
+            _scheduledDdcRetry = true;
+            await RefreshDisplayOnlyAsync();
+        }
+
+        internal int InputButtonsCount => InputButtonsPanel.Children.Count;
+
+        internal bool AreAllInputButtonsEnabled =>
+            InputButtonsPanel.Children.Count > 0 &&
+            InputButtonsPanel.Children.OfType<Button>().All(b => b.IsEnabled);
 
         private void RenderDisplayState(DisplayState d)
         {
@@ -156,12 +194,12 @@ namespace BoringNotchWin.Views
             KeepAwakeBtn.Background = new SolidColorBrush(d.KeepAwakeEnabled ? Color.FromArgb(46, 250, 204, 21) : Color.FromArgb(18, 255, 255, 255));
             KeepAwakeIconPath.Stroke = new SolidColorBrush(d.KeepAwakeEnabled ? Color.FromRgb(253, 224, 71) : Color.FromRgb(142, 142, 147));
 
-            // Input Source Buttons (matches macOS MediaDeckView cyan border on active)
-            InputSourceRow.Opacity = d.SupportsDdc ? 1.0 : 0.4;
+            // Input Source Buttons (ALWAYS crisp, visible & clickable even if VCP 0x10 brightness probe transiently failed / HDR active!)
+            InputSourceRow.Opacity = 1.0;
             InputButtonsPanel.Children.Clear();
             foreach (var opt in DisplayState.StandardInputs)
             {
-                bool active = d.SupportsDdc && d.InputSource == opt.VcpCode;
+                bool active = (d.SupportsDdc || _userPickedInputLocally) && d.InputSource == opt.VcpCode;
                 var btn = new Button
                 {
                     Content = opt.Label,
@@ -170,17 +208,20 @@ namespace BoringNotchWin.Views
                     Padding = new Thickness(7, 0, 7, 0),
                     FontSize = 9.5,
                     Margin = new Thickness(3, 0, 0, 0),
-                    IsEnabled = d.SupportsDdc,
-                    Background = new SolidColorBrush(active ? Color.FromArgb(72, 56, 189, 248) : Color.FromArgb(18, 255, 255, 255)),
-                    BorderBrush = new SolidColorBrush(active ? Color.FromArgb(150, 56, 189, 248) : Colors.Transparent),
-                    BorderThickness = new Thickness(active ? 0.8 : 0),
-                    Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(142, 142, 147)),
-                    FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
-                    ToolTip = $"切换显示器信号源到 {opt.Label}"
+                    IsEnabled = true,
+                    Background = new SolidColorBrush(active ? Color.FromArgb(78, 56, 189, 248) : Color.FromArgb(36, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(active ? Color.FromArgb(180, 56, 189, 248) : Color.FromArgb(44, 255, 255, 255)),
+                    BorderThickness = new Thickness(active ? 0.9 : 0.7),
+                    Foreground = new SolidColorBrush(active ? Colors.White : Color.FromArgb(228, 255, 255, 255)),
+                    FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium,
+                    ToolTip = d.SupportsDdc
+                        ? $"切换显示器信号源到 {opt.Label}"
+                        : $"尝试通过 DDC/CI 切换显示器信号源到 {opt.Label}"
                 };
                 int code = opt.VcpCode;
                 btn.Click += (_, _) =>
                 {
+                    _userPickedInputLocally = true;
                     DisplayControlService.Shared.SetInputSource(code);
                     RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
                 };

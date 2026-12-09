@@ -21,9 +21,18 @@ namespace BoringNotchWin
                 return;
             }
 
+            if (args != null && args.Any(a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase)))
+            {
+                App.IsSmokeTestMode = true;
+            }
+
             var app = new App();
             app.InitializeComponent();
             app.Run();
+            if (App.IsSmokeTestMode && App.SmokeTestExitCode != 0)
+            {
+                Environment.Exit(App.SmokeTestExitCode);
+            }
         }
     }
 }

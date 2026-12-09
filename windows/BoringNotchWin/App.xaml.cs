@@ -13,6 +13,10 @@ namespace BoringNotchWin
 {
     public partial class App : Application
     {
+        internal static bool IsSmokeTestMode { get; set; }
+        internal static int SmokeTestExitCode { get; private set; }
+        private Exception? _smokeTestError;
+
         private const string SingleInstanceMutexName = @"Local\LingYu_SingleInstance_v1";
         private const string ActivateEventName = @"Local\LingYu_Activate_v1";
 
@@ -37,22 +41,28 @@ namespace BoringNotchWin
                 ev.SetObserved();
             };
 
-            _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
-            if (!createdNew)
+            if (!IsSmokeTestMode)
             {
-                // Signal existing instance to expand its notch, then exit cleanly without touching singletons
-                try
+                _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
+                if (!createdNew)
                 {
-                    using var wake = EventWaitHandle.OpenExisting(ActivateEventName);
-                    wake.Set();
+                    // Signal existing instance to expand its notch, then exit cleanly without touching singletons
+                    try
+                    {
+                        using var wake = EventWaitHandle.OpenExisting(ActivateEventName);
+                        wake.Set();
+                    }
+                    catch { }
+                    Shutdown();
+                    return;
                 }
-                catch { }
-                Shutdown();
-                return;
             }
             _isPrimaryInstance = true;
 
-            StartActivateListener();
+            if (!IsSmokeTestMode)
+            {
+                StartActivateListener();
+            }
 
             ApplyAccentColorResource();
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplyAccentColorResource);
@@ -78,28 +88,28 @@ namespace BoringNotchWin
             try
             {
                 _tray = new TrayIconService();
-                _tray.ToggleNotchRequested += () => Dispatcher.Invoke(() => _notchWindow?.ToggleExpandedFromUser());
-                _tray.CenterWindowRequested += () => Dispatcher.Invoke(() => _notchWindow?.StartWindowCenterPicker());
-                _tray.PinWindowPickerRequested += () => Dispatcher.Invoke(() =>
+                _tray.ToggleNotchRequested += () => Dispatcher.BeginInvoke(() => _notchWindow?.ToggleExpandedFromUser());
+                _tray.CenterWindowRequested += () => Dispatcher.BeginInvoke(() => _notchWindow?.StartWindowCenterPicker());
+                _tray.PinWindowPickerRequested += () => Dispatcher.BeginInvoke(() =>
                 {
                     _notchWindow?.SetExpanded(false);
                     WindowCenterService.Shared.StartPicker(startInPinMode: true);
                 });
-                _tray.UnpinAllWindowsRequested += () => Dispatcher.Invoke(() => WindowCenterService.Shared.UnpinAllTopmostWindows());
-                _tray.OpenSettingsRequested += () => Dispatcher.Invoke(() => ShowSettings(null));
-                _tray.DockPositionChanged += pos => Dispatcher.Invoke(() =>
+                _tray.UnpinAllWindowsRequested += () => Dispatcher.BeginInvoke(() => WindowCenterService.Shared.UnpinAllTopmostWindows());
+                _tray.OpenSettingsRequested += () => Dispatcher.BeginInvoke(() => ShowSettings(null));
+                _tray.DockPositionChanged += pos => Dispatcher.BeginInvoke(() =>
                 {
                     SettingsService.Shared.Current.DockPosition = pos;
                     SettingsService.Shared.Save();
                     _notchWindow?.RepositionToDock();
                 });
-                _tray.PeekModeToggled += peek => Dispatcher.Invoke(() =>
+                _tray.PeekModeToggled += peek => Dispatcher.BeginInvoke(() =>
                 {
                     SettingsService.Shared.Current.PeekModeEnabled = peek;
                     SettingsService.Shared.Save();
                     _notchWindow?.ApplyCollapsedAppearance();
                 });
-                _tray.ExitRequested += () => Dispatcher.Invoke(Shutdown);
+                _tray.ExitRequested += () => Dispatcher.BeginInvoke(Shutdown);
             }
             catch (Exception ex)
             {
@@ -131,7 +141,78 @@ namespace BoringNotchWin
             });
 
             // Lightweight Option-A GitHub Release update check (once per 24h, zero auto-overwrite)
-            UpdateCheckerService.Shared.CheckOnLaunchIfNeeded();
+            if (!IsSmokeTestMode)
+            {
+                UpdateCheckerService.Shared.CheckOnLaunchIfNeeded();
+                // Pre-warm DDC monitor detection in background so MediaDeck opens with live input-source state
+                DisplayControlService.Shared.RefreshInBackground(1200);
+            }
+            else
+            {
+                _ = Dispatcher.BeginInvoke(async () => await RunSmokeTestAsync(), DispatcherPriority.ApplicationIdle);
+            }
+        }
+
+        private async Task RunSmokeTestAsync()
+        {
+            var sb = new System.Text.StringBuilder();
+            void Log(string line) => sb.AppendLine($"[{DateTime.Now:HH:mm:ss.fff}] {line}");
+
+            try
+            {
+                Log("Smoke test starting...");
+                await Task.Delay(350);
+
+                Log("Step 1: ShowSettings(null)");
+                ShowSettings(null);
+                await Task.Delay(300);
+                if (_settingsWindow == null || !_settingsWindow.IsLoaded)
+                    throw new InvalidOperationException("SettingsWindow failed to load after ShowSettings(null).");
+
+                Log("Step 2: Sweep all 12 SettingsWindow sections");
+                _settingsWindow.SmokeTestSweepAllSections();
+
+                await Task.Delay(200);
+                Log("Step 3: Close and reopen SettingsWindow('InputSource')");
+                _settingsWindow.Close();
+                await Task.Delay(150);
+                ShowSettings("InputSource");
+                if (_settingsWindow == null)
+                    throw new InvalidOperationException("SettingsWindow failed to reopen on InputSource.");
+                _settingsWindow.UpdateLayout();
+                await Task.Delay(200);
+                _settingsWindow.Close();
+
+                Log("Step 4: MediaDeckView + DisplayControlService smoke test");
+                if (_notchWindow != null)
+                {
+                    await _notchWindow.SmokeTestMediaDeckAsync();
+                }
+
+                await Task.Delay(200);
+                if (_smokeTestError != null)
+                {
+                    throw new InvalidOperationException("Captured unhandled exception during smoke test.", _smokeTestError);
+                }
+
+                Log("SMOKE TEST PASSED (0 errors).");
+                SmokeTestExitCode = 0;
+            }
+            catch (Exception ex)
+            {
+                Log($"SMOKE TEST FAILED: {ex}");
+                WriteCrashLog("SmokeTestFailure", ex);
+                SmokeTestExitCode = 1;
+            }
+            finally
+            {
+                string? logFile = Environment.GetEnvironmentVariable("LINGYU_SMOKE_LOG");
+                if (!string.IsNullOrWhiteSpace(logFile))
+                {
+                    try { File.WriteAllText(logFile, sb.ToString()); } catch { }
+                }
+                Shutdown(SmokeTestExitCode);
+            }
         }
 
         private void StartActivateListener()
@@ -195,7 +276,8 @@ namespace BoringNotchWin
                     await Task.Delay(1200);
                     try { LanTransferService.Shared.RefreshPeersNow(); } catch { }
                     try { KvmService.Shared.RefreshAfterWake(); } catch { }
-                    Dispatcher.BeginInvoke(() =>
+                    try { DisplayControlService.Shared.RefreshInBackground(400); } catch { }
+                    _ = Dispatcher.BeginInvoke(() =>
                     {
                         try { _notchWindow?.RepositionToDock(); } catch { }
                         try { DisplayControlService.Shared.RepositionNightOverlayIfVisible(); } catch { }
@@ -217,11 +299,13 @@ namespace BoringNotchWin
             {
                 try { KvmService.Shared.RefreshAfterWake(); } catch { }
                 try { InputSourceService.Shared.SetScreenLocked(false); } catch { }
+                try { DisplayControlService.Shared.RefreshInBackground(1200); } catch { }
             }
         }
 
         private void OnDisplaySettingsChanged(object? sender, EventArgs e)
         {
+            DisplayControlService.Shared.RefreshInBackground(1200);
             Dispatcher.BeginInvoke(() =>
             {
                 try { _notchWindow?.RepositionToDock(); } catch { }
@@ -245,6 +329,10 @@ namespace BoringNotchWin
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
             WriteCrashLog("DispatcherUnhandledException", e.Exception);
+            if (IsSmokeTestMode)
+            {
+                _smokeTestError ??= e.Exception;
+            }
             e.Handled = true;
         }
 
@@ -253,6 +341,14 @@ namespace BoringNotchWin
             if (e.ExceptionObject is Exception ex)
             {
                 WriteCrashLog("DomainUnhandledException", ex);
+                if (IsSmokeTestMode)
+                {
+                    string? logFile = Environment.GetEnvironmentVariable("LINGYU_SMOKE_LOG");
+                    if (!string.IsNullOrWhiteSpace(logFile))
+                    {
+                        try { File.AppendAllText(logFile, $"\r\n[DomainUnhandledException] {ex}\r\n"); } catch { }
+                    }
+                }
             }
         }
 
@@ -270,24 +366,53 @@ namespace BoringNotchWin
 
         private void ShowSettings(string? sectionKey = null)
         {
-            if (_settingsWindow != null && _settingsWindow.IsLoaded)
+            try
             {
+                if (_settingsWindow != null && _settingsWindow.IsLoaded)
+                {
+                    if (!string.IsNullOrWhiteSpace(sectionKey))
+                    {
+                        _settingsWindow.SelectSection(sectionKey);
+                    }
+                    if (_settingsWindow.WindowState == WindowState.Minimized)
+                    {
+                        _settingsWindow.WindowState = WindowState.Normal;
+                    }
+                    _settingsWindow.Show();
+                    _settingsWindow.Activate();
+                    return;
+                }
+                _settingsWindow = new SettingsWindow();
+                _settingsWindow.QuitAppRequested += Shutdown;
+                _settingsWindow.Closed += (_, _) => _settingsWindow = null;
                 if (!string.IsNullOrWhiteSpace(sectionKey))
                 {
                     _settingsWindow.SelectSection(sectionKey);
                 }
+                _settingsWindow.Show();
                 _settingsWindow.Activate();
-                return;
             }
-            _settingsWindow = new SettingsWindow();
-            _settingsWindow.QuitAppRequested += Shutdown;
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
-            if (!string.IsNullOrWhiteSpace(sectionKey))
+            catch (Exception ex)
             {
-                _settingsWindow.SelectSection(sectionKey);
+                WriteCrashLog("ShowSettings", ex);
+                try { _settingsWindow?.Close(); } catch { }
+                _settingsWindow = null;
+
+                if (IsSmokeTestMode)
+                {
+                    throw;
+                }
+
+                try
+                {
+                    MessageBox.Show(
+                        $"打开偏好设置失败：\n{ex.Message}\n\n详细日志已写入 %LocalAppData%\\LingYu\\crash.log",
+                        "灵屿偏好设置",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+                catch { }
             }
-            _settingsWindow.Show();
-            _settingsWindow.Activate();
         }
 
         protected override void OnExit(ExitEventArgs e)

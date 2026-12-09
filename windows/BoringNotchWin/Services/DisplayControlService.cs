@@ -32,6 +32,10 @@ namespace BoringNotchWin.Services
         private volatile bool _disposed;
 
         private DisplayState _state = new();
+        private readonly bool _isKvmAgentProcess;
+        private bool _canWriteBrightnessDdc;
+        private bool _hasConfirmedDdc;
+        private int _preferredMonitorIndex;
         private int _softBrightnessPercent = 100;
         private uint _brightnessMax = 100;
         private uint _contrastMax = 100;
@@ -40,12 +44,36 @@ namespace BoringNotchWin.Services
 
         private DisplayControlService()
         {
+            try
+            {
+                _isKvmAgentProcess = Environment.GetCommandLineArgs()
+                    .Any(a => string.Equals(a, "--kvm-agent", StringComparison.OrdinalIgnoreCase));
+            }
+            catch
+            {
+                _isKvmAgentProcess = false;
+            }
+
             _writerThread = new Thread(DdcWriterLoop)
             {
                 IsBackground = true,
                 Name = "BoringNotch.DdcWriter"
             };
             _writerThread.Start();
+        }
+
+        public void RefreshInBackground(int delayMs = 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (delayMs > 0) await Task.Delay(delayMs).ConfigureAwait(false);
+                    if (_disposed) return;
+                    await RefreshAsync().ConfigureAwait(false);
+                }
+                catch { }
+            });
         }
 
         public DisplayState GetStateSnapshot()
@@ -93,6 +121,10 @@ namespace BoringNotchWin.Services
                 string displayName = names.FirstOrDefault() ?? "主显示器";
 
                 bool supportsDdc = false;
+                bool gotBrightness = false;
+                bool gotContrast = false;
+                bool gotInput = false;
+                bool gotVolume = false;
                 int brightness = _softBrightnessPercent;
                 int contrast = 50;
                 int inputSource = 0x0F;
@@ -100,29 +132,56 @@ namespace BoringNotchWin.Services
 
                 lock (_ddcLock)
                 {
-                    WithPrimaryPhysicalMonitor(hPhys =>
+                    // Probe up to 2 passes (handles transient I2C stall right after sleep/wake or Mac->Win input switch)
+                    for (int pass = 0; pass < 2 && !supportsDdc; pass++)
                     {
-                        if (TryGetVcp(hPhys, VcpBrightness, out uint curB, out uint maxB) && maxB > 0)
+                        if (pass > 0) Thread.Sleep(180);
+
+                        int candidateIdx = 0;
+                        ForEachActivePhysicalMonitor((hPhys, _) =>
                         {
-                            supportsDdc = true;
-                            _brightnessMax = maxB;
-                            brightness = (int)Math.Clamp(Math.Round(curB * 100.0 / maxB), 0, 100);
-                        }
-                        if (supportsDdc && TryGetVcp(hPhys, VcpContrast, out uint curC, out uint maxC) && maxC > 0)
-                        {
-                            _contrastMax = maxC;
-                            contrast = (int)Math.Clamp(Math.Round(curC * 100.0 / maxC), 0, 100);
-                        }
-                        if (supportsDdc && TryGetVcp(hPhys, VcpInputSource, out uint curIn, out _))
-                        {
-                            inputSource = (int)(curIn & 0xFF);
-                        }
-                        if (supportsDdc && TryGetVcp(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol) && maxVol > 0)
-                        {
-                            _volumeMax = maxVol;
-                            monitorVolume = (int)Math.Clamp(Math.Round(curVol * 100.0 / maxVol), 0, 100);
-                        }
-                    });
+                            int myIdx = candidateIdx++;
+
+                            // Probe ALL VCP codes independently so Windows HDR blocking 0x10 (Brightness)
+                            // NEVER skips 0x60 (Input Source) or 0x12 (Contrast)!
+                            bool bOk = TryGetVcpWithRetry(hPhys, VcpBrightness, out uint curB, out uint maxB, attempts: 3) && maxB > 0;
+                            bool iOk = TryGetVcpWithRetry(hPhys, VcpInputSource, out uint curIn, out _, attempts: 3);
+                            bool cOk = TryGetVcpWithRetry(hPhys, VcpContrast, out uint curC, out uint maxC, attempts: 2) && maxC > 0;
+                            bool vOk = TryGetVcpWithRetry(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol, attempts: 2) && maxVol > 0;
+
+                            if (bOk || iOk || cOk || vOk)
+                            {
+                                supportsDdc = true;
+                                _preferredMonitorIndex = myIdx;
+
+                                if (bOk)
+                                {
+                                    gotBrightness = true;
+                                    _brightnessMax = maxB;
+                                    brightness = (int)Math.Clamp(Math.Round(curB * 100.0 / maxB), 0, 100);
+                                }
+                                if (cOk)
+                                {
+                                    gotContrast = true;
+                                    _contrastMax = maxC;
+                                    contrast = (int)Math.Clamp(Math.Round(curC * 100.0 / maxC), 0, 100);
+                                }
+                                if (iOk)
+                                {
+                                    gotInput = true;
+                                    inputSource = (int)(curIn & 0xFF);
+                                }
+                                if (vOk)
+                                {
+                                    gotVolume = true;
+                                    _volumeMax = maxVol;
+                                    monitorVolume = (int)Math.Clamp(Math.Round(curVol * 100.0 / maxVol), 0, 100);
+                                }
+                                return false; // Found working DDC monitor
+                            }
+                            return true; // Continue to next physical monitor
+                        });
+                    }
                 }
 
                 lock (_stateLock)
@@ -131,13 +190,19 @@ namespace BoringNotchWin.Services
                     _state.SupportsDdc = supportsDdc;
                     if (supportsDdc)
                     {
-                        _state.Brightness = brightness;
-                        _state.Contrast = contrast;
-                        _state.InputSource = inputSource;
-                        _state.MonitorVolume = monitorVolume;
+                        _hasConfirmedDdc = true;
+                        _canWriteBrightnessDdc = gotBrightness;
+                        if (gotBrightness)
+                            _state.Brightness = brightness;
+                        else
+                            _state.Brightness = _softBrightnessPercent;
+                        if (gotContrast) _state.Contrast = contrast;
+                        if (gotInput) _state.InputSource = inputSource;
+                        if (gotVolume) _state.MonitorVolume = monitorVolume;
                     }
                     else
                     {
+                        _canWriteBrightnessDdc = false;
                         _state.Brightness = _softBrightnessPercent;
                     }
                 }
@@ -153,7 +218,7 @@ namespace BoringNotchWin.Services
             lock (_stateLock)
             {
                 _state.Brightness = clamped;
-                useDdc = _state.SupportsDdc;
+                useDdc = _state.SupportsDdc && _canWriteBrightnessDdc;
             }
 
             if (useDdc)
@@ -286,7 +351,7 @@ namespace BoringNotchWin.Services
             {
                 nightOn = _state.NightModeEnabled;
                 preset = _state.NightPreset;
-                supportsDdc = _state.SupportsDdc;
+                supportsDdc = _state.SupportsDdc && _canWriteBrightnessDdc;
                 softBright = _softBrightnessPercent;
             }
 
@@ -332,12 +397,20 @@ namespace BoringNotchWin.Services
                 // Small 30ms debounce window so dragging sliders batches cleanly
                 Thread.Sleep(30);
 
-                // In --kvm-agent Lock Screen mode, attach thread to active input desktop so MonitorFromPoint succeeds on Winlogon
-                IntPtr hInputDesk = OpenInputDesktopDdc(0, false, 0x000F01FF);
-                if (hInputDesk != IntPtr.Zero)
+                // ONLY attach thread to active input desktop in --kvm-agent Lock Screen mode
+                // (calling SetThreadDesktop in normal interactive desktop mode is unnecessary and can interfere with dxva2)
+                if (_isKvmAgentProcess)
                 {
-                    SetThreadDesktopDdc(hInputDesk);
-                    CloseDesktopDdc(hInputDesk);
+                    try
+                    {
+                        IntPtr hInputDesk = OpenInputDesktopDdc(0, false, 0x000F01FF);
+                        if (hInputDesk != IntPtr.Zero)
+                        {
+                            SetThreadDesktopDdc(hInputDesk);
+                            CloseDesktopDdc(hInputDesk);
+                        }
+                    }
+                    catch { }
                 }
 
                 foreach (byte code in _pendingWrites.Keys.ToArray())
@@ -347,19 +420,69 @@ namespace BoringNotchWin.Services
                     {
                         lock (_ddcLock)
                         {
-                            WithPrimaryPhysicalMonitor(hPhys =>
+                            bool written = WriteVcpWithFallback(code, val);
+                            if (written && code == VcpInputSource)
                             {
-                                for (int attempt = 0; attempt < 3; attempt++)
+                                lock (_stateLock)
                                 {
-                                    if (Win32Native.SetVCPFeature(hPhys, code, val))
-                                        break;
-                                    Thread.Sleep(45);
+                                    _hasConfirmedDdc = true;
+                                    _state.SupportsDdc = true;
                                 }
-                            });
+                            }
                         }
                     }
                 }
             }
+        }
+
+        private bool WriteVcpWithFallback(byte code, uint val)
+        {
+            bool succeeded = false;
+            int preferredIdx = _preferredMonitorIndex;
+
+            // Pass 1: try preferred confirmed DDC monitor first if known
+            if (_hasConfirmedDdc && preferredIdx >= 0)
+            {
+                int idx = 0;
+                ForEachActivePhysicalMonitor((hPhys, _) =>
+                {
+                    if (idx++ != preferredIdx) return true;
+                    succeeded = TrySetVcpWithRetry(hPhys, code, val, attempts: 3);
+                    return false;
+                });
+                if (succeeded) return true;
+            }
+
+            // Pass 2: iterate all active physical monitors (primary first, then secondary) until one accepts VCP
+            int scanIdx = 0;
+            ForEachActivePhysicalMonitor((hPhys, _) =>
+            {
+                int myIdx = scanIdx++;
+                if (TrySetVcpWithRetry(hPhys, code, val, attempts: 3))
+                {
+                    succeeded = true;
+                    _preferredMonitorIndex = myIdx;
+                    return false;
+                }
+                return true;
+            });
+
+            return succeeded;
+        }
+
+        private static bool TrySetVcpWithRetry(IntPtr hPhys, byte code, uint val, int attempts = 3)
+        {
+            for (int attempt = 0; attempt < attempts; attempt++)
+            {
+                try
+                {
+                    if (Win32Native.SetVCPFeature(hPhys, code, val))
+                        return true;
+                }
+                catch { }
+                if (attempt + 1 < attempts) Thread.Sleep(45);
+            }
+            return false;
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "OpenInputDesktop", SetLastError = true)]
@@ -371,45 +494,74 @@ namespace BoringNotchWin.Services
         [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "CloseDesktop", SetLastError = true)]
         private static extern bool CloseDesktopDdc(IntPtr hDesktop);
 
-        private static void WithPrimaryPhysicalMonitor(Action<IntPtr> action)
+        private static void ForEachActivePhysicalMonitor(Func<IntPtr, string, bool> visitor)
         {
-            IntPtr hMon = Win32Native.MonitorFromPoint(
-                new Win32Native.POINT { X = 0, Y = 0 },
-                Win32Native.MONITOR_DEFAULTTOPRIMARY);
-            if (hMon == IntPtr.Zero) return;
-
-            if (!Win32Native.GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out uint count) || count == 0)
-                return;
-
-            var monitors = new Win32Native.PHYSICAL_MONITOR[count];
-            if (!Win32Native.GetPhysicalMonitorsFromHMONITOR(hMon, count, monitors))
-                return;
-
-            try
+            var hMonitors = Win32Native.GetActiveMonitorsPrimaryFirst();
+            foreach (IntPtr hMon in hMonitors)
             {
-                if (monitors[0].hPhysicalMonitor != IntPtr.Zero)
+                if (hMon == IntPtr.Zero) continue;
+                uint count = 0;
+                try
                 {
-                    action(monitors[0].hPhysicalMonitor);
+                    if (!Win32Native.GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out count) || count == 0)
+                        continue;
                 }
-            }
-            finally
-            {
-                Win32Native.DestroyPhysicalMonitors(count, monitors);
+                catch
+                {
+                    continue;
+                }
+
+                var monitors = new Win32Native.PHYSICAL_MONITOR[count];
+                bool got;
+                try
+                {
+                    got = Win32Native.GetPhysicalMonitorsFromHMONITOR(hMon, count, monitors);
+                }
+                catch
+                {
+                    got = false;
+                }
+                if (!got) continue;
+
+                bool keepGoing = true;
+                try
+                {
+                    for (int i = 0; i < monitors.Length; i++)
+                    {
+                        IntPtr hPhys = monitors[i].hPhysicalMonitor;
+                        if (hPhys == IntPtr.Zero) continue;
+                        string desc = monitors[i].szPhysicalMonitorDescription ?? "";
+                        if (!visitor(hPhys, desc))
+                        {
+                            keepGoing = false;
+                            break;
+                        }
+                    }
+                }
+                finally
+                {
+                    try { Win32Native.DestroyPhysicalMonitors(count, monitors); } catch { }
+                }
+
+                if (!keepGoing) break;
             }
         }
 
-        private static bool TryGetVcp(IntPtr hPhys, byte code, out uint current, out uint max)
+        private static bool TryGetVcpWithRetry(IntPtr hPhys, byte code, out uint current, out uint max, int attempts = 3)
         {
             current = 0;
             max = 0;
-            try
+            for (int attempt = 0; attempt < attempts; attempt++)
             {
-                return Win32Native.GetVCPFeatureAndVCPFeatureReply(hPhys, code, out _, out current, out max);
+                try
+                {
+                    if (Win32Native.GetVCPFeatureAndVCPFeatureReply(hPhys, code, out _, out current, out max))
+                        return true;
+                }
+                catch { }
+                if (attempt + 1 < attempts) Thread.Sleep(40);
             }
-            catch
-            {
-                return false;
-            }
+            return false;
         }
 
         public void CleanupOnExit()

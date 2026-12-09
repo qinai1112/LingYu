@@ -16,6 +16,12 @@ namespace BoringNotchWin.Services
         {
             get
             {
+                string? overrideDir = Environment.GetEnvironmentVariable("LINGYU_DATA_DIR");
+                if (!string.IsNullOrWhiteSpace(overrideDir))
+                {
+                    try { Directory.CreateDirectory(overrideDir); } catch { }
+                    return overrideDir;
+                }
                 string dir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "LingYu");

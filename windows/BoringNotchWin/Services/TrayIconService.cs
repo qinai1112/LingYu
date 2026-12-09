@@ -111,24 +111,28 @@ namespace BoringNotchWin.Services
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == WM_TRAYICON)
+            try
             {
-                int mouseMsg = lParam.ToInt32() & 0xFFFF;
-                if (mouseMsg == WM_LBUTTONDBLCLK)
+                if (msg == WM_TRAYICON)
                 {
-                    ToggleNotchRequested?.Invoke();
-                    handled = true;
+                    int mouseMsg = (int)(lParam.ToInt64() & 0xFFFF);
+                    if (mouseMsg == WM_LBUTTONDBLCLK)
+                    {
+                        ToggleNotchRequested?.Invoke();
+                        handled = true;
+                    }
+                    else if (mouseMsg == WM_RBUTTONUP || mouseMsg == WM_CONTEXTMENU)
+                    {
+                        ShowContextMenu();
+                        handled = true;
+                    }
                 }
-                else if (mouseMsg == WM_RBUTTONUP || mouseMsg == WM_CONTEXTMENU)
+                else if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
                 {
-                    ShowContextMenu();
-                    handled = true;
+                    AddOrRefreshIcon();
                 }
             }
-            else if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
-            {
-                AddOrRefreshIcon();
-            }
+            catch { }
             return IntPtr.Zero;
         }
 

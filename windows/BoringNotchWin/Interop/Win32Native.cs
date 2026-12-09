@@ -67,6 +67,7 @@ namespace BoringNotchWin.Interop
 
         public const uint MONITOR_DEFAULTTOPRIMARY = 0x00000001;
         public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+        public const uint MONITORINFOF_PRIMARY = 0x00000001;
 
         public const uint ES_CONTINUOUS = 0x80000000;
         public const uint ES_SYSTEM_REQUIRED = 0x00000001;
@@ -192,6 +193,48 @@ namespace BoringNotchWin.Interop
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+        public static List<IntPtr> GetActiveMonitorsPrimaryFirst()
+        {
+            var primary = new List<IntPtr>();
+            var others = new List<IntPtr>();
+            try
+            {
+                EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref RECT _, IntPtr _) =>
+                {
+                    try
+                    {
+                        if (hMon != IntPtr.Zero)
+                        {
+                            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                            if (GetMonitorInfo(hMon, ref mi) && (mi.dwFlags & MONITORINFOF_PRIMARY) != 0)
+                                primary.Add(hMon);
+                            else
+                                others.Add(hMon);
+                        }
+                    }
+                    catch { }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+
+            var list = new List<IntPtr>(primary.Count + others.Count);
+            list.AddRange(primary);
+            list.AddRange(others);
+
+            if (list.Count == 0)
+            {
+                IntPtr fallback = MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY);
+                if (fallback != IntPtr.Zero) list.Add(fallback);
+            }
+            return list;
+        }
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool AddClipboardFormatListener(IntPtr hwnd);

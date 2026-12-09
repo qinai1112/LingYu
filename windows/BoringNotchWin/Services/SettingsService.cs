@@ -74,6 +74,33 @@ namespace BoringNotchWin.Services
                 dirty = true;
             }
 
+            if (string.IsNullOrWhiteSpace(settings.AccentColorHex))
+            {
+                settings.AccentColorHex = "#FF38BDF8";
+                dirty = true;
+            }
+            if (settings.TranslationAIBaseUrl == null)
+            {
+                settings.TranslationAIBaseUrl = "https://api.deepseek.com/v1";
+                dirty = true;
+            }
+            if (settings.TranslationAIModel == null)
+            {
+                settings.TranslationAIModel = "deepseek-chat";
+                dirty = true;
+            }
+            if (settings.TranslationAIApiKey == null)
+            {
+                settings.TranslationAIApiKey = "";
+                dirty = true;
+            }
+            if (string.IsNullOrWhiteSpace(settings.HotkeyToggleNotch)) { settings.HotkeyToggleNotch = "Alt+Space"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HotkeyScreenshot)) { settings.HotkeyScreenshot = "Alt+A"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HotkeyScrollingScreenshot)) { settings.HotkeyScrollingScreenshot = "Alt+Shift+L"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HotkeyTranslate)) { settings.HotkeyTranslate = "Alt+T"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HotkeyCenterWindow)) { settings.HotkeyCenterWindow = "Alt+Shift+C"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HotkeyPinWindow)) { settings.HotkeyPinWindow = "Alt+Shift+T"; dirty = true; }
+
             if (settings.SmartInputAppRules == null)
             {
                 settings.SmartInputAppRules = InputAppRule.CreateDefaultRules();
@@ -141,7 +168,7 @@ namespace BoringNotchWin.Services
             catch
             {
                 dir = GetDefaultTransferDirectory();
-                Directory.CreateDirectory(dir);
+                try { Directory.CreateDirectory(dir); } catch { }
             }
             return dir;
         }

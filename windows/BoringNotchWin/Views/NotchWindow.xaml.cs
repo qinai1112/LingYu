@@ -263,51 +263,69 @@ namespace BoringNotchWin.Views
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == Win32Native.WM_CLIPBOARDUPDATE)
+            try
             {
-                ClipboardService.Shared.OnClipboardUpdated();
-                KvmService.Shared.OnLocalClipboardUpdated();
-                return IntPtr.Zero;
-            }
-
-            if (msg == Win32Native.WM_HOTKEY)
-            {
-                if (_hotkeys.HandleHotkeyMessage(wParam.ToInt32()))
+                if (msg == Win32Native.WM_CLIPBOARDUPDATE)
                 {
+                    ClipboardService.Shared.OnClipboardUpdated();
+                    KvmService.Shared.OnLocalClipboardUpdated();
+                    return IntPtr.Zero;
+                }
+
+                if (msg == Win32Native.WM_HOTKEY)
+                {
+                    if (_hotkeys.HandleHotkeyMessage(wParam.ToInt32()))
+                    {
+                        handled = true;
+                        return IntPtr.Zero;
+                    }
+                }
+
+                if (msg == Win32Native.WM_DROPFILES)
+                {
+                    string[] files = Win32Native.ExtractDropFiles(wParam);
+                    if (files.Length > 0)
+                    {
+                        Dispatcher.BeginInvoke(() => _ = RouteFallbackDroppedFilesAsync(files));
+                    }
                     handled = true;
                     return IntPtr.Zero;
                 }
-            }
 
-            if (msg == Win32Native.WM_DROPFILES)
-            {
-                string[] files = Win32Native.ExtractDropFiles(wParam);
-                if (files.Length > 0)
+                if (msg == Win32Native.WM_MOUSEACTIVATE)
                 {
-                    Dispatcher.BeginInvoke(() => _ = RouteFallbackDroppedFilesAsync(files));
-                }
-                handled = true;
-                return IntPtr.Zero;
-            }
+                    if (!_allowKeyboardActivation && IsCursorOverTextInput())
+                    {
+                        EnableKeyboardActivationForCurrentSession();
+                    }
 
-            if (msg == Win32Native.WM_MOUSEACTIVATE)
-            {
-                if (!_allowKeyboardActivation && IsCursorOverTextInput())
-                {
-                    EnableKeyboardActivationForCurrentSession();
-                }
+                    if (!_allowKeyboardActivation)
+                    {
+                        handled = true;
+                        return new IntPtr(Win32Native.MA_NOACTIVATE);
+                    }
 
-                if (!_allowKeyboardActivation)
-                {
                     handled = true;
-                    return new IntPtr(Win32Native.MA_NOACTIVATE);
+                    return new IntPtr(Win32Native.MA_ACTIVATE);
                 }
-
-                handled = true;
-                return new IntPtr(Win32Native.MA_ACTIVATE);
             }
+            catch { }
 
             return IntPtr.Zero;
+        }
+
+        internal async Task SmokeTestMediaDeckAsync()
+        {
+            SetExpanded(true);
+            SelectTab(NotchTab.MediaDeck);
+            UpdateLayout();
+            await MediaDeckView.RefreshAllAsync();
+            UpdateLayout();
+            if (MediaDeckView.InputButtonsCount < 3 || !MediaDeckView.AreAllInputButtonsEnabled)
+            {
+                throw new InvalidOperationException(
+                    $"MediaDeck InputButtons smoke check failed: count={MediaDeckView.InputButtonsCount}, allEnabled={MediaDeckView.AreAllInputButtonsEnabled}");
+            }
         }
 
         private bool IsCursorOverTextInput()

@@ -35,7 +35,7 @@ namespace BoringNotchWin.Views
             ("石墨灰", "#FF8E8E93")
         };
 
-        private bool _isLoading;
+        private bool _isLoading = true;
         private string _activeSection = "General";
 
         public event Action? QuitAppRequested;
@@ -64,15 +64,24 @@ namespace BoringNotchWin.Views
             };
         }
 
-        private void OnStatsSourceChanged() => Dispatcher.BeginInvoke(RefreshStats);
+        private void OnStatsSourceChanged() => Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsLoaded) return;
+            RefreshStats();
+        });
         private void OnKvmStateChanged() => Dispatcher.BeginInvoke(() =>
         {
+            if (!IsLoaded) return;
             if (string.Equals(_activeSection, "Kvm", StringComparison.OrdinalIgnoreCase))
             {
                 RefreshKvmSection();
             }
         });
-        private void OnUpdateStateChanged() => Dispatcher.BeginInvoke(RefreshUpdateStatusUi);
+        private void OnUpdateStateChanged() => Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsLoaded) return;
+            RefreshUpdateStatusUi();
+        });
 
         private void OnSourceInitialized(object? sender, EventArgs e)
         {
@@ -159,90 +168,95 @@ namespace BoringNotchWin.Views
         private void LoadFromSettings()
         {
             _isLoading = true;
-            var s = SettingsService.Shared.Current;
+            try
+            {
+                var s = SettingsService.Shared.Current;
 
-            // General
-            StartWithWindowsToggle.IsChecked = s.StartWithWindows;
-            DockCombo.SelectedIndex = Math.Clamp((int)s.DockPosition, 0, 2);
-            PeekModeToggle.IsChecked = s.PeekModeEnabled;
-            SelectComboByTag(ClosedHeightCombo, s.ClosedNotchHeight.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
-            HoverToOpenToggle.IsChecked = s.HoverToOpen;
-            SelectHoverDelay(s.HoverDelaySeconds);
-            RememberLastTabToggle.IsChecked = s.RememberLastTab;
-            AutoHideFullscreenToggle.IsChecked = s.AutoHideInFullscreen;
-            HideFromCaptureToggle.IsChecked = s.HideFromScreenRecording;
+                // General
+                StartWithWindowsToggle.IsChecked = s.StartWithWindows;
+                DockCombo.SelectedIndex = Math.Clamp((int)s.DockPosition, 0, 2);
+                PeekModeToggle.IsChecked = s.PeekModeEnabled;
+                SelectComboByTag(ClosedHeightCombo, s.ClosedNotchHeight.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
+                HoverToOpenToggle.IsChecked = s.HoverToOpen;
+                SelectHoverDelay(s.HoverDelaySeconds);
+                RememberLastTabToggle.IsChecked = s.RememberLastTab;
+                AutoHideFullscreenToggle.IsChecked = s.AutoHideInFullscreen;
+                HideFromCaptureToggle.IsChecked = s.HideFromScreenRecording;
 
-            // Appearance
-            BuildAccentSwatches(s.AccentColorHex);
-            ShowSettingsIconToggle.IsChecked = s.ShowSettingsIconInNotch;
-            EnableAlbumGlowToggle.IsChecked = s.EnableAlbumGlow;
-            PlayerColorTintingToggle.IsChecked = s.PlayerColorTinting;
-            SliderColorModeCombo.SelectedIndex = Math.Clamp((int)s.SliderColorMode, 0, 2);
-            EnableWindowShadowToggle.IsChecked = s.EnableWindowShadow;
+                // Appearance
+                BuildAccentSwatches(s.AccentColorHex ?? "#FF38BDF8");
+                ShowSettingsIconToggle.IsChecked = s.ShowSettingsIconInNotch;
+                EnableAlbumGlowToggle.IsChecked = s.EnableAlbumGlow;
+                PlayerColorTintingToggle.IsChecked = s.PlayerColorTinting;
+                SliderColorModeCombo.SelectedIndex = Math.Clamp((int)s.SliderColorMode, 0, 2);
+                EnableWindowShadowToggle.IsChecked = s.EnableWindowShadow;
 
-            // Media & Lyrics
-            EnableLyricsToggle.IsChecked = s.EnableLyrics;
-            ShowClosedLyricsToggle.IsChecked = s.ShowClosedLyrics;
-            SelectComboByTag(ClosedLyricsWidthCombo, s.ClosedLyricsWidth.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
-            UpdateLyricsOffsetText();
+                // Media & Lyrics
+                EnableLyricsToggle.IsChecked = s.EnableLyrics;
+                ShowClosedLyricsToggle.IsChecked = s.ShowClosedLyrics;
+                SelectComboByTag(ClosedLyricsWidthCombo, s.ClosedLyricsWidth.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
+                UpdateLyricsOffsetText();
 
-            // Calendar
-            ShowCalendarToggle.IsChecked = s.ShowCalendar;
-            CalendarStartDayCombo.SelectedIndex = s.CalendarStartsSunday ? 1 : 0;
-            ShowClockSecondsToggle.IsChecked = s.ShowClockSeconds;
+                // Calendar
+                ShowCalendarToggle.IsChecked = s.ShowCalendar;
+                CalendarStartDayCombo.SelectedIndex = s.CalendarStartsSunday ? 1 : 0;
+                ShowClockSecondsToggle.IsChecked = s.ShowClockSeconds;
 
-            // Shelf & Transfer
-            AutoRemoveShelfToggle.IsChecked = s.AutoRemoveShelfAfterDrag;
-            DeviceNameBox.Text = s.DeviceName;
-            BgLanReceiveToggle.IsChecked = s.AllowBackgroundLanReceive;
-            TransferOnlyPairedToggle.IsChecked = s.TransferOnlyPairedPeers;
-            TransferPortBox.Text = s.TransferPreferredPort.ToString(CultureInfo.InvariantCulture);
-            SaveDirText.Text = SettingsService.Shared.EnsureTransferSaveDirectory();
+                // Shelf & Transfer
+                AutoRemoveShelfToggle.IsChecked = s.AutoRemoveShelfAfterDrag;
+                DeviceNameBox.Text = s.DeviceName ?? "";
+                BgLanReceiveToggle.IsChecked = s.AllowBackgroundLanReceive;
+                TransferOnlyPairedToggle.IsChecked = s.TransferOnlyPairedPeers;
+                TransferPortBox.Text = s.TransferPreferredPort.ToString(CultureInfo.InvariantCulture);
+                SaveDirText.Text = SettingsService.Shared.EnsureTransferSaveDirectory();
 
-            // Capture
-            ScreenshotAutoCopyToggle.IsChecked = s.ScreenshotAutoCopy;
-            ScreenshotRemoveAfterDragToggle.IsChecked = s.ScreenshotRemoveAfterDrag;
-            SelectComboByTag(ScreenshotMaxCombo, s.ScreenshotMaxCount.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
-            SelectComboByTag(RecordingFpsCombo, s.RecordingFPS.ToString(CultureInfo.InvariantCulture), fallbackIndex: 0);
-            RecSysAudioToggle.IsChecked = s.RecordingCaptureSystemAudio;
-            RecMicToggle.IsChecked = s.RecordingCaptureMicrophone;
-            RecClickHighlightToggle.IsChecked = s.RecordingClickHighlight;
+                // Capture
+                ScreenshotAutoCopyToggle.IsChecked = s.ScreenshotAutoCopy;
+                ScreenshotRemoveAfterDragToggle.IsChecked = s.ScreenshotRemoveAfterDrag;
+                SelectComboByTag(ScreenshotMaxCombo, s.ScreenshotMaxCount.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
+                SelectComboByTag(RecordingFpsCombo, s.RecordingFPS.ToString(CultureInfo.InvariantCulture), fallbackIndex: 0);
+                RecSysAudioToggle.IsChecked = s.RecordingCaptureSystemAudio;
+                RecMicToggle.IsChecked = s.RecordingCaptureMicrophone;
+                RecClickHighlightToggle.IsChecked = s.RecordingClickHighlight;
 
-            // Translation
-            TranslationEngineCombo.SelectedIndex = Math.Clamp((int)s.TranslationEngine, 0, 1);
-            TranslationDirCombo.SelectedIndex = Math.Clamp((int)s.TranslationDirection, 0, 2);
-            KeepOpenTranslateToggle.IsChecked = s.KeepNotchOpenInTranslation;
-            AiBaseUrlBox.Text = s.TranslationAIBaseUrl;
-            AiModelBox.Text = s.TranslationAIModel;
-            AiApiKeyBox.Password = s.TranslationAIApiKey;
+                // Translation
+                TranslationEngineCombo.SelectedIndex = Math.Clamp((int)s.TranslationEngine, 0, 1);
+                TranslationDirCombo.SelectedIndex = Math.Clamp((int)s.TranslationDirection, 0, 2);
+                KeepOpenTranslateToggle.IsChecked = s.KeepNotchOpenInTranslation;
+                AiBaseUrlBox.Text = s.TranslationAIBaseUrl ?? "";
+                AiModelBox.Text = s.TranslationAIModel ?? "";
+                AiApiKeyBox.Password = s.TranslationAIApiKey ?? "";
 
-            // Clipboard
-            EnableClipboardToggle.IsChecked = s.EnableClipboardHistory;
-            SelectComboByTag(ClipboardMaxCombo, s.ClipboardHistoryMaxCount.ToString(CultureInfo.InvariantCulture), fallbackIndex: 2);
+                // Clipboard
+                EnableClipboardToggle.IsChecked = s.EnableClipboardHistory;
+                SelectComboByTag(ClipboardMaxCombo, s.ClipboardHistoryMaxCount.ToString(CultureInfo.InvariantCulture), fallbackIndex: 2);
 
-            // Smart Input Source
-            SmartInputEnabledToggle.IsChecked = s.SmartInputEnabled;
-            SmartInputHudModeCombo.SelectedIndex = Math.Clamp((int)s.SmartInputHudMode, 0, 3);
-            SmartInputManualHudToggle.IsChecked = s.SmartInputShowHudOnManualSwitch;
-            SmartInputAutoRememberToggle.IsChecked = s.SmartInputAutoRemember;
-            SmartInputBrowserDomainToggle.IsChecked = s.SmartInputEnableBrowserDomains;
+                // Smart Input Source
+                SmartInputEnabledToggle.IsChecked = s.SmartInputEnabled;
+                SmartInputHudModeCombo.SelectedIndex = Math.Clamp((int)s.SmartInputHudMode, 0, 3);
+                SmartInputManualHudToggle.IsChecked = s.SmartInputShowHudOnManualSwitch;
+                SmartInputAutoRememberToggle.IsChecked = s.SmartInputAutoRemember;
+                SmartInputBrowserDomainToggle.IsChecked = s.SmartInputEnableBrowserDomains;
 
-            // Shortcuts
-            SelectStringItem(HotkeyToggleCombo, s.HotkeyToggleNotch);
-            SelectStringItem(HotkeyScreenshotCombo, s.HotkeyScreenshot);
-            SelectStringItem(HotkeyScrollingScreenshotCombo, s.HotkeyScrollingScreenshot);
-            SelectStringItem(HotkeyTranslateCombo, s.HotkeyTranslate);
-            SelectStringItem(HotkeyCenterWindowCombo, s.HotkeyCenterWindow);
-            SelectStringItem(HotkeyPinWindowCombo, s.HotkeyPinWindow);
+                // Shortcuts
+                SelectStringItem(HotkeyToggleCombo, s.HotkeyToggleNotch);
+                SelectStringItem(HotkeyScreenshotCombo, s.HotkeyScreenshot);
+                SelectStringItem(HotkeyScrollingScreenshotCombo, s.HotkeyScrollingScreenshot);
+                SelectStringItem(HotkeyTranslateCombo, s.HotkeyTranslate);
+                SelectStringItem(HotkeyCenterWindowCombo, s.HotkeyCenterWindow);
+                SelectStringItem(HotkeyPinWindowCombo, s.HotkeyPinWindow);
 
-            // About & Updates
-            string ver = UpdateCheckerService.Shared.CurrentVersion;
-            VersionSidebarText.Text = $"v{ver} · 灵屿安全强化版";
-            AboutVersionText.Text = $"Windows 桌面灵动岛 · v{ver}";
-            AutoCheckUpdatesToggle.IsChecked = s.AutoCheckUpdates;
-            RefreshUpdateStatusUi();
-
-            _isLoading = false;
+                // About & Updates
+                string ver = UpdateCheckerService.Shared.CurrentVersion;
+                VersionSidebarText.Text = $"v{ver} · 灵屿";
+                AboutVersionText.Text = $"Windows 桌面灵动岛 · v{ver}";
+                AutoCheckUpdatesToggle.IsChecked = s.AutoCheckUpdates;
+                RefreshUpdateStatusUi();
+            }
+            finally
+            {
+                _isLoading = false;
+            }
             RefreshStats();
         }
 
@@ -296,15 +310,20 @@ namespace BoringNotchWin.Views
 
         private void RefreshStats()
         {
-            int shotCount = ScreenshotService.Shared.Items.Count;
-            int pinCount = ScreenshotService.Shared.PinnedCount;
-            ScreenshotStatsText.Text = pinCount > 0
-                ? $"当前已存 {shotCount} 张截图 · {pinCount} 个悬浮贴图"
-                : $"当前已存 {shotCount} 张截图";
+            try
+            {
+                int shotCount = ScreenshotService.Shared.Items.Count;
+                int pinCount = ScreenshotService.Shared.PinnedCount;
+                ScreenshotStatsText.Text = pinCount > 0
+                    ? $"当前已存 {shotCount} 张截图 · {pinCount} 个悬浮贴图"
+                    : $"当前已存 {shotCount} 张截图";
 
-            int clipTotal = ClipboardService.Shared.Entries.Count;
-            int clipPinned = ClipboardService.Shared.Entries.Count(e => e.IsPinned);
-            ClipboardStatsText.Text = $"共 {clipTotal} 条记录（含 {clipPinned} 条星标收藏）";
+                var clipList = ClipboardService.Shared.Entries.ToList();
+                int clipTotal = clipList.Count;
+                int clipPinned = clipList.Count(e => e.IsPinned);
+                ClipboardStatsText.Text = $"共 {clipTotal} 条记录（含 {clipPinned} 条星标收藏）";
+            }
+            catch { }
         }
 
         private void UpdateLyricsOffsetText()
@@ -376,6 +395,7 @@ namespace BoringNotchWin.Views
 
         private void CommitAllSettings()
         {
+            if (_isLoading || !IsLoaded) return;
             var s = SettingsService.Shared.Current;
 
             // General
@@ -472,21 +492,38 @@ namespace BoringNotchWin.Views
 
         private void OnSettingChanged(object sender, RoutedEventArgs e)
         {
-            if (_isLoading) return;
+            if (_isLoading || !IsLoaded) return;
             CommitAllSettings();
         }
 
         private void OnTextFieldLostFocus(object sender, RoutedEventArgs e)
         {
-            if (_isLoading) return;
+            if (_isLoading || !IsLoaded) return;
             CommitAllSettings();
         }
 
         private void OnAiApiKeyLostFocus(object sender, RoutedEventArgs e)
         {
-            if (_isLoading) return;
-            SettingsService.Shared.Current.TranslationAIApiKey = AiApiKeyBox.Password.Trim();
+            if (_isLoading || !IsLoaded) return;
+            SettingsService.Shared.Current.TranslationAIApiKey = (AiApiKeyBox.Password ?? "").Trim();
             SettingsService.Shared.Save();
+        }
+
+        internal void SmokeTestSweepAllSections()
+        {
+            string[] allSections =
+            {
+                "General", "Appearance", "Media", "Calendar", "Shelf", "Capture",
+                "Translation", "Clipboard", "Kvm", "InputSource", "Shortcuts", "About"
+            };
+            foreach (string sec in allSections)
+            {
+                SelectSection(sec);
+                UpdateLayout();
+            }
+            CommitAllSettings();
+            SelectSection("General");
+            UpdateLayout();
         }
 
         private void OnLyricsOffsetMinusClick(object sender, RoutedEventArgs e)

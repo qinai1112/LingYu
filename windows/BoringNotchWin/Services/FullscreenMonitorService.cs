@@ -56,30 +56,37 @@ namespace BoringNotchWin.Services
                 int inspectedOnPrimary = 0;
                 Win32Native.EnumWindows((hwnd, _) =>
                 {
-                    if (hwnd == notchHwnd || !Win32Native.IsWindowVisible(hwnd) || Win32Native.IsIconic(hwnd))
-                        return true;
-                    if (Win32Native.IsWindowCloaked(hwnd))
-                        return true;
-
-                    Win32Native.GetWindowThreadProcessId(hwnd, out uint pid);
-                    if (pid == _ownProcessId) return true;
-
-                    long exStyle = Win32Native.GetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE);
-                    if ((exStyle & Win32Native.WS_EX_TOOLWINDOW) != 0) return true;
-
-                    IntPtr mon = Win32Native.MonitorFromWindow(hwnd, Win32Native.MONITOR_DEFAULTTONEAREST);
-                    if (mon != primaryMonitor) return true;
-
-                    if (IsShellOrDesktopClass(hwnd)) return true;
-
-                    inspectedOnPrimary++;
-                    if (IsWindowTrueFullscreenOnMonitor(hwnd, notchHwnd, primaryMonitor, mi.rcMonitor))
+                    try
                     {
-                        foundFullscreenOnPrimary = true;
-                        return false;
+                        if (hwnd == notchHwnd || !Win32Native.IsWindowVisible(hwnd) || Win32Native.IsIconic(hwnd))
+                            return true;
+                        if (Win32Native.IsWindowCloaked(hwnd))
+                            return true;
+
+                        Win32Native.GetWindowThreadProcessId(hwnd, out uint pid);
+                        if (pid == _ownProcessId) return true;
+
+                        long exStyle = Win32Native.GetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE);
+                        if ((exStyle & Win32Native.WS_EX_TOOLWINDOW) != 0) return true;
+
+                        IntPtr mon = Win32Native.MonitorFromWindow(hwnd, Win32Native.MONITOR_DEFAULTTONEAREST);
+                        if (mon != primaryMonitor) return true;
+
+                        if (IsShellOrDesktopClass(hwnd)) return true;
+
+                        inspectedOnPrimary++;
+                        if (IsWindowTrueFullscreenOnMonitor(hwnd, notchHwnd, primaryMonitor, mi.rcMonitor))
+                        {
+                            foundFullscreenOnPrimary = true;
+                            return false;
+                        }
+                        // Only inspect the topmost 2 real app windows on primary monitor
+                        return inspectedOnPrimary < 2;
                     }
-                    // Only inspect the topmost 2 real app windows on primary monitor
-                    return inspectedOnPrimary < 2;
+                    catch
+                    {
+                        return true;
+                    }
                 }, IntPtr.Zero);
 
                 if (foundFullscreenOnPrimary) return true;
