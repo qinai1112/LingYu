@@ -52,7 +52,7 @@ namespace BoringNotchWin.Views
             catch { }
         }
 
-        public void ShowLanguagePill(InputTargetLanguage language, Win32Native.POINT? screenCaretPt)
+        internal void ShowLanguagePill(InputTargetLanguage language, Win32Native.POINT? screenCaretPt)
         {
             _hideTimer.Stop();
             _afterFadeTimer.Stop();
