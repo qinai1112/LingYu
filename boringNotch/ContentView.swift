@@ -27,6 +27,7 @@ struct ContentView: View {
     @ObservedObject var translationManager = TranslationManager.shared
     @ObservedObject var calculatorManager = CalculatorManager.shared
     @ObservedObject var converterManager = FileConverterManager.shared
+    @ObservedObject var archiveManager = ArchiveManager.shared
     @ObservedObject var transferManager = QuickTransferManager.shared
     @ObservedObject var kvmManager = KvmManager.shared
     @State private var hoverTask: Task<Void, Never>?
@@ -61,6 +62,7 @@ struct ContentView: View {
         translationManager.wantsKeyboardFocus
             || calculatorManager.wantsKeyboardFocus
             || transferManager.wantsKeyboardFocus
+            || archiveManager.wantsKeyboardFocus
     }
 
     private var hasHardwareNotch: Bool {
@@ -110,6 +112,8 @@ struct ContentView: View {
             chinWidth += 126
         } else if case .converting = converterManager.phase, vm.notchState == .closed {
             chinWidth += 90
+        } else if archiveManager.shouldShowClosedBanner && vm.notchState == .closed {
+            chinWidth += 110
         } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
             chinWidth += 96
         } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
@@ -194,6 +198,11 @@ struct ContentView: View {
                             Defaults[.captureTabSubMode] = "screenshots"
                             coordinator.currentView = .screenshots
                         } else if case .converting = converterManager.phase, vm.notchState == .closed {
+                            converterManager.activeSubMode = .convert
+                            coordinator.currentView = .converter
+                        } else if archiveManager.shouldShowClosedBanner && vm.notchState == .closed {
+                            archiveManager.dismissClosedDoneBanner()
+                            converterManager.activeSubMode = .archive
                             coordinator.currentView = .converter
                         } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
                             coordinator.currentView = .transfer
@@ -327,6 +336,20 @@ struct ContentView: View {
                 }
             }
         }
+        .onChange(of: archiveManager.wantsKeyboardFocus) { _, focused in
+            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
+                hoverTask?.cancel()
+                hoverTask = Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        if !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
+                            self.vm.close()
+                        }
+                    }
+                }
+            }
+        }
         .onChange(of: screenshotManager.latestIngestedItem) { _, newItem in
             if newItem != nil && vm.notchState == .open {
                 withAnimation(.smooth) {
@@ -394,6 +417,9 @@ struct ContentView: View {
                             .transition(.opacity)
                     } else if case .converting = converterManager.phase, vm.notchState == .closed {
                         ConverterProgressBanner()
+                            .transition(.opacity)
+                    } else if archiveManager.shouldShowClosedBanner && vm.notchState == .closed {
+                        ArchiveProgressBanner()
                             .transition(.opacity)
                     } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
                         QuickTransferProgressBanner()

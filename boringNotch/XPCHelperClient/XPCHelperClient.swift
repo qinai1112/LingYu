@@ -965,6 +965,112 @@ final class XPCHelperClient: NSObject {
             return (false, "XPC 助手未响应，请重启灵屿重试")
         }
     }
+
+    // MARK: - Archive Compression & Extraction (Unsandboxed)
+
+    nonisolated func getArchiveEngineStatus() async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.getArchiveEngineStatus { json in
+                    continuation.resume(returning: json)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func startArchiveInstall7zz(jobId: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.startArchiveInstall7zz(jobId) { started in
+                    continuation.resume(returning: started)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func inspectArchivePaths(_ paths: [String]) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.inspectArchivePaths(paths) { json in
+                    continuation.resume(returning: json)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func startArchiveCompress(jobId: String, optionsJSON: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.startArchiveCompress(jobId, optionsJSON: optionsJSON) { started in
+                    continuation.resume(returning: started)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func startArchiveExtract(jobId: String, optionsJSON: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.startArchiveExtract(jobId, optionsJSON: optionsJSON) { started in
+                    continuation.resume(returning: started)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func getArchiveJobStatus(jobId: String) async -> [String: String]? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.getArchiveJobStatus(jobId) { snapshot in
+                    continuation.resume(returning: snapshot)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func cancelArchiveJob(jobId: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.cancelArchiveJob(jobId) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func prepareArchiveDragPath(sourcePath: String, destDir: String) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.prepareArchiveDragPath(sourcePath, destDir: destDir) { stagedPath in
+                    continuation.resume(returning: stagedPath)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension Notification.Name {

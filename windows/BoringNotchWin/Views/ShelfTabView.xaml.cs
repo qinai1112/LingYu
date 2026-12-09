@@ -17,6 +17,7 @@ namespace BoringNotchWin.Views
         private string? _dragCandidatePath;
 
         public event Action? SwitchToTransferRequested;
+        public event Action? SwitchToArchiveRequested;
 
         public ShelfTabView()
         {
@@ -34,6 +35,7 @@ namespace BoringNotchWin.Views
         {
             var items = ShelfService.Shared.Items;
             ClearBtn.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            PackArchiveBtn.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             CountText.Text = items.Count > 0
                 ? $"暂存架 · {items.Count} 项（按住卡片可拖出到其他软件）"
                 : "暂存架 · 拖拽文件至此临时存放";
@@ -283,6 +285,15 @@ namespace BoringNotchWin.Views
         }
 
         private void OnClearClick(object sender, RoutedEventArgs e) => ShelfService.Shared.Clear();
+
+        private void OnPackArchiveClick(object sender, RoutedEventArgs e)
+        {
+            var paths = ShelfService.Shared.Items.Select(i => i.FilePath).ToList();
+            if (paths.Count == 0) return;
+            ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Archive;
+            ArchiveService.Shared.LoadPaths(paths);
+            SwitchToArchiveRequested?.Invoke();
+        }
 
         private async void OnSendToPeerClick(object sender, RoutedEventArgs e)
         {

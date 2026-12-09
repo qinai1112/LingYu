@@ -5,7 +5,7 @@
              DragOver="OnDragOver"
              DragLeave="OnDragLeave"
              Drop="OnDrop">
-    <!-- 1:1 macOS FileConverterView: Dual-pane drag & drop universal format converter -->
+    <!-- 1:1 macOS FileConverterView: Dual-mode [ Format Convert | Archive Compress & Extract ] -->
     <Grid Margin="4,2,4,2">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -13,15 +13,28 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Top Bar -->
+        <!-- Row 0: Shared Top Bar with Two-Segment Sub-Mode Switch -->
         <Grid Grid.Row="0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="#1AFFFFFF" CornerRadius="10" Padding="8,0" Height="22">
+                <Border Background="#17FFFFFF" CornerRadius="11" Padding="2" Height="23">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Path Data="{StaticResource IconConvert}" Fill="{DynamicResource NotchAccentBrush}"
-                              Stretch="Uniform" Width="10" Height="10" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="TopKindText" Text="万能格式转换" FontFamily="{StaticResource NotchFont}"
-                                   FontSize="10.5" FontWeight="Medium" Foreground="#EBFFFFFF" VerticalAlignment="Center"/>
+                        <Button x:Name="ModeConvertBtn" Style="{StaticResource NotchPillButton}" Height="19" Padding="8,0" FontSize="10"
+                                Background="#28FFFFFF" Foreground="White" Click="OnSwitchToConvertClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Path x:Name="ModeConvertIcon" Data="{StaticResource IconConvert}" Fill="{DynamicResource NotchAccentBrush}"
+                                      Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="格式转换" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="ModeArchiveBtn" Style="{StaticResource NotchPillButton}" Height="19" Padding="8,0" FontSize="10"
+                                Margin="2,0,0,0" Background="Transparent" Foreground="#9AFFFFFF" Click="OnSwitchToArchiveClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Path x:Name="ModeArchiveIcon" Data="{StaticResource IconArchive}" Stroke="#9AFFFFFF" StrokeThickness="1.8"
+                                      Stretch="Uniform" Width="10" Height="9.5" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="压缩解压" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                 </Border>
 
@@ -38,161 +51,483 @@
                     </StackPanel>
                 </Button>
 
-                <Button x:Name="PickFileBtn" Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10"
-                        Click="OnPickFilesClick" ToolTip="选择要转换的文件（支持多选图片合 PDF）">
+                <Button x:Name="PickFolderBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
+                        Margin="0,0,4,0" Visibility="Collapsed" Click="OnPickFolderClick" ToolTip="选择整个文件夹进行打包压缩">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconFolder}" Stroke="#E8FFFFFF" StrokeThickness="1.8"
-                              Stretch="Uniform" Width="10.5" Height="9.5" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                              Stretch="Uniform" Width="10" Height="9" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="选文件夹" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="PickFileBtn" Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10"
+                        Click="OnPickFilesClick" ToolTip="选择文件（自动识别格式转换 / 压缩 / 解压）">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconFile}" Stroke="#E8FFFFFF" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                         <TextBlock Text="选择文件" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
 
                 <Button x:Name="ClearFileBtn" Style="{StaticResource NotchCircleButton}" Width="22" Height="22"
-                        Margin="4,0,0,0" Background="#16FFFFFF" Visibility="Collapsed" Click="OnClearClick" ToolTip="清空已选文件">
+                        Margin="4,0,0,0" Background="#16FFFFFF" Visibility="Collapsed" Click="OnClearClick" ToolTip="清空已选项目">
                     <Path Data="{StaticResource IconClose}" Stroke="#AAFFFFFF" StrokeThickness="2" Stretch="Uniform" Width="8.5" Height="8.5"/>
                 </Button>
             </StackPanel>
         </Grid>
 
-        <!-- Row 2: Dual Pane -->
+        <!-- Row 2: Dual Pane Body -->
         <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="8"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
+            <!-- ==================== MODE A: FORMAT CONVERTER ==================== -->
+            <Grid x:Name="ConvertModeGrid">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
 
-            <!-- Left Pane: Source Drop Zone -->
-            <Grid Grid.Column="0" Cursor="Hand" MouseLeftButtonUp="OnLeftPaneClick">
-                <Rectangle x:Name="SourceDropRect" RadiusX="12" RadiusY="12" Fill="#0DFFFFFF" Stroke="#24FFFFFF" StrokeThickness="1.3" StrokeDashArray="5 4"/>
+                <!-- Left Pane: Source Drop Zone -->
+                <Grid Grid.Column="0" Cursor="Hand" MouseLeftButtonUp="OnLeftPaneClick">
+                    <Rectangle x:Name="SourceDropRect" RadiusX="12" RadiusY="12" Fill="#0DFFFFFF" Stroke="#24FFFFFF" StrokeThickness="1.3" StrokeDashArray="5 4"/>
 
-                <!-- Empty state -->
-                <StackPanel x:Name="LeftEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="10">
-                    <Path Data="{StaticResource IconShelf}" Fill="#96FFFFFF" Stretch="Uniform" Width="21" Height="18" HorizontalAlignment="Center" Margin="0,0,0,5"/>
-                    <TextBlock Text="拖入文件到这里，或点击选择" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="Medium"
-                               Foreground="#EBFFFFFF" HorizontalAlignment="Center"/>
-                    <TextBlock Text="图片 · PDF · Word/文档 · 视频 · 音频（绝不覆盖原文件）" FontFamily="{StaticResource NotchFont}" FontSize="9.6"
-                               Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                </StackPanel>
-
-                <!-- Loaded file info -->
-                <Grid x:Name="LeftLoadedPanel" Margin="12,8" Visibility="Collapsed" VerticalAlignment="Center">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="46"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Width="44" Height="44" CornerRadius="10" Background="#14FFFFFF" VerticalAlignment="Center">
-                        <Grid>
-                            <Image x:Name="FileIconImg" Width="32" Height="32" Stretch="Uniform"/>
-                            <Path x:Name="FileFallbackIcon" Data="{StaticResource IconFile}" Stroke="{DynamicResource NotchAccentBrush}" StrokeThickness="1.7"
-                                  Stretch="Uniform" Width="24" Height="24" Visibility="Collapsed"/>
-                        </Grid>
-                    </Border>
-
-                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                        <TextBlock x:Name="FileNameText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="#F5FFFFFF" TextTrimming="CharacterEllipsis"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                            <Border Background="{DynamicResource NotchAccentBrush}" CornerRadius="6" Padding="6,1">
-                                <TextBlock x:Name="FileExtText" Text="PNG" FontSize="9" FontWeight="Bold" Foreground="#FF04131D"/>
-                            </Border>
-                            <TextBlock x:Name="FileSizeText" Text="0 KB" FontFamily="Consolas" FontSize="10" Foreground="#8E8E93"
-                                       Margin="6,0,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <TextBlock Text="拖入新文件可随时替换" FontFamily="{StaticResource NotchFont}" FontSize="9.5"
-                                   Foreground="#68FFFFFF" Margin="0,4,0,0"/>
+                    <StackPanel x:Name="LeftEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="10">
+                        <Path Data="{StaticResource IconShelf}" Fill="#96FFFFFF" Stretch="Uniform" Width="21" Height="18" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                        <TextBlock Text="拖入文件到这里，或点击选择" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="Medium"
+                                   Foreground="#EBFFFFFF" HorizontalAlignment="Center"/>
+                        <TextBlock Text="图片 · PDF · Word/文档 · 音视频 · 文件夹/压缩包" FontFamily="{StaticResource NotchFont}" FontSize="9.5"
+                                   Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                     </StackPanel>
+
+                    <Grid x:Name="LeftLoadedPanel" Margin="12,8" Visibility="Collapsed" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="46"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Width="44" Height="44" CornerRadius="10" Background="#14FFFFFF" VerticalAlignment="Center">
+                            <Grid>
+                                <Image x:Name="FileIconImg" Width="32" Height="32" Stretch="Uniform"/>
+                                <Path x:Name="FileFallbackIcon" Data="{StaticResource IconFile}" Stroke="{DynamicResource NotchAccentBrush}" StrokeThickness="1.7"
+                                      Stretch="Uniform" Width="24" Height="24" Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="FileNameText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="#F5FFFFFF" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <Border Background="{DynamicResource NotchAccentBrush}" CornerRadius="6" Padding="6,1">
+                                    <TextBlock x:Name="FileExtText" Text="PNG" FontSize="9" FontWeight="Bold" Foreground="#FF04131D"/>
+                                </Border>
+                                <TextBlock x:Name="FileSizeText" Text="0 KB" FontFamily="Consolas" FontSize="10" Foreground="#8E8E93"
+                                           Margin="6,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Text="拖入新文件可随时替换" FontFamily="{StaticResource NotchFont}" FontSize="9.5"
+                                       Foreground="#68FFFFFF" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Grid>
                 </Grid>
+
+                <!-- Right Pane: Target Formats / Progress / Completion / Error -->
+                <Border x:Name="RightPaneBorder" Grid.Column="2" Background="#12FFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="10,8">
+                    <Grid>
+                        <StackPanel x:Name="RightIdlePanel" VerticalAlignment="Center">
+                            <TextBlock Text="右侧将自动显示可转换的目标格式（与 Mac 同级全格式）" FontFamily="{StaticResource NotchFont}" FontSize="11.2" FontWeight="Medium"
+                                       Foreground="#D8FFFFFF" Margin="0,0,0,4"/>
+                            <TextBlock Text="• 图片（含 HEIC/WebP）↔ PDF / JPG / PNG / TIFF / BMP / ICO&#x0a;• PDF 文档 → PNG 逐页 / JPG 逐页 / TXT 全文 / Word (DOCX)&#x0a;• Word / RTF / ODT / MD / HTML / TXT ↔ PDF / DOCX / HTML / RTF / TXT&#x0a;• 音视频 ↔ MP4 / 压缩 / MOV / MKV / WebM / GIF / MP3 / M4A / WAV / FLAC"
+                                       FontFamily="{StaticResource NotchFont}" FontSize="9.1" LineHeight="14.2" Foreground="#8E8E93" TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <Grid x:Name="RightReadyPanel" Visibility="Collapsed">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="5"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0">
+                                <TextBlock Text="选择目标格式（点击立即转换）" FontFamily="{StaticResource NotchFont}" FontSize="10" Foreground="#8E8E93" VerticalAlignment="Center"/>
+                                <Button x:Name="InstallFfmpegQuickBtn" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="7,0"
+                                        HorizontalAlignment="Right" Background="#28F59E0B" Foreground="#FFFBBF24" FontSize="9.5"
+                                        Visibility="Collapsed" Click="OnInstallFfmpegClick" ToolTip="自动下载官方精简 FFmpeg 到本地目录（无需管理员）">
+                                    <TextBlock Text="一键配置 FFmpeg"/>
+                                </Button>
+                            </Grid>
+
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                <WrapPanel x:Name="TargetButtonsPanel"/>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <StackPanel x:Name="RightProgressPanel" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Grid>
+                                <TextBlock x:Name="ProgTitleText" Text="PNG → PDF" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold" Foreground="White"/>
+                                <TextBlock x:Name="ProgPctText" Text="0%" FontFamily="Consolas" FontSize="15" FontWeight="Bold"
+                                           Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Right"/>
+                            </Grid>
+                            <Border x:Name="ProgTrack" Height="7" CornerRadius="3.5" Background="#20FFFFFF" Margin="0,8,0,6" ClipToBounds="True">
+                                <Border x:Name="ProgFill" Height="7" CornerRadius="3.5" Background="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Left" Width="8"/>
+                            </Border>
+                            <TextBlock x:Name="ProgStageText" Text="正在转换中…" FontFamily="{StaticResource NotchFont}" FontSize="10" Foreground="#8E8E93" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="RightCompletedPanel" VerticalAlignment="Center" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <Path Data="{StaticResource IconCheckCircle}" Stroke="#FF22C55E" StrokeThickness="2" Stretch="Uniform" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="转换完成" FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock x:Name="DoneFileNameText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5" Foreground="#D8FFFFFF"
+                                       TextTrimming="CharacterEllipsis" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10"
+                                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
+                                        Click="OnRevealOutputClick">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconFolder}" Stroke="#FF04131D" StrokeThickness="2" Stretch="Uniform" Width="10" Height="9" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="资源管理器查看" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Content="打开" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10" Margin="5,0,0,0" Click="OnOpenOutputClick"/>
+                                <Button Content="再转其他" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="10" Margin="5,0,0,0" Background="#10FFFFFF" Foreground="#96FFFFFF" Click="OnReturnSelectClick"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel x:Name="RightFailedPanel" VerticalAlignment="Center" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <Path Data="{StaticResource IconWarning}" Stroke="#FFF59E0B" StrokeThickness="1.9" Stretch="Uniform" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="转换未完成" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold" Foreground="White"/>
+                            </StackPanel>
+                            <TextBlock x:Name="FailReasonText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.2" Foreground="#FFFBBF24"
+                                       TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="FailInstallFfmpegBtn" Content="一键自动配置 FFmpeg" Style="{StaticResource NotchPillButton}"
+                                        Height="22" Padding="9,0" FontSize="10" Margin="0,0,5,0"
+                                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
+                                        Visibility="Collapsed" Click="OnInstallFfmpegClick"/>
+                                <Button Content="返回重选" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10" Click="OnReturnSelectClick"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </Grid>
 
-            <!-- Right Pane: Target Formats / Live Progress / Completion / Error -->
-            <Border x:Name="RightPaneBorder" Grid.Column="2" Background="#12FFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="10,8">
-                <Grid>
-                    <!-- State 1: Idle Guide -->
-                    <StackPanel x:Name="RightIdlePanel" VerticalAlignment="Center">
-                        <TextBlock Text="右侧将自动显示可转换的目标格式（与 Mac 同级全格式）" FontFamily="{StaticResource NotchFont}" FontSize="11.2" FontWeight="Medium"
-                                   Foreground="#D8FFFFFF" Margin="0,0,0,4"/>
-                        <TextBlock Text="• 图片（含 HEIC/WebP）↔ PDF / JPG / PNG / TIFF / BMP / ICO&#x0a;• PDF 文档 → PNG 逐页 / JPG 逐页 / TXT 全文 / Word (DOCX)&#x0a;• Word / RTF / ODT / MD / HTML / TXT ↔ PDF / DOCX / HTML / RTF / TXT&#x0a;• 音视频（14+10种）↔ MP4 / 压缩 / MOV / MKV / WebM / AVI / GIF / MP3 / M4A / WAV / FLAC"
-                                   FontFamily="{StaticResource NotchFont}" FontSize="9.1" LineHeight="14.2" Foreground="#8E8E93" TextWrapping="Wrap"/>
+            <!-- ==================== MODE B: ARCHIVE (COMPRESS & EXTRACT) ==================== -->
+            <Grid x:Name="ArchiveModeGrid" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Archive Left Pane -->
+                <Grid Grid.Column="0" Cursor="Hand" MouseLeftButtonUp="OnArchiveLeftPaneClick">
+                    <Rectangle x:Name="ArchiveDropRect" RadiusX="12" RadiusY="12" Fill="#0DFFFFFF" Stroke="#24FFFFFF" StrokeThickness="1.3" StrokeDashArray="5 4"/>
+
+                    <StackPanel x:Name="ArchLeftEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="10">
+                        <Path Data="{StaticResource IconArchive}" Stroke="#96FFFFFF" StrokeThickness="1.6" Stretch="Uniform" Width="22" Height="20" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                        <TextBlock Text="拖入文件、文件夹或压缩包" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="Medium"
+                                   Foreground="#EBFFFFFF" HorizontalAlignment="Center"/>
+                        <TextBlock Text="ZIP · 7Z · RAR · TAR · 加密分卷 · 自动防乱码" FontFamily="{StaticResource NotchFont}" FontSize="9.5"
+                                   Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                     </StackPanel>
 
-                    <!-- State 2: Ready Target Format Grid -->
-                    <Grid x:Name="RightReadyPanel" Visibility="Collapsed">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="5"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
+                    <Grid x:Name="ArchLeftLoadedPanel" Margin="12,8" Visibility="Collapsed" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="46"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
 
-                        <Grid Grid.Row="0">
-                            <TextBlock Text="选择目标格式（点击立即转换）" FontFamily="{StaticResource NotchFont}" FontSize="10" Foreground="#8E8E93" VerticalAlignment="Center"/>
-                            <Button x:Name="InstallFfmpegQuickBtn" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="7,0"
-                                    HorizontalAlignment="Right" Background="#28F59E0B" Foreground="#FFFBBF24" FontSize="9.5"
-                                    Visibility="Collapsed" Click="OnInstallFfmpegClick" ToolTip="自动下载官方精简 FFmpeg 到本地目录（无需管理员）">
-                                <TextBlock Text="一键配置 FFmpeg"/>
-                            </Button>
-                        </Grid>
-
-                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                            <WrapPanel x:Name="TargetButtonsPanel"/>
-                        </ScrollViewer>
-                    </Grid>
-
-                    <!-- State 3: Live Progress -->
-                    <StackPanel x:Name="RightProgressPanel" VerticalAlignment="Center" Visibility="Collapsed">
-                        <Grid>
-                            <TextBlock x:Name="ProgTitleText" Text="PNG → PDF" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold" Foreground="White"/>
-                            <TextBlock x:Name="ProgPctText" Text="0%" FontFamily="Consolas" FontSize="15" FontWeight="Bold"
-                                       Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Right"/>
-                        </Grid>
-                        <Border x:Name="ProgTrack" Height="7" CornerRadius="3.5" Background="#20FFFFFF" Margin="0,8,0,6" ClipToBounds="True">
-                            <Border x:Name="ProgFill" Height="7" CornerRadius="3.5" Background="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Left" Width="8"/>
+                        <Border Grid.Column="0" Width="44" Height="44" CornerRadius="10" Background="#14FFFFFF" VerticalAlignment="Center">
+                            <Grid>
+                                <Image x:Name="ArchFileIconImg" Width="32" Height="32" Stretch="Uniform"/>
+                                <Path x:Name="ArchFallbackIcon" Data="{StaticResource IconArchive}" Stroke="{DynamicResource NotchAccentBrush}" StrokeThickness="1.7"
+                                      Stretch="Uniform" Width="23" Height="21" Visibility="Collapsed"/>
+                            </Grid>
                         </Border>
-                        <TextBlock x:Name="ProgStageText" Text="正在转换中…" FontFamily="{StaticResource NotchFont}" FontSize="10" Foreground="#8E8E93" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
 
-                    <!-- State 4: Completed -->
-                    <StackPanel x:Name="RightCompletedPanel" VerticalAlignment="Center" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                            <Path Data="{StaticResource IconCheckCircle}" Stroke="#FF22C55E" StrokeThickness="2" Stretch="Uniform" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="转换完成" FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="ArchFileNameText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="#F5FFFFFF" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <Border Background="{DynamicResource NotchAccentBrush}" CornerRadius="6" Padding="6,1">
+                                    <TextBlock x:Name="ArchBadgeText" Text="ZIP" FontSize="9" FontWeight="Bold" Foreground="#FF04131D"/>
+                                </Border>
+                                <TextBlock x:Name="ArchSizeText" Text="0 KB" FontFamily="Consolas" FontSize="10" Foreground="#8E8E93"
+                                           Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                <Path x:Name="ArchLockBadge" Data="{StaticResource IconLock}" Stroke="#FFF59E0B" StrokeThickness="2"
+                                      Stretch="Uniform" Width="10" Height="10" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                            </StackPanel>
+                            <TextBlock x:Name="ArchSubHintText" Text="拖入新文件或文件夹可随时替换" FontFamily="{StaticResource NotchFont}" FontSize="9.3"
+                                       Foreground="#68FFFFFF" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
-                        <TextBlock x:Name="DoneFileNameText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5" Foreground="#D8FFFFFF"
-                                   TextTrimming="CharacterEllipsis" Margin="0,0,0,8"/>
-                        <StackPanel Orientation="Horizontal">
-                            <Button Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10"
-                                    Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
-                                    Click="OnRevealOutputClick">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconFolder}" Stroke="#FF04131D" StrokeThickness="2" Stretch="Uniform" Width="10" Height="9" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="资源管理器查看" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Content="打开" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10" Margin="5,0,0,0" Click="OnOpenOutputClick"/>
-                            <Button Content="再转其他" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="10" Margin="5,0,0,0" Background="#10FFFFFF" Foreground="#96FFFFFF" Click="OnReturnSelectClick"/>
-                        </StackPanel>
-                    </StackPanel>
-
-                    <!-- State 5: Failed -->
-                    <StackPanel x:Name="RightFailedPanel" VerticalAlignment="Center" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                            <Path Data="{StaticResource IconWarning}" Stroke="#FFF59E0B" StrokeThickness="1.9" Stretch="Uniform" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="转换未完成" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold" Foreground="White"/>
-                        </StackPanel>
-                        <TextBlock x:Name="FailReasonText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.2" Foreground="#FFFBBF24"
-                                   TextWrapping="Wrap" Margin="0,0,0,8"/>
-                        <StackPanel Orientation="Horizontal">
-                            <Button x:Name="FailInstallFfmpegBtn" Content="一键自动配置 FFmpeg" Style="{StaticResource NotchPillButton}"
-                                    Height="22" Padding="9,0" FontSize="10" Margin="0,0,5,0"
-                                    Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
-                                    Visibility="Collapsed" Click="OnInstallFfmpegClick"/>
-                            <Button Content="返回重选" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10" Click="OnReturnSelectClick"/>
-                        </StackPanel>
-                    </StackPanel>
+                    </Grid>
                 </Grid>
-            </Border>
+
+                <!-- Archive Right Pane -->
+                <Border x:Name="ArchRightBorder" Grid.Column="2" Background="#12FFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="10,8">
+                    <Grid>
+                        <!-- State 1: Archive Idle -->
+                        <StackPanel x:Name="ArchRightIdlePanel" VerticalAlignment="Center">
+                            <Grid Margin="0,0,0,5">
+                                <TextBlock Text="智能压缩 / 解压" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="#E8FFFFFF" VerticalAlignment="Center"/>
+                                <Border x:Name="Arch7zReadyBadge" HorizontalAlignment="Right" Background="#2222C55E" CornerRadius="8" Padding="7,2" Visibility="Collapsed">
+                                    <TextBlock Text="7-Zip 就绪" FontFamily="{StaticResource NotchFont}" FontSize="9" FontWeight="SemiBold" Foreground="#FF4ADE80"/>
+                                </Border>
+                                <Button x:Name="ArchIdleInstall7zBtn" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="7,0"
+                                        HorizontalAlignment="Right" Background="#28F59E0B" Foreground="#FFFBBF24" FontSize="9.2"
+                                        Click="OnInstall7ZipClick" ToolTip="免管理员一键配置官方 7-Zip 完整引擎，解锁 7z / RAR / AES-256 加密与分卷">
+                                    <TextBlock Text="配置 7-Zip"/>
+                                </Button>
+                            </Grid>
+                            <TextBlock Text="• 拖入文件/文件夹 → 干净打包 ZIP / 7Z / TAR.GZ（自动去系统垃圾）&#x0a;• 拖入压缩包/分卷 → 智能防解压炸弹 + 自动修复中文乱码&#x0a;• 支持 AES-256 加密、微信 95MB 快捷分卷、压完一键快传或拖走"
+                                       FontFamily="{StaticResource NotchFont}" FontSize="9.5" LineHeight="15" Foreground="#8E8E93" TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <!-- State 2A: Ready Compress -->
+                        <Grid x:Name="ArchReadyCompressPanel" Visibility="Collapsed">
+                            <!-- Normal Compress Controls -->
+                            <StackPanel x:Name="ArchCompressMainStack" VerticalAlignment="Center">
+                                <Grid Margin="0,0,0,6">
+                                    <TextBlock Text="选择打包格式（点击立即压缩）" FontFamily="{StaticResource NotchFont}" FontSize="9.8" Foreground="#8E8E93" VerticalAlignment="Center"/>
+                                    <Button x:Name="ArchCompInstall7zBtn" Style="{StaticResource NotchSegmentButton}" Height="18" Padding="7,0"
+                                            HorizontalAlignment="Right" Background="#28F59E0B" Foreground="#FFFBBF24" FontSize="9"
+                                            Visibility="Collapsed" Click="OnInstall7ZipClick">
+                                        <TextBlock Text="配置 7-Zip"/>
+                                    </Button>
+                                </Grid>
+
+                                <!-- 3 Format Buttons -->
+                                <UniformGrid Columns="3" Margin="0,0,0,8">
+                                    <Button x:Name="BtnPackZip" Style="{StaticResource NotchSegmentButton}" Height="38" Margin="0,0,5,0"
+                                            Background="{DynamicResource NotchAccentBrush}" BorderBrush="#48FFFFFF" BorderThickness="0.7"
+                                            Click="OnCompressZipClick">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <TextBlock Text="压缩 ZIP" FontFamily="{StaticResource NotchFont}" FontSize="11" FontWeight="SemiBold" Foreground="#FF04131D" HorizontalAlignment="Center"/>
+                                            <TextBlock x:Name="ZipSubText" Text="通用开箱" FontFamily="{StaticResource NotchFont}" FontSize="8.5" Foreground="#C804131D" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource NotchSegmentButton}" Height="38" Margin="0,0,5,0"
+                                            Background="#18FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="0.7"
+                                            Click="OnCompress7zClick">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <TextBlock Text="压缩 7Z" FontFamily="{StaticResource NotchFont}" FontSize="11" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="极限省空间" FontFamily="{StaticResource NotchFont}" FontSize="8.5" Foreground="#8E8E93" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource NotchSegmentButton}" Height="38"
+                                            Background="#18FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="0.7"
+                                            Click="OnCompressTarGzClick">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <TextBlock Text="TAR.GZ" FontFamily="{StaticResource NotchFont}" FontSize="11" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="开发归档" FontFamily="{StaticResource NotchFont}" FontSize="8.5" Foreground="#8E8E93" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                </UniformGrid>
+
+                                <!-- Compact Option Pills -->
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="ArchEncryptPillBtn" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="9.8"
+                                            Background="#16FFFFFF" Foreground="#D8FFFFFF" Click="OnOpenCompressPasswordClick" ToolTip="设置 AES-256 加密密码">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path x:Name="ArchEncryptPillIcon" Data="{StaticResource IconLock}" Stroke="#D8FFFFFF" StrokeThickness="1.8"
+                                                  Stretch="Uniform" Width="9" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="ArchEncryptPillText" Text="加密" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="ArchSplitPillBtn" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="9.8" Margin="5,0,0,0"
+                                            Background="#16FFFFFF" Foreground="#D8FFFFFF" Click="OnSplitMenuClick" ToolTip="设置大文件分卷大小（微信 95MB / 邮件 25MB / 500MB / 4GB）">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="{StaticResource IconScissors}" Stroke="#D8FFFFFF" StrokeThickness="1.8"
+                                                  Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="ArchSplitPillText" Text="分卷" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="ArchCleanPillBtn" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="9.8" Margin="5,0,0,0"
+                                            Background="#2438BDF8" Foreground="#FF38BDF8" Click="OnToggleCleanJunkClick"
+                                            ToolTip="自动排除 .DS_Store / __MACOSX / Thumbs.db / desktop.ini">
+                                        <TextBlock x:Name="ArchCleanPillText" Text="✨ 干净打包" VerticalAlignment="Center"/>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Inline Compress Password Editor -->
+                            <StackPanel x:Name="ArchCompressPwdPanel" VerticalAlignment="Center" Visibility="Collapsed">
+                                <Grid Margin="0,0,0,5">
+                                    <TextBlock Text="设置 AES-256 加密密码" FontFamily="{StaticResource NotchFont}" FontSize="11" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+                                    <Button Style="{StaticResource NotchCircleButton}" Width="20" Height="20" HorizontalAlignment="Right"
+                                            Background="#14FFFFFF" Click="OnToggleCompressPwdVisibility" ToolTip="显示/隐藏密码">
+                                        <Path Data="{StaticResource IconEye}" Stroke="#AAFFFFFF" StrokeThickness="1.7" Stretch="Uniform" Width="11" Height="8"/>
+                                    </Button>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,6">
+                                    <PasswordBox x:Name="CompressPwdBox" Height="26" Padding="6,3" FontSize="11"
+                                                 Background="#55000000" Foreground="White" CaretBrush="White"
+                                                 BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnCompressPwdKeyDown"/>
+                                    <TextBox x:Name="CompressPwdPlainBox" Height="26" Padding="6,3" FontSize="11" Visibility="Collapsed"
+                                             Background="#55000000" Foreground="White" CaretBrush="White"
+                                             BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnCompressPwdKeyDown"/>
+                                </Grid>
+
+                                <Grid>
+                                    <CheckBox x:Name="EncryptNamesCheck" Content="7z 隐藏文件名" IsChecked="True"
+                                              Foreground="#D0FFFFFF" FontFamily="{StaticResource NotchFont}" FontSize="9.8" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Content="取消加密" Style="{StaticResource NotchPillButton}" Height="21" Padding="8,0" FontSize="9.8"
+                                                Background="#14FFFFFF" Foreground="#9AFFFFFF" Click="OnClearCompressPasswordClick"/>
+                                        <Button Content="确定" Style="{StaticResource NotchPillButton}" Height="21" Padding="10,0" FontSize="9.8" Margin="5,0,0,0"
+                                                Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
+                                                Click="OnConfirmCompressPasswordClick"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- State 2B: Ready Extract -->
+                        <StackPanel x:Name="ArchReadyExtractPanel" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Grid Margin="0,0,0,6">
+                                <TextBlock x:Name="ArchExtractHeaderText" Text="已就绪 · 自动防炸弹/防乱码" FontFamily="{StaticResource NotchFont}" FontSize="10.2"
+                                           Foreground="#D8FFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button x:Name="ArchExtractInstall7zBtn" Style="{StaticResource NotchSegmentButton}" Height="18" Padding="7,0"
+                                            Background="#28F59E0B" Foreground="#FFFBBF24" FontSize="9" Visibility="Collapsed" Click="OnInstall7ZipClick">
+                                        <TextBlock Text="一键配置 7-Zip"/>
+                                    </Button>
+                                    <Button x:Name="ArchExtractTogglePwdBtn" Style="{StaticResource NotchSegmentButton}" Height="18" Padding="6,0"
+                                            Background="#14FFFFFF" Foreground="#9AFFFFFF" FontSize="9" Margin="4,0,0,0" Click="OnToggleExtractPwdInputClick">
+                                        <TextBlock Text="输入密码"/>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock x:Name="ArchExtractHintText" Text="单根目录直出不套娃，散装文件自动建同名文件夹，绝不覆盖已有文件"
+                                       FontFamily="{StaticResource NotchFont}" FontSize="9.4" Foreground="#8E8E93" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                            <!-- Optional / Required Extract Password Row -->
+                            <Grid x:Name="ArchExtractPwdRow" Visibility="Collapsed" Margin="0,0,0,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="26"/>
+                                </Grid.ColumnDefinitions>
+                                <PasswordBox x:Name="ExtractPwdBox" Grid.Column="0" Height="25" Padding="6,3" FontSize="11"
+                                             Background="#55000000" Foreground="White" CaretBrush="White"
+                                             BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnExtractPwdKeyDown"/>
+                                <TextBox x:Name="ExtractPwdPlainBox" Grid.Column="0" Height="25" Padding="6,3" FontSize="11" Visibility="Collapsed"
+                                         Background="#55000000" Foreground="White" CaretBrush="White"
+                                         BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnExtractPwdKeyDown"/>
+                                <Button Grid.Column="1" Style="{StaticResource NotchCircleButton}" Width="22" Height="22" Margin="4,0,0,0"
+                                        Background="#14FFFFFF" Click="OnToggleExtractPwdVisibility" ToolTip="显示/隐藏密码">
+                                    <Path Data="{StaticResource IconEye}" Stroke="#AAFFFFFF" StrokeThickness="1.7" Stretch="Uniform" Width="11" Height="8"/>
+                                </Button>
+                            </Grid>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="BtnSmartExtract" Grid.Column="0" Style="{StaticResource NotchPillButton}" Height="26" Padding="10,0" FontSize="10.8"
+                                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnExtractHereClick">
+                                    <TextBlock x:Name="BtnSmartExtractText" Text="智能解压"/>
+                                </Button>
+                                <Button Grid.Column="2" Style="{StaticResource NotchPillButton}" Height="26" Padding="10,0" FontSize="10.2"
+                                        Background="#1AFFFFFF" Foreground="#E8FFFFFF" Click="OnExtractDesktopClick" Content="解压到桌面"/>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- State 3: Archive Running Progress -->
+                        <StackPanel x:Name="ArchProgressPanel" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Grid>
+                                <TextBlock x:Name="ArchProgTitleText" Text="压 ZIP" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold" Foreground="White"/>
+                                <TextBlock x:Name="ArchProgPctText" Text="0%" FontFamily="Consolas" FontSize="15" FontWeight="Bold"
+                                           Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Right"/>
+                            </Grid>
+                            <Border x:Name="ArchProgTrack" Height="7" CornerRadius="3.5" Background="#20FFFFFF" Margin="0,8,0,6" ClipToBounds="True">
+                                <Border x:Name="ArchProgFill" Height="7" CornerRadius="3.5" Background="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Left" Width="8"/>
+                            </Border>
+                            <TextBlock x:Name="ArchProgStageText" Text="正在处理中…" FontFamily="{StaticResource NotchFont}" FontSize="10" Foreground="#8E8E93" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+
+                        <!-- State 4: Archive Completed -->
+                        <StackPanel x:Name="ArchCompletedPanel" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Grid Margin="0,0,0,4">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconCheckCircle}" Stroke="#FF22C55E" StrokeThickness="2" Stretch="Uniform" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="ArchDoneTitleText" Text="压缩完成" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock x:Name="ArchDoneDetailText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="9.8" Foreground="#8E8E93"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <TextBlock x:Name="ArchDoneFileNameText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5" Foreground="#E2FFFFFF"
+                                       TextTrimming="CharacterEllipsis" Margin="0,0,0,8"/>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="10"
+                                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnArchRevealClick">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconFolder}" Stroke="#FF04131D" StrokeThickness="2" Stretch="Uniform" Width="9.5" Height="8.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="查看" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Content="打开" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="10" Margin="4,0,0,0" Click="OnArchOpenClick"/>
+                                <Button x:Name="ArchQuickTransferBtn" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="10" Margin="4,0,0,0"
+                                        Background="#2638BDF8" Foreground="#FF38BDF8" FontWeight="SemiBold" Click="OnArchQuickTransferClick"
+                                        ToolTip="一键通过局域网快传发送压缩包（含全部分卷）">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconBolt}" Fill="#FF38BDF8" Stretch="Uniform" Width="7.5" Height="9.5" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="快传" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Border x:Name="ArchDragOutPill" Height="22" CornerRadius="11" Padding="8,0" Margin="4,0,0,0"
+                                        Background="#1AFFFFFF" BorderBrush="#30FFFFFF" BorderThickness="0.7" Cursor="Hand"
+                                        MouseLeftButtonDown="OnArchDragOutMouseDown" MouseMove="OnArchDragOutMouseMove"
+                                        ToolTip="按住直接拖进微信、浏览器或任意文件夹">
+                                    <TextBlock Text="拖走" FontFamily="{StaticResource NotchFont}" FontSize="10" Foreground="#E8FFFFFF" VerticalAlignment="Center"/>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- State 5: Archive Failed -->
+                        <StackPanel x:Name="ArchFailedPanel" VerticalAlignment="Center" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <Path Data="{StaticResource IconWarning}" Stroke="#FFF59E0B" StrokeThickness="1.9" Stretch="Uniform" Width="12.5" Height="12.5" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="ArchFailTitleText" Text="操作未完成" FontFamily="{StaticResource NotchFont}" FontSize="11.8" FontWeight="SemiBold" Foreground="White"/>
+                            </StackPanel>
+                            <TextBlock x:Name="ArchFailReasonText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10" Foreground="#FFFBBF24"
+                                       TextWrapping="Wrap" Margin="0,0,0,7"/>
+
+                            <!-- Inline retry password row when errorCode == needsPassword -->
+                            <Grid x:Name="ArchFailPwdRow" Visibility="Collapsed" Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <PasswordBox x:Name="FailRetryPwdBox" Grid.Column="0" Height="24" Padding="6,2" FontSize="10.8"
+                                             Background="#55000000" Foreground="White" CaretBrush="White"
+                                             BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnFailRetryPwdKeyDown"/>
+                                <Button Grid.Column="2" Content="重试解压" Style="{StaticResource NotchPillButton}" Height="24" Padding="9,0" FontSize="10"
+                                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnFailRetryPwdClick"/>
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="ArchFailInstall7zBtn" Content="一键配置 7-Zip 引擎" Style="{StaticResource NotchPillButton}"
+                                        Height="22" Padding="9,0" FontSize="10" Margin="0,0,5,0"
+                                        Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
+                                        Visibility="Collapsed" Click="OnInstall7ZipClick"/>
+                                <Button Content="返回重选" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10" Click="OnArchReturnReadyClick"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
     </Grid>
 </UserControl>

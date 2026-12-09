@@ -63,6 +63,7 @@ enum ConversionPhase: Equatable {
 final class FileConverterManager: ObservableObject {
     static let shared = FileConverterManager()
 
+    @Published var activeSubMode: ConvertTabSubMode = .convert
     @Published private(set) var inputURLs: [URL] = []
     @Published private(set) var sourceKind: SourceFileKind = .unsupported
     @Published private(set) var targetOptions: [ConversionTargetOption] = []
@@ -132,6 +133,56 @@ final class FileConverterManager: ObservableObject {
         return NSWorkspace.shared.icon(forFile: first.path)
     }
 
+    // MARK: - Sub-Mode Switching & Smart Routing (Format Convert <-> Archive)
+
+    func switchSubMode(to newMode: ConvertTabSubMode) {
+        guard activeSubMode != newMode else { return }
+        if newMode == .archive {
+            activeSubMode = .archive
+            if !inputURLs.isEmpty && !ArchiveManager.shared.isBusy {
+                ArchiveManager.shared.loadPaths(inputURLs.map(\.path))
+            }
+        } else {
+            ArchiveManager.shared.releaseKeyboardFocus()
+            activeSubMode = .convert
+            let archivePaths = ArchiveManager.shared.inputPaths
+            if !archivePaths.isEmpty && !ArchiveManager.shared.hasDirectory {
+                let urls = archivePaths.map { URL(fileURLWithPath: $0) }
+                let firstExt = urls[0].pathExtension.lowercased()
+                if classify(ext: firstExt) != .unsupported {
+                    setInputFiles(urls)
+                }
+            }
+        }
+    }
+
+    func routeIncomingURLs(_ urls: [URL]) {
+        let localURLs = urls.filter { $0.isFileURL }.map(\.normalizedFilePathURL)
+        guard !localURLs.isEmpty else { return }
+
+        let hasDir = localURLs.contains { isDirectory($0) }
+        let anyArchive = localURLs.contains { ArchiveManager.looksLikeArchive(url: $0) }
+        let allImages = !hasDir && localURLs.allSatisfy { Self.imageExts.contains($0.pathExtension.lowercased()) }
+        let isMixedMulti = localURLs.count > 1 && !allImages
+        let singleConvertible = !hasDir && localURLs.count == 1 && !anyArchive && classify(ext: localURLs[0].pathExtension.lowercased()) != .unsupported
+
+        let shouldUseArchive =
+            hasDir
+            || anyArchive
+            || isMixedMulti
+            || activeSubMode == .archive
+            || (!singleConvertible && !allImages)
+
+        if shouldUseArchive {
+            if ArchiveManager.shared.isBusy { return }
+            activeSubMode = .archive
+            ArchiveManager.shared.loadPaths(localURLs.map(\.path))
+        } else {
+            activeSubMode = .convert
+            setInputFiles(localURLs)
+        }
+    }
+
     // MARK: - Selecting / Dropping Files
 
     func setInputFiles(_ urls: [URL]) {
@@ -187,7 +238,7 @@ final class FileConverterManager: ObservableObject {
                 }
             }
             if !collected.isEmpty {
-                self?.setInputFiles(collected)
+                self?.routeIncomingURLs(collected)
             }
         }
         return true
@@ -196,10 +247,10 @@ final class FileConverterManager: ObservableObject {
     func openFilePicker() {
         SharingStateManager.shared.beginInteraction()
         let panel = NSOpenPanel()
-        panel.title = "选择要转换格式的文件"
+        panel.title = "选择文件或文件夹（自动识别转换 / 压缩 / 解压）"
         panel.prompt = "选择"
         panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.canChooseFiles = true
 
         NSApp.activate(ignoringOtherApps: true)
@@ -207,7 +258,7 @@ final class FileConverterManager: ObservableObject {
         SharingStateManager.shared.endInteraction()
 
         if response == .OK && !panel.urls.isEmpty {
-            setInputFiles(panel.urls)
+            routeIncomingURLs(panel.urls)
         }
     }
 
@@ -237,6 +288,14 @@ final class FileConverterManager: ObservableObject {
 
     func startConversion(to option: ConversionTargetOption) {
         guard !inputURLs.isEmpty else { return }
+
+        // Shortcut button from Format Convert pane directly into clean ZIP packing
+        if option.id == "archive_zip" {
+            let paths = inputURLs.map(\.path)
+            activeSubMode = .archive
+            ArchiveManager.shared.loadPaths(paths, autoStartZip: true)
+            return
+        }
 
         pollTask?.cancel()
         pollTask = nil
@@ -347,13 +406,15 @@ final class FileConverterManager: ObservableObject {
     // MARK: - Output Actions
 
     func revealOutputInFinder(_ path: String) {
-        let url = URL(fileURLWithPath: path)
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        Task {
+            _ = await XPCHelperClient.shared.lanTransferOpenPath(path, revealInFinder: true)
+        }
     }
 
     func openOutputFile(_ path: String) {
-        let url = URL(fileURLWithPath: path)
-        NSWorkspace.shared.open(url)
+        Task {
+            _ = await XPCHelperClient.shared.lanTransferOpenPath(path, revealInFinder: false)
+        }
     }
 
     func outputSummary(for path: String) -> (name: String, detail: String) {
@@ -383,6 +444,7 @@ final class FileConverterManager: ObservableObject {
     }
 
     private func buildTargetOptions(for kind: SourceFileKind, sourceExt: String, count: Int) -> [ConversionTargetOption] {
+        let quickZip = ConversionTargetOption(id: "archive_zip", title: "打包 ZIP", subtitle: "干净归档", accent: false)
         switch kind {
         case .images:
             let all: [ConversionTargetOption] = [
@@ -393,16 +455,17 @@ final class FileConverterManager: ObservableObject {
                 ConversionTargetOption(id: "tiff", title: "TIFF", subtitle: "印刷无损", accent: false),
                 ConversionTargetOption(id: "bmp", title: "BMP", subtitle: "位图", accent: false)
             ]
-            if count > 1 { return all }
+            if count > 1 { return all + [quickZip] }
             let normalizedSrc = (sourceExt == "jpeg") ? "jpg" : (sourceExt == "heif" ? "heic" : (sourceExt == "tif" ? "tiff" : sourceExt))
-            return all.filter { $0.id != normalizedSrc }
+            return all.filter { $0.id != normalizedSrc } + [quickZip]
 
         case .pdf:
             return [
                 ConversionTargetOption(id: "png", title: "PNG 图片", subtitle: "高清逐页", accent: true),
                 ConversionTargetOption(id: "jpg", title: "JPG 图片", subtitle: "小体积页图", accent: false),
                 ConversionTargetOption(id: "txt", title: "TXT 文字", subtitle: "提取全文", accent: false),
-                ConversionTargetOption(id: "docx", title: "Word", subtitle: "DOCX 文档", accent: false)
+                ConversionTargetOption(id: "docx", title: "Word", subtitle: "DOCX 文档", accent: false),
+                quickZip
             ]
 
         case .document:
@@ -414,7 +477,7 @@ final class FileConverterManager: ObservableObject {
                 ConversionTargetOption(id: "txt", title: "TXT", subtitle: "纯文本", accent: false)
             ]
             let normalizedSrc = (sourceExt == "htm") ? "html" : sourceExt
-            return all.filter { $0.id != normalizedSrc }
+            return all.filter { $0.id != normalizedSrc } + [quickZip]
 
         case .video:
             var options: [ConversionTargetOption] = []
@@ -435,6 +498,7 @@ final class FileConverterManager: ObservableObject {
                 ConversionTargetOption(id: "wav", title: "提取 WAV", subtitle: "无损音频", accent: false)
             ]
             options.append(contentsOf: moreVideos.filter { $0.id != sourceExt })
+            options.append(quickZip)
             return options
 
         case .audio:
@@ -445,7 +509,7 @@ final class FileConverterManager: ObservableObject {
                 ConversionTargetOption(id: "flac", title: "FLAC", subtitle: "无损压缩", accent: false),
                 ConversionTargetOption(id: "ogg", title: "OGG", subtitle: "Opus 轻量", accent: false)
             ]
-            return all.filter { $0.id != sourceExt }
+            return all.filter { $0.id != sourceExt } + [quickZip]
 
         case .unsupported:
             return []

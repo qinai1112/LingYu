@@ -84,5 +84,14 @@ import Foundation
         resizeToComfort: Bool,
         with reply: @escaping (Bool, String) -> Void
     )
+    // Archive compression & extraction (unsandboxed dual-layer engine: L1 native ZIP/TAR + L2 7zz)
+    func getArchiveEngineStatus(with reply: @escaping (String?) -> Void)
+    func startArchiveInstall7zz(_ jobId: String, with reply: @escaping (Bool) -> Void)
+    func inspectArchivePaths(_ paths: [String], with reply: @escaping (String?) -> Void)
+    func startArchiveCompress(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void)
+    func startArchiveExtract(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void)
+    func getArchiveJobStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void)
+    func cancelArchiveJob(_ jobId: String, with reply: @escaping (Bool) -> Void)
+    func prepareArchiveDragPath(_ sourcePath: String, destDir: String, with reply: @escaping (String?) -> Void)
 }
 

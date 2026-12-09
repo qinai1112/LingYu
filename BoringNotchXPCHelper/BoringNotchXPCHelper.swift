@@ -895,4 +895,44 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         }
         return CGRect(origin: pt, size: sz)
     }
+
+    // MARK: - Archive Compression & Extraction (Unsandboxed)
+
+    @objc func getArchiveEngineStatus(with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(ArchiveEngine.shared.engineStatusJSON())
+        }
+    }
+
+    @objc func startArchiveInstall7zz(_ jobId: String, with reply: @escaping (Bool) -> Void) {
+        reply(ArchiveEngine.shared.startInstall7zz(jobId: jobId))
+    }
+
+    @objc func inspectArchivePaths(_ paths: [String], with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(ArchiveEngine.shared.inspectPathsJSON(paths))
+        }
+    }
+
+    @objc func startArchiveCompress(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void) {
+        reply(ArchiveEngine.shared.startCompress(jobId: jobId, optionsJSON: optionsJSON))
+    }
+
+    @objc func startArchiveExtract(_ jobId: String, optionsJSON: String, with reply: @escaping (Bool) -> Void) {
+        reply(ArchiveEngine.shared.startExtract(jobId: jobId, optionsJSON: optionsJSON))
+    }
+
+    @objc func getArchiveJobStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void) {
+        reply(ArchiveEngine.shared.statusSnapshot(jobId: jobId))
+    }
+
+    @objc func cancelArchiveJob(_ jobId: String, with reply: @escaping (Bool) -> Void) {
+        reply(ArchiveEngine.shared.cancelJob(jobId: jobId))
+    }
+
+    @objc func prepareArchiveDragPath(_ sourcePath: String, destDir: String, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(ArchiveEngine.shared.prepareDragPath(sourcePath: sourcePath, destDir: destDir))
+        }
+    }
 }

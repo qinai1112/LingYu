@@ -14,24 +14,32 @@ import UniformTypeIdentifiers
 struct FileConverterView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var manager = FileConverterManager.shared
+    @ObservedObject var archiveManager = ArchiveManager.shared
     @State private var isDropTargeted: Bool = false
 
     var body: some View {
         VStack(spacing: 6) {
             topBar
 
-            HStack(spacing: 8) {
-                sourceDropPane
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if manager.activeSubMode == .archive {
+                ArchiveContentView { providers in
+                    manager.handleDroppedProviders(providers)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HStack(spacing: 8) {
+                    sourceDropPane
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                targetAndProgressPane
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
-                        vm.dropEvent = true
-                        return manager.handleDroppedProviders(providers)
-                    }
+                    targetAndProgressPane
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onDrop(of: [.fileURL, .image, .item, .data], isTargeted: $isDropTargeted) { providers in
+                            vm.dropEvent = true
+                            return manager.handleDroppedProviders(providers)
+                        }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, 4)
         .padding(.top, 2)
@@ -39,6 +47,7 @@ struct FileConverterView: View {
         .onAppear {
             Task {
                 await manager.refreshFFmpegAvailability()
+                await archiveManager.refreshEngineStatus()
             }
         }
     }
@@ -47,88 +56,185 @@ struct FileConverterView: View {
 
     private var topBar: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 4) {
-                Image(systemName: manager.inputURLs.isEmpty ? "arrow.triangle.2.circlepath" : manager.sourceKind.systemIcon)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color.effectiveAccent)
-                Text(manager.inputURLs.isEmpty ? "万能格式转换" : "\(manager.sourceKind.displayName) · \(manager.primaryExtensionUpper)")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
+            // Two-segment mode pill: [ 格式转换 | 压缩解压 ]
+            HStack(spacing: 2) {
+                subModePillButton(
+                    mode: .convert,
+                    icon: "arrow.triangle.2.circlepath",
+                    title: "格式转换"
+                )
+                subModePillButton(
+                    mode: .archive,
+                    icon: "archivebox",
+                    title: "压缩解压"
+                )
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.white.opacity(0.11)))
+            .padding(2)
+            .background(Capsule().fill(Color.white.opacity(0.09)))
 
-            if case .converting = manager.phase {
-                HStack(spacing: 4) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text("\(Int(round(manager.progress * 100)))%")
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.effectiveAccent)
+            if manager.activeSubMode == .archive {
+                if case .running = archiveManager.phase {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("\(Int(round(archiveManager.progress * 100)))%")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.effectiveAccent)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color.effectiveAccent.opacity(0.16)))
+                } else if case .completed = archiveManager.phase {
+                    Text("已保存至原目录（未覆盖原文件）")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.green.opacity(0.9))
+                        .lineLimit(1)
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(Capsule().fill(Color.effectiveAccent.opacity(0.16)))
-            } else if case .completed = manager.phase {
-                Text("已保存至原文件同目录")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.green.opacity(0.9))
-                    .lineLimit(1)
+            } else {
+                if case .converting = manager.phase {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("\(Int(round(manager.progress * 100)))%")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.effectiveAccent)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color.effectiveAccent.opacity(0.16)))
+                } else if case .completed = manager.phase {
+                    Text("已保存至原文件同目录")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.green.opacity(0.9))
+                        .lineLimit(1)
+                }
             }
 
             Spacer()
 
-            if case .converting = manager.phase {
-                Button {
-                    manager.cancelConversion()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 9))
-                        Text("取消")
-                            .font(.system(size: 10.5, weight: .medium))
-                    }
-                    .foregroundStyle(.red.opacity(0.9))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.red.opacity(0.15)))
-                }
-                .buttonStyle(.plain)
-                .help("取消当前格式转换")
-            } else {
-                Button {
-                    manager.openFilePicker()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 10, weight: .medium))
-                        Text("选择文件")
-                            .font(.system(size: 10.5, weight: .medium))
-                    }
-                    .foregroundStyle(.white.opacity(0.88))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
-                }
-                .buttonStyle(.plain)
-                .help("从访达选择要转换的文件（支持多选图片）")
-
-                if !manager.inputURLs.isEmpty {
+            if manager.activeSubMode == .archive {
+                if archiveManager.isBusy {
                     Button {
-                        manager.clearFiles()
+                        archiveManager.cancelActiveJob()
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.gray)
+                        HStack(spacing: 3) {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 9))
+                            Text("取消")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.red.opacity(0.9))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.red.opacity(0.15)))
                     }
                     .buttonStyle(.plain)
-                    .help("清空已选文件")
+                    .help("取消当前压缩或解压任务并清理临时文件")
+                } else {
+                    Button {
+                        archiveManager.openPicker()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "folder.badge.plus")
+                                .font(.system(size: 10, weight: .medium))
+                            Text("选择文件")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.white.opacity(0.88))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("选择要打包的文件/文件夹，或要解压的压缩包")
+
+                    if !archiveManager.inputPaths.isEmpty {
+                        Button {
+                            archiveManager.clearFiles()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.gray)
+                        }
+                        .buttonStyle(.plain)
+                        .help("清空当前归档项目")
+                    }
+                }
+            } else {
+                if case .converting = manager.phase {
+                    Button {
+                        manager.cancelConversion()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 9))
+                            Text("取消")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.red.opacity(0.9))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.red.opacity(0.15)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("取消当前格式转换")
+                } else {
+                    Button {
+                        manager.openFilePicker()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "folder.badge.plus")
+                                .font(.system(size: 10, weight: .medium))
+                            Text("选择文件")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.white.opacity(0.88))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("选择文件或文件夹（自动识别格式转换 / 压缩 / 解压）")
+
+                    if !manager.inputURLs.isEmpty {
+                        Button {
+                            manager.clearFiles()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.gray)
+                        }
+                        .buttonStyle(.plain)
+                        .help("清空已选文件")
+                    }
                 }
             }
         }
         .frame(height: 22)
+    }
+
+    private func subModePillButton(mode: ConvertTabSubMode, icon: String, title: String) -> some View {
+        let active = manager.activeSubMode == mode
+        return Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                manager.switchSubMode(to: mode)
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: icon)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(active ? Color.effectiveAccent : .gray)
+                Text(title)
+                    .font(.system(size: 10.2, weight: active ? .semibold : .medium))
+                    .foregroundStyle(active ? .white : .gray)
+            }
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 2.5)
+            .background(Capsule().fill(active ? Color.white.opacity(0.16) : Color.clear))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Left Pane: File Drop Zone
@@ -157,8 +263,8 @@ struct FileConverterView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.9))
 
-                    Text("图片 · PDF · Word/文档 · 视频 · 音频")
-                        .font(.system(size: 10))
+                    Text("图片 · PDF · Word/文档 · 音视频 · 文件夹/压缩包")
+                        .font(.system(size: 9.8))
                         .foregroundStyle(.gray)
                         .lineLimit(1)
                 }

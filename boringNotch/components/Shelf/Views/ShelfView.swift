@@ -72,34 +72,60 @@ struct ShelfView: View {
                     .padding()
             }
             .overlay(alignment: .topTrailing) {
-                if let peer = transferManager.peers.first, !tvm.isEmpty {
+                if !tvm.isEmpty {
                     let shelfURLs = tvm.items.compactMap(\.fileURL)
                     if !shelfURLs.isEmpty {
-                        Button {
-                            transferManager.sendFiles(shelfURLs, to: peer)
-                            withAnimation(.smooth) {
-                                BoringViewCoordinator.shared.currentView = .transfer
+                        HStack(spacing: 5) {
+                            Button {
+                                ArchiveManager.shared.loadFromShelf(shelfURLs)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "archivebox.fill")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                    Text("打包")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.effectiveAccent.opacity(0.32))
+                                        .overlay(Capsule().strokeBorder(Color.effectiveAccent.opacity(0.6), lineWidth: 0.7))
+                                )
                             }
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                Text("直传 \(peer.deviceName)")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .lineLimit(1)
+                            .buttonStyle(.plain)
+                            .help("把暂存架里的全部文件/文件夹一键打包为 ZIP / 7Z")
+
+                            if let peer = transferManager.peers.first {
+                                Button {
+                                    transferManager.sendFiles(shelfURLs, to: peer)
+                                    withAnimation(.smooth) {
+                                        BoringViewCoordinator.shared.currentView = .transfer
+                                    }
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "bolt.fill")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                        Text("直传 \(peer.deviceName)")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        Capsule()
+                                            .fill(Color.cyan.opacity(0.32))
+                                            .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.6), lineWidth: 0.7))
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help("免扫码直传暂存架文件到 \(peer.deviceName)")
                             }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(
-                                Capsule()
-                                    .fill(Color.cyan.opacity(0.32))
-                                    .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.6), lineWidth: 0.7))
-                            )
                         }
-                        .buttonStyle(.plain)
                         .padding(7)
-                        .help("免扫码直传暂存架文件到 \(peer.deviceName)")
                     }
                 }
             }

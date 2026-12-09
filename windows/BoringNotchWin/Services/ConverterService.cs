@@ -182,6 +182,11 @@ namespace BoringNotchWin.Services
             }
         }
 
+        public static bool IsImageExtension(string ext) => ImageExts.Contains(ext);
+
+        public static bool IsConvertibleExtension(string ext) =>
+            ClassifyExtension(ext) != ConverterSourceKind.Unknown;
+
         private static ConverterSourceKind ClassifyExtension(string ext)
         {
             if (string.Equals(ext, ".pdf", StringComparison.OrdinalIgnoreCase)) return ConverterSourceKind.Pdf;
@@ -262,11 +267,22 @@ namespace BoringNotchWin.Services
                     if (normExt != "ogg") TargetOptions.Add(new ConverterTargetOption { Id = "aud_ogg", Title = "OGG", Subtitle = "轻量高压缩", RequiresFFmpeg = true });
                     break;
             }
+
+            if (SourceKind != ConverterSourceKind.Unknown && TargetOptions.Count > 0)
+            {
+                TargetOptions.Add(new ConverterTargetOption { Id = "archive_zip", Title = "打包 ZIP", Subtitle = "干净归档" });
+            }
         }
 
         public async Task StartConversionAsync(ConverterTargetOption option)
         {
             if (InputPaths.Count == 0) return;
+
+            if (option.Id == "archive_zip")
+            {
+                ArchiveService.Shared.QuickPackToZip(InputPaths.ToList());
+                return;
+            }
 
             if (option.RequiresFFmpeg && !IsFfmpegAvailable)
             {

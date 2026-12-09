@@ -24,6 +24,18 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="PackArchiveBtn" Style="{StaticResource NotchPillButton}"
+                        Padding="8,0" Height="22" FontSize="10" Margin="0,0,4,0" Visibility="Collapsed"
+                        Background="#3238BDF8" BorderBrush="#7838BDF8" BorderThickness="0.7"
+                        Foreground="#FFFFFFFF" Click="OnPackArchiveClick"
+                        ToolTip="把暂存架里的全部文件/文件夹一键打包为 ZIP / 7Z">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconArchive}" Stroke="#FFFFFFFF" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="10" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="打包" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
                 <Button x:Name="SendPeerBtn" Style="{StaticResource NotchPillButton}"
                         Padding="8,0" Height="22" FontSize="10" Margin="0,0,4,0" Visibility="Collapsed"
                         Background="#3D38BDF8" BorderBrush="#8C38BDF8" BorderThickness="0.7"

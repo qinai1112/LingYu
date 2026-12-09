@@ -14,9 +14,9 @@
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <Product>灵屿 LingYu</Product>
     <Company>LingYu</Company>
-    <Version>4.3.0</Version>
-    <FileVersion>4.3.0.0</FileVersion>
-    <AssemblyVersion>4.3.0.0</AssemblyVersion>
+    <Version>4.4.0</Version>
+    <FileVersion>4.4.0.0</FileVersion>
+    <AssemblyVersion>4.4.0.0</AssemblyVersion>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <LangVersion>12.0</LangVersion>
   </PropertyGroup>
@@ -27,6 +27,7 @@
     <PackageReference Include="ZXing.Net" Version="0.16.9" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>

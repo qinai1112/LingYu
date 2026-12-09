@@ -53,6 +53,13 @@ namespace BoringNotchWin.Views
 
             // Child view hooks
             ShelfView.SwitchToTransferRequested += () => SelectTab(NotchTab.Transfer);
+            ShelfView.SwitchToArchiveRequested += () =>
+            {
+                ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Archive;
+                SelectTab(NotchTab.Convert);
+            };
+            ConvertView.SwitchToTransferRequested += () => SelectTab(NotchTab.Transfer);
+            ConvertView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
             ClipboardView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
             CalculatorView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
             TransferView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
@@ -136,6 +143,8 @@ namespace BoringNotchWin.Views
             KvmService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
             KvmService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             WindowCenterService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
+            ArchiveService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateClosedBanner);
+            ConverterService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateClosedBanner);
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplySettingsFromCurrent);
         }
 
@@ -494,7 +503,8 @@ namespace BoringNotchWin.Views
             if (_isExpanded) return;
 
             bool recActive = ScreenRecorderService.Shared.IsRecording || ScreenRecorderService.Shared.IsFinalizing;
-            bool peek = SettingsService.Shared.Current.PeekModeEnabled && string.IsNullOrEmpty(_activeToastMessage) && !recActive;
+            bool taskActive = ArchiveService.Shared.ShouldShowClosedBanner || ConverterService.Shared.Phase == ConverterPhase.Converting;
+            bool peek = SettingsService.Shared.Current.PeekModeEnabled && string.IsNullOrEmpty(_activeToastMessage) && !recActive && !taskActive;
             PeekBar.Visibility = peek ? Visibility.Visible : Visibility.Collapsed;
             ClosedPillContent.Visibility = peek ? Visibility.Collapsed : Visibility.Visible;
 
@@ -507,6 +517,8 @@ namespace BoringNotchWin.Views
         private double ComputeCollapsedPillWidth()
         {
             if (ScreenRecorderService.Shared.IsRecording || ScreenRecorderService.Shared.IsFinalizing) return 268;
+            if (ArchiveService.Shared.ShouldShowClosedBanner || ConverterService.Shared.Phase == ConverterPhase.Converting)
+                return Math.Max(CollapsedPillWidth, 290);
             double lyricsW = GetCollapsedLyricsWidth();
             if (!string.IsNullOrEmpty(_activeToastMessage)) return Math.Max(320, lyricsW);
             var track = MusicService.Shared.CurrentTrack;
@@ -724,6 +736,32 @@ namespace BoringNotchWin.Views
             }
             ClosedKvmBtn.Visibility = Visibility.Collapsed;
 
+            var arch = ArchiveService.Shared;
+            if (arch.ShouldShowClosedBanner)
+            {
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Visible;
+                ClosedStatusDot.Fill = new SolidColorBrush(arch.IsBusy ? accent : Color.FromRgb(34, 197, 94));
+                ClosedBannerText.Text = arch.IsBusy
+                    ? $"{(string.IsNullOrEmpty(arch.ActiveActionTitle) ? "归档中" : arch.ActiveActionTitle)} · {(int)Math.Round(arch.Progress * 100)}%"
+                    : (arch.ClosedDoneBanner ?? "");
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                if (!_isExpanded) ApplyCollapsedAppearance();
+                return;
+            }
+
+            var conv = ConverterService.Shared;
+            if (conv.Phase == ConverterPhase.Converting)
+            {
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Visible;
+                ClosedStatusDot.Fill = new SolidColorBrush(accent);
+                ClosedBannerText.Text = $"转 {conv.ActiveTargetTitle} · {(int)Math.Round(conv.Progress * 100)}%";
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                if (!_isExpanded) ApplyCollapsedAppearance();
+                return;
+            }
+
             if (!string.IsNullOrEmpty(_activeToastMessage))
             {
                 ClosedArtHost.Visibility = Visibility.Collapsed;
@@ -869,6 +907,17 @@ namespace BoringNotchWin.Views
         {
             if (!_isExpanded)
             {
+                if (ArchiveService.Shared.ShouldShowClosedBanner)
+                {
+                    ArchiveService.Shared.DismissClosedDoneBanner();
+                    ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Archive;
+                    SelectTab(NotchTab.Convert);
+                }
+                else if (ConverterService.Shared.Phase == ConverterPhase.Converting)
+                {
+                    ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Convert;
+                    SelectTab(NotchTab.Convert);
+                }
                 SetExpanded(true);
             }
         }

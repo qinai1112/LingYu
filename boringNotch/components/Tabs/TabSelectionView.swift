@@ -33,6 +33,7 @@ struct TabSelectionView: View {
     @ObservedObject var screenshotManager = ScreenshotManager.shared
     @ObservedObject var recorderManager = ScreenRecorderManager.shared
     @ObservedObject var transferManager = QuickTransferManager.shared
+    @ObservedObject var archiveManager = ArchiveManager.shared
     @Namespace var animation
     var body: some View {
         HStack(spacing: showLabels ? 1.5 : 0) {
@@ -43,9 +44,14 @@ struct TabSelectionView: View {
                         selected: coordinator.currentView == tab.view,
                         showLabel: showLabels,
                         badgeCount: tab.view == .screenshots ? (screenshotManager.items.count + recorderManager.items.count) : 0,
-                        isLiveIndicator: (tab.view == .transfer && transferManager.isRunning) || (tab.view == .screenshots && recorderManager.isActiveRecording),
-                        liveIndicatorColor: tab.view == .screenshots ? .red : .green
+                        isLiveIndicator: (tab.view == .transfer && transferManager.isRunning)
+                            || (tab.view == .screenshots && recorderManager.isActiveRecording)
+                            || (tab.view == .converter && archiveManager.isBusy),
+                        liveIndicatorColor: tab.view == .screenshots ? .red : (tab.view == .converter ? .cyan : .green)
                     ) {
+                        if tab.view != .converter {
+                            archiveManager.releaseKeyboardFocus()
+                        }
                         withAnimation(.smooth) {
                             coordinator.currentView = tab.view
                         }
