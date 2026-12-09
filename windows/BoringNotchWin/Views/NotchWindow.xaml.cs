@@ -35,6 +35,7 @@ namespace BoringNotchWin.Views
         private IntPtr _hwnd;
         private HwndSource? _hwndSource;
         private bool _isExpanded;
+        private bool _isIslandHovered;
         private bool _allowKeyboardActivation;
         private bool _isDragOverNotch;
         private bool _isHiddenForFullscreen;
@@ -131,6 +132,7 @@ namespace BoringNotchWin.Views
             SourceInitialized += OnSourceInitialized;
             Loaded += OnLoaded;
             Closed += OnWindowClosed;
+            IslandContentHost.SizeChanged += (_, _) => UpdateContentCornerClip();
             AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(OnAnyPreviewMouseDown), handledEventsToo: true);
 
             MusicService.Shared.TrackUpdated += track => Dispatcher.BeginInvoke(() =>
@@ -376,9 +378,7 @@ namespace BoringNotchWin.Views
             Application.Current.Resources["NotchAccentBrush"] = new SolidColorBrush(accent);
 
             SettingsBtn.Visibility = s.ShowSettingsIconInNotch ? Visibility.Visible : Visibility.Collapsed;
-            IslandShell.Effect = s.EnableWindowShadow
-                ? new DropShadowEffect { Color = Colors.Black, BlurRadius = 28, ShadowDepth = 6, Opacity = 0.78 }
-                : null;
+            UpdateIslandShadow();
 
             _hoverOpenTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(s.HoverDelaySeconds * 1000.0, 0, 1000));
 
@@ -677,6 +677,32 @@ namespace BoringNotchWin.Views
                 CollapsedHost.Visibility = Visibility.Visible;
                 ApplyCollapsedAppearance();
             }
+            UpdateIslandShadow();
+        }
+
+        private void UpdateIslandShadow()
+        {
+            // Match macOS ContentView 1:1: zero shadow on idle collapsed notch (razor-sharp hardware-notch edge),
+            // symmetric unclipped soft shadow when expanded or hovered.
+            bool showShadow = SettingsService.Shared.Current.EnableWindowShadow && (_isExpanded || _isIslandHovered);
+            if (showShadow)
+            {
+                if (IslandShell.Effect == null)
+                {
+                    IslandShell.Effect = new DropShadowEffect
+                    {
+                        Color = Colors.Black,
+                        Direction = 270,
+                        BlurRadius = 20,
+                        ShadowDepth = 4,
+                        Opacity = 0.68
+                    };
+                }
+            }
+            else if (IslandShell.Effect != null)
+            {
+                IslandShell.Effect = null;
+            }
         }
 
         private void AnimateIslandSize(double targetWidth, double targetHeight, double bottomCornerRadius)
@@ -700,6 +726,24 @@ namespace BoringNotchWin.Views
             IslandShell.BeginAnimation(WidthProperty, new DoubleAnimation(targetWidth, duration) { EasingFunction = ease });
             IslandShell.BeginAnimation(HeightProperty, new DoubleAnimation(targetHeight, duration) { EasingFunction = ease });
             IslandShell.CornerRadius = new CornerRadius(0, 0, bottomCornerRadius, bottomCornerRadius);
+            UpdateContentCornerClip();
+        }
+
+        private void UpdateContentCornerClip()
+        {
+            double w = IslandContentHost.ActualWidth;
+            double h = IslandContentHost.ActualHeight;
+            if (w <= 0 || h <= 0) return;
+            double r = Math.Min(IslandShell.CornerRadius.BottomLeft, Math.Min(w / 2.0, h));
+            if (r <= 0.5)
+            {
+                IslandContentHost.Clip = new RectangleGeometry(new Rect(0, 0, w, h));
+            }
+            else
+            {
+                // Shift top edge up by r so top corners remain square while bottom corners clip cleanly to exact radius r
+                IslandContentHost.Clip = new RectangleGeometry(new Rect(0, -r, w, h + r), r, r);
+            }
         }
 
         private void EnableKeyboardActivationForCurrentSession()
@@ -1029,6 +1073,8 @@ namespace BoringNotchWin.Views
 
         private void OnIslandMouseEnter(object sender, MouseEventArgs e)
         {
+            _isIslandHovered = true;
+            UpdateIslandShadow();
             _hoverCloseTimer.Stop();
             if (!_isExpanded && SettingsService.Shared.Current.HoverToOpen)
             {
@@ -1045,6 +1091,8 @@ namespace BoringNotchWin.Views
 
         private void OnIslandMouseLeave(object sender, MouseEventArgs e)
         {
+            _isIslandHovered = false;
+            UpdateIslandShadow();
             _hoverOpenTimer.Stop();
             if (_isExpanded && !ShouldKeepOpen())
             {

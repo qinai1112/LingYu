@@ -10,10 +10,12 @@
         ShowActivated="False"
         WindowStartupLocation="Manual"
         ResizeMode="NoResize"
-        Width="716"
-        Height="258">
+        Width="740"
+        Height="270"
+        UseLayoutRounding="True">
     <!-- Null background on root Grid guarantees pixels outside IslandShell are 100% click-through -->
     <Grid Background="{x:Null}">
+        <!-- Never set ClipToBounds="True" on a Border that hosts DropShadowEffect, or WPF chops the shadow into a sharp rectangle outside the rounded corners -->
         <Border x:Name="IslandShell"
                 Width="256"
                 Height="32"
@@ -23,7 +25,7 @@
                 BorderBrush="#16FFFFFF"
                 BorderThickness="0.8,0,0.8,0.8"
                 CornerRadius="0,0,16,16"
-                ClipToBounds="True"
+                SnapsToDevicePixels="True"
                 AllowDrop="True"
                 MouseEnter="OnIslandMouseEnter"
                 MouseLeave="OnIslandMouseLeave"
@@ -32,11 +34,7 @@
                 DragOver="OnIslandDragOver"
                 DragLeave="OnIslandDragLeave"
                 Drop="OnIslandDrop">
-            <Border.Effect>
-                <DropShadowEffect Color="Black" BlurRadius="28" ShadowDepth="6" Opacity="0.78"/>
-            </Border.Effect>
-
-            <Grid>
+            <Grid x:Name="IslandContentHost" ClipToBounds="True">
                 <!-- COLLAPSED STATE (1:1 Mac closed-notch album art + pure-white lyrics pill) -->
                 <Grid x:Name="CollapsedHost" Visibility="Visible">
                     <!-- Peek Trigger Micro-Bar -->
