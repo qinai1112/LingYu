@@ -142,7 +142,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     @MainActor
     private func disableSkyLightOnAllWindows() {
-        // Delay disabling SkyLight to avoid flicker during unlock transition
+        // Delay disabling SkyLight to avoid flicker during unlock transition,
+        // then re-assert NotchSpace membership, front ordering, and DragDetectors so drag hit-testing never goes stale!
         Task {
             try? await Task.sleep(for: .milliseconds(150))
             await MainActor.run {
@@ -151,12 +152,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                         if let skyWindow = window as? BoringNotchSkyLightWindow {
                             skyWindow.disableSkyLight()
                         }
+                        NotchSpaceManager.shared.notchSpace.windows.insert(window)
+                        window.orderFrontRegardless()
                     }
                 } else {
-                    if let skyWindow = self.window as? BoringNotchSkyLightWindow {
-                        skyWindow.disableSkyLight()
+                    if let win = self.window {
+                        if let skyWindow = win as? BoringNotchSkyLightWindow {
+                            skyWindow.disableSkyLight()
+                        }
+                        NotchSpaceManager.shared.notchSpace.windows.insert(win)
+                        win.orderFrontRegardless()
                     }
                 }
+                self.setupDragDetectors()
             }
         }
     }
@@ -236,6 +244,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.handleDragEntersNotchRegion(onScreen: screen)
             }
         }
+        detector.onDragExitsNotchRegion = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if Defaults[.showOnAllDisplays], let viewModel = self.viewModels[uuid] {
+                    viewModel.generalDropTargeting = false
+                } else {
+                    self.vm.generalDropTargeting = false
+                }
+            }
+        }
         
         dragDetectors[uuid] = detector
         detector.startMonitoring()
@@ -248,11 +266,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             : .shelf
         
         if Defaults[.showOnAllDisplays], let viewModel = viewModels[uuid] {
+            viewModel.generalDropTargeting = true
             viewModel.open()
             coordinator.currentView = targetView
+            windows[uuid]?.orderFrontRegardless()
         } else if !Defaults[.showOnAllDisplays], let windowScreen = window?.screen, screen == windowScreen {
+            vm.generalDropTargeting = true
             vm.open()
             coordinator.currentView = targetView
+            window?.orderFrontRegardless()
         }
     }
 
@@ -574,6 +596,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.adjustWindowPosition(changeAlpha: false)
+                self?.window?.orderFrontRegardless()
+                self?.windows.values.forEach { $0.orderFrontRegardless() }
                 self?.setupDragDetectors()
                 KvmManager.shared.handleSystemWake()
                 QuickTransferManager.shared.refreshNetworkStateIfRunning()

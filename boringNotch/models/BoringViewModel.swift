@@ -207,9 +207,14 @@ class BoringViewModel: NSObject, ObservableObject {
         self.isBatteryPopoverActive = false
         self.coordinator.sneakPeek.show = false
         self.edgeAutoOpenActive = false
+        self.dragDetectorTargeting = false
+        self.generalDropTargeting = false
+        self.dropZoneTargeting = false
         TranslationManager.shared.releaseKeyboardFocus()
         TranslationManager.shared.stopSpeaking()
         CalculatorManager.shared.releaseKeyboardFocus()
+        ArchiveManager.shared.releaseKeyboardFocus()
+        ShelfSelectionModel.shared.endDrag()
 
         // Priority 1: keep the page active before closing when openLastTabByDefault is enabled
         if coordinator.openLastTabByDefault {

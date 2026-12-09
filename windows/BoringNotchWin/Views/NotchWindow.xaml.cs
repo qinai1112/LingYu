@@ -154,8 +154,25 @@ namespace BoringNotchWin.Views
         private bool ShouldKeepOpen() =>
             _allowKeyboardActivation ||
             _isDragOverNotch ||
+            ((Win32Native.GetAsyncKeyState(Win32Native.VK_LBUTTON) & 0x8000) != 0 && IsCursorInsideIsland()) ||
             (_currentTab == NotchTab.Transfer && TransferView.IsPickingTarget) ||
             (_currentTab == NotchTab.Translate && SettingsService.Shared.Current.KeepNotchOpenInTranslation);
+
+        private bool IsCursorInsideIsland()
+        {
+            try
+            {
+                if (!Win32Native.GetCursorPos(out var screenPt)) return false;
+                Point dip = PointFromScreen(new Point(screenPt.X, screenPt.Y));
+                var bounds = IslandShell.TransformToAncestor(this).TransformBounds(new Rect(0, 0, IslandShell.ActualWidth, IslandShell.ActualHeight));
+                bounds.Inflate(10, 10);
+                return bounds.Contains(dip);
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         private static double GetCollapsedPillHeight() =>
             Math.Clamp(SettingsService.Shared.Current.ClosedNotchHeight, 26, 40);
@@ -187,6 +204,7 @@ namespace BoringNotchWin.Views
             _hwndSource?.AddHook(WndProc);
 
             Win32Native.AddClipboardFormatListener(_hwnd);
+            Win32Native.AllowDragDropAcrossUIPI(_hwnd);
             _hotkeys.Attach(_hwnd);
             ApplyWindowDisplayAffinity();
         }
@@ -242,6 +260,17 @@ namespace BoringNotchWin.Views
                     handled = true;
                     return IntPtr.Zero;
                 }
+            }
+
+            if (msg == Win32Native.WM_DROPFILES)
+            {
+                string[] files = Win32Native.ExtractDropFiles(wParam);
+                if (files.Length > 0)
+                {
+                    Dispatcher.BeginInvoke(() => _ = RouteFallbackDroppedFilesAsync(files));
+                }
+                handled = true;
+                return IntPtr.Zero;
             }
 
             if (msg == Win32Native.WM_MOUSEACTIVATE)
@@ -936,6 +965,11 @@ namespace BoringNotchWin.Views
                         SelectTab(NotchTab.Shelf);
                     }
                 }
+                e.Effects = DragDropEffects.Copy;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
             }
         }
 
@@ -945,17 +979,80 @@ namespace BoringNotchWin.Views
             {
                 _isDragOverNotch = true;
                 _hoverCloseTimer.Stop();
+                if (!_isExpanded)
+                {
+                    SetExpanded(true);
+                    if (!IsDropTargetTab(_currentTab))
+                    {
+                        SelectTab(NotchTab.Shelf);
+                    }
+                }
+                e.Effects = DragDropEffects.Copy;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
             }
         }
 
         private void OnIslandDragLeave(object sender, DragEventArgs e)
         {
-            _isDragOverNotch = false;
+            // Do not instantly drop _isDragOverNotch when moving across child element boundaries inside the island
+            Dispatcher.BeginInvoke(async () =>
+            {
+                await Task.Delay(220);
+                if (!IsCursorInsideIsland())
+                {
+                    _isDragOverNotch = false;
+                    if (_isExpanded && !ShouldKeepOpen())
+                    {
+                        _hoverCloseTimer.Start();
+                    }
+                }
+            });
         }
 
-        private void OnIslandDrop(object sender, DragEventArgs e)
+        private async void OnIslandDrop(object sender, DragEventArgs e)
         {
             _isDragOverNotch = false;
+            if (e.Handled) return;
+
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+                e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                e.Handled = true;
+                await RouteFallbackDroppedFilesAsync(files);
+            }
+            else if (e.Data.GetDataPresent(DataFormats.UnicodeText) &&
+                     e.Data.GetData(DataFormats.UnicodeText) is string text && !string.IsNullOrWhiteSpace(text))
+            {
+                e.Handled = true;
+                if (!_isExpanded) SetExpanded(true);
+                if (_currentTab == NotchTab.Transfer)
+                {
+                    await TransferView.HandleDroppedTextFromExternalAsync(text);
+                }
+            }
+        }
+
+        private async Task RouteFallbackDroppedFilesAsync(string[] files)
+        {
+            if (files.Length == 0) return;
+            if (!_isExpanded) SetExpanded(true);
+
+            if (_currentTab == NotchTab.Convert)
+            {
+                ConvertView.HandleExternalDroppedFiles(files);
+            }
+            else if (_currentTab == NotchTab.Transfer)
+            {
+                await TransferView.HandleDroppedFilesFromExternalAsync(files);
+            }
+            else
+            {
+                if (_currentTab != NotchTab.Shelf) SelectTab(NotchTab.Shelf);
+                ShelfService.Shared.AddPaths(files);
+            }
         }
 
         private void OnTabDragEnter(object sender, DragEventArgs e)

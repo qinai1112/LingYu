@@ -527,25 +527,38 @@ final class FileConverterManager: ObservableObject {
     }
 
     private static func extractFileURL(from provider: NSItemProvider) async -> URL? {
-        guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { return nil }
-        return await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                var resolved: URL?
-                if let url = item as? URL {
-                    resolved = url
-                } else if let data = item as? Data,
-                          let str = String(data: data, encoding: .utf8),
-                          let url = URL(string: str) {
-                    resolved = url
-                } else if let nsurl = item as? NSURL {
-                    resolved = nsurl as URL
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            let loaded: URL? = await withCheckedContinuation { continuation in
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    var resolved: URL?
+                    if let url = item as? URL {
+                        resolved = url
+                    } else if let data = item as? Data,
+                              let str = String(data: data, encoding: .utf8),
+                              let url = URL(string: str) {
+                        resolved = url
+                    } else if let nsurl = item as? NSURL {
+                        resolved = nsurl as URL
+                    } else if let str = item as? String, let url = URL(string: str) {
+                        resolved = url
+                    }
+                    continuation.resume(returning: resolved?.normalizedFilePathURL)
                 }
-                if let u = resolved {
-                    resolved = u.normalizedFilePathURL
+            }
+            if let loaded { return loaded }
+        }
+        if provider.canLoadObject(ofClass: URL.self) {
+            return await withCheckedContinuation { continuation in
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    continuation.resume(returning: url.normalizedFilePathURL)
                 }
-                continuation.resume(returning: resolved)
             }
         }
+        return nil
     }
 
     private static func formatBytes(_ bytes: Int64) -> String {

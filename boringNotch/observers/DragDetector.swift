@@ -61,9 +61,17 @@ final class DragDetector {
         }
 
         // Track drag movement and notch region intersection
-        mouseDraggedMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] event in
+        mouseDraggedMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
             guard let self = self else { return }
-            guard self.isDragging else { return }
+
+            // Even if leftMouseDown was missed (e.g. after KVM switch, wake, or local panel focus),
+            // detect active drag via pasteboard change or live valid drag pasteboard content!
+            if !self.isDragging {
+                self.isDragging = true
+                if self.pasteboardChangeCount == -1 {
+                    self.pasteboardChangeCount = self.dragPasteboard.changeCount - 1
+                }
+            }
 
             let newContent = self.dragPasteboard.changeCount != self.pasteboardChangeCount
             
@@ -91,12 +99,20 @@ final class DragDetector {
 
         mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
             guard let self = self else { return }
-            guard self.isDragging else { return }
-            
+            let wasEntered = self.hasEnteredNotchRegion
             self.isDragging = false
             self.isContentDragging = false
             self.hasEnteredNotchRegion = false
-            self.pasteboardChangeCount = -1
+            self.pasteboardChangeCount = self.dragPasteboard.changeCount
+            if wasEntered {
+                self.onDragExitsNotchRegion?()
+            }
+            Task { @MainActor in
+                // Safety net: ensure internal shelf drag flag can never stay stuck after mouse-up
+                if ShelfSelectionModel.shared.isDragging {
+                    ShelfSelectionModel.shared.endDrag()
+                }
+            }
         }
     }
 

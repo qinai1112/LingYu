@@ -883,6 +883,11 @@ namespace BoringNotchWin.Views
             await HandleIncomingLocalFilesAsync(files);
         }
 
+        public async System.Threading.Tasks.Task HandleDroppedTextFromExternalAsync(string text)
+        {
+            await HandleIncomingTextAsync(text);
+        }
+
         private async System.Threading.Tasks.Task HandleIncomingLocalFilesAsync(string[] files)
         {
             if (files == null || files.Length == 0) return;
@@ -921,7 +926,7 @@ namespace BoringNotchWin.Views
 
         private void OnDragOver(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText))
             {
                 e.Effects = DragDropEffects.Copy;
                 LeftDropPane.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248));
@@ -947,6 +952,11 @@ namespace BoringNotchWin.Views
                 e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
             {
                 await HandleIncomingLocalFilesAsync(files);
+            }
+            else if (e.Data.GetDataPresent(DataFormats.UnicodeText) &&
+                     e.Data.GetData(DataFormats.UnicodeText) is string text && !string.IsNullOrWhiteSpace(text))
+            {
+                await HandleIncomingTextAsync(text);
             }
             e.Handled = true;
         }

@@ -12,6 +12,7 @@ import Defaults
 import KeyboardShortcuts
 import SwiftUI
 import SwiftUIIntrospect
+import UniformTypeIdentifiers
 
 @MainActor
 struct ContentView: View {
@@ -372,8 +373,13 @@ struct ContentView: View {
             }
 
             anyDropDebounceTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: .milliseconds(550))
                 guard !Task.isCancelled else { return }
+
+                // Never slam the notch shut while the user is still holding down the mouse button dragging a file!
+                if (NSEvent.pressedMouseButtons & 1) != 0 {
+                    return
+                }
 
                 if vm.dropEvent {
                     vm.dropEvent = false
@@ -381,7 +387,7 @@ struct ContentView: View {
                 }
 
                 vm.dropEvent = false
-                if !SharingStateManager.shared.preventNotchClose && !shouldPreventAutoCloseForTranslation && !isHovering {
+                if !SharingStateManager.shared.preventNotchClose && !shouldPreventAutoCloseForTranslation && !isHovering && !hasNotchKeyboardFocus {
                     vm.close()
                 }
             }
@@ -515,7 +521,28 @@ struct ContentView: View {
                 .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
             }
         }
-        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], delegate: GeneralDropTargetDelegate(isTargeted: $vm.generalDropTargeting))
+        .onDrop(
+            of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
+            delegate: NotchUniversalDropDelegate(
+                isTargeted: $vm.generalDropTargeting,
+                onPerformFallbackDrop: { providers in
+                    vm.dropEvent = true
+                    if coordinator.currentView == .converter {
+                        return FileConverterManager.shared.handleDroppedProviders(providers)
+                    } else if coordinator.currentView == .transfer {
+                        return QuickTransferManager.shared.handleDroppedProviders(providers)
+                    } else {
+                        if coordinator.currentView != .shelf {
+                            withAnimation(.smooth) {
+                                coordinator.currentView = .shelf
+                            }
+                        }
+                        ShelfStateViewModel.shared.load(providers)
+                        return true
+                    }
+                }
+            )
+        )
     }
 
     @ViewBuilder
@@ -699,19 +726,25 @@ struct ContentView: View {
     @ViewBuilder
     var dragDetector: some View {
         if Defaults[.boringShelf] && vm.notchState == .closed {
-            Color.clear
+            // Use a nearly-invisible hit-testable fill (not Color.clear) so macOS WindowServer never drag-through skips it
+            Color.black.opacity(0.001)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
-            vm.dropEvent = true
-            if coordinator.currentView == .converter {
-                return FileConverterManager.shared.handleDroppedProviders(providers)
-            } else if coordinator.currentView == .transfer {
-                return QuickTransferManager.shared.handleDroppedProviders(providers)
-            }
-            ShelfStateViewModel.shared.load(providers)
-            return true
-        }
+                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
+                    vm.dropEvent = true
+                    if coordinator.currentView == .converter {
+                        return FileConverterManager.shared.handleDroppedProviders(providers)
+                    } else if coordinator.currentView == .transfer {
+                        return QuickTransferManager.shared.handleDroppedProviders(providers)
+                    }
+                    if coordinator.currentView != .shelf {
+                        withAnimation(.smooth) {
+                            coordinator.currentView = .shelf
+                        }
+                    }
+                    ShelfStateViewModel.shared.load(providers)
+                    return true
+                }
         } else {
             EmptyView()
         }
@@ -769,6 +802,9 @@ struct ContentView: View {
                         self.isHovering = false
                     }
                     
+                    if (NSEvent.pressedMouseButtons & 1) != 0 || self.vm.anyDropZoneTargeting {
+                        return
+                    }
                     if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
                         self.vm.close()
                     }
@@ -851,8 +887,17 @@ struct FullScreenDropDelegate: DropDelegate {
 
 }
 
-struct GeneralDropTargetDelegate: DropDelegate {
+struct NotchUniversalDropDelegate: DropDelegate {
     @Binding var isTargeted: Bool
+    let onPerformFallbackDrop: ([NSItemProvider]) -> Bool
+
+    private static let acceptedTypes: [UTType] = [
+        .fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data
+    ]
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: Self.acceptedTypes)
+    }
 
     func dropEntered(info: DropInfo) {
         isTargeted = true
@@ -863,11 +908,16 @@ struct GeneralDropTargetDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        return DropProposal(operation: .cancel)
+        // Always advertise .copy so macOS never turns the cursor into a forbidden symbol or blocks child drops
+        isTargeted = true
+        return DropProposal(operation: .copy)
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        return false
+        isTargeted = false
+        let providers = info.itemProviders(for: Self.acceptedTypes)
+        guard !providers.isEmpty else { return false }
+        return onPerformFallbackDrop(providers)
     }
 }
 

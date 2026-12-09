@@ -44,6 +44,9 @@ struct FileConverterView: View {
         .padding(.horizontal, 4)
         .padding(.top, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: isDropTargeted) { _, targeted in
+            vm.dropZoneTargeting = targeted
+        }
         .onAppear {
             Task {
                 await manager.refreshFFmpegAvailability()

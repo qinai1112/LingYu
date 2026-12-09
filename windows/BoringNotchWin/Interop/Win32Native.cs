@@ -513,6 +513,69 @@ namespace BoringNotchWin.Interop
 
         public static ImageSource? ExtractLargeIcon(string filePath) => ExtractIconInternal(filePath, 32, large: true);
 
+        public const int WM_DROPFILES = 0x0233;
+        public const int WM_COPYDATA = 0x004A;
+        public const int WM_COPYGLOBALDATA = 0x0049;
+        public const int VK_LBUTTON = 0x01;
+        private const uint MSGFLT_ALLOW = 1;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint msg, uint action, IntPtr pChangeFilterStruct);
+
+        [DllImport("shell32.dll")]
+        public static extern void DragAcceptFiles(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool fAccept);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint DragQueryFile(IntPtr hDrop, uint iFile, System.Text.StringBuilder? lpszFile, uint cch);
+
+        [DllImport("shell32.dll")]
+        private static extern void DragFinish(IntPtr hDrop);
+
+        public static void AllowDragDropAcrossUIPI(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                ChangeWindowMessageFilterEx(hwnd, WM_DROPFILES, MSGFLT_ALLOW, IntPtr.Zero);
+                ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, IntPtr.Zero);
+                ChangeWindowMessageFilterEx(hwnd, WM_COPYGLOBALDATA, MSGFLT_ALLOW, IntPtr.Zero);
+                DragAcceptFiles(hwnd, true);
+            }
+            catch { }
+        }
+
+        public static string[] ExtractDropFiles(IntPtr hDrop)
+        {
+            if (hDrop == IntPtr.Zero) return Array.Empty<string>();
+            try
+            {
+                uint count = DragQueryFile(hDrop, 0xFFFFFFFF, null, 0);
+                if (count == 0) return Array.Empty<string>();
+                var list = new System.Collections.Generic.List<string>((int)Math.Min(count, 256));
+                for (uint i = 0; i < count; i++)
+                {
+                    uint len = DragQueryFile(hDrop, i, null, 0);
+                    if (len == 0) continue;
+                    var sb = new System.Text.StringBuilder((int)len + 2);
+                    if (DragQueryFile(hDrop, i, sb, len + 1) > 0)
+                    {
+                        string p = sb.ToString();
+                        if (!string.IsNullOrWhiteSpace(p)) list.Add(p);
+                    }
+                }
+                return list.ToArray();
+            }
+            catch
+            {
+                return Array.Empty<string>();
+            }
+            finally
+            {
+                try { DragFinish(hDrop); } catch { }
+            }
+        }
+
         private static ImageSource? ExtractIconInternal(string filePath, int pixelSize, bool large)
         {
             if (string.IsNullOrWhiteSpace(filePath)) return null;

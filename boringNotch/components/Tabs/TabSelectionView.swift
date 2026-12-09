@@ -72,7 +72,7 @@ struct TabSelectionView: View {
                     }
                     .conditionalModifier(tab.view == .shelf || tab.view == .converter || tab.view == .transfer) { view in
                         view.onDrop(
-                            of: [.fileURL, .url, .utf8PlainText, .plainText, .data],
+                            of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
                             delegate: TabSpringLoadDropDelegate(targetView: tab.view, vm: vm)
                         )
                     }
@@ -88,6 +88,7 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
 
     func dropEntered(info: DropInfo) {
         Task { @MainActor in
+            vm.dropZoneTargeting = true
             if BoringViewCoordinator.shared.currentView != targetView {
                 withAnimation(.smooth) {
                     BoringViewCoordinator.shared.currentView = targetView
@@ -96,14 +97,21 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
         }
     }
 
+    func dropExited(info: DropInfo) {
+        Task { @MainActor in
+            vm.dropZoneTargeting = false
+        }
+    }
+
     func dropUpdated(info: DropInfo) -> DropProposal? {
         DropProposal(operation: .copy)
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        let providers = info.itemProviders(for: [.fileURL, .url, .utf8PlainText, .plainText, .data])
+        let providers = info.itemProviders(for: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data])
         guard !providers.isEmpty else { return false }
         Task { @MainActor in
+            vm.dropZoneTargeting = false
             vm.dropEvent = true
             withAnimation(.smooth) {
                 BoringViewCoordinator.shared.currentView = targetView

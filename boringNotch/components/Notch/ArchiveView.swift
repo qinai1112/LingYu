@@ -30,6 +30,9 @@ struct ArchiveContentView: View {
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: isDropTargeted) { _, targeted in
+            vm.dropZoneTargeting = targeted
+        }
         .onAppear {
             Task {
                 await manager.refreshEngineStatus()

@@ -42,6 +42,15 @@ struct QuickTransferView: View {
             vm.dropEvent = true
             return manager.handleDroppedProviders(providers)
         }
+        .onChange(of: isDropTargeted) { _, targeted in
+            vm.dropZoneTargeting = targeted || isQrDropTargeted || hoveredPeerDropId != nil
+        }
+        .onChange(of: isQrDropTargeted) { _, targeted in
+            vm.dropZoneTargeting = targeted || isDropTargeted || hoveredPeerDropId != nil
+        }
+        .onChange(of: hoveredPeerDropId) { _, peerId in
+            vm.dropZoneTargeting = peerId != nil || isDropTargeted || isQrDropTargeted
+        }
         .onAppear {
             manager.probePeers()
         }
