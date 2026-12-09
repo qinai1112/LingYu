@@ -204,6 +204,7 @@ namespace BoringNotchWin.Models
         // Global Hotkeys (1:1 macOS Shortcuts)
         public string HotkeyToggleNotch { get; set; } = "Alt+Space";
         public string HotkeyScreenshot { get; set; } = "Alt+A";
+        public string HotkeyScrollingScreenshot { get; set; } = "Alt+Shift+L";
         public string HotkeyTranslate { get; set; } = "Alt+T";
         public string HotkeyCenterWindow { get; set; } = "Alt+Shift+C";
         public string HotkeyPinWindow { get; set; } = "Alt+Shift+T";

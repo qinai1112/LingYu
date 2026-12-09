@@ -20,6 +20,7 @@ namespace BoringNotchWin.Views
         private string? _dragCandidatePath;
 
         public event Action? StartScreenshotRequested;
+        public event Action? StartScrollingCaptureRequested;
         public event Action<string>? OcrTranslateRequested;
         public event Action? StartFullscreenRecordingRequested;
         public event Action? StartRegionRecordingRequested;
@@ -608,6 +609,7 @@ namespace BoringNotchWin.Views
 
         private void OnStartScreenshotClick(object sender, RoutedEventArgs e) => StartScreenshotRequested?.Invoke();
         private void OnClosePinsClick(object sender, RoutedEventArgs e) => ScreenshotService.Shared.CloseAllPins();
+        private void OnStartScrollingCaptureClick(object sender, RoutedEventArgs e) => StartScrollingCaptureRequested?.Invoke();
         private void OnOpenFolderClick(object sender, RoutedEventArgs e) => ScreenshotService.Shared.OpenFolder();
         private void OnClearAllClick(object sender, RoutedEventArgs e) => ScreenshotService.Shared.ClearAll();
 

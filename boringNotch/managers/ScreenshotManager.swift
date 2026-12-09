@@ -155,6 +155,49 @@ final class ScreenshotManager: ObservableObject {
         }
     }
 
+    /// Saves a freshly generated PNG (e.g. from Scrolling Screenshot) directly into the notch gallery,
+    /// copies it to the system clipboard, and triggers the ingestion animation.
+    @discardableResult
+    func ingestGeneratedPNG(_ data: Data, prefix: String = "长截图", alwaysCopyToClipboard: Bool = true) async -> ScreenshotItem? {
+        guard !data.isEmpty else { return nil }
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let fileName = "\(prefix) \(df.string(from: Date())).png"
+
+        guard let savedURL = saveLocally(fileName: fileName, data: data) else {
+            return nil
+        }
+
+        let item = ScreenshotItem(
+            id: savedURL.lastPathComponent,
+            url: savedURL,
+            fileName: savedURL.lastPathComponent,
+            createdAt: Date()
+        )
+
+        let thumb = await generateThumbnail(for: savedURL, maxPixelSize: 480)
+        if let thumb {
+            thumbnailCache[savedURL] = thumb
+        }
+
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+            items.removeAll { $0.id == item.id }
+            items.insert(item, at: 0)
+        }
+
+        enforceMaxCount()
+
+        if alwaysCopyToClipboard || Defaults[.screenshotAutoCopy] {
+            copyToClipboard(item)
+        }
+
+        if Defaults[.screenshotShowIngestionAnimation] {
+            triggerIngestionAnimation(for: item, thumbnail: thumb)
+        }
+
+        return item
+    }
+
     private func applyCaptureSetting(_ enabled: Bool) async {
         if enabled {
             let ok = await XPCHelperClient.shared.enableScreenshotCapture(true)

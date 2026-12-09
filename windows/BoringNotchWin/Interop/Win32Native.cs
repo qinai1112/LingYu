@@ -671,6 +671,83 @@ namespace BoringNotchWin.Interop
             }
         }
 
+        // MARK: - Scrolling Screenshot Wheel Pulse (SendInput, ZERO global hooks)
+
+        public const int VK_ESCAPE = 0x1B;
+        public const int VK_RETURN = 0x0D;
+        public const int VK_SPACE = 0x20;
+        private const uint INPUT_MOUSE = 0;
+        private const uint MOUSEEVENTF_WHEEL = 0x0800;
+
+        [DllImport("user32.dll")]
+        public static extern bool SetCursorPos(int X, int Y);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SCROLL_INPUT
+        {
+            public uint type;
+            public SCROLL_INPUT_UNION U;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct SCROLL_INPUT_UNION
+        {
+            [FieldOffset(0)] public SCROLL_MOUSEINPUT mi;
+            [FieldOffset(0)] public SCROLL_KEYBDINPUT ki;
+            [FieldOffset(0)] public SCROLL_HARDWAREINPUT hi;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SCROLL_MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public uint mouseData;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SCROLL_KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SCROLL_HARDWAREINPUT
+        {
+            public uint uMsg;
+            public ushort wParamL;
+            public ushort wParamH;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint nInputs, [In] SCROLL_INPUT[] pInputs, int cbSize);
+
+        public static void SendScrollWheel(int wheelDelta)
+        {
+            if (wheelDelta == 0) return;
+            var inputs = new SCROLL_INPUT[1];
+            inputs[0] = new SCROLL_INPUT
+            {
+                type = INPUT_MOUSE,
+                U = new SCROLL_INPUT_UNION
+                {
+                    mi = new SCROLL_MOUSEINPUT
+                    {
+                        mouseData = unchecked((uint)wheelDelta),
+                        dwFlags = MOUSEEVENTF_WHEEL
+                    }
+                }
+            };
+            SendInput(1, inputs, Marshal.SizeOf<SCROLL_INPUT>());
+        }
+
         private static ImageSource? ExtractIconInternal(string filePath, int pixelSize, bool large)
         {
             if (string.IsNullOrWhiteSpace(filePath)) return null;

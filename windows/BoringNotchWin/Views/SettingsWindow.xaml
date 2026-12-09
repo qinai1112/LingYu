@@ -984,6 +984,14 @@
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
                                 <StackPanel Margin="0,0,160,0">
+                                    <TextBlock Text="滚动长截图（防吸顶重影拼接）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="框选后自动或手动滚轮拼接无损长图，再按一次快捷键立即完成保存" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="HotkeyScrollingScreenshotCombo" Style="{StaticResource NotchComboBox}" Width="148" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,160,0">
                                     <TextBlock Text="划词 / 剪贴板极速翻译" Style="{StaticResource RowTitle}"/>
                                     <TextBlock Text="无痕抓取当前选中文字，自动展开翻译页并还原剪贴板" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>

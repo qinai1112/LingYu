@@ -39,6 +39,7 @@ namespace BoringNotchWin.Views
         private bool _isDragOverNotch;
         private bool _isHiddenForFullscreen;
         private bool _isCapturingScreen;
+        private ScrollingCaptureOverlayWindow? _activeScrollingOverlay;
         private string? _activeToastMessage;
         private InputTargetLanguage? _activeImeBadge;
         private double _lastAnimTargetW = -1;
@@ -68,6 +69,7 @@ namespace BoringNotchWin.Views
 
             // Phase 2 & Phase 3 hooks (Capture / Recording / Translate / Convert)
             CaptureView.StartScreenshotRequested += StartInteractiveScreenshot;
+            CaptureView.StartScrollingCaptureRequested += StartScrollingCapture;
             CaptureView.StartFullscreenRecordingRequested += StartFullscreenRecording;
             CaptureView.StartRegionRecordingRequested += StartRegionRecording;
             CaptureView.OcrTranslateRequested += path =>
@@ -82,6 +84,7 @@ namespace BoringNotchWin.Views
             // Global Hotkey hooks
             _hotkeys.ToggleNotchTriggered += ToggleExpandedFromUser;
             _hotkeys.ScreenshotTriggered += StartInteractiveScreenshot;
+            _hotkeys.ScrollingScreenshotTriggered += ToggleScrollingCaptureFromHotkey;
             _hotkeys.TranslateTriggered += () => _ = TriggerSelectionTranslateAsync();
             _hotkeys.CenterWindowTriggered += StartWindowCenterPicker;
             _hotkeys.PinWindowTriggered += () => WindowCenterService.Shared.ToggleForegroundWindowTopmost();
@@ -439,6 +442,87 @@ namespace BoringNotchWin.Views
             }
             catch
             {
+                _isCapturingScreen = false;
+                if (!_isHiddenForFullscreen) Visibility = Visibility.Visible;
+            }
+        }
+
+        public void ToggleScrollingCaptureFromHotkey()
+        {
+            if (_activeScrollingOverlay != null)
+            {
+                _activeScrollingOverlay.TriggerFinishOrCancelFromHotkey();
+                return;
+            }
+            StartScrollingCapture();
+        }
+
+        public async void StartScrollingCapture()
+        {
+            if (_isCapturingScreen || _activeScrollingOverlay != null) return;
+            _isCapturingScreen = true;
+            bool wasExpanded = _isExpanded;
+
+            try
+            {
+                SetExpanded(false);
+                Visibility = Visibility.Hidden;
+                await Task.Delay(180);
+
+                var picker = new CaptureOverlayWindow(
+                    regionPickOnly: true,
+                    customGuideText: "拖动框选长截图区域 · 松手后自动滚动拼接，动鼠标可切手动（右键或 Esc 取消）");
+                System.Drawing.Rectangle? chosen = null;
+                picker.RegionSelected += rect => chosen = rect;
+                picker.Closed += (_, _) =>
+                {
+                    _ = Dispatcher.BeginInvoke(async () =>
+                    {
+                        if (!_isHiddenForFullscreen)
+                        {
+                            Visibility = Visibility.Visible;
+                            Topmost = false;
+                            Topmost = true;
+                        }
+
+                        if (chosen == null || chosen.Value.Width < 60 || chosen.Value.Height < 80)
+                        {
+                            _isCapturingScreen = false;
+                            return;
+                        }
+
+                        await Task.Delay(120);
+                        var scroller = new ScrollingCaptureOverlayWindow(chosen.Value);
+                        _activeScrollingOverlay = scroller;
+                        scroller.SessionCompleted += savedOk =>
+                        {
+                            _ = Dispatcher.BeginInvoke(() =>
+                            {
+                                _activeScrollingOverlay = null;
+                                _isCapturingScreen = false;
+                                if (savedOk)
+                                {
+                                    if (wasExpanded)
+                                    {
+                                        SetExpanded(true);
+                                        SelectTab(NotchTab.Capture);
+                                    }
+                                    else
+                                    {
+                                        ShowClosedToast("长截图已吸入灵动岛并复制");
+                                    }
+                                }
+                            });
+                        };
+                        scroller.Show();
+                    });
+                };
+                picker.Show();
+                picker.Activate();
+            }
+            catch
+            {
+                _activeScrollingOverlay = null;
                 _isCapturingScreen = false;
                 if (!_isHiddenForFullscreen) Visibility = Visibility.Visible;
             }

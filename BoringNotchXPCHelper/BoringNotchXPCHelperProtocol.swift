@@ -99,6 +99,8 @@ import Foundation
     // Smart Input Source helpers (unsandboxed AX caret bounds + active browser domain)
     func getFocusedCaretBounds(with reply: @escaping (String?) -> Void)
     func getActiveBrowserDomain(_ ownerPID: Int32, with reply: @escaping (String?) -> Void)
+    // Scrolling screenshot smooth wheel pulse (unsandboxed CGEvent)
+    func sendSmoothScrollWheel(_ screenX: Double, screenY: Double, deltaLines: Int32, moveCursor: Bool, with reply: @escaping (Bool) -> Void)
 }
 
 /*

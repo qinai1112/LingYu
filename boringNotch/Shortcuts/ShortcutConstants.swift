@@ -18,4 +18,5 @@ extension KeyboardShortcuts.Name {
     static let translateSelection = Self("translateSelection", default: .init(.t, modifiers: [.option]))
     static let toggleScreenRecording = Self("toggleScreenRecording", default: .init(.r, modifiers: [.option, .shift]))
     static let centerWindowPicker = Self("centerWindowPicker", default: .init(.c, modifiers: [.option, .shift]))
+    static let scrollingScreenshot = Self("scrollingScreenshot", default: .init(.l, modifiers: [.option, .shift]))
 }

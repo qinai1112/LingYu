@@ -76,6 +76,16 @@
                     </StackPanel>
                 </Button>
 
+                <Button x:Name="StartScrollingCaptureBtn" Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10.5"
+                        Margin="0,0,4,0" Background="#3038BDF8" Foreground="White" FontWeight="SemiBold"
+                        Click="OnStartScrollingCaptureClick" ToolTip="框选滚动长截图（支持自动滚动 &amp; 手动接管 · 防吸顶栏重影 · Alt+Shift+L）">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconLongShot}" Stroke="#FF7DD3FC" StrokeThickness="1.9"
+                              Stretch="Uniform" Width="10" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="长截图" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
                 <Button x:Name="StartScreenshotBtn" Style="{StaticResource NotchPillButton}" Padding="9,0" Height="22" FontSize="10.5"
                         Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
                         Click="OnStartScreenshotClick" ToolTip="立即框选截屏（也可用快捷键 Alt+A，截完自动吸入不堆桌面）">

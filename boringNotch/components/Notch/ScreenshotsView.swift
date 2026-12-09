@@ -16,6 +16,7 @@ struct ScreenshotsView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var manager = ScreenshotManager.shared
     @ObservedObject var pinnedManager = PinnedImageManager.shared
+    @ObservedObject var scrollingManager = ScrollingCaptureManager.shared
     @Default(.captureTabSubMode) private var subModeRaw
     @State private var quickLookURL: URL?
 
@@ -176,6 +177,26 @@ struct ScreenshotsView: View {
                 .buttonStyle(.plain)
                 .help("清空全部截图")
             }
+
+            // Scrolling Screenshot (长截图) button
+            Button {
+                scrollingManager.startFlow()
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "arrow.up.and.down.square")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(scrollingManager.isActive ? "长截中…" : "长截图")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8.5)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(Color.cyan.opacity(scrollingManager.isActive ? 0.45 : 0.24)))
+                .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.45), lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+            .disabled(scrollingManager.isActive || manager.isTakingScreenshot)
+            .help("框选滚动长截图（支持自动滚动 & 手动接管 · 防吸顶栏重影 · ⌥⇧L）")
 
             // Primary Start Screenshot button (mirrors 录屏's "开始录制" button)
             Button {

@@ -2173,6 +2173,7 @@ struct Shortcuts: View {
                 KeyboardShortcuts.Recorder("Toggle Notch Open:", name: .toggleNotchOpen)
                 KeyboardShortcuts.Recorder("划词 / 剪贴板翻译：", name: .translateSelection)
                 KeyboardShortcuts.Recorder("开始 / 停止录屏：", name: .toggleScreenRecording)
+                KeyboardShortcuts.Recorder("长截图（滚动拼接）：", name: .scrollingScreenshot)
                 KeyboardShortcuts.Recorder("点选窗口居中：", name: .centerWindowPicker)
             }
         }

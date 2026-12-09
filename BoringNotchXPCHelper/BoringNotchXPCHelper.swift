@@ -1141,4 +1141,55 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         }
         return nil
     }
+
+    // MARK: - Scrolling Screenshot Smooth Wheel Pulse (Unsandboxed CGEvent)
+
+    @objc func sendSmoothScrollWheel(_ screenX: Double, screenY: Double, deltaLines: Int32, moveCursor: Bool, with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInteractive).async {
+            guard AXIsProcessTrusted() else {
+                reply(false)
+                return
+            }
+
+            let pt = CGPoint(x: screenX, y: screenY)
+            if moveCursor {
+                CGWarpMouseCursorPosition(pt)
+                CGAssociateMouseAndMouseCursorPosition(1)
+                if let moveEv = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+                    moveEv.post(tap: .cghidEventTap)
+                }
+                usleep(22_000)
+            }
+
+            let total = Int(deltaLines)
+            guard total != 0 else {
+                reply(true)
+                return
+            }
+
+            // Split into smooth micro-pulses so WebKit/Chromium/Electron/AppKit scroll views advance evenly
+            let sign = total < 0 ? -1 : 1
+            var remaining = abs(total)
+            while remaining > 0 {
+                let step = min(2, remaining) * sign
+                remaining -= abs(step)
+                if let ev = CGEvent(
+                    scrollWheelEvent2Source: nil,
+                    units: .line,
+                    wheelCount: 1,
+                    wheel1: Int32(step),
+                    wheel2: 0,
+                    wheel3: 0
+                ) {
+                    ev.location = pt
+                    ev.post(tap: .cghidEventTap)
+                }
+                if remaining > 0 {
+                    usleep(16_000)
+                }
+            }
+
+            reply(true)
+        }
+    }
 }

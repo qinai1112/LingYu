@@ -84,6 +84,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         workspaceObservers.removeAll()
         WindowCenterManager.shared.cancelSelection()
+        ScrollingCaptureManager.shared.cancelSession()
         MusicManager.shared.destroy()
         ScreenRecorderManager.shared.stopSynchronouslyOnTerminate()
         VideoEditorWindowManager.shared.closeIfOpen()
@@ -108,6 +109,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         InputSourceManager.shared.setScreenLocked(true)
         KvmManager.shared.releaseControlForSystemSleepOrLock()
         WindowCenterManager.shared.cancelSelection()
+        ScrollingCaptureManager.shared.cancelSession()
         if !Defaults[.showOnLockScreen] {
             cleanupWindows()
         } else {
@@ -549,6 +551,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         KeyboardShortcuts.onKeyDown(for: .centerWindowPicker) {
             Task { @MainActor in
                 WindowCenterManager.shared.startWindowSelection()
+            }
+        }
+
+        KeyboardShortcuts.onKeyDown(for: .scrollingScreenshot) {
+            Task { @MainActor in
+                ScrollingCaptureManager.shared.toggleFromShortcut()
             }
         }
 

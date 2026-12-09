@@ -1149,6 +1149,21 @@ final class XPCHelperClient: NSObject {
             return nil
         }
     }
+
+    // MARK: - Scrolling Screenshot Smooth Wheel Pulse
+
+    nonisolated func sendSmoothScrollWheel(screenX: Double, screenY: Double, deltaLines: Int32, moveCursor: Bool) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.sendSmoothScrollWheel(screenX, screenY: screenY, deltaLines: deltaLines, moveCursor: moveCursor) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
 }
 
 extension Notification.Name {

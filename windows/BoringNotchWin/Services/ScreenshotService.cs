@@ -64,12 +64,12 @@ namespace BoringNotchWin.Services
             ItemsChanged?.Invoke();
         }
 
-        public ScreenshotItem? SaveCapturedBitmap(Drawing.Bitmap bitmap)
+        public ScreenshotItem? SaveCapturedBitmap(Drawing.Bitmap bitmap, string filePrefix = "截屏", bool forceCopyToClipboard = false)
         {
             try
             {
                 Directory.CreateDirectory(ScreenshotsDirectory);
-                string baseName = $"截屏 {DateTime.Now:yyyy-MM-dd HH.mm.ss}";
+                string baseName = $"{filePrefix} {DateTime.Now:yyyy-MM-dd HH.mm.ss}";
                 string path = ImageToolsService.MakeUniqueOutputPath(ScreenshotsDirectory, baseName, "png");
                 bitmap.Save(path, DrawingImaging.ImageFormat.Png);
 
@@ -80,12 +80,12 @@ namespace BoringNotchWin.Services
                 EnforceMaxCount();
                 ItemsChanged?.Invoke();
 
-                if (SettingsService.Shared.Current.ScreenshotAutoCopy)
+                if (forceCopyToClipboard || SettingsService.Shared.Current.ScreenshotAutoCopy)
                 {
                     CopyToClipboard(item);
                 }
 
-                StatusToast?.Invoke($"已吸入截屏 ({item.PixelWidth}×{item.PixelHeight})");
+                StatusToast?.Invoke($"已吸入{filePrefix} ({item.PixelWidth}×{item.PixelHeight})");
                 return item;
             }
             catch

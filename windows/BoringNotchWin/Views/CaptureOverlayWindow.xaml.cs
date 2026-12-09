@@ -24,11 +24,15 @@ namespace BoringNotchWin.Views
         public event Action<bool>? CaptureCompleted;
         public event Action<Drawing.Rectangle?>? RegionSelected;
 
-        public CaptureOverlayWindow(bool regionPickOnly = false)
+        public CaptureOverlayWindow(bool regionPickOnly = false, string? customGuideText = null)
         {
             InitializeComponent();
             _regionPickOnly = regionPickOnly;
-            if (_regionPickOnly)
+            if (!string.IsNullOrWhiteSpace(customGuideText))
+            {
+                GuideLabel.Text = customGuideText;
+            }
+            else if (_regionPickOnly)
             {
                 GuideLabel.Text = "拖动框选录屏区域 · 松手立即开始硬件加速录制（右键或 Esc 取消）";
             }

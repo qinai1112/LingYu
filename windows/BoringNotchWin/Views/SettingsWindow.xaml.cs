@@ -93,6 +93,7 @@ namespace BoringNotchWin.Views
             _isLoading = true;
             foreach (string item in GlobalHotkeyService.ToggleNotchPresets) HotkeyToggleCombo.Items.Add(item);
             foreach (string item in GlobalHotkeyService.ScreenshotPresets) HotkeyScreenshotCombo.Items.Add(item);
+            foreach (string item in GlobalHotkeyService.ScrollingScreenshotPresets) HotkeyScrollingScreenshotCombo.Items.Add(item);
             foreach (string item in GlobalHotkeyService.TranslatePresets) HotkeyTranslateCombo.Items.Add(item);
             foreach (string item in GlobalHotkeyService.CenterWindowPresets) HotkeyCenterWindowCombo.Items.Add(item);
             foreach (string item in GlobalHotkeyService.PinWindowPresets) HotkeyPinWindowCombo.Items.Add(item);
@@ -229,6 +230,7 @@ namespace BoringNotchWin.Views
             // Shortcuts
             SelectStringItem(HotkeyToggleCombo, s.HotkeyToggleNotch);
             SelectStringItem(HotkeyScreenshotCombo, s.HotkeyScreenshot);
+            SelectStringItem(HotkeyScrollingScreenshotCombo, s.HotkeyScrollingScreenshot);
             SelectStringItem(HotkeyTranslateCombo, s.HotkeyTranslate);
             SelectStringItem(HotkeyCenterWindowCombo, s.HotkeyCenterWindow);
             SelectStringItem(HotkeyPinWindowCombo, s.HotkeyPinWindow);
@@ -444,6 +446,7 @@ namespace BoringNotchWin.Views
             // Shortcuts
             if (HotkeyToggleCombo.SelectedItem is string hkToggle) s.HotkeyToggleNotch = hkToggle;
             if (HotkeyScreenshotCombo.SelectedItem is string hkShot) s.HotkeyScreenshot = hkShot;
+            if (HotkeyScrollingScreenshotCombo.SelectedItem is string hkScroll) s.HotkeyScrollingScreenshot = hkScroll;
             if (HotkeyTranslateCombo.SelectedItem is string hkTrans) s.HotkeyTranslate = hkTrans;
             if (HotkeyCenterWindowCombo.SelectedItem is string hkCenter) s.HotkeyCenterWindow = hkCenter;
             if (HotkeyPinWindowCombo.SelectedItem is string hkPin) s.HotkeyPinWindow = hkPin;
