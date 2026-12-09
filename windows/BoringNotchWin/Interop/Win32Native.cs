@@ -516,7 +516,6 @@ namespace BoringNotchWin.Interop
         public const int WM_DROPFILES = 0x0233;
         public const int WM_COPYDATA = 0x004A;
         public const int WM_COPYGLOBALDATA = 0x0049;
-        public const int VK_LBUTTON = 0x01;
         private const uint MSGFLT_ALLOW = 1;
 
         [DllImport("user32.dll", SetLastError = true)]
