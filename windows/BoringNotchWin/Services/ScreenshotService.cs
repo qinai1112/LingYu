@@ -18,12 +18,13 @@ namespace BoringNotchWin.Services
     /// </summary>
     public sealed class ScreenshotService
     {
-        public static ScreenshotService Shared { get; } = new ScreenshotService();
-
+        // IMPORTANT: Must be declared BEFORE Shared so LoadSavedScreenshots() in ctor sees initialized HashSet!
         private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
             ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff", ".tif"
         };
+
+        public static ScreenshotService Shared { get; } = new ScreenshotService();
 
         private readonly List<ScreenshotItem> _items = new();
         private readonly List<StickyImageWindow> _pinnedWindows = new();

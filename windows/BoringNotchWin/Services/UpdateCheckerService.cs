@@ -20,16 +20,17 @@ namespace BoringNotchWin.Services
 
     public sealed class UpdateCheckerService
     {
-        public static UpdateCheckerService Shared { get; } = new UpdateCheckerService();
-
         public const string RepoUrl = "https://github.com/qinai1112/LingYu";
         public const string ReleasesPageUrl = "https://github.com/qinai1112/LingYu/releases/latest";
         private const string ReleasesApiUrl = "https://api.github.com/repos/qinai1112/LingYu/releases/latest";
 
+        // IMPORTANT: Must be declared BEFORE Shared so .cctor initializes Http before UpdateCheckerService() runs!
         private static readonly HttpClient Http = new()
         {
             Timeout = TimeSpan.FromSeconds(12)
         };
+
+        public static UpdateCheckerService Shared { get; } = new UpdateCheckerService();
 
         private bool _isChecking;
 
@@ -43,7 +44,7 @@ namespace BoringNotchWin.Services
         private UpdateCheckerService()
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
-            CurrentVersion = v != null ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "4.2.0";
+            CurrentVersion = v != null ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "4.5.0";
             Http.DefaultRequestHeaders.UserAgent.ParseAdd($"LingYu-Windows/{CurrentVersion}");
             Http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         }
