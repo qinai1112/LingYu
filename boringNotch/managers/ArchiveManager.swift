@@ -193,7 +193,7 @@ final class ArchiveManager: ObservableObject {
 
     // MARK: - Static Classification Helper for Smart Auto-Routing
 
-    static func looksLikeArchive(url: URL) -> Bool {
+    nonisolated static func looksLikeArchive(url: URL) -> Bool {
         let lower = url.lastPathComponent.lowercased()
         let compounds = [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz4"]
         if compounds.contains(where: { lower.hasSuffix($0) }) { return true }
@@ -660,7 +660,7 @@ final class ArchiveManager: ObservableObject {
         }
     }
 
-    static func formatBytes(_ bytes: Int64) -> String {
+    nonisolated static func formatBytes(_ bytes: Int64) -> String {
         if bytes <= 0 { return "0 KB" }
         if bytes < 1024 { return "\(bytes) B" }
         let kb = Double(bytes) / 1024.0
