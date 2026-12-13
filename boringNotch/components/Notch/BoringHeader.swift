@@ -126,6 +126,7 @@ struct BoringHeader: View {
                         Button(action: {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()
+                            TimerManager.shared.releaseKeyboardFocus()
                             QuickTransferManager.shared.releaseKeyboardFocus()
                             ArchiveManager.shared.releaseKeyboardFocus()
                             withAnimation(.spring(response: 0.35, dampingFraction: 1.0, blendDuration: 0)) {
@@ -150,6 +151,7 @@ struct BoringHeader: View {
                         Button(action: {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()
+                            TimerManager.shared.releaseKeyboardFocus()
                             QuickTransferManager.shared.releaseKeyboardFocus()
                             ArchiveManager.shared.releaseKeyboardFocus()
                             coordinator.toggleMediaDeck()
@@ -177,6 +179,7 @@ struct BoringHeader: View {
                         Button(action: {
                             TranslationManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             CalculatorManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
+                            TimerManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             QuickTransferManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             ArchiveManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             withAnimation(.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)) {

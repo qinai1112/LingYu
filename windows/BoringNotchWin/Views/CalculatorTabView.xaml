@@ -9,24 +9,49 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Mac-style Segmented Mode Pill Container + Paste Action -->
+        <!-- Row 0: Mac-style Permanent Segmented Mode Pill Container + Contextual Right Actions -->
         <Grid Grid.Row="0">
             <Border HorizontalAlignment="Left" Background="#10FFFFFF" CornerRadius="10" Padding="2" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal">
-                    <Button x:Name="ModeExprBtn" Content="表达式计算" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Click="OnModeExprClick"/>
-                    <Button x:Name="ModeUnitBtn" Content="单位 / 汇率 / 网速" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnModeUnitClick"/>
-                    <Button x:Name="ModeBaseBtn" Content="进制换算" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnModeBaseClick"/>
-                    <Button x:Name="ModeWordBtn" Content="字数统计" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnModeWordClick"/>
+                    <Button x:Name="ModeExprBtn" Content="表达式" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Click="OnModeExprClick"/>
+                    <Button x:Name="ModeUnitBtn" Content="单位换算" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Margin="1,0,0,0" Click="OnModeUnitClick"/>
+                    <Button x:Name="ModeBaseBtn" Content="进制" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Margin="1,0,0,0" Click="OnModeBaseClick"/>
+                    <Button x:Name="ModeWordBtn" Content="字数" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Margin="1,0,0,0" Click="OnModeWordClick"/>
+                    <Button x:Name="ModeTimerBtn" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Margin="1,0,0,0" Click="OnModeTimerClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource IconTimer}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" Stretch="Uniform" Width="10" Height="10" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="计时器" VerticalAlignment="Center"/>
+                            <Ellipse x:Name="ModeTimerLiveDot" Width="5" Height="5" Fill="#FF38BDF8" Margin="3.5,0,0,0"
+                                     VerticalAlignment="Center" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Border>
 
-            <Button HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource NotchPillButton}"
+            <Button x:Name="PasteExprBtn" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource NotchPillButton}"
                     Padding="8,0" Height="22" FontSize="10" Click="OnPasteExprClick" ToolTip="粘贴剪贴板内容并立即计算">
                 <StackPanel Orientation="Horizontal">
                     <Path Data="{StaticResource IconClipboard}" Fill="#D8FFFFFF" Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                     <TextBlock Text="粘贴" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
+
+            <StackPanel x:Name="TimerTopControls" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Visibility="Collapsed">
+                <Button x:Name="TimerOtherBadgeBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5"
+                        Margin="0,0,6,0" Visibility="Collapsed" Click="OnTimerOtherBadgeClick" ToolTip="点击切换到后台运行中的另一个计时器">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="TimerOtherBadgeDot" Width="5" Height="5" Fill="#FF34D399" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TimerOtherBadgeText" Text="" FontFamily="Cascadia Mono, Consolas" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Border Background="#10FFFFFF" CornerRadius="10" Padding="2" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="TimerModeCountdownBtn" Content="倒计时" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Click="OnTimerModeCountdownClick"/>
+                        <Button x:Name="TimerModeStopwatchBtn" Content="秒表" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnTimerModeStopwatchClick"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
         </Grid>
 
         <!-- Panel 1: Expression Calculator (Mac Dual-Column Rounded Cards) -->
@@ -188,6 +213,186 @@
                     <TextBlock x:Name="WordCjkText" Text="中文字数：0" FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#FF4ADE80" Margin="0,2"/>
                     <TextBlock x:Name="WordCountText" Text="词数 / 行数：0 / 0" FontFamily="{StaticResource NotchFont}" FontSize="10.5" Foreground="{StaticResource NotchTextSecondaryBrush}" Margin="0,2"/>
                 </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Panel 5: Dual-Mode Timer (Countdown + Independent Stopwatch, 1:1 macOS TimerContentView) -->
+        <Grid x:Name="TimerPanel" Grid.Row="2" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="248"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Card: 60fps Liquid Progress Ring + Rolling Monospaced Digits + Tactile Controls -->
+            <Border x:Name="TimerLeftCard" Grid.Column="0" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="12,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="92"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Liquid Progress Ring -->
+                    <Grid x:Name="TimerRingHost" Grid.Column="0" Width="84" Height="84" VerticalAlignment="Center" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <ScaleTransform x:Name="TimerRingScale" ScaleX="1" ScaleY="1"/>
+                        </Grid.RenderTransform>
+
+                        <!-- Heartbeat Halo for Last 10s / Completed -->
+                        <Ellipse x:Name="TimerRingHalo" Width="84" Height="84" Stroke="#FFEF4444" StrokeThickness="7" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                            <Ellipse.RenderTransform>
+                                <ScaleTransform x:Name="TimerRingHaloScale" ScaleX="1" ScaleY="1"/>
+                            </Ellipse.RenderTransform>
+                            <Ellipse.Effect>
+                                <BlurEffect Radius="8"/>
+                            </Ellipse.Effect>
+                        </Ellipse>
+
+                        <Canvas Width="84" Height="84">
+                            <Ellipse Width="74" Height="74" Canvas.Left="5" Canvas.Top="5" Stroke="#1CFFFFFF" StrokeThickness="5.5"/>
+                            <Path x:Name="TimerRingArc" Stroke="#FF38BDF8" StrokeThickness="5.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <Ellipse x:Name="TimerRingTipDot" Width="7.5" Height="7.5" Fill="White" Visibility="Collapsed">
+                                <Ellipse.Effect>
+                                    <DropShadowEffect x:Name="TimerRingTipGlow" Color="#FF38BDF8" BlurRadius="7" ShadowDepth="0" Opacity="0.9"/>
+                                </Ellipse.Effect>
+                            </Ellipse>
+                        </Canvas>
+
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <Path x:Name="TimerRingIcon" Data="{StaticResource IconTimer}" Stroke="#FF38BDF8" StrokeThickness="1.9"
+                                  Stretch="Uniform" Width="16" Height="16" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TimerRingBadgeText" Text="就绪" FontFamily="{StaticResource NotchFont}" FontSize="9.5"
+                                       Foreground="#B0FFFFFF" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Right of Ring: Status, Rolling Digits, Action Buttons -->
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse x:Name="TimerStatusDot" Width="5.5" Height="5.5" Fill="#48FFFFFF" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TimerSubtitleText" Text="总计 05:00" FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                                       Foreground="#A6FFFFFF" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+
+                        <Grid Margin="0,3,0,6" ClipToBounds="True">
+                            <TextBlock x:Name="TimerBigDigits" Text="05:00" FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                                       FontSize="26" FontWeight="Bold" Foreground="White" VerticalAlignment="Center">
+                                <TextBlock.RenderTransform>
+                                    <TranslateTransform x:Name="TimerDigitsTranslate" Y="0"/>
+                                </TextBlock.RenderTransform>
+                            </TextBlock>
+                        </Grid>
+
+                        <!-- Normal / Active Action Row -->
+                        <StackPanel x:Name="TimerNormalActions" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="TimerPrimaryBtn" Style="{StaticResource NotchPillButton}" Height="25" Padding="11,0"
+                                    Background="#FF38BDF8" Foreground="Black" FontWeight="SemiBold" Click="OnTimerPrimaryClick">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path x:Name="TimerPrimaryIcon" Data="{StaticResource IconPlay}" Fill="Black" Stretch="Uniform"
+                                          Width="9" Height="9" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TimerPrimaryLabel" Text="开始" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TimerSecondaryBtn" Style="{StaticResource NotchPillButton}" Height="25" Padding="9,0" Margin="6,0,0,0"
+                                    FontSize="10.5" Click="OnTimerSecondaryClick" ToolTip="倒计时延长 1 分钟 / 秒表计次">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path x:Name="TimerSecondaryIcon" Data="{StaticResource IconFlag}" Stroke="#E8FFFFFF" StrokeThickness="1.8"
+                                          Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="TimerSecondaryLabel" Text="+1分" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TimerResetBtn" Style="{StaticResource NotchCircleButton}" Width="25" Height="25" Margin="6,0,0,0"
+                                    Click="OnTimerResetClick" ToolTip="重置">
+                                <Path Data="{StaticResource IconRefresh}" Stroke="#E8FFFFFF" StrokeThickness="1.9" Stretch="Uniform" Width="11" Height="11"/>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Completed Alarm Action Row -->
+                        <StackPanel x:Name="TimerCompletedActions" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Button Style="{StaticResource NotchPillButton}" Height="25" Padding="12,0" Background="#D822C55E"
+                                    Foreground="White" FontWeight="SemiBold" Click="OnTimerDismissClick">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Data="{StaticResource IconCheck}" Stroke="White" StrokeThickness="2.2" Stretch="Uniform"
+                                          Width="10" Height="10" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="关闭" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource NotchPillButton}" Height="25" Padding="10,0" Margin="6,0,0,0"
+                                    Background="#24FFFFFF" Foreground="White" FontWeight="SemiBold" Click="OnTimerExtendClick" ToolTip="延长 1 分钟并继续倒计时">
+                                <TextBlock Text="+1分" VerticalAlignment="Center"/>
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Right Card: Countdown Presets + Custom Input / Stopwatch Lap List -->
+            <Border Grid.Column="2" Background="#0FFFFFFF" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" Padding="9,8">
+                <Grid>
+                    <!-- Countdown Right Pane -->
+                    <Grid x:Name="TimerCountdownRightPane">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="6"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <UniformGrid x:Name="TimerPresetsGrid" Grid.Row="0" Columns="3" Rows="2"/>
+
+                        <Grid Grid.Row="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="6"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBox x:Name="TimerHourInput" Grid.Column="0" Style="{StaticResource NotchTextBox}" Height="24" Text="0"
+                                     HorizontalContentAlignment="Center" Padding="2,0" FontFamily="Cascadia Mono, Consolas" FontSize="11"
+                                     MaxLength="2" GotKeyboardFocus="OnInputFocus" KeyDown="OnTimerCustomKeyDown" ToolTip="小时 (0-23)"/>
+                            <TextBlock Grid.Column="1" Text=":" Foreground="#75FFFFFF" FontWeight="Bold" VerticalAlignment="Center" Margin="3,0"/>
+                            <TextBox x:Name="TimerMinInput" Grid.Column="2" Style="{StaticResource NotchTextBox}" Height="24" Text="5"
+                                     HorizontalContentAlignment="Center" Padding="2,0" FontFamily="Cascadia Mono, Consolas" FontSize="11"
+                                     MaxLength="2" GotKeyboardFocus="OnInputFocus" KeyDown="OnTimerCustomKeyDown" ToolTip="分钟 (0-59)"/>
+                            <TextBlock Grid.Column="3" Text=":" Foreground="#75FFFFFF" FontWeight="Bold" VerticalAlignment="Center" Margin="3,0"/>
+                            <TextBox x:Name="TimerSecInput" Grid.Column="4" Style="{StaticResource NotchTextBox}" Height="24" Text="0"
+                                     HorizontalContentAlignment="Center" Padding="2,0" FontFamily="Cascadia Mono, Consolas" FontSize="11"
+                                     MaxLength="2" GotKeyboardFocus="OnInputFocus" KeyDown="OnTimerCustomKeyDown" ToolTip="秒 (0-59)"/>
+                            <Button Grid.Column="6" Style="{StaticResource NotchPillButton}" Height="24" Padding="9,0" FontSize="10"
+                                    FontWeight="SemiBold" Background="#24FFFFFF" Content="设好" Click="OnTimerApplyCustomClick" ToolTip="应用自定义时长"/>
+                        </Grid>
+                    </Grid>
+
+                    <!-- Stopwatch Laps Right Pane -->
+                    <Grid x:Name="TimerStopwatchRightPane" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="4"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+                            <TextBlock Text="计次记录" FontFamily="{StaticResource NotchFont}" FontSize="10" FontWeight="SemiBold" Foreground="#A0FFFFFF"/>
+                            <TextBlock x:Name="TimerLapCountText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="9.5" Foreground="#7AFFFFFF" HorizontalAlignment="Right"/>
+                        </Grid>
+
+                        <StackPanel x:Name="TimerLapEmptyHint" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <Path Data="{StaticResource IconFlag}" Stroke="#48FFFFFF" StrokeThickness="1.7" Stretch="Uniform" Width="15" Height="15" HorizontalAlignment="Center"/>
+                            <TextBlock Text="开始后点「计次」记录分段" FontFamily="{StaticResource NotchFont}" FontSize="10.5" Foreground="#6CFFFFFF" Margin="0,4,0,0"/>
+                        </StackPanel>
+
+                        <ScrollViewer x:Name="TimerLapScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                            <StackPanel x:Name="TimerLapsPanel"/>
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
             </Border>
         </Grid>
     </Grid>

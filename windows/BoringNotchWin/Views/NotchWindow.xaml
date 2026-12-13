@@ -49,12 +49,21 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
-                        <!-- Left: Mini Album Art (when playing) OR Status Dot -->
+                        <!-- Left: Mini Album Art (when playing) OR Standalone Mini Timer Ring OR Status Dot -->
                         <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
                             <Ellipse x:Name="ClosedStatusDot" Width="7" Height="7" Fill="{DynamicResource NotchAccentBrush}"/>
                             <Border x:Name="ClosedArtHost" Width="19" Height="19" CornerRadius="5" ClipToBounds="True" Visibility="Collapsed">
                                 <Image x:Name="ClosedAlbumArt" Stretch="UniformToFill"/>
                             </Border>
+                            <Grid x:Name="ClosedTimerLeftHost" Width="18" Height="18" Visibility="Collapsed">
+                                <Ellipse x:Name="ClosedTimerLeftHalo" Width="18" Height="18" Fill="#30EF4444" Opacity="0"/>
+                                <Canvas Width="18" Height="18">
+                                    <Ellipse Width="15" Height="15" Canvas.Left="1.5" Canvas.Top="1.5" Stroke="#34FFFFFF" StrokeThickness="2"/>
+                                    <Path x:Name="ClosedTimerLeftArc" Stroke="#FF38BDF8" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Canvas>
+                                <Path x:Name="ClosedTimerLeftIcon" Data="{StaticResource IconTimer}" Stroke="#FF38BDF8" StrokeThickness="1.8"
+                                      Stretch="Uniform" Width="7.5" Height="7.5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
                         </Grid>
 
                         <TextBlock x:Name="ClosedBannerText" Grid.Column="1" Text=""
@@ -78,6 +87,34 @@
                                     Visibility="Collapsed" Click="OnClosedKvmBtnClick" ToolTip="点击归还或释放跨机键鼠控制（也可连按 3 次 Esc）">
                                 <TextBlock x:Name="ClosedKvmBtnText" Text="归还" VerticalAlignment="Center"/>
                             </Button>
+
+                            <!-- Music + Timer Dual Coexistence Right Capsule -->
+                            <Border x:Name="ClosedTimerCoexistChip" CornerRadius="10" Height="21" Padding="6,0" Margin="8,0,0,0"
+                                    Background="#18FFFFFF" Cursor="Hand" Visibility="Collapsed"
+                                    MouseLeftButtonUp="OnClosedTimerCoexistClick" ToolTip="点击直达计时器">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Grid Width="15" Height="15" Margin="0,0,4,0" VerticalAlignment="Center">
+                                        <Ellipse x:Name="ClosedTimerMiniHalo" Width="15" Height="15" Fill="#35EF4444" Opacity="0"/>
+                                        <Canvas Width="15" Height="15">
+                                            <Ellipse Width="12.5" Height="12.5" Canvas.Left="1.25" Canvas.Top="1.25" Stroke="#34FFFFFF" StrokeThickness="1.8"/>
+                                            <Path x:Name="ClosedTimerMiniArc" Stroke="#FF38BDF8" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        </Canvas>
+                                        <Path x:Name="ClosedTimerMiniIcon" Data="{StaticResource IconTimer}" Stroke="#FF38BDF8" StrokeThickness="1.7"
+                                              Stretch="Uniform" Width="6.5" Height="6.5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <TextBlock x:Name="ClosedTimerCoexistText" Text="05:00" FontFamily="Cascadia Mono, Consolas"
+                                               FontSize="10.5" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Countdown Completed Quick Actions -->
+                            <Button x:Name="ClosedTimerExtendBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5"
+                                    Margin="6,0,0,0" Background="#2CFFFFFF" Foreground="White" FontWeight="SemiBold"
+                                    Visibility="Collapsed" Click="OnClosedTimerExtendClick" Content="+1分" ToolTip="倒计时延长 1 分钟"/>
+
+                            <Button x:Name="ClosedTimerDismissBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7.5,0" FontSize="9.5"
+                                    Margin="4,0,0,0" Background="#D422C55E" Foreground="White" FontWeight="SemiBold"
+                                    Visibility="Collapsed" Click="OnClosedTimerDismissClick" Content="关闭" ToolTip="关闭倒计时提醒"/>
 
                             <Path x:Name="ClosedRightBadge"
                                   Data="{StaticResource IconMusicNote}"
@@ -154,6 +191,8 @@
                                           StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                           Stretch="Uniform" Width="10.5" Height="10.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="计算" VerticalAlignment="Center"/>
+                                    <Ellipse x:Name="CalcTimerLiveDot" Width="5" Height="5" Fill="#FF38BDF8" Margin="3.5,0,0,0"
+                                             VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
 

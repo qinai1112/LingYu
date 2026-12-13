@@ -31,6 +31,7 @@ namespace BoringNotchWin.Views
         private readonly DispatcherTimer _fullscreenTimer;
         private readonly DispatcherTimer _toastTimer;
         private readonly DispatcherTimer _imeFlashTimer;
+        private readonly DispatcherTimer _closedTimerTick;
 
         private IntPtr _hwnd;
         private HwndSource? _hwndSource;
@@ -142,6 +143,17 @@ namespace BoringNotchWin.Views
                 UpdateClosedBanner();
             };
 
+            _closedTimerTick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            _closedTimerTick.Tick += (_, _) =>
+            {
+                if (_isExpanded || !TimerService.Shared.HasActiveTimer)
+                {
+                    _closedTimerTick.Stop();
+                    return;
+                }
+                UpdateClosedBanner();
+            };
+
             SourceInitialized += OnSourceInitialized;
             Loaded += OnLoaded;
             Closed += OnWindowClosed;
@@ -173,6 +185,7 @@ namespace BoringNotchWin.Views
             WindowCenterService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowClosedToast(msg));
             ArchiveService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateClosedBanner);
             ConverterService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateClosedBanner);
+            TimerService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
             InputSourceService.Shared.NotchBadgeFlashed += lang => Dispatcher.BeginInvoke(() => FlashImeBadgeInNotch(lang));
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplySettingsFromCurrent);
         }
@@ -267,6 +280,7 @@ namespace BoringNotchWin.Views
             _hoverCloseTimer.Stop();
             _toastTimer.Stop();
             _imeFlashTimer.Stop();
+            _closedTimerTick.Stop();
 
             if (_ddcBridgeChangedHandler != null)
             {
@@ -342,6 +356,9 @@ namespace BoringNotchWin.Views
         internal async Task SmokeTestMediaDeckAsync()
         {
             SetExpanded(true);
+            SelectTab(NotchTab.Calculator);
+            CalculatorView.SwitchToTimerSubMode();
+            UpdateLayout();
             SelectTab(NotchTab.MediaDeck);
             UpdateLayout();
             await MediaDeckView.RefreshAllAsync();
@@ -672,7 +689,8 @@ namespace BoringNotchWin.Views
 
             bool recActive = ScreenRecorderService.Shared.IsRecording || ScreenRecorderService.Shared.IsFinalizing;
             bool taskActive = ArchiveService.Shared.ShouldShowClosedBanner || ConverterService.Shared.Phase == ConverterPhase.Converting;
-            bool peek = SettingsService.Shared.Current.PeekModeEnabled && string.IsNullOrEmpty(_activeToastMessage) && !recActive && !taskActive;
+            bool timerUrgent = TimerService.Shared.IsCountdownCompleted || TimerService.Shared.IsCountdownCritical();
+            bool peek = SettingsService.Shared.Current.PeekModeEnabled && string.IsNullOrEmpty(_activeToastMessage) && !recActive && !taskActive && !timerUrgent;
             PeekBar.Visibility = peek ? Visibility.Visible : Visibility.Collapsed;
             ClosedPillContent.Visibility = peek ? Visibility.Collapsed : Visibility.Visible;
 
@@ -680,6 +698,7 @@ namespace BoringNotchWin.Views
             double targetW = peek ? PeekWidth : ComputeCollapsedPillWidth();
             double targetH = peek ? PeekHeight : pillH;
             AnimateIslandSize(targetW, targetH, peek ? 4 : Math.Min(18, pillH / 2.0));
+            UpdateClosedTimerLoop();
         }
 
         private double ComputeCollapsedPillWidth()
@@ -687,15 +706,33 @@ namespace BoringNotchWin.Views
             if (ScreenRecorderService.Shared.IsRecording || ScreenRecorderService.Shared.IsFinalizing) return 268;
             if (ArchiveService.Shared.ShouldShowClosedBanner || ConverterService.Shared.Phase == ConverterPhase.Converting)
                 return Math.Max(CollapsedPillWidth, 290);
+            if (TimerService.Shared.IsCountdownCompleted) return 304;
             double lyricsW = GetCollapsedLyricsWidth();
             if (!string.IsNullOrEmpty(_activeToastMessage)) return Math.Max(320, lyricsW);
             var track = MusicService.Shared.CurrentTrack;
             var s = SettingsService.Shared.Current;
-            if (track.HasTrack && track.IsPlaying && s.EnableLyrics && s.ShowClosedLyrics)
+            bool musicPlaying = track.HasTrack && track.IsPlaying;
+            bool timerActive = TimerService.Shared.HasActiveTimer;
+            if (musicPlaying)
             {
-                return lyricsW;
+                double baseW = (s.EnableLyrics && s.ShowClosedLyrics) ? lyricsW : CollapsedPillWidth;
+                return timerActive ? Math.Min(540, baseW + 86) : baseW;
             }
+            if (timerActive) return 236;
             return CollapsedPillWidth;
+        }
+
+        private void UpdateClosedTimerLoop()
+        {
+            bool shouldTick = !_isExpanded && TimerService.Shared.HasRunningTimer;
+            if (shouldTick)
+            {
+                if (!_closedTimerTick.IsEnabled) _closedTimerTick.Start();
+            }
+            else
+            {
+                if (_closedTimerTick.IsEnabled) _closedTimerTick.Stop();
+            }
         }
 
         public void SetExpanded(bool expand)
@@ -707,6 +744,7 @@ namespace BoringNotchWin.Views
 
             if (expand)
             {
+                _closedTimerTick.Stop();
                 CollapsedHost.Visibility = Visibility.Collapsed;
                 ExpandedHost.Visibility = Visibility.Visible;
                 UpdateIndicators();
@@ -881,6 +919,11 @@ namespace BoringNotchWin.Views
         {
             TransferLiveDot.Visibility = LanTransferService.Shared.IsRunning ? Visibility.Visible : Visibility.Collapsed;
             CaptureRecLiveDot.Visibility = ScreenRecorderService.Shared.IsRecording ? Visibility.Visible : Visibility.Collapsed;
+            CalcTimerLiveDot.Visibility = TimerService.Shared.HasActiveTimer ? Visibility.Visible : Visibility.Collapsed;
+            if (TimerService.Shared.HasActiveTimer)
+            {
+                CalcTimerLiveDot.Fill = new SolidColorBrush(TimerService.Shared.GetTabIndicatorColor());
+            }
             var disp = DisplayControlService.Shared.GetStateSnapshot();
             MediaDeckActiveDot.Visibility = (disp.NightModeEnabled || disp.KeepAwakeEnabled) ? Visibility.Visible : Visibility.Collapsed;
 
@@ -925,11 +968,64 @@ namespace BoringNotchWin.Views
             UpdateClosedBanner();
         }
 
+        private void HideClosedTimerElements()
+        {
+            ClosedTimerLeftHost.Visibility = Visibility.Collapsed;
+            ClosedTimerCoexistChip.Visibility = Visibility.Collapsed;
+            ClosedTimerExtendBtn.Visibility = Visibility.Collapsed;
+            ClosedTimerDismissBtn.Visibility = Visibility.Collapsed;
+        }
+
+        private void RenderClosedTimerMiniRing(bool leftHost, LingYuTimerMode mode, DateTimeOffset now)
+        {
+            var svc = TimerService.Shared;
+            bool isSw = mode == LingYuTimerMode.Stopwatch;
+            var accent = svc.GetSemanticAccentColor(mode, now);
+            var accentBrush = new SolidColorBrush(accent);
+            bool isCompleted = !isSw && svc.IsCountdownCompleted;
+            bool isCritical = !isSw && svc.IsCountdownCritical(now);
+            double progress = isSw ? svc.GetStopwatchRingProgress(now) : svc.GetCountdownProgress(now);
+
+            double wave = (isCritical || isCompleted)
+                ? 0.5 + 0.5 * Math.Sin(now.ToUnixTimeMilliseconds() / 1000.0 * Math.PI * 2.0)
+                : 0;
+
+            if (leftHost)
+            {
+                ClosedTimerLeftArc.Stroke = accentBrush;
+                ClosedTimerLeftIcon.Stroke = accentBrush;
+                ClosedTimerLeftIcon.Data = (Geometry)FindResource(isSw ? "IconClock" : "IconTimer");
+                ClosedTimerLeftArc.Data = isSw
+                    ? (progress > 0.002 ? CalculatorTabView.BuildArcGeometry(9, 9, 7.5, Math.Max(0, progress - 0.30), progress) : null)
+                    : CalculatorTabView.BuildArcGeometry(9, 9, 7.5, 0, isCompleted ? 0.9999 : Math.Max(0.02, progress));
+                ClosedTimerLeftHalo.Fill = new SolidColorBrush(Color.FromArgb(80, accent.R, accent.G, accent.B));
+                ClosedTimerLeftHalo.Opacity = (isCritical || isCompleted) ? (0.15 + 0.65 * wave) : 0;
+            }
+            else
+            {
+                ClosedTimerMiniArc.Stroke = accentBrush;
+                ClosedTimerMiniIcon.Stroke = accentBrush;
+                ClosedTimerMiniIcon.Data = (Geometry)FindResource(isSw ? "IconClock" : "IconTimer");
+                ClosedTimerMiniArc.Data = isSw
+                    ? (progress > 0.002 ? CalculatorTabView.BuildArcGeometry(7.5, 7.5, 6.25, Math.Max(0, progress - 0.30), progress) : null)
+                    : CalculatorTabView.BuildArcGeometry(7.5, 7.5, 6.25, 0, Math.Max(0.02, progress));
+                ClosedTimerMiniHalo.Fill = new SolidColorBrush(Color.FromArgb(90, accent.R, accent.G, accent.B));
+                ClosedTimerMiniHalo.Opacity = isCritical ? (0.15 + 0.65 * wave) : 0;
+                ClosedTimerCoexistChip.Background = new SolidColorBrush(isCritical
+                    ? Color.FromArgb((byte)(42 + 28 * wave), accent.R, accent.G, accent.B)
+                    : Color.FromArgb(24, 255, 255, 255));
+                ClosedTimerCoexistText.Foreground = isCritical ? accentBrush : Brushes.White;
+                ClosedTimerCoexistText.Text = svc.GetClosedDisplayText(now);
+            }
+        }
+
         private void UpdateClosedBanner()
         {
             double pillH = GetCollapsedPillHeight();
             double radius = Math.Min(18, pillH / 2.0);
             var accent = ResolveAccentColor();
+            HideClosedTimerElements();
+            ClosedBannerText.Foreground = Brushes.White;
 
             var rec = ScreenRecorderService.Shared;
             if (rec.IsRecording || rec.IsFinalizing)
@@ -998,6 +1094,23 @@ namespace BoringNotchWin.Views
                 return;
             }
 
+            var timer = TimerService.Shared;
+            var nowUtc = DateTimeOffset.UtcNow;
+            if (timer.IsCountdownCompleted)
+            {
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Collapsed;
+                ClosedTimerLeftHost.Visibility = Visibility.Visible;
+                RenderClosedTimerMiniRing(leftHost: true, LingYuTimerMode.Countdown, nowUtc);
+                ClosedBannerText.Text = "倒计时结束 · 时间到";
+                ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                ClosedTimerExtendBtn.Visibility = Visibility.Visible;
+                ClosedTimerDismissBtn.Visibility = Visibility.Visible;
+                if (!_isExpanded) ApplyCollapsedAppearance();
+                return;
+            }
+
             if (!string.IsNullOrEmpty(_activeToastMessage))
             {
                 ClosedArtHost.Visibility = Visibility.Collapsed;
@@ -1053,11 +1166,50 @@ namespace BoringNotchWin.Views
                 }
 
                 ClosedBannerText.Text = bannerText;
-                ClosedRightBadge.Visibility = Visibility.Visible;
-                if (!_isExpanded && !s.PeekModeEnabled)
+
+                // Music + Timer Dual Coexistence on right side
+                if (timer.HasActiveTimer)
                 {
-                    AnimateIslandSize(ComputeCollapsedPillWidth(), pillH, radius);
+                    var mode = timer.GetPrimaryClosedMode(nowUtc);
+                    ClosedRightBadge.Visibility = Visibility.Collapsed;
+                    ClosedTimerCoexistChip.Visibility = Visibility.Visible;
+                    RenderClosedTimerMiniRing(leftHost: false, mode, nowUtc);
                 }
+                else
+                {
+                    ClosedRightBadge.Visibility = Visibility.Visible;
+                }
+
+                if (!_isExpanded && (!s.PeekModeEnabled || timer.IsCountdownCritical(nowUtc)))
+                {
+                    ApplyCollapsedAppearance();
+                }
+                UpdateClosedTimerLoop();
+                return;
+            }
+
+            // Standalone Timer in Closed Pill (when no music is playing)
+            if (timer.HasActiveTimer)
+            {
+                var mode = timer.GetPrimaryClosedMode(nowUtc);
+                bool isSw = mode == LingYuTimerMode.Stopwatch;
+                bool isCrit = !isSw && timer.IsCountdownCritical(nowUtc);
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Collapsed;
+                ClosedTimerLeftHost.Visibility = Visibility.Visible;
+                RenderClosedTimerMiniRing(leftHost: true, mode, nowUtc);
+                string label = isSw ? "秒表" : (timer.IsCountdownPaused ? "已暂停" : "倒计时");
+                ClosedBannerText.Text = $"{label}  {timer.GetClosedDisplayText(nowUtc)}";
+                if (isCrit)
+                {
+                    ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                }
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                if (!_isExpanded && (!s.PeekModeEnabled || isCrit))
+                {
+                    ApplyCollapsedAppearance();
+                }
+                UpdateClosedTimerLoop();
                 return;
             }
 
@@ -1071,6 +1223,7 @@ namespace BoringNotchWin.Views
             {
                 AnimateIslandSize(CollapsedPillWidth, pillH, radius);
             }
+            UpdateClosedTimerLoop();
         }
 
         private void SelectTab(NotchTab tab)
@@ -1172,6 +1325,12 @@ namespace BoringNotchWin.Views
                 {
                     ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Convert;
                     SelectTab(NotchTab.Convert);
+                }
+                else if (TimerService.Shared.IsCountdownCompleted ||
+                         (TimerService.Shared.HasActiveTimer && !(MusicService.Shared.CurrentTrack.HasTrack && MusicService.Shared.CurrentTrack.IsPlaying)))
+                {
+                    SelectTab(NotchTab.Calculator);
+                    CalculatorView.SwitchToTimerSubMode();
                 }
                 SetExpanded(true);
             }
@@ -1408,6 +1567,26 @@ namespace BoringNotchWin.Views
         {
             e.Handled = true;
             KvmService.Shared.ReleaseControlOnly();
+        }
+
+        private void OnClosedTimerCoexistClick(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            SelectTab(NotchTab.Calculator);
+            CalculatorView.SwitchToTimerSubMode();
+            SetExpanded(true);
+        }
+
+        private void OnClosedTimerExtendClick(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            TimerService.Shared.ExtendCountdown(60);
+        }
+
+        private void OnClosedTimerDismissClick(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            TimerService.Shared.DismissCompletedCountdown();
         }
 
         private void OnCollapseClick(object sender, RoutedEventArgs e) => SetExpanded(false);

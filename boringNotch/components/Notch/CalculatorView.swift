@@ -12,11 +12,13 @@ import SwiftUI
 struct CalculatorView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var manager = CalculatorManager.shared
+    @ObservedObject var timerManager = TimerManager.shared
 
     @State private var copiedMain: Bool = false
     @State private var copiedSecondaryID: UUID? = nil
-    @State private var showHistory: Bool = false
     @State private var copiedHistoryID: UUID? = nil
+    @Namespace private var subTabNamespace
+    @Namespace private var timerModeNamespace
 
     private let quickSamples: [(label: String, expr: String)] = [
         ("打折", "2999 - 15%"),
@@ -29,17 +31,22 @@ struct CalculatorView: View {
         VStack(spacing: 6) {
             topBar
 
-            if showHistory {
-                historyPane
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.opacity)
-            } else {
+            switch manager.activeSubTab {
+            case .calculate:
                 HStack(spacing: 8) {
                     inputPane
                     resultPane
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
+            case .history:
+                historyPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            case .timer:
+                TimerContentView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
             }
         }
         .padding(.horizontal, 4)
@@ -47,96 +54,88 @@ struct CalculatorView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDisappear {
             manager.releaseKeyboardFocus()
+            timerManager.releaseKeyboardFocus()
         }
     }
 
-    // MARK: - Top Bar
+    // MARK: - Top Bar (Permanent Segmented Switcher: 计算 | 历史 | 计时器)
 
     private var topBar: some View {
         HStack(spacing: 6) {
-            // Category badge
-            HStack(spacing: 4) {
-                Image(systemName: categoryIcon)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color.effectiveAccent)
-                Text(manager.output?.category ?? "极速计算 · 换算")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.white.opacity(0.11)))
-
-            // History toggle button
-            Button {
-                if !showHistory {
-                    manager.releaseKeyboardFocus()
-                }
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    showHistory.toggle()
-                }
-            } label: {
-                HStack(spacing: 3.5) {
-                    Image(systemName: showHistory ? "arrow.uturn.backward" : "clock.arrow.circlepath")
-                        .font(.system(size: 9.5, weight: .semibold))
-                    Text(showHistory ? "返回计算" : (manager.history.isEmpty ? "历史" : "历史 \(manager.history.count)"))
-                        .font(.system(size: 10.5, weight: .medium))
-                }
-                .foregroundStyle(showHistory ? Color.effectiveAccent : .white.opacity(0.85))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(
-                    Capsule()
-                        .fill(showHistory ? Color.effectiveAccent.opacity(0.18) : Color.white.opacity(0.08))
-                )
-            }
-            .buttonStyle(.plain)
-            .help(showHistory ? "返回计算器" : "查看最近 15 条计算历史")
-
-            // Quick sample chips when input is empty
-            if !showHistory && manager.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                HStack(spacing: 4) {
-                    ForEach(quickSamples, id: \.expr) { sample in
-                        Button {
-                            manager.inputText = sample.expr
-                        } label: {
-                            Text(sample.label)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.gray)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2.5)
-                                .background(Capsule().fill(Color.white.opacity(0.06)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("试试：\(sample.expr)")
-                    }
-                }
-            }
-
-            Spacer()
-
-            if showHistory {
-                if !manager.history.isEmpty {
+            // Permanent 3-way sub-tab switcher (never hidden)
+            HStack(spacing: 2) {
+                ForEach(CalculatorSubTab.allCases, id: \.self) { subTab in
+                    let isSelected = (manager.activeSubTab == subTab)
                     Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            manager.clearHistory()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            manager.activeSubTab = subTab
                         }
                     } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 9.5, weight: .medium))
-                            Text("清空历史")
-                                .font(.system(size: 10.5, weight: .medium))
+                        HStack(spacing: 3.5) {
+                            Image(systemName: subTab.icon)
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(subTab == .history && !manager.history.isEmpty ? "历史 \(manager.history.count)" : subTab.title)
+                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                            if subTab == .timer && timerManager.hasActiveTimer {
+                                Circle()
+                                    .fill(timerManager.tabIndicatorColor)
+                                    .frame(width: 5, height: 5)
+                            }
                         }
-                        .foregroundStyle(.red.opacity(0.85))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.red.opacity(0.14)))
+                        .foregroundStyle(isSelected ? .white : .white.opacity(0.65))
+                        .padding(.horizontal, 8)
+                        .frame(height: 20)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.18))
+                                    .matchedGeometryEffect(id: "calcSubTabPill", in: subTabNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help("清空全部计算历史")
                 }
-            } else {
+            }
+            .padding(2)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+
+            // Contextual middle / right controls per sub-tab
+            switch manager.activeSubTab {
+            case .calculate:
+                if manager.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(quickSamples, id: \.expr) { sample in
+                            Button {
+                                manager.inputText = sample.expr
+                            } label: {
+                                Text(sample.label)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.gray)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .background(Capsule().fill(Color.white.opacity(0.06)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("试试：\(sample.expr)")
+                        }
+                    }
+                } else if let cat = manager.output?.category {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: categoryIcon)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Color.effectiveAccent)
+                        Text(cat)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                }
+
+                Spacer(minLength: 4)
+
                 if manager.wantsKeyboardFocus {
                     Button {
                         manager.releaseKeyboardFocus(reactivateFrontmostApp: true)
@@ -198,9 +197,105 @@ struct CalculatorView: View {
                     .buttonStyle(.plain)
                     .help("清空")
                 }
+
+            case .history:
+                Spacer(minLength: 4)
+                if !manager.history.isEmpty {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            manager.clearHistory()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 9.5, weight: .medium))
+                            Text("清空历史")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.red.opacity(0.85))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.red.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空全部计算历史")
+                }
+
+            case .timer:
+                Spacer(minLength: 4)
+
+                // If the OTHER timer mode is also active in background, show a live jump badge
+                if timerManager.hasBothActive {
+                    let otherMode: LingYuTimerMode = (timerManager.activeMode == .countdown) ? .stopwatch : .countdown
+                    TimelineView(.animation(minimumInterval: timerManager.hasRunningTimer ? 0.5 : nil)) { timeline in
+                        let otherText = otherMode == .countdown
+                            ? (timerManager.isCountdownCompleted ? "时间到" : TimerManager.formatCountdown(timerManager.countdownRemaining(at: timeline.date)))
+                            : TimerManager.formatStopwatch(timerManager.stopwatchElapsed(at: timeline.date), includeCentiseconds: false)
+                        let otherColor = timerManager.semanticAccentColor(for: otherMode, at: timeline.date)
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                timerManager.activeMode = otherMode
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(otherColor)
+                                    .frame(width: 5, height: 5)
+                                Text("\(otherMode.title) \(otherText)")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
+                            .padding(.horizontal, 7)
+                            .frame(height: 22)
+                            .background(Capsule().fill(otherColor.opacity(0.18)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("点击切换到后台运行中的\(otherMode.title)")
+                    }
+                }
+
+                // Sliding [ 倒计时 | 秒表 ] mode pill
+                HStack(spacing: 2) {
+                    ForEach(LingYuTimerMode.allCases, id: \.self) { mode in
+                        let selected = (timerManager.activeMode == mode)
+                        let modeActive = (mode == .countdown) ? timerManager.isCountdownActive : timerManager.isStopwatchActive
+                        Button {
+                            timerManager.releaseKeyboardFocus()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                timerManager.activeMode = mode
+                            }
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: mode == .countdown ? "timer" : "stopwatch")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(mode.title)
+                                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                                if modeActive && !selected {
+                                    Circle()
+                                        .fill(timerManager.semanticAccentColor(for: mode))
+                                        .frame(width: 4.5, height: 4.5)
+                                }
+                            }
+                            .foregroundStyle(selected ? .white : .white.opacity(0.65))
+                            .padding(.horizontal, 8)
+                            .frame(height: 20)
+                            .background {
+                                if selected {
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.18))
+                                        .matchedGeometryEffect(id: "timerModePill", in: timerModeNamespace)
+                                }
+                            }
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
             }
         }
-        .frame(height: 22)
+        .frame(height: 24)
     }
 
     private var categoryIcon: String {
@@ -504,8 +599,8 @@ struct CalculatorView: View {
                             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .onTapGesture {
                                 manager.applyHistoryItem(entry)
-                                withAnimation(.easeInOut(duration: 0.15)) {
-                                    showHistory = false
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    manager.activeSubTab = .calculate
                                 }
                             }
                         }

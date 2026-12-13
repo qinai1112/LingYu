@@ -35,9 +35,43 @@ struct CalculatorHistoryItem: Identifiable, Codable, Equatable {
     let timestamp: Date
 }
 
+enum CalculatorSubTab: String, CaseIterable {
+    case calculate
+    case history
+    case timer
+
+    var title: String {
+        switch self {
+        case .calculate: return "计算"
+        case .history: return "历史"
+        case .timer: return "计时器"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .calculate: return "plus.forwardslash.minus"
+        case .history: return "clock.arrow.circlepath"
+        case .timer: return "timer"
+        }
+    }
+}
+
 @MainActor
 final class CalculatorManager: ObservableObject {
     static let shared = CalculatorManager()
+
+    @Published var activeSubTab: CalculatorSubTab = .calculate {
+        didSet {
+            if oldValue != activeSubTab {
+                if oldValue == .calculate {
+                    releaseKeyboardFocus()
+                } else if oldValue == .timer {
+                    TimerManager.shared.releaseKeyboardFocus()
+                }
+            }
+        }
+    }
 
     @Published var inputText: String = "" {
         didSet {

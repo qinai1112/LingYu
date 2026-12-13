@@ -30,6 +30,7 @@ struct ContentView: View {
     @ObservedObject var converterManager = FileConverterManager.shared
     @ObservedObject var archiveManager = ArchiveManager.shared
     @ObservedObject var transferManager = QuickTransferManager.shared
+    @ObservedObject var timerManager = TimerManager.shared
     @ObservedObject var kvmManager = KvmManager.shared
     @ObservedObject var inputSourceManager = InputSourceManager.shared
     @State private var hoverTask: Task<Void, Never>?
@@ -63,8 +64,21 @@ struct ContentView: View {
     private var hasNotchKeyboardFocus: Bool {
         translationManager.wantsKeyboardFocus
             || calculatorManager.wantsKeyboardFocus
+            || timerManager.wantsKeyboardFocus
             || transferManager.wantsKeyboardFocus
             || archiveManager.wantsKeyboardFocus
+    }
+
+    private var isMusicLiveActivityShowing: Bool {
+        (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
+            && vm.notchState == .closed
+            && (musicManager.isPlaying || !musicManager.isPlayerIdle)
+            && coordinator.musicLiveActivityEnabled
+            && !vm.hideOnClosed
+    }
+
+    private var shouldCoexistTimerWithMusic: Bool {
+        isMusicLiveActivityShowing && timerManager.shouldShowClosedPill && !timerManager.isCountdownCompleted
     }
 
     private var hasHardwareNotch: Bool {
@@ -118,16 +132,20 @@ struct ContentView: View {
             chinWidth += 110
         } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
             chinWidth += 96
+        } else if timerManager.isCountdownCompleted && vm.notchState == .closed {
+            chinWidth += 140
         } else if inputSourceManager.closedNotchBadge != nil && vm.notchState == .closed {
             chinWidth += 78
-        } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
-            && vm.notchState == .closed && (musicManager.isPlaying || !musicManager.isPlayerIdle)
-            && coordinator.musicLiveActivityEnabled && !vm.hideOnClosed
-        {
+        } else if isMusicLiveActivityShowing {
             chinWidth += (2 * max(0, vm.effectiveClosedNotchHeight - 12) + 20)
             if shouldShowClosedNotchLyrics {
                 chinWidth += max(0, effectiveClosedLyricsWidth - vm.closedNotchSize.width)
             }
+            if shouldCoexistTimerWithMusic {
+                chinWidth += 64
+            }
+        } else if timerManager.shouldShowClosedPill && vm.notchState == .closed && !vm.hideOnClosed {
+            chinWidth += 86
         } else if !coordinator.expandingView.show && vm.notchState == .closed
             && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace]
             && !vm.hideOnClosed
@@ -210,6 +228,9 @@ struct ContentView: View {
                             coordinator.currentView = .converter
                         } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
                             coordinator.currentView = .transfer
+                        } else if (timerManager.isCountdownCompleted || (timerManager.shouldShowClosedPill && !isMusicLiveActivityShowing)) && vm.notchState == .closed {
+                            calculatorManager.activeSubTab = .timer
+                            coordinator.currentView = .calculator
                         }
                         doOpen()
                     }
@@ -313,6 +334,20 @@ struct ContentView: View {
             }
         }
         .onChange(of: calculatorManager.wantsKeyboardFocus) { _, focused in
+            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
+                hoverTask?.cancel()
+                hoverTask = Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        if !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
+                            self.vm.close()
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: timerManager.wantsKeyboardFocus) { _, focused in
             if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
                 hoverTask?.cancel()
                 hoverTask = Task {
@@ -433,15 +468,21 @@ struct ContentView: View {
                     } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
                         QuickTransferProgressBanner()
                             .transition(.opacity)
+                    } else if timerManager.isCountdownCompleted && vm.notchState == .closed {
+                        TimerClosedBanner(hasHardwareNotch: hasHardwareNotch)
+                            .transition(.opacity)
                     } else if let lang = inputSourceManager.closedNotchBadge, vm.notchState == .closed {
                         InputSourceClosedBanner(language: lang)
                             .transition(.opacity)
                     } else if coordinator.sneakPeek.show && Defaults[.inlineHUD] && (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery) && vm.notchState == .closed {
                           InlineHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon, hoverAnimation: $isHovering, gestureProgress: $gestureProgress)
                               .transition(.opacity)
-                      } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music) && vm.notchState == .closed && (musicManager.isPlaying || !musicManager.isPlayerIdle) && coordinator.musicLiveActivityEnabled && !vm.hideOnClosed {
+                      } else if isMusicLiveActivityShowing {
                           MusicLiveActivity()
                               .frame(alignment: .center)
+                      } else if timerManager.shouldShowClosedPill && vm.notchState == .closed && !vm.hideOnClosed {
+                          TimerClosedBanner(hasHardwareNotch: hasHardwareNotch)
+                              .transition(.opacity)
                       } else if !coordinator.expandingView.show && vm.notchState == .closed && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace] && !vm.hideOnClosed  {
                           BoringFaceAnimation()
                        } else if vm.notchState == .open {
@@ -721,37 +762,46 @@ struct ContentView: View {
                 .animation(.spring(response: 0.38, dampingFraction: 0.85), value: shouldShowClosedNotchLyrics)
                 .animation(.spring(response: 0.38, dampingFraction: 0.85), value: effectiveClosedLyricsWidth)
 
-            HStack {
-                if useMusicVisualizer {
-                    Rectangle()
-                        .fill(
-                            Defaults[.coloredSpectrogram]
-                                ? Color(nsColor: musicManager.avgColor).gradient
-                                : Color.gray.gradient
-                        )
-                        .frame(width: 50, alignment: .center)
-                        .matchedGeometryEffect(id: "spectrum", in: albumArtNamespace)
-                        .mask {
-                            AudioSpectrumView(isPlaying: $musicManager.isPlaying)
-                                .frame(width: 16, height: 12)
-                        }
-                } else {
-                    LottieAnimationContainer()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if shouldCoexistTimerWithMusic {
+                TimerCoexistenceChip {
+                    calculatorManager.activeSubTab = .timer
+                    coordinator.currentView = .calculator
+                    doOpen()
                 }
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+            } else {
+                HStack {
+                    if useMusicVisualizer {
+                        Rectangle()
+                            .fill(
+                                Defaults[.coloredSpectrogram]
+                                    ? Color(nsColor: musicManager.avgColor).gradient
+                                    : Color.gray.gradient
+                            )
+                            .frame(width: 50, alignment: .center)
+                            .matchedGeometryEffect(id: "spectrum", in: albumArtNamespace)
+                            .mask {
+                                AudioSpectrumView(isPlaying: $musicManager.isPlaying)
+                                    .frame(width: 16, height: 12)
+                            }
+                    } else {
+                        LottieAnimationContainer()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .frame(
+                    width: max(
+                        0,
+                        vm.effectiveClosedNotchHeight - 12
+                            + gestureProgress / 2
+                    ),
+                    height: max(
+                        0,
+                        vm.effectiveClosedNotchHeight - 12
+                    ),
+                    alignment: .center
+                )
             }
-            .frame(
-                width: max(
-                    0,
-                    vm.effectiveClosedNotchHeight - 12
-                        + gestureProgress / 2
-                ),
-                height: max(
-                    0,
-                    vm.effectiveClosedNotchHeight - 12
-                ),
-                alignment: .center
-            )
         }
         .frame(
             height: vm.effectiveClosedNotchHeight,
