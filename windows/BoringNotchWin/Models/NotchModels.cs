@@ -17,8 +17,7 @@ namespace BoringNotchWin.Models
         Calculator = 5,
         Convert = 6,
         Transfer = 7,
-        MediaDeck = 8,
-        Timer = 9
+        MediaDeck = 8
     }
 
     public enum DockPosition
