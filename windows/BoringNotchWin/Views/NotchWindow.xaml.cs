@@ -49,6 +49,7 @@ namespace BoringNotchWin.Views
         private NotchTab _currentTab = NotchTab.Home;
         private NotchTab _lastNonDeckTab = NotchTab.Home;
         private Action<bool>? _ddcBridgeChangedHandler;
+        private Action<int, bool>? _ddcHardwareKeyAdjustedHandler;
 
         public event Action<string?>? OpenSettingsRequested;
 
@@ -96,6 +97,11 @@ namespace BoringNotchWin.Views
 
             _ddcBridgeChangedHandler = enabled => Dispatcher.BeginInvoke(() => _hotkeys.SetDdcVolumeHotkeysEnabled(enabled));
             AudioControlService.Shared.DdcBridgeStateChanged += _ddcBridgeChangedHandler;
+            _ddcHardwareKeyAdjustedHandler = (vol, muted) => Dispatcher.BeginInvoke(() =>
+            {
+                ShowClosedToast(muted ? "🔇 显示器已静音" : $"🔊 显示器音量 {vol}%", 1.6);
+            });
+            AudioControlService.Shared.DdcHardwareKeyAdjusted += _ddcHardwareKeyAdjustedHandler;
 
             _hoverOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
             _hoverOpenTimer.Tick += (_, _) =>
@@ -265,6 +271,10 @@ namespace BoringNotchWin.Views
             if (_ddcBridgeChangedHandler != null)
             {
                 AudioControlService.Shared.DdcBridgeStateChanged -= _ddcBridgeChangedHandler;
+            }
+            if (_ddcHardwareKeyAdjustedHandler != null)
+            {
+                AudioControlService.Shared.DdcHardwareKeyAdjusted -= _ddcHardwareKeyAdjustedHandler;
             }
             _hotkeys.UnregisterAll();
             if (_hwnd != IntPtr.Zero)
