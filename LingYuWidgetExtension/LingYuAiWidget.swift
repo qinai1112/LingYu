@@ -343,16 +343,7 @@ private struct LingYuAiQuotaWidgetView: View {
             }
         }
         .widgetURL(URL(string: "lingyu://ai-quota"))
-        .containerBackground(for: .widget) {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.09, green: 0.10, blue: 0.13),
-                    Color(red: 0.12, green: 0.13, blue: 0.17)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
+        .containerBackground(Color.black, for: .widget)
     }
 
     // MARK: Small (2x2) — 2x2 Mini Dual Rings (matches Apple Battery widget)
@@ -718,16 +709,7 @@ private struct LingYuAiBillingWidgetView: View {
             }
         }
         .widgetURL(URL(string: "lingyu://ai-billing"))
-        .containerBackground(for: .widget) {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.09, green: 0.10, blue: 0.13),
-                    Color(red: 0.12, green: 0.13, blue: 0.17)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
+        .containerBackground(Color.black, for: .widget)
     }
 
     private func smallBilling(_ b: LingYuWidgetBillingPayload) -> some View {
