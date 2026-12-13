@@ -22,6 +22,14 @@ namespace BoringNotchWin.Services
     /// </summary>
     public sealed class MusicService : IDisposable
     {
+        private static readonly (string ProcessName, string DisplayName)[] DomesticPlayers =
+        {
+            ("cloudmusic", "网易云音乐"),
+            ("QQMusic", "QQ音乐"),
+            ("KuGou", "酷狗音乐"),
+            ("kugou", "酷狗音乐")
+        };
+
         public static MusicService Shared { get; } = new MusicService();
 
         private GlobalSystemMediaTransportControlsSessionManager? _sessionManager;
@@ -41,17 +49,13 @@ namespace BoringNotchWin.Services
         private bool _usingFallbackWindowPlayer;
         private DateTime _seekHoldUntilUtc = DateTime.MinValue;
         private double _seekHoldPosition;
+        private bool _wasPlaying;
+        private DateTimeOffset _lastRawTimelineUpdated = DateTimeOffset.MinValue;
+        private double _lastRawTimelinePos = -1;
+        private bool _timelineStaleAfterResume;
 
         public MusicTrackInfo CurrentTrack { get; private set; } = new MusicTrackInfo();
         public event Action<MusicTrackInfo>? TrackUpdated;
-
-        private static readonly (string ProcessName, string DisplayName)[] DomesticPlayers =
-        {
-            ("cloudmusic", "网易云音乐"),
-            ("QQMusic", "QQ音乐"),
-            ("KuGou", "酷狗音乐"),
-            ("kugou", "酷狗音乐")
-        };
 
         private MusicService()
         {
@@ -96,7 +100,7 @@ namespace BoringNotchWin.Services
             }
 
             await RefreshOnceAsync();
-            _pollTimer = new Timer(_ => _ = RefreshOnceAsync(), null, 500, 500);
+            _pollTimer = new Timer(_ => _ = RefreshOnceAsync(), null, 250, 250);
         }
 
         public async Task RefreshOnceAsync()
@@ -132,6 +136,9 @@ namespace BoringNotchWin.Services
                 if (!string.Equals(next.TrackKey, _lastTrackKey, StringComparison.Ordinal))
                 {
                     _lastTrackKey = next.TrackKey;
+                    _timelineStaleAfterResume = false;
+                    _lastRawTimelineUpdated = DateTimeOffset.MinValue;
+                    _lastRawTimelinePos = -1;
                     if (!next.HasExactTimeline)
                     {
                         _estimatedPosition = 0;
@@ -158,7 +165,7 @@ namespace BoringNotchWin.Services
                     }
                 }
 
-                // Diff before firing TrackUpdated to eliminate 2Hz idle WPF animation & redraw storms!
+                // Diff before firing TrackUpdated (0.25s granularity while playing for smooth lyrics sync, 0Hz when idle)
                 var prev = CurrentTrack;
                 bool changed = prev.HasTrack != next.HasTrack
                     || prev.IsPlaying != next.IsPlaying
@@ -166,7 +173,7 @@ namespace BoringNotchWin.Services
                     || !string.Equals(prev.SourceApp, next.SourceApp, StringComparison.Ordinal)
                     || (int)prev.DurationSeconds != (int)next.DurationSeconds
                     || (prev.AlbumArt == null) != (next.AlbumArt == null)
-                    || (next.IsPlaying && (int)prev.PositionSeconds != (int)next.PositionSeconds);
+                    || (next.IsPlaying && (int)(prev.PositionSeconds * 4.0) != (int)(next.PositionSeconds * 4.0));
 
                 CurrentTrack = next;
                 if (changed)
@@ -213,8 +220,33 @@ namespace BoringNotchWin.Services
             double startSec = timeline != null ? Math.Max(0, timeline.StartTime.TotalSeconds) : 0;
             double endSec = timeline != null ? Math.Max(0, timeline.EndTime.TotalSeconds) : 0;
             double duration = endSec > startSec ? (endSec - startSec) : endSec;
-            double pos = timeline != null ? Math.Max(0, timeline.Position.TotalSeconds - startSec) : 0;
+            double rawPos = timeline != null ? Math.Max(0, timeline.Position.TotalSeconds - startSec) : 0;
+            double pos = rawPos;
             bool hasExactTimeline = false;
+
+            DateTimeOffset rawUpdated = timeline?.LastUpdatedTime ?? DateTimeOffset.MinValue;
+            if (isPlaying && !_wasPlaying)
+            {
+                // Detect players (e.g. NetEase/Electron) that resume without refreshing LastUpdatedTime
+                if (rawUpdated != DateTimeOffset.MinValue
+                    && rawUpdated == _lastRawTimelineUpdated
+                    && Math.Abs(rawPos - _lastRawTimelinePos) < 0.05)
+                {
+                    _timelineStaleAfterResume = true;
+                }
+            }
+            else if (_timelineStaleAfterResume
+                && (rawUpdated != _lastRawTimelineUpdated || Math.Abs(rawPos - _lastRawTimelinePos) >= 0.05))
+            {
+                _timelineStaleAfterResume = false;
+            }
+            if (!isPlaying)
+            {
+                _timelineStaleAfterResume = false;
+            }
+            _wasPlaying = isPlaying;
+            _lastRawTimelineUpdated = rawUpdated;
+            _lastRawTimelinePos = rawPos;
 
             if (DateTime.UtcNow < _seekHoldUntilUtc)
             {
@@ -226,15 +258,24 @@ namespace BoringNotchWin.Services
             else if (timeline != null && duration > 1.0)
             {
                 hasExactTimeline = true;
-                if (isPlaying && timeline.LastUpdatedTime.Year > 2000)
+                if (isPlaying && _timelineStaleAfterResume)
+                {
+                    _estimatedPosition = Math.Min(duration, _estimatedPosition + dt);
+                    pos = _estimatedPosition;
+                }
+                else if (isPlaying && timeline.LastUpdatedTime.Year > 2000)
                 {
                     double elapsed = (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalSeconds;
                     if (elapsed > 0 && elapsed < 3600)
                     {
                         pos = Math.Min(duration, pos + elapsed);
                     }
+                    _estimatedPosition = pos;
                 }
-                _estimatedPosition = pos;
+                else
+                {
+                    _estimatedPosition = pos;
+                }
             }
             else
             {
@@ -556,49 +597,154 @@ namespace BoringNotchWin.Services
             }
         }
 
+        private static bool IsDomesticOrElectronPlayer(string? aumid, string? friendly)
+        {
+            string combined = $"{aumid} {friendly}".ToLowerInvariant();
+            return combined.Contains("cloudmusic")
+                || combined.Contains("qqmusic")
+                || combined.Contains("kugou")
+                || combined.Contains("kuwo")
+                || combined.Contains("网易云")
+                || combined.Contains("qq音乐")
+                || combined.Contains("酷狗")
+                || combined.Contains("酷我");
+        }
+
+        private string[] GetFallbackProcessNames()
+        {
+            string combined = $"{CurrentTrack.SourceAppId} {CurrentTrack.SourceApp}".ToLowerInvariant();
+            if (combined.Contains("cloudmusic") || combined.Contains("网易云")) return new[] { "cloudmusic" };
+            if (combined.Contains("qqmusic") || combined.Contains("qq音乐")) return new[] { "QQMusic" };
+            if (combined.Contains("kugou") || combined.Contains("酷狗")) return new[] { "KuGou", "kugou" };
+            return new[] { "cloudmusic", "QQMusic", "KuGou", "kugou" };
+        }
+
+        private void DispatchFallbackMediaCommand(int appCommand, byte vk)
+        {
+            // Prefer targeted WM_APPCOMMAND to the active music player window, then global SendInput media key
+            if (!Win32Native.SendAppCommandToProcess(GetFallbackProcessNames(), appCommand))
+            {
+                Win32Native.SendMediaKey(vk);
+            }
+        }
+
         public async Task TogglePlayPauseAsync()
         {
+            bool wasPlaying = CurrentTrack.IsPlaying;
             try
             {
-                if (_activeSession != null && !_usingFallbackWindowPlayer)
+                var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
+                if (session != null && !_usingFallbackWindowPlayer)
                 {
-                    await _activeSession.TryTogglePlayPauseAsync();
-                    _ = RefreshOnceAsync();
+                    bool ok = wasPlaying
+                        ? await session.TryPauseAsync()
+                        : await session.TryPlayAsync();
+                    if (!ok)
+                    {
+                        ok = await session.TryTogglePlayPauseAsync();
+                    }
+
+                    if (!ok)
+                    {
+                        DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE, Win32Native.VK_MEDIA_PLAY_PAUSE);
+                    }
+                    else if (IsDomesticOrElectronPlayer(session.SourceAppUserModelId, CurrentTrack.SourceApp))
+                    {
+                        // Some Electron players (e.g. NetEase Cloud Music 3.x) return true from SMTC without toggling
+                        await Task.Delay(200);
+                        bool stillSame = (session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) == wasPlaying;
+                        if (stillSame)
+                        {
+                            DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE, Win32Native.VK_MEDIA_PLAY_PAUSE);
+                        }
+                    }
+
+                    _ = Task.Run(async () => { await Task.Delay(120); await RefreshOnceAsync(); });
                     return;
                 }
             }
             catch { }
-            Win32Native.SendMediaKey(Win32Native.VK_MEDIA_PLAY_PAUSE);
+            DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE, Win32Native.VK_MEDIA_PLAY_PAUSE);
+            _ = Task.Run(async () => { await Task.Delay(180); await RefreshOnceAsync(); });
         }
 
         public async Task NextTrackAsync()
         {
+            string prevTitle = CurrentTrack.Title;
             try
             {
-                if (_activeSession != null && !_usingFallbackWindowPlayer)
+                var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
+                if (session != null && !_usingFallbackWindowPlayer)
                 {
-                    await _activeSession.TrySkipNextAsync();
-                    _ = RefreshOnceAsync();
+                    bool ok = await session.TrySkipNextAsync();
+                    if (!ok)
+                    {
+                        DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_NEXTTRACK, Win32Native.VK_MEDIA_NEXT_TRACK);
+                    }
+                    else if (IsDomesticOrElectronPlayer(session.SourceAppUserModelId, CurrentTrack.SourceApp))
+                    {
+                        await Task.Delay(240);
+                        try
+                        {
+                            var props = await session.TryGetMediaPropertiesAsync();
+                            string nowTitle = (props?.Title ?? "").Trim();
+                            if (string.Equals(nowTitle, prevTitle, StringComparison.OrdinalIgnoreCase))
+                            {
+                                DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_NEXTTRACK, Win32Native.VK_MEDIA_NEXT_TRACK);
+                            }
+                        }
+                        catch { }
+                    }
+
+                    _ = Task.Run(async () => { await Task.Delay(150); await RefreshOnceAsync(); });
                     return;
                 }
             }
             catch { }
-            Win32Native.SendMediaKey(Win32Native.VK_MEDIA_NEXT_TRACK);
+            DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_NEXTTRACK, Win32Native.VK_MEDIA_NEXT_TRACK);
+            _ = Task.Run(async () => { await Task.Delay(220); await RefreshOnceAsync(); });
         }
 
         public async Task PreviousTrackAsync()
         {
+            string prevTitle = CurrentTrack.Title;
+            double prevPos = CurrentTrack.PositionSeconds;
             try
             {
-                if (_activeSession != null && !_usingFallbackWindowPlayer)
+                var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
+                if (session != null && !_usingFallbackWindowPlayer)
                 {
-                    await _activeSession.TrySkipPreviousAsync();
-                    _ = RefreshOnceAsync();
+                    bool ok = await session.TrySkipPreviousAsync();
+                    if (!ok)
+                    {
+                        DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK, Win32Native.VK_MEDIA_PREV_TRACK);
+                    }
+                    else if (IsDomesticOrElectronPlayer(session.SourceAppUserModelId, CurrentTrack.SourceApp))
+                    {
+                        await Task.Delay(240);
+                        try
+                        {
+                            var props = await session.TryGetMediaPropertiesAsync();
+                            string nowTitle = (props?.Title ?? "").Trim();
+                            var tl = session.GetTimelineProperties();
+                            double nowPos = tl != null ? Math.Max(0, (tl.Position - tl.StartTime).TotalSeconds) : prevPos;
+                            bool trackChanged = !string.Equals(nowTitle, prevTitle, StringComparison.OrdinalIgnoreCase);
+                            bool restartedTrack = prevPos > 4.0 && nowPos < 3.0;
+                            if (!trackChanged && !restartedTrack)
+                            {
+                                DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK, Win32Native.VK_MEDIA_PREV_TRACK);
+                            }
+                        }
+                        catch { }
+                    }
+
+                    _ = Task.Run(async () => { await Task.Delay(150); await RefreshOnceAsync(); });
                     return;
                 }
             }
             catch { }
-            Win32Native.SendMediaKey(Win32Native.VK_MEDIA_PREV_TRACK);
+            DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK, Win32Native.VK_MEDIA_PREV_TRACK);
+            _ = Task.Run(async () => { await Task.Delay(220); await RefreshOnceAsync(); });
         }
 
         public async Task<(bool Success, string? Message)> SeekAsync(double seconds)

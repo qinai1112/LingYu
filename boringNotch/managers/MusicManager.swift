@@ -61,6 +61,7 @@ class MusicManager: ObservableObject {
     private var lyricsCache: [String: CachedLyrics] = [:]
     private var lyricsFetchTask: Task<Void, Never>?
     private var lastFetchedLyricsKey: String = ""
+    private var lastFetchedLyricsDuration: TimeInterval = 0
 
     private var artworkData: Data? = nil
 
@@ -303,6 +304,16 @@ class MusicManager: ObservableObject {
 
         if durationChanged {
             self.songDuration = state.duration
+            // If lyrics were initially fetched before duration arrived (duration <= 10s), re-match with exact duration
+            if state.duration > 10 && self.lastFetchedLyricsDuration <= 10 && !state.title.isEmpty {
+                self.lastFetchedLyricsKey = ""
+                self.fetchLyricsIfAvailable(
+                    bundleIdentifier: state.bundleIdentifier,
+                    title: state.title,
+                    artist: state.artist,
+                    duration: state.duration
+                )
+            }
         }
 
         if playbackRateChanged {
@@ -452,11 +463,14 @@ class MusicManager: ObservableObject {
             return
         }
 
-        let trackKey = "\(trimmedTitle.lowercased())|\(trimmedArtist.lowercased())"
+        let effectiveDuration = duration > 0 ? duration : self.songDuration
+        let durationBucket = effectiveDuration > 10 ? Int(round(effectiveDuration / 5.0)) : 0
+        let trackKey = "\(trimmedTitle.lowercased())|\(trimmedArtist.lowercased())|\(durationBucket)"
         if trackKey == lastFetchedLyricsKey && (!syncedLyrics.isEmpty || !currentLyrics.isEmpty || isFetchingLyrics) {
             return
         }
         lastFetchedLyricsKey = trackKey
+        lastFetchedLyricsDuration = effectiveDuration
 
         if let cached = lyricsCache[trackKey] {
             lyricsFetchTask?.cancel()
@@ -469,7 +483,6 @@ class MusicManager: ObservableObject {
         }
 
         lyricsFetchTask?.cancel()
-        let effectiveDuration = duration > 0 ? duration : self.songDuration
 
         lyricsFetchTask = Task { @MainActor [weak self] in
             guard let self else { return }

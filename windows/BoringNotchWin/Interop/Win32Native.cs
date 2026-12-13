@@ -533,10 +533,105 @@ namespace BoringNotchWin.Interop
             return result;
         }
 
+        public const uint WM_APPCOMMAND = 0x0319;
+        public const int APPCOMMAND_MEDIA_NEXTTRACK = 11;
+        public const int APPCOMMAND_MEDIA_PREVIOUSTRACK = 12;
+        public const int APPCOMMAND_MEDIA_PLAY_PAUSE = 14;
+        private const uint INPUT_KEYBOARD = 1;
+
         public static void SendMediaKey(byte vk)
         {
-            keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, UIntPtr.Zero);
-            keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
+            var inputs = new SCROLL_INPUT[2];
+            inputs[0] = new SCROLL_INPUT
+            {
+                type = INPUT_KEYBOARD,
+                U = new SCROLL_INPUT_UNION
+                {
+                    ki = new SCROLL_KEYBDINPUT
+                    {
+                        wVk = vk,
+                        dwFlags = KEYEVENTF_EXTENDEDKEY
+                    }
+                }
+            };
+            inputs[1] = new SCROLL_INPUT
+            {
+                type = INPUT_KEYBOARD,
+                U = new SCROLL_INPUT_UNION
+                {
+                    ki = new SCROLL_KEYBDINPUT
+                    {
+                        wVk = vk,
+                        dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
+                    }
+                }
+            };
+            uint sent = SendInput(2, inputs, Marshal.SizeOf<SCROLL_INPUT>());
+            if (sent == 0)
+            {
+                keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, UIntPtr.Zero);
+                keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
+            }
+        }
+
+        /// <summary>
+        /// Dispatches WM_APPCOMMAND directly to the target media player's top-level window (e.g. cloudmusic.exe),
+        /// bypassing broken Electron SMTC transport handlers and without requiring global hotkeys.
+        /// </summary>
+        public static bool SendAppCommandToProcess(string[] processNames, int appCommand)
+        {
+            if (processNames == null || processNames.Length == 0) return false;
+            var pids = new HashSet<uint>();
+            foreach (string name in processNames)
+            {
+                System.Diagnostics.Process[]? procs = null;
+                try
+                {
+                    procs = System.Diagnostics.Process.GetProcessesByName(name);
+                    foreach (var p in procs)
+                    {
+                        try { pids.Add((uint)p.Id); } catch { }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    if (procs != null)
+                    {
+                        foreach (var p in procs) { try { p.Dispose(); } catch { } }
+                    }
+                }
+            }
+            if (pids.Count == 0) return false;
+
+            IntPtr targetHwnd = IntPtr.Zero;
+            IntPtr fallbackHwnd = IntPtr.Zero;
+            try
+            {
+                EnumWindows((hwnd, _) =>
+                {
+                    try
+                    {
+                        GetWindowThreadProcessId(hwnd, out uint pid);
+                        if (!pids.Contains(pid)) return true;
+                        if (fallbackHwnd == IntPtr.Zero) fallbackHwnd = hwnd;
+                        if (IsWindowVisible(hwnd) && GetWindowTextLength(hwnd) > 0)
+                        {
+                            targetHwnd = hwnd;
+                            return false;
+                        }
+                    }
+                    catch { }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+
+            IntPtr dest = targetHwnd != IntPtr.Zero ? targetHwnd : fallbackHwnd;
+            if (dest == IntPtr.Zero) return false;
+
+            IntPtr lParam = new IntPtr(appCommand << 16);
+            return PostMessage(dest, WM_APPCOMMAND, dest, lParam);
         }
 
         /// <summary>

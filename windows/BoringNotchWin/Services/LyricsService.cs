@@ -24,8 +24,6 @@ namespace BoringNotchWin.Services
     /// </summary>
     public sealed class LyricsService
     {
-        public static LyricsService Shared { get; } = new LyricsService();
-
         private static readonly HttpClient Http = new HttpClient
         {
             Timeout = TimeSpan.FromSeconds(6)
@@ -35,11 +33,39 @@ namespace BoringNotchWin.Services
             @"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]",
             RegexOptions.Compiled);
 
+        private static readonly Regex LrcOffsetRegex = new Regex(
+            @"^\[offset:([+-]?\d+)\]$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        private static readonly string[] MusicPlayerAllowTokens =
+        {
+            "cloudmusic", "qqmusic", "kugou", "kuwo", "spotify", "applemusic",
+            "appleinc.applemusicwin", "itunes", "sodamusic", "qishui", "luna",
+            "lx-music", "yesplaymusic", "foobar2000", "musicbee", "aimp",
+            "tidal", "ytmdesktop", "youtube music", "deezer", "qobuz", "roon",
+            "plexamp", "amazonmusic", "migu", "zunemusic",
+            "网易云", "qq音乐", "酷狗", "酷我", "汽水音乐", "苹果音乐"
+        };
+
+        private static readonly string[] NonMusicBlockTokens =
+        {
+            "chrome", "msedge", "edge", "firefox", "opera", "brave", "vivaldi", "arc",
+            "360se", "360chrome", "qqbrowser", "quark", "safari",
+            "douyin", "aweme", "tiktok", "bilibili", "bili", "potplayer", "vlc", "mpv",
+            "mpc-hc", "mpc-be", "wmplayer", "video.ui", "zunevideo", "iqiyi", "qqlive",
+            "tenvideo", "youku", "kuaishou", "xiaohongshu", "wechat", "weixin", "feishu",
+            "dingtalk", "zoom", "teams", "discord", "obs64", "twitch", "netflix", "primevideo",
+            "抖音", "哔哩哔哩", "爱奇艺", "腾讯视频", "优酷", "小红书", "快手", "微信"
+        };
+
+        public static LyricsService Shared { get; } = new LyricsService();
+
         private readonly ConcurrentDictionary<string, List<LyricLine>> _cache = new();
         private readonly ConcurrentDictionary<string, ImageSource?> _coverCache = new();
         private readonly ConcurrentDictionary<string, double> _durationCache = new();
         private CancellationTokenSource? _activeFetchCts;
         private string _currentTrackKey = "";
+        private double _currentTrackDuration;
         private List<LyricLine> _currentLines = new();
 
         public event Action<List<LyricLine>>? LyricsLoaded;
@@ -62,27 +88,6 @@ namespace BoringNotchWin.Services
         {
             return _durationCache.TryGetValue(trackKey, out var sec) ? sec : 0;
         }
-
-        private static readonly string[] MusicPlayerAllowTokens =
-        {
-            "cloudmusic", "qqmusic", "kugou", "kuwo", "spotify", "applemusic",
-            "appleinc.applemusicwin", "itunes", "sodamusic", "qishui", "luna",
-            "lx-music", "yesplaymusic", "foobar2000", "musicbee", "aimp",
-            "tidal", "ytmdesktop", "youtube music", "deezer", "qobuz", "roon",
-            "plexamp", "amazonmusic", "migu", "zunemusic",
-            "网易云", "qq音乐", "酷狗", "酷我", "汽水音乐", "苹果音乐"
-        };
-
-        private static readonly string[] NonMusicBlockTokens =
-        {
-            "chrome", "msedge", "edge", "firefox", "opera", "brave", "vivaldi", "arc",
-            "360se", "360chrome", "qqbrowser", "quark", "safari",
-            "douyin", "aweme", "tiktok", "bilibili", "bili", "potplayer", "vlc", "mpv",
-            "mpc-hc", "mpc-be", "wmplayer", "video.ui", "zunevideo", "iqiyi", "qqlive",
-            "tenvideo", "youku", "kuaishou", "xiaohongshu", "wechat", "weixin", "feishu",
-            "dingtalk", "zoom", "teams", "discord", "obs64", "twitch", "netflix", "primevideo",
-            "抖音", "哔哩哔哩", "爱奇艺", "腾讯视频", "优酷", "小红书", "快手", "微信"
-        };
 
         /// <summary>
         /// Only fetches lyrics for genuine music players; strictly skips browsers, short-video apps (Douyin/Bilibili),
@@ -155,8 +160,9 @@ namespace BoringNotchWin.Services
 
             string key = track.TrackKey;
             bool sameTrack = string.Equals(key, _currentTrackKey, StringComparison.Ordinal);
+            bool durationArrivedLate = sameTrack && _currentTrackDuration <= 10 && track.DurationSeconds > 10;
 
-            if (sameTrack)
+            if (sameTrack && !durationArrivedLate)
             {
                 if (needsFallbackCover && !_coverCache.ContainsKey(key))
                 {
@@ -166,6 +172,11 @@ namespace BoringNotchWin.Services
             }
 
             _currentTrackKey = key;
+            _currentTrackDuration = track.DurationSeconds;
+            if (durationArrivedLate)
+            {
+                _cache.TryRemove(key, out _);
+            }
 
             if (_cache.TryGetValue(key, out var cached))
             {
@@ -232,7 +243,7 @@ namespace BoringNotchWin.Services
             if (preferChineseSource)
             {
                 // Chinese songs: prefer NetEase first (authentic Simplified Chinese + album cover + duration)
-                var ne = await TryFetchFromNetEaseAsync(title, artist, ct);
+                var ne = await TryFetchFromNetEaseAsync(title, artist, duration, ct);
                 lines = ne.Lines;
                 coverUrl = ne.CoverUrl;
                 fallbackDuration = ne.DurationSeconds;
@@ -248,7 +259,7 @@ namespace BoringNotchWin.Services
                 lines = await TryFetchFromLrcLibAsync(title, artist, album, duration, ct);
                 if ((lines == null || lines.Count == 0 || needsFallbackCover || duration <= 1) && !ct.IsCancellationRequested)
                 {
-                    var ne = await TryFetchFromNetEaseAsync(title, artist, ct);
+                    var ne = await TryFetchFromNetEaseAsync(title, artist, duration, ct);
                     if (lines == null || lines.Count == 0) lines = ne.Lines;
                     coverUrl = ne.CoverUrl;
                     fallbackDuration = ne.DurationSeconds;
@@ -285,7 +296,7 @@ namespace BoringNotchWin.Services
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-                var ne = await TryFetchFromNetEaseAsync(title, artist, cts.Token, fetchLyrics: false);
+                var ne = await TryFetchFromNetEaseAsync(title, artist, _currentTrackDuration, cts.Token, fetchLyrics: false);
                 if (!string.IsNullOrWhiteSpace(ne.CoverUrl))
                 {
                     await DownloadAndCacheCoverAsync(key, ne.CoverUrl, cts.Token);
@@ -371,6 +382,55 @@ namespace BoringNotchWin.Services
         private static bool IsJapaneseKana(char c) => (c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF);
         private static bool IsKoreanHangul(char c) => (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF);
 
+        private static string PrimaryArtistName(string artist)
+        {
+            if (string.IsNullOrWhiteSpace(artist)) return "";
+            string[] parts = artist.Split(new[] { '/', ',', '、', '&', ';', '，' }, StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length > 0 ? parts[0].Trim() : artist.Trim();
+        }
+
+        private static double CandidateMatchScore(
+            string reqTitle, string reqArtist, double reqDuration,
+            string candTitle, string candArtist, double candDuration)
+        {
+            double score = 0;
+            string rTitle = (reqTitle ?? "").Trim().ToLowerInvariant();
+            string cTitle = (candTitle ?? "").Trim().ToLowerInvariant();
+            string rArtist = PrimaryArtistName(reqArtist ?? "").ToLowerInvariant();
+            string cArtist = (candArtist ?? "").Trim().ToLowerInvariant();
+
+            if (!string.IsNullOrEmpty(rTitle) && !string.IsNullOrEmpty(cTitle))
+            {
+                if (cTitle == rTitle) score += 50;
+                else if (cTitle.Contains(rTitle) || rTitle.Contains(cTitle)) score += 25;
+            }
+
+            if (!string.IsNullOrEmpty(rArtist) && !string.IsNullOrEmpty(cArtist))
+            {
+                if (cArtist.Contains(rArtist) || rArtist.Contains(cArtist)) score += 35;
+            }
+
+            if (reqDuration > 10 && candDuration > 10)
+            {
+                double diff = Math.Abs(candDuration - reqDuration);
+                if (diff <= 2.0) score += 45;
+                else if (diff <= 5.0) score += 25;
+                else if (diff <= 10.0) score += 5;
+                else if (diff <= 20.0) score -= 25;
+                else score -= 60;
+            }
+
+            string[] variantTokens = { "live", "remix", "dj", "cover", "instrumental", "伴奏", "翻唱", "现场", "演唱会", "纯音乐" };
+            foreach (string tok in variantTokens)
+            {
+                bool candHas = cTitle.Contains(tok, StringComparison.OrdinalIgnoreCase);
+                bool reqHas = rTitle.Contains(tok, StringComparison.OrdinalIgnoreCase);
+                if (candHas && !reqHas) score -= 35;
+            }
+
+            return score;
+        }
+
         private static async Task<List<LyricLine>?> TryFetchFromLrcLibAsync(
             string title, string artist, string album, double duration, CancellationToken ct)
         {
@@ -390,7 +450,7 @@ namespace BoringNotchWin.Services
                 if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
 
                 string? bestSynced = null;
-                double bestDiff = double.MaxValue;
+                double bestScore = double.MinValue;
 
                 foreach (var item in doc.RootElement.EnumerateArray())
                 {
@@ -403,17 +463,14 @@ namespace BoringNotchWin.Services
                     string synced = syncProp.GetString() ?? "";
                     if (string.IsNullOrWhiteSpace(synced)) continue;
 
-                    if (duration > 1 && item.TryGetProperty("duration", out var durProp) && durProp.ValueKind == JsonValueKind.Number)
+                    string candTitle = item.TryGetProperty("trackName", out var tProp) && tProp.ValueKind == JsonValueKind.String ? (tProp.GetString() ?? "") : "";
+                    string candArtist = item.TryGetProperty("artistName", out var aProp) && aProp.ValueKind == JsonValueKind.String ? (aProp.GetString() ?? "") : "";
+                    double candDur = item.TryGetProperty("duration", out var durProp) && durProp.ValueKind == JsonValueKind.Number ? durProp.GetDouble() : 0;
+
+                    double score = CandidateMatchScore(title, artist, duration, candTitle, candArtist, candDur);
+                    if (score > bestScore)
                     {
-                        double diff = Math.Abs(durProp.GetDouble() - duration);
-                        if (diff < bestDiff)
-                        {
-                            bestDiff = diff;
-                            bestSynced = synced;
-                        }
-                    }
-                    else if (bestSynced == null)
-                    {
+                        bestScore = score;
                         bestSynced = synced;
                     }
                 }
@@ -428,12 +485,12 @@ namespace BoringNotchWin.Services
         }
 
         private static async Task<(List<LyricLine>? Lines, string? CoverUrl, double DurationSeconds)> TryFetchFromNetEaseAsync(
-            string title, string artist, CancellationToken ct, bool fetchLyrics = true)
+            string title, string artist, double targetDuration, CancellationToken ct, bool fetchLyrics = true)
         {
             try
             {
                 string keyword = string.IsNullOrWhiteSpace(artist) ? title : $"{title} {artist}";
-                string searchUrl = $"https://music.163.com/api/search/get/web?s={Uri.EscapeDataString(keyword)}&type=1&limit=5";
+                string searchUrl = $"https://music.163.com/api/search/get/web?s={Uri.EscapeDataString(keyword)}&type=1&limit=8";
                 using var searchReq = new HttpRequestMessage(HttpMethod.Get, searchUrl);
                 searchReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
 
@@ -452,30 +509,60 @@ namespace BoringNotchWin.Services
                 long songId = 0;
                 string? coverUrl = null;
                 double durationSeconds = 0;
+                double bestScore = double.MinValue;
+
                 foreach (var song in songsEl.EnumerateArray())
                 {
-                    if (song.TryGetProperty("id", out var idEl) && idEl.TryGetInt64(out long id))
+                    if (!song.TryGetProperty("id", out var idEl) || !idEl.TryGetInt64(out long id))
+                        continue;
+
+                    string candTitle = song.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String
+                        ? (nameEl.GetString() ?? "")
+                        : "";
+                    string candArtist = "";
+                    if (song.TryGetProperty("artists", out var artistsEl) && artistsEl.ValueKind == JsonValueKind.Array)
                     {
+                        var names = new List<string>();
+                        foreach (var a in artistsEl.EnumerateArray())
+                        {
+                            if (a.TryGetProperty("name", out var an) && an.ValueKind == JsonValueKind.String)
+                            {
+                                string s = an.GetString() ?? "";
+                                if (!string.IsNullOrWhiteSpace(s)) names.Add(s);
+                            }
+                        }
+                        candArtist = string.Join("/", names);
+                    }
+
+                    double candDur = 0;
+                    if (song.TryGetProperty("duration", out var durEl) && durEl.TryGetDouble(out double durMs) && durMs > 1000)
+                    {
+                        candDur = durMs / 1000.0;
+                    }
+
+                    string? candCover = null;
+                    if (song.TryGetProperty("album", out var albEl))
+                    {
+                        if (albEl.TryGetProperty("picUrl", out var picEl) && picEl.ValueKind == JsonValueKind.String)
+                        {
+                            candCover = picEl.GetString();
+                        }
+                        if (string.IsNullOrWhiteSpace(candCover) &&
+                            albEl.TryGetProperty("artist", out var artEl) &&
+                            artEl.TryGetProperty("img1v1Url", out var imgEl) &&
+                            imgEl.ValueKind == JsonValueKind.String)
+                        {
+                            candCover = imgEl.GetString();
+                        }
+                    }
+
+                    double score = CandidateMatchScore(title, artist, targetDuration, candTitle, candArtist, candDur);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
                         songId = id;
-                        if (song.TryGetProperty("duration", out var durEl) && durEl.TryGetDouble(out double durMs) && durMs > 1000)
-                        {
-                            durationSeconds = durMs / 1000.0;
-                        }
-                        if (song.TryGetProperty("album", out var albEl))
-                        {
-                            if (albEl.TryGetProperty("picUrl", out var picEl) && picEl.ValueKind == JsonValueKind.String)
-                            {
-                                coverUrl = picEl.GetString();
-                            }
-                            if (string.IsNullOrWhiteSpace(coverUrl) &&
-                                albEl.TryGetProperty("artist", out var artEl) &&
-                                artEl.TryGetProperty("img1v1Url", out var imgEl) &&
-                                imgEl.ValueKind == JsonValueKind.String)
-                            {
-                                coverUrl = imgEl.GetString();
-                            }
-                        }
-                        break;
+                        coverUrl = candCover;
+                        durationSeconds = candDur;
                     }
                 }
                 if (songId <= 0) return (null, null, 0);
@@ -547,7 +634,19 @@ namespace BoringNotchWin.Services
             var list = new List<LyricLine>();
             if (string.IsNullOrWhiteSpace(raw)) return list;
 
-            foreach (string rawLine in raw.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+            double offsetSeconds = 0;
+            string[] rawLines = raw.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string rawLine in rawLines)
+            {
+                var offsetMatch = LrcOffsetRegex.Match(rawLine.Trim());
+                if (offsetMatch.Success && double.TryParse(offsetMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out double offsetMs))
+                {
+                    offsetSeconds = offsetMs / 1000.0;
+                    break;
+                }
+            }
+
+            foreach (string rawLine in rawLines)
             {
                 var matches = LrcTagRegex.Matches(rawLine);
                 if (matches.Count == 0) continue;
@@ -582,7 +681,7 @@ namespace BoringNotchWin.Services
 
                     list.Add(new LyricLine
                     {
-                        TimeSeconds = min * 60.0 + sec + frac,
+                        TimeSeconds = Math.Max(0, min * 60.0 + sec + frac - offsetSeconds),
                         Text = text
                     });
                 }

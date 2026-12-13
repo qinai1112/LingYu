@@ -271,10 +271,28 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
         }
     }
 
+    private static let isoFormatterWithFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoFormatterStandard: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static func parseISO8601Timestamp(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return isoFormatterWithFractional.date(from: raw) ?? isoFormatterStandard.date(from: raw)
+    }
+
     // MARK: - Update Methods
     private func handleAdapterUpdate(_ update: NowPlayingUpdate) async {
         let payload = update.payload
         let diff = update.diff ?? false
+        let now = Date()
 
         var newPlaybackState = PlaybackState(bundleIdentifier: playbackState.bundleIdentifier)
         
@@ -282,20 +300,43 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
         newPlaybackState.artist = payload.artist ?? (diff ? self.playbackState.artist : "")
         newPlaybackState.album = payload.album ?? (diff ? self.playbackState.album : "")
         newPlaybackState.duration = payload.duration ?? (diff ? self.playbackState.duration : 0)
-        
+        newPlaybackState.playbackRate = payload.playbackRate ?? (diff ? self.playbackState.playbackRate : 1.0)
+        newPlaybackState.isPlaying = payload.playing ?? (diff ? self.playbackState.isPlaying : false)
+
+        let trackChanged = (newPlaybackState.title != self.playbackState.title) || (newPlaybackState.artist != self.playbackState.artist)
+        let parsedTimestamp = Self.parseISO8601Timestamp(payload.timestamp)
+        // Clamp any future-skewed timestamp to now so lyrics never stall
+        let effectiveTimestamp: Date? = parsedTimestamp.map { $0 > now ? now : $0 }
+
         if let elapsedTime = payload.elapsedTime {
-            newPlaybackState.currentTime = elapsedTime
+            newPlaybackState.currentTime = max(0, elapsedTime)
+            // Always anchor lastUpdated to parsed timestamp or now when elapsedTime is delivered
+            newPlaybackState.lastUpdated = effectiveTimestamp ?? now
         } else if diff {
-            if payload.playing == false {
-                let timeSinceLastUpdate = Date().timeIntervalSince(self.playbackState.lastUpdated)
-                newPlaybackState.currentTime = self.playbackState.currentTime + (self.playbackState.playbackRate * timeSinceLastUpdate)
+            if trackChanged {
+                newPlaybackState.currentTime = 0
+                newPlaybackState.lastUpdated = effectiveTimestamp ?? now
+            } else if payload.playing == false && self.playbackState.isPlaying {
+                let dt = max(0, now.timeIntervalSince(self.playbackState.lastUpdated))
+                let rate = self.playbackState.playbackRate > 0 ? self.playbackState.playbackRate : 1.0
+                newPlaybackState.currentTime = max(0, self.playbackState.currentTime + (rate * dt))
+                newPlaybackState.lastUpdated = effectiveTimestamp ?? now
+            } else if payload.playing == true && !self.playbackState.isPlaying {
+                // Resuming from pause: anchor lastUpdated to now so pause duration is never added to lyrics
+                newPlaybackState.currentTime = self.playbackState.currentTime
+                newPlaybackState.lastUpdated = effectiveTimestamp ?? now
             } else {
                 newPlaybackState.currentTime = self.playbackState.currentTime
+                newPlaybackState.lastUpdated = effectiveTimestamp ?? self.playbackState.lastUpdated
             }
         } else {
             newPlaybackState.currentTime = 0
+            newPlaybackState.lastUpdated = effectiveTimestamp ?? now
         }
 
+        if newPlaybackState.duration > 0 {
+            newPlaybackState.currentTime = min(newPlaybackState.currentTime, newPlaybackState.duration)
+        }
         
         if let shuffleMode = payload.shuffleMode {
             newPlaybackState.isShuffled = shuffleMode != 1
@@ -318,19 +359,10 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
             )
         } else if !diff {
             newPlaybackState.artwork = nil
-        }
-
-        if let dateString = payload.timestamp,
-           let date = ISO8601DateFormatter().date(from: dateString) {
-            newPlaybackState.lastUpdated = date
-        } else if !diff {
-            newPlaybackState.lastUpdated = Date()
         } else {
-            newPlaybackState.lastUpdated = self.playbackState.lastUpdated
+            newPlaybackState.artwork = self.playbackState.artwork
         }
 
-        newPlaybackState.playbackRate = payload.playbackRate ?? (diff ? self.playbackState.playbackRate : 1.0)
-        newPlaybackState.isPlaying = payload.playing ?? (diff ? self.playbackState.isPlaying : false)
         newPlaybackState.bundleIdentifier = (
             payload.parentApplicationBundleIdentifier ??
             payload.bundleIdentifier ??
@@ -340,9 +372,6 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
         newPlaybackState.volume = payload.volume ?? (diff ? self.playbackState.volume : 0.5)
         
         self.playbackState = newPlaybackState
-        
-        // Fetch favorite state for supported apps asynchronously
-        // await fetchFavoriteStateIfSupported()
     }
     
      private func fetchFavoriteStateIfSupported() async {
