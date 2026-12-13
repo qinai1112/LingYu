@@ -244,7 +244,7 @@ namespace BoringNotchWin.Services
                 if (cdRun && !swRun) return LingYuTimerMode.Countdown;
                 if (swRun && !cdRun) return LingYuTimerMode.Stopwatch;
                 if (cdRun && swRun) return _activeMode;
-                if (_countdownPhase != CountdownPhase.Idle && _stopwatchPhase == CountdownPhase.Idle)
+                if (_countdownPhase != CountdownPhase.Idle && _stopwatchPhase == StopwatchPhase.Idle)
                     return LingYuTimerMode.Countdown;
                 if (_stopwatchPhase != StopwatchPhase.Idle && _countdownPhase == CountdownPhase.Idle)
                     return LingYuTimerMode.Stopwatch;
