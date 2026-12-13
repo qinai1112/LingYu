@@ -12,6 +12,7 @@ struct BoringHeader: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @ObservedObject var mediaDeck = MediaDeckManager.shared
+    @ObservedObject var timerManager = TimerManager.shared
     @ObservedObject var kvm = KvmManager.shared
     @Default(.kvmEnabled) var kvmEnabled
     @StateObject var tvm = ShelfStateViewModel.shared
@@ -146,6 +147,63 @@ struct BoringHeader: View {
                         }
                         .buttonStyle(PlainButtonStyle())
                         .help("点选窗口居中（左键居中 · Shift+左键居中并适配尺寸）")
+
+                        Button(action: {
+                            TranslationManager.shared.releaseKeyboardFocus()
+                            CalculatorManager.shared.releaseKeyboardFocus()
+                            QuickTransferManager.shared.releaseKeyboardFocus()
+                            ArchiveManager.shared.releaseKeyboardFocus()
+                            coordinator.toggleTimer()
+                        }) {
+                            if timerManager.hasActiveTimer {
+                                let pillTint: Color = (timerManager.isCountdownCompleted || timerManager.isCountdownWarning)
+                                    ? .orange
+                                    : (timerManager.isCountdownRunning ? Color.effectiveAccent : .green)
+                                HStack(spacing: 4) {
+                                    if timerManager.isCountdownRunning {
+                                        ZStack {
+                                            Circle()
+                                                .stroke(Color.white.opacity(0.22), lineWidth: 1.8)
+                                                .frame(width: 11, height: 11)
+                                            Circle()
+                                                .trim(from: 0, to: timerManager.countdownProgress)
+                                                .stroke(pillTint, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                                                .rotationEffect(.degrees(-90))
+                                                .frame(width: 11, height: 11)
+                                        }
+                                    } else {
+                                        Circle()
+                                            .fill(pillTint)
+                                            .frame(width: 5.5, height: 5.5)
+                                    }
+                                    Text(timerManager.liveCompactText)
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundColor(.white)
+                                        .contentTransition(.numericText(countsDown: timerManager.isCountdownRunning))
+                                }
+                                .padding(.horizontal, 8)
+                                .frame(height: 26)
+                                .background(
+                                    Capsule().fill(coordinator.currentView == .timer ? pillTint.opacity(0.38) : pillTint.opacity(0.24))
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(pillTint.opacity(0.65), lineWidth: 0.7)
+                                )
+                            } else {
+                                Capsule()
+                                    .fill(coordinator.currentView == .timer ? Color.white.opacity(0.20) : .black)
+                                    .frame(width: 28, height: 28)
+                                    .overlay {
+                                        Image(systemName: "timer")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(coordinator.currentView == .timer ? .cyan : .white)
+                                    }
+                            }
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: timerManager.hasActiveTimer)
+                        .help("倒计时与秒表")
 
                         Button(action: {
                             TranslationManager.shared.releaseKeyboardFocus()

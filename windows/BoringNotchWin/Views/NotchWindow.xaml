@@ -79,6 +79,14 @@
                                 <TextBlock x:Name="ClosedKvmBtnText" Text="归还" VerticalAlignment="Center"/>
                             </Button>
 
+                            <Button x:Name="ClosedTimerExtendBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5"
+                                    Margin="6,0,0,0" Background="#2AFFFFFF" Foreground="White" FontWeight="SemiBold"
+                                    Visibility="Collapsed" Click="OnClosedTimerExtendClick" ToolTip="倒计时延长 1 分钟" Content="+1m"/>
+
+                            <Button x:Name="ClosedTimerDismissBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7.5,0" FontSize="9.5"
+                                    Margin="4,0,0,0" Background="#CC22C55E" Foreground="White" FontWeight="SemiBold"
+                                    Visibility="Collapsed" Click="OnClosedTimerDismissClick" ToolTip="关闭倒计时提醒" Content="关闭"/>
+
                             <Path x:Name="ClosedRightBadge"
                                   Data="{StaticResource IconMusicNote}"
                                   Stroke="#AAFFFFFF" StrokeThickness="1.8" Stretch="Uniform"
@@ -207,6 +215,20 @@
                                       Stroke="#F5FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="12.5" Height="11.5"/>
                             </Button>
 
+                            <Button x:Name="TimerHeaderBtn" Style="{StaticResource NotchCircleButton}" MinWidth="28" Height="28" Margin="0,0,2,0"
+                                    Padding="0" Background="Transparent" Click="OnTimerToggleClick" ToolTip="倒计时与秒表">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse x:Name="TimerHeaderLiveDot" Width="6" Height="6" Fill="#FF38BDF8" Margin="0,0,4,0"
+                                             VerticalAlignment="Center" Visibility="Collapsed"/>
+                                    <Path x:Name="TimerHeaderIcon" Data="{StaticResource IconTimer}"
+                                          Stroke="#F5FFFFFF" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Stretch="Uniform" Width="12.5" Height="12.5" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TimerHeaderLabel" Text="" FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                                               FontSize="10" FontWeight="SemiBold" Foreground="White"
+                                               VerticalAlignment="Center" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Button>
+
                             <Grid>
                                 <Button x:Name="MediaDeckBtn" Style="{StaticResource NotchCircleButton}" Width="28" Height="28"
                                         Background="Transparent" Click="OnMediaDeckToggleClick" ToolTip="外接屏与音频控制台">
@@ -246,6 +268,7 @@
                         <views:ConverterTabView x:Name="ConvertView" Visibility="Collapsed"/>
                         <views:QuickTransferTabView x:Name="TransferView" Visibility="Collapsed"/>
                         <views:MediaDeckView x:Name="MediaDeckView" Visibility="Collapsed"/>
+                        <views:TimerTabView x:Name="TimerView" Visibility="Collapsed"/>
                     </Grid>
                 </Grid>
             </Grid>

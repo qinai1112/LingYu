@@ -30,6 +30,7 @@ struct ContentView: View {
     @ObservedObject var converterManager = FileConverterManager.shared
     @ObservedObject var archiveManager = ArchiveManager.shared
     @ObservedObject var transferManager = QuickTransferManager.shared
+    @ObservedObject var timerManager = TimerManager.shared
     @ObservedObject var kvmManager = KvmManager.shared
     @ObservedObject var inputSourceManager = InputSourceManager.shared
     @State private var hoverTask: Task<Void, Never>?
@@ -65,6 +66,7 @@ struct ContentView: View {
             || calculatorManager.wantsKeyboardFocus
             || transferManager.wantsKeyboardFocus
             || archiveManager.wantsKeyboardFocus
+            || timerManager.wantsKeyboardFocus
     }
 
     private var hasHardwareNotch: Bool {
@@ -118,6 +120,8 @@ struct ContentView: View {
             chinWidth += 110
         } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
             chinWidth += 96
+        } else if timerManager.shouldShowClosedBanner && vm.notchState == .closed {
+            chinWidth += timerManager.isCountdownCompleted ? 136 : 82
         } else if inputSourceManager.closedNotchBadge != nil && vm.notchState == .closed {
             chinWidth += 78
         } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
@@ -210,6 +214,8 @@ struct ContentView: View {
                             coordinator.currentView = .converter
                         } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
                             coordinator.currentView = .transfer
+                        } else if timerManager.shouldShowClosedBanner && vm.notchState == .closed {
+                            coordinator.currentView = .timer
                         }
                         doOpen()
                     }
@@ -433,6 +439,9 @@ struct ContentView: View {
                     } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
                         QuickTransferProgressBanner()
                             .transition(.opacity)
+                    } else if timerManager.shouldShowClosedBanner && vm.notchState == .closed {
+                        TimerClosedBanner()
+                            .transition(.opacity)
                     } else if let lang = inputSourceManager.closedNotchBadge, vm.notchState == .closed {
                         InputSourceClosedBanner(language: lang)
                             .transition(.opacity)
@@ -515,6 +524,8 @@ struct ContentView: View {
                         QuickTransferView()
                     case .mediaDeck:
                         MediaDeckView()
+                    case .timer:
+                        TimerView()
                     }
                 }
                 .transition(

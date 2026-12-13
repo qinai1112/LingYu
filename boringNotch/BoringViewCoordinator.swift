@@ -56,7 +56,7 @@ class BoringViewCoordinator: ObservableObject {
 
     @Published var currentView: NotchViews = .home {
         didSet {
-            if currentView != .mediaDeck {
+            if currentView != .mediaDeck && currentView != .timer {
                 lastNonDeckView = currentView
                 if lastSelectedNotchViewRaw != currentView.rawValue {
                     lastSelectedNotchViewRaw = currentView.rawValue
@@ -70,8 +70,23 @@ class BoringViewCoordinator: ObservableObject {
             if currentView == .mediaDeck {
                 currentView = lastNonDeckView
             } else {
-                lastNonDeckView = currentView
+                if currentView != .timer {
+                    lastNonDeckView = currentView
+                }
                 currentView = .mediaDeck
+            }
+        }
+    }
+
+    func toggleTimer() {
+        withAnimation(.smooth) {
+            if currentView == .timer {
+                currentView = lastNonDeckView
+            } else {
+                if currentView != .mediaDeck {
+                    lastNonDeckView = currentView
+                }
+                currentView = .timer
             }
         }
     }

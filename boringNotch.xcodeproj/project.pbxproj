@@ -109,7 +109,9 @@
 		A1B2C3D42F00003E00AA0001 /* InputSourceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00003D00AA0001 /* InputSourceManager.swift */; };
 		A1B2C3D42F00004000AA0001 /* InputSourceHudWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00003F00AA0001 /* InputSourceHudWindow.swift */; };
 		A1B2C3D42F00004200AA0001 /* ScrollingCaptureManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004100AA0001 /* ScrollingCaptureManager.swift */; };
+		A1B2C3D42F00004400AA0001 /* TimerManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004300AA0001 /* TimerManager.swift */; };
 		A1B2C3D42F00002A00AA0001 /* MediaDeckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00002900AA0001 /* MediaDeckView.swift */; };
+		A1B2C3D42F00004600AA0001 /* TimerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004500AA0001 /* TimerView.swift */; };
 		1471A8592C6281BD0058408D /* BoringNotchWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1471A8582C6281BD0058408D /* BoringNotchWindow.swift */; };
 		149E0B972C737D00006418B1 /* WebcamManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149E0B962C737D00006418B1 /* WebcamManager.swift */; };
 		149E0B9A2C737D40006418B1 /* WebcamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149E0B992C737D40006418B1 /* WebcamView.swift */; };
@@ -307,7 +309,9 @@
 		A1B2C3D42F00003D00AA0001 /* InputSourceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputSourceManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00003F00AA0001 /* InputSourceHudWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputSourceHudWindow.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004100AA0001 /* ScrollingCaptureManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollingCaptureManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00004300AA0001 /* TimerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00002900AA0001 /* MediaDeckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaDeckView.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00004500AA0001 /* TimerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerView.swift; sourceTree = "<group>"; };
 		1471A8582C6281BD0058408D /* BoringNotchWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoringNotchWindow.swift; sourceTree = "<group>"; };
 		149E0B962C737D00006418B1 /* WebcamManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebcamManager.swift; sourceTree = "<group>"; };
 		149E0B992C737D40006418B1 /* WebcamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebcamView.swift; sourceTree = "<group>"; };
@@ -592,6 +596,7 @@
 				A1B2C3D42F00003B00AA0001 /* ArchivePreviewWindow.swift */,
 				A1B2C3D42F00003D00AA0001 /* InputSourceManager.swift */,
 				A1B2C3D42F00004100AA0001 /* ScrollingCaptureManager.swift */,
+				A1B2C3D42F00004300AA0001 /* TimerManager.swift */,
 				149E0B962C737D00006418B1 /* WebcamManager.swift */,
 				14C08BB52C8DE42D000F8AA0 /* CalendarManager.swift */,
 				B1F0A0012E60000100000001 /* BrightnessManager.swift */,
@@ -797,6 +802,7 @@
 				A1B2C3D42F00002300AA0001 /* VideoDemoComposition.swift */,
 				A1B2C3D42F00002500AA0001 /* VideoEditorView.swift */,
 				A1B2C3D42F00002900AA0001 /* MediaDeckView.swift */,
+				A1B2C3D42F00004500AA0001 /* TimerView.swift */,
 				14D570C52C5F38210011E668 /* BoringHeader.swift */,
 				14D570D12C5F6C6A0011E668 /* BoringExtrasMenu.swift */,
 				1471A8582C6281BD0058408D /* BoringNotchWindow.swift */,
@@ -1072,7 +1078,9 @@
 				A1B2C3D42F00003E00AA0001 /* InputSourceManager.swift in Sources */,
 				A1B2C3D42F00004000AA0001 /* InputSourceHudWindow.swift in Sources */,
 				A1B2C3D42F00004200AA0001 /* ScrollingCaptureManager.swift in Sources */,
+				A1B2C3D42F00004400AA0001 /* TimerManager.swift in Sources */,
 				A1B2C3D42F00002A00AA0001 /* MediaDeckView.swift in Sources */,
+				A1B2C3D42F00004600AA0001 /* TimerView.swift in Sources */,
 				B1B112932C6A577E00093D8F /* MouseTracker.swift in Sources */,
 				B1C448962C9712C4001F0858 /* ActionBar.swift in Sources */,
 				118EBE312E9717DB00D54B5A /* URL+SecurityScoped.swift in Sources */,

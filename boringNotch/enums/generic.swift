@@ -34,6 +34,7 @@ public enum NotchViews: String {
     case converter
     case transfer
     case mediaDeck
+    case timer
 }
 
 enum SettingsEnum {
