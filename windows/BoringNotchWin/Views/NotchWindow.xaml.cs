@@ -724,19 +724,6 @@ namespace BoringNotchWin.Views
             if (TimerService.Shared.IsCountdownCompleted) return 304;
             if (_activeAiLowAlert != null) return 288;
             double lyricsW = GetCollapsedLyricsWidth();
-            if (_activeAiLowAlert != null)
-            {
-                ClosedArtHost.Visibility = Visibility.Collapsed;
-                ClosedStatusDot.Visibility = Visibility.Visible;
-                ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
-                string hint = string.IsNullOrWhiteSpace(_activeAiLowAlert.ResetHint) ? "" : $" · {_activeAiLowAlert.ResetHint}";
-                ClosedBannerText.Text = $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%{hint}";
-                ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
-                ClosedRightBadge.Visibility = Visibility.Collapsed;
-                if (!_isExpanded) ApplyCollapsedAppearance();
-                return;
-            }
-
             if (!string.IsNullOrEmpty(_activeToastMessage)) return Math.Max(320, lyricsW);
             var track = MusicService.Shared.CurrentTrack;
             var s = SettingsService.Shared.Current;
