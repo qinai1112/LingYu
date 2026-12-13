@@ -703,23 +703,39 @@ final class AiQuotaEngine {
         let summaryBodyObj: [String: Any] = (projectId?.isEmpty == false) ? ["project": projectId!] : [:]
         let summaryBody = try? JSONSerialization.data(withJSONObject: summaryBodyObj)
 
-        var sumResp = httpRequest(
-            url: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
-            method: "POST",
-            headers: makeHeaders(accessToken),
-            body: summaryBody
-        )
-        if sumResp?.0 == 401, let refreshed = refreshGoogleOAuthToken(cred: cred, refreshToken: refreshToken) {
-            accessToken = refreshed.accessToken
-            cred["access_token"] = refreshed.accessToken
-            if let expMs = refreshed.expiryMs { cred["expiry_date"] = expMs }
-            credMutated = true
-            sumResp = httpRequest(
-                url: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
-                method: "POST",
-                headers: makeHeaders(accessToken),
-                body: summaryBody
-            )
+        let summaryEndpoints = [
+            "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
+            "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
+        ]
+        var sumResp: (Int, Data)? = nil
+        for (idx, ep) in summaryEndpoints.enumerated() {
+            var r = httpRequest(url: ep, method: "POST", headers: makeHeaders(accessToken), body: summaryBody)
+            if r?.0 == 401, let refreshed = refreshGoogleOAuthToken(cred: cred, refreshToken: refreshToken) {
+                accessToken = refreshed.accessToken
+                cred["access_token"] = refreshed.accessToken
+                if let expMs = refreshed.expiryMs { cred["expiry_date"] = expMs }
+                credMutated = true
+                r = httpRequest(url: ep, method: "POST", headers: makeHeaders(accessToken), body: summaryBody)
+            }
+            if let (st, d) = r, st == 200,
+               let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                let groups = (root["groups"] as? [[String: Any]])
+                    ?? ((root["response"] as? [String: Any])?["groups"] as? [[String: Any]])
+                    ?? []
+                if parseAntigravityGeminiSummary(groups: groups) != nil {
+                    sumResp = (st, d)
+                    break
+                }
+            }
+            if idx == 0 && (r == nil || (r?.0 ?? 0) >= 500 || r?.0 == 429) {
+                usleep(350_000)
+                let retry = httpRequest(url: ep, method: "POST", headers: makeHeaders(accessToken), body: summaryBody)
+                if let (st, d) = retry, st == 200 {
+                    sumResp = (st, d)
+                    break
+                }
+            }
+            if sumResp == nil { sumResp = r }
         }
 
         let updatedJSON: String? = credMutated

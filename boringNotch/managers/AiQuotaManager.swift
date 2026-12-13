@@ -11,6 +11,7 @@
 
 import AppKit
 import Combine
+import Darwin
 import Defaults
 import Foundation
 import Security
@@ -1171,6 +1172,19 @@ final class AiQuotaManager: ObservableObject {
         )
 
         guard let data = try? JSONEncoder().encode(payload) else { return }
+
+        // 1. Primary zero-TCC shared path outside Containers/Group Containers
+        //    (works identically under Ad-hoc signing on macOS 14/15/26 without TCC prompts).
+        if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
+            let realHome = String(cString: homePtr)
+            let dirURL = URL(fileURLWithPath: realHome, isDirectory: true)
+                .appendingPathComponent("Library/Application Support/LingYuWidget", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            let fileURL = dirURL.appendingPathComponent("ai_widget_snapshot.json")
+            try? data.write(to: fileURL, options: .atomic)
+        }
+
+        // 2. Also mirror to App Group container & suite defaults
         let appGroupId = "group.theboringteam.boringnotch"
         if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
             let fileURL = container.appendingPathComponent("ai_widget_snapshot.json")

@@ -8,11 +8,12 @@
 //  Reads shared App Group snapshots written by LingYu.app (zero network overhead in widget).
 //
 
+import Darwin
 import Foundation
 import SwiftUI
 import WidgetKit
 
-// MARK: - Shared App Group Snapshot Schema
+// MARK: - Shared Snapshot Storage (Zero-TCC Application Support + App Group Fallback)
 
 private enum LingYuWidgetShared {
     static let appGroupId = "group.theboringteam.boringnotch"
@@ -20,6 +21,18 @@ private enum LingYuWidgetShared {
     static let defaultsKey = "ai_widget_snapshot_v1"
 
     static func loadSnapshot() -> LingYuWidgetPayload? {
+        // 1. Primary: real-home Application Support/LingYuWidget (zero TCC gating under Ad-hoc signing)
+        if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
+            let realHome = String(cString: homePtr)
+            let fileURL = URL(fileURLWithPath: realHome, isDirectory: true)
+                .appendingPathComponent("Library/Application Support/LingYuWidget", isDirectory: true)
+                .appendingPathComponent(fileName)
+            if let data = try? Data(contentsOf: fileURL),
+               let decoded = try? JSONDecoder().decode(LingYuWidgetPayload.self, from: data) {
+                return decoded
+            }
+        }
+        // 2. Fallback: App Group container
         if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
             let fileURL = container.appendingPathComponent(fileName)
             if let data = try? Data(contentsOf: fileURL),
@@ -27,6 +40,7 @@ private enum LingYuWidgetShared {
                 return decoded
             }
         }
+        // 3. Fallback: App Group UserDefaults
         if let defaults = UserDefaults(suiteName: appGroupId),
            let data = defaults.data(forKey: defaultsKey),
            let decoded = try? JSONDecoder().decode(LingYuWidgetPayload.self, from: data) {
@@ -194,8 +208,11 @@ struct LingYuAiTimelineProvider: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (LingYuWidgetEntry) -> Void) {
         if let live = LingYuWidgetShared.loadSnapshot(), !live.items.isEmpty {
             completion(LingYuWidgetEntry(date: Date(), payload: live, isPlaceholder: false))
-        } else {
+        } else if context.isPreview {
             completion(LingYuWidgetEntry(date: Date(), payload: .placeholder, isPlaceholder: true))
+        } else {
+            let empty = LingYuWidgetPayload(generatedEpoch: 0, showRemaining: true, alertThreshold: 20, items: [], billing: nil)
+            completion(LingYuWidgetEntry(date: Date(), payload: empty, isPlaceholder: false))
         }
     }
 
@@ -205,11 +222,13 @@ struct LingYuAiTimelineProvider: TimelineProvider {
         if let live = LingYuWidgetShared.loadSnapshot() {
             entry = LingYuWidgetEntry(date: now, payload: live, isPlaceholder: false)
         } else {
-            entry = LingYuWidgetEntry(date: now, payload: .placeholder, isPlaceholder: true)
+            // Never display fake sample providers (like Claude) on the live desktop!
+            let empty = LingYuWidgetPayload(generatedEpoch: 0, showRemaining: true, alertThreshold: 20, items: [], billing: nil)
+            entry = LingYuWidgetEntry(date: now, payload: empty, isPlaceholder: false)
         }
         // Main app triggers immediate WidgetCenter.shared.reloadAllTimelines() on every refresh;
-        // 15-minute fallback keeps reset countdowns fresh even if main app is idle.
-        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: now) ?? now.addingTimeInterval(900)
+        // 5-minute fallback keeps desktop widget synchronized even if reloaded externally.
+        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now.addingTimeInterval(300)
         completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 }
