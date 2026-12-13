@@ -743,8 +743,6 @@ namespace BoringNotchWin.Views
             DeckModeAiQuotaBtn.Background = new SolidColorBrush(showAi ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
             DeckModeAiQuotaBtn.Foreground = new SolidColorBrush(showAi ? Colors.White : Color.FromRgb(142, 142, 147));
             DeckModeAiQuotaBtn.FontWeight = showAi ? FontWeights.SemiBold : FontWeights.Normal;
-
-            DeckAiWarnDot.Visibility = (enabled && svc.HasAnyLowQuotaWarning()) ? Visibility.Visible : Visibility.Collapsed;
         }
 
         public void RenderAiQuotaPanel()
@@ -753,13 +751,29 @@ namespace BoringNotchWin.Views
             var s = SettingsService.Shared.Current;
             bool showRemaining = s.AiQuotaShowRemaining;
             double threshold = Math.Clamp(s.AiQuotaAlertThreshold, 5, 50);
+            bool isBilling = svc.DeckViewMode == AiQuotaDeckViewMode.Billing;
 
-            AiQuotaRefreshBtn.IsEnabled = !svc.IsRefreshing;
-            AiQuotaRefreshLabel.Text = svc.IsRefreshing ? "刷新中" : "刷新";
-            AiQuotaUpdatedText.Text = svc.LastUpdatedUtc.HasValue
+            AiBillingToggleLabel.Text = isBilling ? "额度环" : svc.BillingPillLabel;
+            AiBillingToggleBtn.Background = new SolidColorBrush(isBilling ? Color.FromRgb(56, 189, 248) : Color.FromArgb(36, 56, 189, 248));
+            AiBillingToggleBtn.Foreground = new SolidColorBrush(isBilling ? Colors.Black : Color.FromRgb(56, 189, 248));
+
+            bool spinning = isBilling ? svc.IsRefreshingBilling : svc.IsRefreshing;
+            AiQuotaRefreshBtn.IsEnabled = !spinning;
+            AiQuotaRefreshLabel.Text = spinning ? "刷新中" : "刷新";
+            AiQuotaUpdatedText.Text = (!isBilling && svc.LastUpdatedUtc.HasValue)
                 ? svc.LastUpdatedUtc.Value.ToLocalTime().ToString("HH:mm")
                 : "";
 
+            if (isBilling)
+            {
+                AiQuotaEmptyCard.Visibility = Visibility.Collapsed;
+                AiQuotaCardsScroll.Visibility = Visibility.Collapsed;
+                AiBillingPanelGrid.Visibility = Visibility.Visible;
+                RenderAiBillingPanel();
+                return;
+            }
+
+            AiBillingPanelGrid.Visibility = Visibility.Collapsed;
             var items = svc.GetVisibleSnapshots();
             if (items.Count == 0)
             {
@@ -780,15 +794,256 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private void RenderAiBillingPanel()
+        {
+            var svc = AiQuotaService.Shared;
+            AiBillingPanelGrid.Children.Clear();
+            AiBillingPanelGrid.ColumnDefinitions.Clear();
+
+            var summary = svc.BillingSummary;
+            if (summary == null)
+            {
+                AiBillingPanelGrid.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(12),
+                    Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)),
+                    BorderThickness = new Thickness(0.9),
+                    Child = new TextBlock
+                    {
+                        Text = svc.IsRefreshingBilling ? "正在扫描本机 Claude / Codex 历史账单…" : "暂无本地账单记录（点击刷新扫描）",
+                        FontFamily = (FontFamily)FindResource("NotchFont"),
+                        FontSize = 11,
+                        Foreground = new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                });
+                return;
+            }
+
+            var totals = summary.GetTotals(svc.BillingPeriod);
+            AiBillingPanelGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(202) });
+            AiBillingPanelGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            AiBillingPanelGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(182) });
+
+            Border MakeCard(Thickness margin) => new()
+            {
+                Height = 114,
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)),
+                BorderThickness = new Thickness(0.9),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = margin
+            };
+
+            // Left: Period switcher + Total Spend + Tokens
+            var leftCard = MakeCard(new Thickness(0, 0, 8, 0));
+            var leftGrid = new Grid();
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var topBar = new DockPanel();
+            var curBtn = new Button
+            {
+                Content = svc.BillingCurrencyCny ? "¥" : "$",
+                Style = (Style)FindResource("NotchPillButton"),
+                Width = 22,
+                Height = 18,
+                Padding = new Thickness(0),
+                FontSize = 10,
+                FontWeight = FontWeights.Bold,
+                ToolTip = "切换美元 ($) / 人民币 (¥)"
+            };
+            curBtn.Click += (_, _) => svc.BillingCurrencyCny = !svc.BillingCurrencyCny;
+            DockPanel.SetDock(curBtn, Dock.Right);
+            topBar.Children.Add(curBtn);
+
+            var periodStack = new StackPanel { Orientation = Orientation.Horizontal };
+            (AiBillingPeriod P, string Label)[] periods = { (AiBillingPeriod.Today, "今日"), (AiBillingPeriod.Last30Days, "近30天"), (AiBillingPeriod.AllTime, "全部") };
+            foreach (var (p, lbl) in periods)
+            {
+                bool sel = svc.BillingPeriod == p;
+                var captured = p;
+                var b = new Button
+                {
+                    Content = lbl,
+                    Style = (Style)FindResource("NotchPillButton"),
+                    Height = 18,
+                    Padding = new Thickness(6.5, 0, 6.5, 0),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    FontSize = 9.5,
+                    FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal,
+                    Background = new SolidColorBrush(sel ? Color.FromRgb(56, 189, 248) : Color.FromArgb(22, 255, 255, 255)),
+                    Foreground = new SolidColorBrush(sel ? Colors.Black : Color.FromArgb(190, 255, 255, 255))
+                };
+                b.Click += (_, _) => svc.BillingPeriod = captured;
+                periodStack.Children.Add(b);
+            }
+            topBar.Children.Add(periodStack);
+            Grid.SetRow(topBar, 0);
+            leftGrid.Children.Add(topBar);
+
+            var costText = new TextBlock
+            {
+                Text = svc.FormatBillingCost(totals.CostUsd),
+                FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+                FontSize = 22,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 2)
+            };
+            Grid.SetRow(costText, 1);
+            leftGrid.Children.Add(costText);
+
+            var tokText = new TextBlock
+            {
+                Text = $"{AiQuotaService.FormatTokenCount(totals.Tokens)} tokens · API 估算",
+                FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+                FontSize = 9.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252))
+            };
+            Grid.SetRow(tokText, 2);
+            leftGrid.Children.Add(tokText);
+            leftCard.Child = leftGrid;
+            Grid.SetColumn(leftCard, 0);
+            AiBillingPanelGrid.Children.Add(leftCard);
+
+            // Middle: 30-day bar chart
+            var midCard = MakeCard(new Thickness(0, 0, 8, 0));
+            var midGrid = new Grid();
+            midGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            midGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            midGrid.Children.Add(new TextBlock
+            {
+                Text = "近 30 日消耗趋势",
+                FontFamily = (FontFamily)FindResource("NotchFont"),
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromArgb(195, 255, 255, 255)),
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+
+            var barsGrid = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
+            var days = summary.Daily30;
+            double maxDaily = Math.Max(0.01, days.Count > 0 ? days.Max(x => x.CostUsd) : 0.01);
+            for (int i = 0; i < days.Count; i++)
+            {
+                barsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var d = days[i];
+                double ratio = d.CostUsd > 0 ? Math.Clamp(d.CostUsd / maxDaily, 0.08, 1.0) : 0.03;
+                bool isToday = i == days.Count - 1;
+                var bar = new Border
+                {
+                    Height = Math.Max(2.5, 68.0 * ratio),
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(1, 0, 1, 0),
+                    CornerRadius = new CornerRadius(2),
+                    Background = new SolidColorBrush(isToday
+                        ? Color.FromRgb(56, 189, 248)
+                        : (d.CostUsd > 0 ? Color.FromArgb(145, 56, 189, 248) : Color.FromArgb(26, 255, 255, 255))),
+                    ToolTip = $"{d.Date} · {svc.FormatBillingCost(d.CostUsd)} · {AiQuotaService.FormatTokenCount(d.Tokens)}"
+                };
+                Grid.SetColumn(bar, i);
+                barsGrid.Children.Add(bar);
+            }
+            Grid.SetRow(barsGrid, 1);
+            midGrid.Children.Add(barsGrid);
+            midCard.Child = midGrid;
+            Grid.SetColumn(midCard, 1);
+            AiBillingPanelGrid.Children.Add(midCard);
+
+            // Right: Per-provider breakdown
+            var rightCard = MakeCard(new Thickness(0));
+            var rightStack = new StackPanel();
+            rightStack.Children.Add(new TextBlock
+            {
+                Text = "按厂商分布",
+                FontFamily = (FontFamily)FindResource("NotchFont"),
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)),
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+
+            if (totals.ByProvider.Count == 0)
+            {
+                rightStack.Children.Add(new TextBlock
+                {
+                    Text = "该周期暂无本地记录",
+                    FontFamily = (FontFamily)FindResource("NotchFont"),
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)),
+                    Margin = new Thickness(0, 18, 0, 0)
+                });
+            }
+            else
+            {
+                double maxProv = Math.Max(0.001, totals.ByProvider[0].CostUsd);
+                foreach (var p in totals.ByProvider.Take(3))
+                {
+                    Color col = AiQuotaService.GetBrandColor(p.ProviderId);
+                    var meta = AiQuotaService.GetMeta(p.ProviderId);
+                    double ratio = Math.Clamp(p.CostUsd / maxProv, 0.05, 1.0);
+
+                    var row = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+                    var amt = new TextBlock
+                    {
+                        Text = svc.FormatBillingCost(p.CostUsd, compact: true),
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255))
+                    };
+                    DockPanel.SetDock(amt, Dock.Right);
+                    row.Children.Add(amt);
+
+                    var nameStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    var ic = AiQuotaService.BuildProviderIconElement(p.ProviderId, col, 10.5);
+                    ic.Margin = new Thickness(0, 0, 4, 0);
+                    nameStack.Children.Add(ic);
+                    nameStack.Children.Add(new TextBlock
+                    {
+                        Text = meta?.CardDisplayName ?? p.ProviderId,
+                        FontFamily = (FontFamily)FindResource("NotchFont"),
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(Color.FromArgb(230, 255, 255, 255))
+                    });
+                    row.Children.Add(nameStack);
+                    rightStack.Children.Add(row);
+
+                    var barHost = new Grid { Height = 3.5, Margin = new Thickness(0, 0, 0, 6) };
+                    barHost.Children.Add(new Border { CornerRadius = new CornerRadius(2), Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)) });
+                    barHost.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(2),
+                        Background = new SolidColorBrush(col),
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Width = Math.Max(4, 160.0 * ratio)
+                    });
+                    rightStack.Children.Add(barHost);
+                }
+            }
+            rightCard.Child = rightStack;
+            Grid.SetColumn(rightCard, 2);
+            AiBillingPanelGrid.Children.Add(rightCard);
+        }
+
         private Border BuildAiQuotaCard(AiQuotaSnapshotItem item, bool showRemaining, double alertThreshold, double width, bool addRightMargin)
         {
             var meta = AiQuotaService.GetMeta(item.ProviderId);
             string name = item.CardTitle;
             Color brand = AiQuotaService.GetBrandColor(item.ProviderId);
-            bool lowWarn = item.Available && item.LowestRemainingPercent <= alertThreshold;
+            bool primaryLow = item.Available && item.PrimaryRemainingPercent <= alertThreshold;
             bool secLowWarn = item.Available && (item.Secondary?.RemainingPercent ?? 100) <= alertThreshold;
+            bool lowWarn = primaryLow || secLowWarn;
             Color coral = Color.FromRgb(239, 68, 68);
-            Color ringColor = !item.Available ? Color.FromArgb(64, 255, 255, 255) : (lowWarn ? coral : brand);
+            Color outerRingColor = !item.Available ? Color.FromArgb(64, 255, 255, 255) : (primaryLow ? coral : brand);
+            Color innerRingColor = !item.Available ? Color.FromArgb(52, 255, 255, 255) : (secLowWarn ? coral : Color.FromArgb(198, brand.R, brand.G, brand.B));
 
             double primaryPct = item.Available ? (showRemaining ? item.PrimaryRemainingPercent : 100.0 - item.PrimaryRemainingPercent) : 0;
             double? secPct = (item.Available && item.Secondary != null)
@@ -804,7 +1059,7 @@ namespace BoringNotchWin.Views
             else if (item.Secondary != null && item.PrimaryRemainingPercent >= 99.5 && item.Secondary.RemainingPercent < 99.5 &&
                      !string.IsNullOrWhiteSpace(item.Secondary.FormatResetCountdown()))
             {
-                subtitle = $"{item.Secondary.Label} · {item.Secondary.FormatResetCountdown()}";
+                subtitle = $"周 · {item.Secondary.FormatResetCountdown()}";
             }
             else if (!string.IsNullOrWhiteSpace(item.Primary?.FormatResetCountdown()))
             {
@@ -818,6 +1073,12 @@ namespace BoringNotchWin.Views
             string tooltipText = !string.IsNullOrWhiteSpace(item.AccountLabel)
                 ? $"{meta?.DisplayName ?? item.ProviderId} · {item.AccountLabel}"
                 : (meta?.DisplayName ?? item.ProviderId);
+            if (item.Available && item.Primary != null)
+            {
+                tooltipText += $"\n外环 {item.Primary.Label}: {Math.Round(item.Primary.RemainingPercent):0}%";
+                if (item.Secondary != null)
+                    tooltipText += $" | 内环 {item.Secondary.Label}: {Math.Round(item.Secondary.RemainingPercent):0}%";
+            }
 
             var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 
@@ -846,7 +1107,7 @@ namespace BoringNotchWin.Views
             {
                 var secText = new TextBlock
                 {
-                    Text = $"{item.Secondary.Label} {Math.Round(secPct.Value):0}%",
+                    Text = $"周 {Math.Round(secPct.Value):0}%",
                     FontFamily = (FontFamily)FindResource("NotchFont"),
                     FontSize = 8.5,
                     FontWeight = secLowWarn ? FontWeights.SemiBold : FontWeights.Normal,
@@ -859,15 +1120,15 @@ namespace BoringNotchWin.Views
             }
             root.Children.Add(header);
 
-            // Dual Apple Battery Ring (52x52)
+            // Fixed Concentric Dual Battery Ring (52x52): Outer = 5h, Inner = 7d
             var ringHost = new Grid { Width = 52, Height = 52, HorizontalAlignment = HorizontalAlignment.Center };
             var canvas = new Canvas { Width = 52, Height = 52 };
             canvas.Children.Add(new Ellipse
             {
                 Width = 44,
                 Height = 44,
-                Stroke = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)),
-                StrokeThickness = 4.4
+                Stroke = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+                StrokeThickness = 4.5
             });
             Canvas.SetLeft(canvas.Children[0], 4);
             Canvas.SetTop(canvas.Children[0], 4);
@@ -876,8 +1137,8 @@ namespace BoringNotchWin.Views
             {
                 canvas.Children.Add(new Path
                 {
-                    Stroke = new SolidColorBrush(ringColor),
-                    StrokeThickness = 4.4,
+                    Stroke = new SolidColorBrush(outerRingColor),
+                    StrokeThickness = 4.5,
                     StrokeStartLineCap = PenLineCap.Round,
                     StrokeEndLineCap = PenLineCap.Round,
                     Data = CalculatorTabView.BuildArcGeometry(26, 26, 22, 0, Math.Min(0.9999, primaryPct / 100.0))
@@ -890,8 +1151,8 @@ namespace BoringNotchWin.Views
                 {
                     Width = 31,
                     Height = 31,
-                    Stroke = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
-                    StrokeThickness = 2.2
+                    Stroke = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+                    StrokeThickness = 2.6
                 };
                 Canvas.SetLeft(innerTrack, 10.5);
                 Canvas.SetTop(innerTrack, 10.5);
@@ -899,11 +1160,10 @@ namespace BoringNotchWin.Views
 
                 if (item.Available && secPct.Value > 0.5)
                 {
-                    Color secCol = secPct.Value <= 20 ? coral : Color.FromArgb(185, ringColor.R, ringColor.G, ringColor.B);
                     canvas.Children.Add(new Path
                     {
-                        Stroke = new SolidColorBrush(secCol),
-                        StrokeThickness = 2.2,
+                        Stroke = new SolidColorBrush(innerRingColor),
+                        StrokeThickness = 2.6,
                         StrokeStartLineCap = PenLineCap.Round,
                         StrokeEndLineCap = PenLineCap.Round,
                         Data = CalculatorTabView.BuildArcGeometry(26, 26, 15.5, 0, Math.Min(0.9999, secPct.Value / 100.0))
@@ -918,7 +1178,7 @@ namespace BoringNotchWin.Views
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
                 FontSize = centerText.Length >= 5 ? 10 : 11.5,
                 FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(!item.Available ? Color.FromArgb(115, 255, 255, 255) : (lowWarn ? coral : Colors.White)),
+                Foreground = new SolidColorBrush(!item.Available ? Color.FromArgb(115, 255, 255, 255) : (primaryLow ? coral : Colors.White)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -969,9 +1229,25 @@ namespace BoringNotchWin.Views
             _ = AiQuotaService.Shared.RefreshNowAsync(force: false);
         }
 
+        private void OnAiBillingToggleClick(object sender, RoutedEventArgs e)
+        {
+            var svc = AiQuotaService.Shared;
+            svc.DeckViewMode = svc.DeckViewMode == AiQuotaDeckViewMode.Rings
+                ? AiQuotaDeckViewMode.Billing
+                : AiQuotaDeckViewMode.Rings;
+            if (svc.DeckViewMode == AiQuotaDeckViewMode.Billing && svc.BillingSummary == null)
+            {
+                _ = svc.RefreshBillingAsync(forceRescan: false);
+            }
+        }
+
         private void OnAiQuotaRefreshClick(object sender, RoutedEventArgs e)
         {
-            _ = AiQuotaService.Shared.RefreshNowAsync(force: true);
+            var svc = AiQuotaService.Shared;
+            if (svc.DeckViewMode == AiQuotaDeckViewMode.Billing)
+                _ = svc.RefreshBillingAsync(forceRescan: true);
+            else
+                _ = svc.RefreshNowAsync(force: true);
         }
 
         private void OnAiQuotaSettingsClick(object sender, RoutedEventArgs e)

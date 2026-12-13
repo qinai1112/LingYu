@@ -144,11 +144,6 @@ struct MediaDeckView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                             Text(mode.title)
                                 .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                            if mode == .aiQuota && aiQuota.hasAnyLowQuotaWarning {
-                                Circle()
-                                    .fill(Color(red: 0.94, green: 0.27, blue: 0.27))
-                                    .frame(width: 5, height: 5)
-                            }
                         }
                         .foregroundStyle(selected ? Color.white : Color.white.opacity(0.65))
                         .padding(.horizontal, 8)
@@ -171,21 +166,51 @@ struct MediaDeckView: View {
             Spacer(minLength: 4)
 
             if aiQuota.activeDeckSubMode == .aiQuota {
-                if let updated = aiQuota.lastUpdated {
+                Button {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                        aiQuota.deckViewMode = (aiQuota.deckViewMode == .rings) ? .billing : .rings
+                    }
+                    if aiQuota.deckViewMode == .billing && aiQuota.billingSummary == nil {
+                        Task { await aiQuota.refreshBilling(forceRescan: false) }
+                    }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: aiQuota.deckViewMode == .billing ? "circle.circle" : "chart.bar.xaxis")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(aiQuota.deckViewMode == .billing ? "额度环" : aiQuota.billingPillLabel)
+                            .font(.system(size: 10, weight: .semibold))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(aiQuota.deckViewMode == .billing ? Color.black : Color.cyan)
+                    .padding(.horizontal, 7.5)
+                    .frame(height: 20)
+                    .background(Capsule().fill(aiQuota.deckViewMode == .billing ? Color.cyan : Color.cyan.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+                .help("切换 AI 额度圆环 / 今日·近30天·历史全部总计费账单")
+
+                if let updated = aiQuota.lastUpdated, aiQuota.deckViewMode == .rings {
                     Text(updated.formatted(date: .omitted, time: .shortened))
                         .font(.system(size: 9.5, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.48))
                 }
 
                 Button {
-                    Task { await aiQuota.refreshNow(force: true) }
+                    Task {
+                        if aiQuota.deckViewMode == .billing {
+                            await aiQuota.refreshBilling(forceRescan: true)
+                        } else {
+                            await aiQuota.refreshNow(force: true)
+                        }
+                    }
                 } label: {
                     HStack(spacing: 3) {
+                        let spinning = aiQuota.deckViewMode == .billing ? aiQuota.isRefreshingBilling : aiQuota.isRefreshing
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 9.5, weight: .semibold))
-                            .rotationEffect(.degrees(aiQuota.isRefreshing ? 360 : 0))
-                            .animation(aiQuota.isRefreshing ? .linear(duration: 0.85).repeatForever(autoreverses: false) : .default, value: aiQuota.isRefreshing)
-                        Text(aiQuota.isRefreshing ? "刷新中" : "刷新")
+                            .rotationEffect(.degrees(spinning ? 360 : 0))
+                            .animation(spinning ? .linear(duration: 0.85).repeatForever(autoreverses: false) : .default, value: spinning)
+                        Text(spinning ? "刷新中" : "刷新")
                             .font(.system(size: 10, weight: .medium))
                     }
                     .foregroundStyle(Color.white.opacity(0.86))
@@ -194,8 +219,8 @@ struct MediaDeckView: View {
                     .background(Capsule().fill(Color.white.opacity(0.10)))
                 }
                 .buttonStyle(.plain)
-                .disabled(aiQuota.isRefreshing)
-                .help("立即刷新全部已启用 AI 额度")
+                .disabled(aiQuota.deckViewMode == .billing ? aiQuota.isRefreshingBilling : aiQuota.isRefreshing)
+                .help(aiQuota.deckViewMode == .billing ? "重新扫描本机 AI 账单日志" : "立即刷新全部已启用 AI 额度")
 
                 Button {
                     SettingsWindowController.shared.showWindow(tab: "AiQuota")

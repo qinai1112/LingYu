@@ -26,6 +26,76 @@ namespace BoringNotchWin.Services
         AiQuota = 1
     }
 
+    public enum AiQuotaDeckViewMode
+    {
+        Rings = 0,
+        Billing = 1
+    }
+
+    public enum AiBillingPeriod
+    {
+        Today = 0,
+        Last30Days = 1,
+        AllTime = 2
+    }
+
+    public sealed class AiBillingProviderItem
+    {
+        public string ProviderId { get; set; } = "";
+        public double CostUsd { get; set; }
+        public long Tokens { get; set; }
+    }
+
+    public sealed class AiBillingPeriodTotals
+    {
+        public double CostUsd { get; set; }
+        public long Tokens { get; set; }
+        public List<AiBillingProviderItem> ByProvider { get; set; } = new();
+    }
+
+    public sealed class AiBillingDailyBucket
+    {
+        public string Date { get; set; } = "";
+        public double CostUsd { get; set; }
+        public long Tokens { get; set; }
+    }
+
+    public sealed class AiBillingSummary
+    {
+        public AiBillingPeriodTotals Today { get; set; } = new();
+        public AiBillingPeriodTotals Last30Days { get; set; } = new();
+        public AiBillingPeriodTotals AllTime { get; set; } = new();
+        public List<AiBillingDailyBucket> Daily30 { get; set; } = new();
+        public double ScannedEpoch { get; set; }
+
+        public AiBillingPeriodTotals GetTotals(AiBillingPeriod period) => period switch
+        {
+            AiBillingPeriod.Today => Today,
+            AiBillingPeriod.Last30Days => Last30Days,
+            _ => AllTime
+        };
+    }
+
+    internal sealed class BillingDayStat
+    {
+        public long Tokens { get; set; }
+        public double CostUsd { get; set; }
+    }
+
+    internal sealed class BillingFileCacheEntry
+    {
+        public long LastWriteTicks { get; set; }
+        public long Size { get; set; }
+        public Dictionary<string, BillingDayStat> Daily { get; set; } = new();
+    }
+
+    internal sealed class BillingLedgerFile
+    {
+        public int Version { get; set; } = 2;
+        public Dictionary<string, Dictionary<string, BillingDayStat>> Ledger { get; set; } = new();
+        public Dictionary<string, BillingFileCacheEntry> FileCache { get; set; } = new();
+    }
+
     public sealed record AiQuotaProviderMeta(
         string ProviderId,
         string DisplayName,
@@ -39,7 +109,9 @@ namespace BoringNotchWin.Services
         double DefaultBudgetReference,
         string BrandColorHex,
         string IconResourceKey,
-        string SetupHint);
+        string SetupHint,
+        bool RequiresBaseUrl = false,
+        bool SupportsOptionalToken = false);
 
     public sealed class AiQuotaProviderConfig
     {
@@ -47,6 +119,7 @@ namespace BoringNotchWin.Services
         public bool Enabled { get; set; }
         public string Region { get; set; } = "cn";
         public double BudgetReference { get; set; } = 100.0;
+        public string? BaseUrl { get; set; }
     }
 
     public sealed class AntigravityAccountRecord
@@ -187,6 +260,8 @@ namespace BoringNotchWin.Services
         private static readonly string AccountsPath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_antigravity_accounts.json");
         private static readonly string CachePath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_cache.json");
         private static readonly string SecretsPath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_keys.dpapi.json");
+        private static readonly string BillingLedgerPath = Path.Combine(AppPaths.LocalDataDir, "ai_billing_ledger.json");
+        private static readonly string BillingCachePath = Path.Combine(AppPaths.LocalDataDir, "ai_billing_cache.json");
 
         private static readonly HttpClient Http = new()
         {
@@ -214,13 +289,20 @@ namespace BoringNotchWin.Services
         {
             new("claude", "Claude", "Claude", "本机自动探测", false, false, false, false, false, 100, "#FFF97316", "AiIconClaude", "无需配置 · 自动读取 %USERPROFILE%\\.claude\\.credentials.json"),
             new("codex", "Codex", "Codex", "本机自动探测", false, false, false, false, false, 100, "#FF38BDF8", "AiIconCodex", "无需配置 · 自动读取 %USERPROFILE%\\.codex\\auth.json"),
-            new("antigravity", "Antigravity", "Antigravity", "本机自动探测", false, false, true, false, false, 100, "#FF60BA7E", "AiIconAntigravity", "仅监测 Gemini 模型配额（5小时 + 7天），支持本地服务与多账号 OAuth 凭据"),
-            new("gemini_web", "Gemini 网页端", "Gemini", "浏览器网页端", false, true, false, false, false, 100, "#FF4285F4", "AiIconGemini", "在浏览器登录 gemini.google.com/usage 后粘贴 Cookie，即可检测 5小时 + 7天网页端额度"),
+            new("antigravity", "Antigravity", "Antigravity", "本机自动探测", false, false, true, false, false, 100, "#FF60BA7E", "AiIconAntigravity", "仅监测 Gemini 模型配额（外环 5 小时 / 内环 7 天），支持本地服务与多账号 OAuth 凭据"),
+            new("gemini_web", "Gemini 应用", "Gemini", "桌面 / 网页端", false, true, false, false, false, 100, "#FF4285F4", "AiIconGemini", "与 Gemini 桌面端/网页端共享配额，粘贴 gemini.google.com 的 Cookie 即可检测 5小时 + 7天额度"),
             new("gemini", "Gemini CLI", "Gemini CLI", "本机自动探测", false, false, false, false, false, 100, "#FF599EFA", "AiIconGemini", "无需配置 · 自动读取 %USERPROFILE%\\.gemini\\oauth_creds.json"),
+            new("copilot", "GitHub Copilot", "Copilot", "本机自动探测", false, false, false, false, false, 100, "#FF10B981", "AiIconCopilot", "自动读取本机 Copilot / gh 令牌，也可手动填写 GitHub Token", false, true),
+            new("cursor", "Cursor", "Cursor", "本机自动探测", false, true, false, false, false, 100, "#FF6366F1", "AiIconCursor", "支持粘贴 Cursor Cookie 查询月度套餐剩余额度"),
             new("deepseek", "DeepSeek", "DeepSeek", "国内主流模型", true, false, false, false, true, 100, "#FF4D6BFE", "AiIconDeepSeek", "填写 DeepSeek API Key，查询官方余额并按参考预算显示电量环"),
             new("glm", "智谱 GLM", "智谱 GLM", "国内主流模型", true, false, false, true, false, 100, "#FF2563EB", "AiIconGlm", "填写智谱 Coding Plan / Z.ai API Key，查询 5 小时与工具额度"),
             new("kimi", "Kimi", "Kimi", "国内主流模型", true, false, false, true, true, 100, "#FF06B6D4", "AiIconKimi", "填写 Moonshot (Kimi) API Key，支持国内 .cn / 国际 .ai 节点"),
-            new("openrouter", "OpenRouter", "OpenRouter", "聚合网关", true, false, false, false, true, 20, "#FFD946EF", "AiIconOpenRouterArrows", "填写 OpenRouter Management Key 或普通 Key，查询剩余美元额度")
+            new("minimax", "MiniMax", "MiniMax", "国内主流模型", true, false, false, true, false, 100, "#FFEC4899", "AiIconMiniMax", "填写 MiniMax Coding Plan API Key，支持国内 minimaxi.com / 国际 minimax.io"),
+            new("qwen", "通义千问", "通义千问", "国内主流模型", true, false, false, true, false, 100, "#FFF59E0B", "AiIconQwen", "填写阿里云百炼 API Key（留空自动读取 Qwen CLI 凭据）"),
+            new("siliconflow", "硅基流动", "硅基流动", "国内主流模型", true, false, false, true, true, 100, "#FF8B5CF6", "AiIconSiliconFlow", "填写硅基流动 API Key，查询总余额 / 充值余额 / 赠金（.cn / .com）"),
+            new("doubao", "豆包方舟", "豆包方舟", "国内主流模型", true, false, false, false, false, 100, "#FF14B8A6", "AiIconDoubao", "填写火山方舟 ARK API Key，验证并监测方舟模型可用状态"),
+            new("openrouter", "OpenRouter", "OpenRouter", "聚合与中转", true, false, false, false, true, 20, "#FFD946EF", "AiIconOpenRouterArrows", "填写 OpenRouter Management Key 或普通 Key，查询剩余美元额度"),
+            new("custom_relay", "自定义中转站", "中转站", "聚合与中转", true, false, false, false, true, 50, "#FFEAB308", "AiIconRelay", "填写 One-API / New-API 等中转站的 Base URL 与 API Key，查询账户余额", true, false)
         };
 
         private static readonly Dictionary<string, AiQuotaProviderMeta> CatalogById =
@@ -238,6 +320,11 @@ namespace BoringNotchWin.Services
         private readonly Dictionary<string, DateTimeOffset> _lastAlertUtc = new(StringComparer.OrdinalIgnoreCase);
 
         private MediaDeckSubMode _activeDeckSubMode = MediaDeckSubMode.Controls;
+        private AiQuotaDeckViewMode _deckViewMode = AiQuotaDeckViewMode.Rings;
+        private AiBillingPeriod _billingPeriod = AiBillingPeriod.Today;
+        private bool _billingCurrencyCny;
+        private AiBillingSummary? _billingSummary;
+        private int _isRefreshingBillingFlag;
         private Timer? _pollTimer;
         private DateTimeOffset? _lastUpdatedUtc;
         private int _isRefreshingFlag;
@@ -249,6 +336,7 @@ namespace BoringNotchWin.Services
             LoadAntigravityAccountsFromDisk();
             LoadSecretsFromDisk();
             LoadCacheFromDisk();
+            LoadBillingCacheFromDisk();
 
             SettingsService.Shared.SettingsChanged += OnSettingsChanged;
 
@@ -260,13 +348,66 @@ namespace BoringNotchWin.Services
                 {
                     await Task.Delay(2500);
                     await RefreshNowAsync(force: false);
+                    await RefreshBillingAsync(forceRescan: false);
                 });
             }
         }
 
         public bool IsEnabled => SettingsService.Shared.Current.AiQuotaEnabled;
         public bool IsRefreshing => Volatile.Read(ref _isRefreshingFlag) == 1;
+        public bool IsRefreshingBilling => Volatile.Read(ref _isRefreshingBillingFlag) == 1;
         public DateTimeOffset? LastUpdatedUtc { get { lock (StateLock) return _lastUpdatedUtc; } }
+        public AiBillingSummary? BillingSummary { get { lock (StateLock) return _billingSummary; } }
+
+        public AiQuotaDeckViewMode DeckViewMode
+        {
+            get { lock (StateLock) return _deckViewMode; }
+            set { lock (StateLock) _deckViewMode = value; RaiseStateChanged(); }
+        }
+
+        public AiBillingPeriod BillingPeriod
+        {
+            get { lock (StateLock) return _billingPeriod; }
+            set { lock (StateLock) _billingPeriod = value; RaiseStateChanged(); }
+        }
+
+        public bool BillingCurrencyCny
+        {
+            get { lock (StateLock) return _billingCurrencyCny; }
+            set { lock (StateLock) _billingCurrencyCny = value; RaiseStateChanged(); }
+        }
+
+        public string BillingPillLabel
+        {
+            get
+            {
+                var summary = BillingSummary;
+                if (summary == null) return "总账单";
+                double usd = summary.Today.CostUsd > 0.005 ? summary.Today.CostUsd : summary.AllTime.CostUsd;
+                string prefix = summary.Today.CostUsd > 0.005 ? "今日 " : "累计 ";
+                return prefix + FormatBillingCost(usd, compact: true);
+            }
+        }
+
+        public string FormatBillingCost(double usd, bool compact = false)
+        {
+            bool cny = BillingCurrencyCny;
+            double rate = cny ? 7.25 : 1.0;
+            string sym = cny ? "¥" : "$";
+            double val = usd * rate;
+            if (compact && val >= 1000) return $"{sym}{val / 1000.0:0.0}k";
+            if (val >= 100) return $"{sym}{val:0.0}";
+            return $"{sym}{val:0.00}";
+        }
+
+        public static string FormatTokenCount(long count)
+        {
+            double d = count;
+            if (d >= 1_000_000_000) return $"{d / 1_000_000_000.0:0.00}B";
+            if (d >= 1_000_000) return $"{d / 1_000_000.0:0.0}M";
+            if (d >= 1_000) return $"{d / 1_000.0:0.0}K";
+            return count.ToString(CultureInfo.InvariantCulture);
+        }
 
         public MediaDeckSubMode ActiveDeckSubMode
         {
@@ -706,6 +847,19 @@ namespace BoringNotchWin.Services
             RaiseStateChanged();
         }
 
+        public void SetProviderBaseUrl(string providerId, string baseUrl)
+        {
+            string trimmed = (baseUrl ?? "").Trim();
+            lock (StateLock)
+            {
+                var c = _configs.FirstOrDefault(x => string.Equals(x.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
+                if (c == null) return;
+                c.BaseUrl = string.IsNullOrEmpty(trimmed) ? null : trimmed;
+                SaveConfigsToDiskLocked();
+            }
+            RaiseStateChanged();
+        }
+
         public void MoveProvider(string providerId, int delta)
         {
             lock (StateLock)
@@ -774,7 +928,14 @@ namespace BoringNotchWin.Services
                     "deepseek" => new List<AiQuotaSnapshotItem> { await FetchDeepSeekAsync(key, cfg.BudgetReference).ConfigureAwait(false) },
                     "glm" => new List<AiQuotaSnapshotItem> { await FetchGlmAsync(key, cfg.Region).ConfigureAwait(false) },
                     "kimi" => new List<AiQuotaSnapshotItem> { await FetchKimiAsync(key, cfg.Region, cfg.BudgetReference).ConfigureAwait(false) },
+                    "minimax" => new List<AiQuotaSnapshotItem> { await FetchMiniMaxAsync(key, cfg.Region).ConfigureAwait(false) },
+                    "qwen" => new List<AiQuotaSnapshotItem> { await FetchQwenAsync(key, cfg.Region).ConfigureAwait(false) },
+                    "siliconflow" => new List<AiQuotaSnapshotItem> { await FetchSiliconFlowAsync(key, cfg.Region, cfg.BudgetReference).ConfigureAwait(false) },
+                    "doubao" => new List<AiQuotaSnapshotItem> { await FetchDoubaoAsync(key, cfg.BudgetReference).ConfigureAwait(false) },
+                    "copilot" => new List<AiQuotaSnapshotItem> { await FetchCopilotAsync(key).ConfigureAwait(false) },
+                    "cursor" => new List<AiQuotaSnapshotItem> { await FetchCursorAsync(key).ConfigureAwait(false) },
                     "openrouter" => new List<AiQuotaSnapshotItem> { await FetchOpenRouterAsync(key, cfg.BudgetReference).ConfigureAwait(false) },
+                    "custom_relay" => new List<AiQuotaSnapshotItem> { await FetchCustomRelayAsync(key, cfg.BaseUrl, cfg.BudgetReference).ConfigureAwait(false) },
                     _ => new List<AiQuotaSnapshotItem> { Unavailable(cfg.ProviderId, false, "暂不支持") }
                 };
             }
@@ -958,10 +1119,10 @@ namespace BoringNotchWin.Services
                 }
             }
 
-            if (fiveHour == null && weekly == null) return null;
-            if (fiveHour != null && weekly != null && weekly.RemainingPercent < fiveHour.RemainingPercent)
-                return (weekly, fiveHour);
-            return (fiveHour ?? weekly!, fiveHour != null ? weekly : null);
+            // Always keep 5h window as primary (outer big ring) and 7d weekly window as secondary (inner ring).
+            if (fiveHour != null) return (fiveHour, weekly);
+            if (weekly != null) return (weekly, null);
+            return null;
         }
 
         private async Task<List<AiQuotaSnapshotItem>> FetchAntigravityAllAsync()
@@ -1870,6 +2031,790 @@ namespace BoringNotchWin.Services
         private void RaiseStateChanged()
         {
             try { StateChanged?.Invoke(); } catch { }
+        }
+
+        // MARK: - Phase 2 Providers (7 New Providers)
+
+        private async Task<AiQuotaSnapshotItem> FetchMiniMaxAsync(string key, string region)
+        {
+            if (string.IsNullOrWhiteSpace(key)) key = Environment.GetEnvironmentVariable("MINIMAX_API_KEY") ?? "";
+            if (string.IsNullOrWhiteSpace(key)) return Unavailable("minimax", false, "请填写 MiniMax API Key");
+
+            bool isGlobal = string.Equals(region, "global", StringComparison.OrdinalIgnoreCase);
+            string host = isGlobal ? "https://api.minimax.io" : "https://api.minimaxi.com";
+            string[] endpoints = { $"{host}/v1/api/openplatform/coding_plan/remains", $"{host}/v1/token_plan/remains" };
+
+            int lastStatus = 0;
+            foreach (string ep in endpoints)
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, ep);
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                    req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                    using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+                    lastStatus = (int)resp.StatusCode;
+                    if (!resp.IsSuccessStatusCode) continue;
+
+                    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                    var root = doc.RootElement;
+                    var payload = root.TryGetProperty("data", out var dEl) && dEl.ValueKind == JsonValueKind.Object ? dEl : root;
+                    if (!payload.TryGetProperty("model_remains", out var remains) || remains.ValueKind != JsonValueKind.Array) continue;
+
+                    AiQuotaWindowInfo? fiveHour = null;
+                    AiQuotaWindowInfo? weekly = null;
+                    foreach (var row in remains.EnumerateArray())
+                    {
+                        if (TryReadDouble(row, "current_interval_total_count", out double tot) && tot > 0 &&
+                            TryReadDouble(row, "current_interval_usage_count", out double rem) && rem >= 0)
+                        {
+                            double pct = Math.Clamp(rem / tot * 100.0, 0, 100);
+                            double? reset = TryReadDouble(row, "remains_time", out double ms) && ms > 0
+                                ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() + ms / 1000.0 : null;
+                            if (fiveHour == null || pct < fiveHour.RemainingPercent)
+                                fiveHour = new AiQuotaWindowInfo { Label = "5小时", RemainingPercent = pct, ResetEpoch = reset };
+                        }
+                        if (TryReadDouble(row, "current_weekly_total_count", out double wTot) && wTot > 0 &&
+                            TryReadDouble(row, "current_weekly_usage_count", out double wRem) && wRem >= 0)
+                        {
+                            double pct = Math.Clamp(wRem / wTot * 100.0, 0, 100);
+                            double? reset = TryReadDouble(row, "weekly_remains_time", out double ms) && ms > 0
+                                ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() + ms / 1000.0 : null;
+                            if (weekly == null || pct < weekly.RemainingPercent)
+                                weekly = new AiQuotaWindowInfo { Label = "7天", RemainingPercent = pct, ResetEpoch = reset };
+                        }
+                    }
+
+                    if (fiveHour != null || weekly != null)
+                    {
+                        return new AiQuotaSnapshotItem
+                        {
+                            ProviderId = "minimax",
+                            Available = true,
+                            Primary = fiveHour ?? weekly,
+                            Secondary = fiveHour != null ? weekly : null,
+                            PlanLabel = isGlobal ? "MiniMax Global" : "MiniMax 国内",
+                            UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                        };
+                    }
+                }
+                catch { }
+            }
+
+            if (lastStatus is 401 or 403) return Unavailable("minimax", false, "API Key 无效或无 Coding Plan 权限");
+            return Unavailable("minimax", false, lastStatus > 0 ? $"HTTP {lastStatus}" : "网络请求失败");
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchQwenAsync(string key, string region)
+        {
+            if (string.IsNullOrWhiteSpace(key)) key = Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY") ?? "";
+            bool isCli = false;
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                try
+                {
+                    string cliPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".qwen", "oauth_creds.json");
+                    if (File.Exists(cliPath))
+                    {
+                        using var doc = JsonDocument.Parse(File.ReadAllText(cliPath));
+                        key = TryReadString(doc.RootElement, "access_token") ?? TryReadString(doc.RootElement, "accessToken") ?? "";
+                        isCli = !string.IsNullOrWhiteSpace(key);
+                    }
+                }
+                catch { }
+            }
+            if (string.IsNullOrWhiteSpace(key)) return Unavailable("qwen", false, "请填写阿里云百炼 API Key 或登录 Qwen CLI");
+
+            bool isGlobal = string.Equals(region, "global", StringComparison.OrdinalIgnoreCase);
+            string host = isGlobal ? "https://dashscope-intl.aliyuncs.com" : "https://dashscope.aliyuncs.com";
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{host}/compatible-mode/v1/models");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("qwen", false, "API Key 无效或已过期");
+            if (!resp.IsSuccessStatusCode) return Unavailable("qwen", false, $"HTTP {(int)resp.StatusCode}");
+
+            int count = 0;
+            try
+            {
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                if (doc.RootElement.TryGetProperty("data", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    count = arr.GetArrayLength();
+            }
+            catch { }
+
+            string hint = isCli ? "Qwen CLI 已授权" : (count > 0 ? $"百炼可用 ({count}模型)" : "百炼 Key 有效");
+            return new AiQuotaSnapshotItem
+            {
+                ProviderId = "qwen",
+                Available = true,
+                Primary = new AiQuotaWindowInfo { Label = "可用", RemainingPercent = 100, ResetText = hint },
+                PlanLabel = isGlobal ? "百炼国际" : "阿里云百炼",
+                UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            };
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchSiliconFlowAsync(string key, string region, double budgetRef)
+        {
+            if (string.IsNullOrWhiteSpace(key)) key = Environment.GetEnvironmentVariable("SILICONFLOW_API_KEY") ?? "";
+            if (string.IsNullOrWhiteSpace(key)) return Unavailable("siliconflow", true, "请填写硅基流动 API Key");
+
+            bool isGlobal = string.Equals(region, "global", StringComparison.OrdinalIgnoreCase);
+            string host = isGlobal ? "https://api.siliconflow.com" : "https://api.siliconflow.cn";
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{host}/v1/user/info");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("siliconflow", true, "API Key 无效");
+            if (!resp.IsSuccessStatusCode) return Unavailable("siliconflow", true, $"HTTP {(int)resp.StatusCode}");
+
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+            if (!doc.RootElement.TryGetProperty("data", out var d)) return Unavailable("siliconflow", true, "响应格式异常");
+
+            double charge = TryReadDouble(d, "chargeBalance", out double c) ? c : 0;
+            double gift = TryReadDouble(d, "balance", out double g) ? g : 0;
+            double total = TryReadDouble(d, "totalBalance", out double t) ? t : (charge + gift);
+            double refVal = Math.Max(1.0, budgetRef);
+            double pct = Math.Clamp(total / refVal * 100.0, 0, 100);
+            string sym = isGlobal ? "$" : "¥";
+            string detail = gift > 0.005 ? $"充值 {sym}{charge:0.0} · 赠 {sym}{gift:0.0}" : "余额可用";
+
+            return new AiQuotaSnapshotItem
+            {
+                ProviderId = "siliconflow",
+                AccountLabel = TryReadString(d, "email") ?? TryReadString(d, "name"),
+                Available = true,
+                IsBalanceBased = true,
+                Primary = new AiQuotaWindowInfo { Label = "余额", RemainingPercent = pct, ResetText = detail },
+                BalanceAmount = total,
+                BalanceCurrency = isGlobal ? "USD" : "CNY",
+                BalanceTotalReference = refVal,
+                PlanLabel = isGlobal ? "SiliconFlow Global" : "硅基流动",
+                UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            };
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchDoubaoAsync(string key, double budgetRef)
+        {
+            if (string.IsNullOrWhiteSpace(key)) key = Environment.GetEnvironmentVariable("ARK_API_KEY") ?? "";
+            if (string.IsNullOrWhiteSpace(key)) return Unavailable("doubao", false, "请填写火山方舟 ARK API Key");
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://ark.cn-beijing.volces.com/api/v3/models");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("doubao", false, "ARK API Key 无效");
+            if (!resp.IsSuccessStatusCode) return Unavailable("doubao", false, $"HTTP {(int)resp.StatusCode}");
+
+            int count = 0;
+            try
+            {
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                if (doc.RootElement.TryGetProperty("data", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    count = arr.GetArrayLength();
+            }
+            catch { }
+
+            return new AiQuotaSnapshotItem
+            {
+                ProviderId = "doubao",
+                Available = true,
+                Primary = new AiQuotaWindowInfo { Label = "可用", RemainingPercent = 100, ResetText = count > 0 ? $"方舟可用 ({count}模型)" : "方舟 Key 有效" },
+                BalanceTotalReference = Math.Max(1, budgetRef),
+                PlanLabel = "火山方舟",
+                UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            };
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchCopilotAsync(string manualKey)
+        {
+            string token = (manualKey ?? "").Trim();
+            if (string.IsNullOrEmpty(token)) token = Environment.GetEnvironmentVariable("COPILOT_API_TOKEN") ?? "";
+            if (string.IsNullOrEmpty(token))
+            {
+                string[] paths =
+                {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "github-copilot", "apps.json"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "github-copilot", "hosts.json"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "github-copilot", "apps.json"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "github-copilot", "hosts.json")
+                };
+                foreach (string p in paths)
+                {
+                    if (!File.Exists(p)) continue;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(File.ReadAllText(p));
+                        foreach (var prop in doc.RootElement.EnumerateObject())
+                        {
+                            if (prop.Value.ValueKind == JsonValueKind.Object)
+                            {
+                                string? tok = TryReadString(prop.Value, "oauth_token");
+                                if (!string.IsNullOrWhiteSpace(tok)) { token = tok; break; }
+                            }
+                        }
+                        if (!string.IsNullOrEmpty(token)) break;
+                    }
+                    catch { }
+                }
+            }
+            if (string.IsNullOrEmpty(token)) return Unavailable("copilot", false, "未检测到本机 Copilot 令牌");
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/copilot_internal/user");
+            req.Headers.TryAddWithoutValidation("Authorization", $"token {token}");
+            req.Headers.TryAddWithoutValidation("Accept", "application/json");
+            req.Headers.TryAddWithoutValidation("Editor-Version", "vscode/1.96.2");
+            req.Headers.TryAddWithoutValidation("Editor-Plugin-Version", "copilot-chat/0.26.7");
+            req.Headers.TryAddWithoutValidation("User-Agent", "GitHubCopilotChat/0.26.7");
+            req.Headers.TryAddWithoutValidation("X-Github-Api-Version", "2025-04-01");
+            using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("copilot", false, "Copilot 令牌无效或无订阅");
+            if (!resp.IsSuccessStatusCode) return Unavailable("copilot", false, $"HTTP {(int)resp.StatusCode}");
+
+            using var doc2 = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+            var json = doc2.RootElement;
+            string plan = TryReadString(json, "copilot_plan") ?? "Copilot";
+            double? resetEpoch = ParseIsoEpoch(TryReadString(json, "quota_reset_date_utc") ?? TryReadString(json, "quota_reset_date"));
+
+            AiQuotaWindowInfo? primary = null;
+            AiQuotaWindowInfo? secondary = null;
+            if (json.TryGetProperty("quota_snapshots", out var snaps) && snaps.ValueKind == JsonValueKind.Object)
+            {
+                if (snaps.TryGetProperty("premium_interactions", out var prem) && prem.ValueKind == JsonValueKind.Object)
+                {
+                    if (prem.TryGetProperty("unlimited", out var u) && u.ValueKind == JsonValueKind.True)
+                        primary = new AiQuotaWindowInfo { Label = "高级", RemainingPercent = 100, ResetEpoch = resetEpoch, ResetText = "无限制" };
+                    else if (TryReadDouble(prem, "percent_remaining", out double rem))
+                        primary = new AiQuotaWindowInfo { Label = "高级", RemainingPercent = Math.Clamp(rem, 0, 100), ResetEpoch = resetEpoch };
+                }
+                if (snaps.TryGetProperty("chat", out var ch) && ch.ValueKind == JsonValueKind.Object)
+                {
+                    if (TryReadDouble(ch, "percent_remaining", out double rem))
+                    {
+                        var w = new AiQuotaWindowInfo { Label = "Chat", RemainingPercent = Math.Clamp(rem, 0, 100), ResetEpoch = resetEpoch };
+                        if (primary == null) primary = w; else secondary = w;
+                    }
+                }
+            }
+            if (primary == null) return Unavailable("copilot", false, "未返回配额信息");
+
+            return new AiQuotaSnapshotItem
+            {
+                ProviderId = "copilot",
+                AccountLabel = TryReadString(json, "login"),
+                Available = true,
+                Primary = primary,
+                Secondary = secondary,
+                PlanLabel = plan,
+                UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            };
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchCursorAsync(string manualCookie)
+        {
+            string raw = (manualCookie ?? "").Trim();
+            if (string.IsNullOrEmpty(raw)) return Unavailable("cursor", false, "请粘贴 Cursor Cookie");
+            string cookie = raw.StartsWith("cookie:", StringComparison.OrdinalIgnoreCase) ? raw[7..].Trim() : raw;
+            if (!cookie.Contains('=')) cookie = $"WorkosCursorSessionToken={cookie}";
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://cursor.com/api/usage-summary");
+            req.Headers.TryAddWithoutValidation("Cookie", cookie);
+            req.Headers.TryAddWithoutValidation("Accept", "application/json");
+            req.Headers.TryAddWithoutValidation("Referer", "https://cursor.com/dashboard?tab=usage");
+            using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("cursor", false, "Cursor 会话已过期");
+            if (!resp.IsSuccessStatusCode) return Unavailable("cursor", false, $"HTTP {(int)resp.StatusCode}");
+
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+            var json = doc.RootElement;
+            string plan = TryReadString(json, "membershipType") ?? "Cursor";
+            double? resetEpoch = ParseIsoEpoch(TryReadString(json, "billingCycleEnd"));
+            double? usedPct = null;
+            if (json.TryGetProperty("individualUsage", out var ind) && ind.TryGetProperty("plan", out var pObj))
+            {
+                if (TryReadDouble(pObj, "totalPercentUsed", out double tp)) usedPct = tp;
+                else if (TryReadDouble(pObj, "used", out double u) && TryReadDouble(pObj, "limit", out double lim) && lim > 0)
+                    usedPct = u / lim * 100.0;
+            }
+            if (!usedPct.HasValue) return Unavailable("cursor", false, "未解析到套餐配额");
+
+            return new AiQuotaSnapshotItem
+            {
+                ProviderId = "cursor",
+                Available = true,
+                Primary = new AiQuotaWindowInfo { Label = "月度", RemainingPercent = Math.Clamp(100.0 - usedPct.Value, 0, 100), ResetEpoch = resetEpoch },
+                PlanLabel = plan,
+                UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            };
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchCustomRelayAsync(string key, string? baseUrl, double budgetRef)
+        {
+            string rawBase = (baseUrl ?? "").Trim();
+            if (string.IsNullOrEmpty(rawBase)) return Unavailable("custom_relay", true, "请填写中转站 Base URL");
+            if (string.IsNullOrWhiteSpace(key)) return Unavailable("custom_relay", true, "请填写中转站 API Key");
+
+            string cleanBase = rawBase.TrimEnd('/');
+            if (cleanBase.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) cleanBase = cleanBase[..^3];
+            if (!cleanBase.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !cleanBase.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                cleanBase = "https://" + cleanBase;
+
+            string hostLabel = Uri.TryCreate(cleanBase, UriKind.Absolute, out var uObj) ? uObj.Host : "中转站";
+
+            // 1. Standard billing subscription + usage
+            try
+            {
+                using var subReq = new HttpRequestMessage(HttpMethod.Get, $"{cleanBase}/v1/dashboard/billing/subscription");
+                subReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                using var subResp = await Http.SendAsync(subReq).ConfigureAwait(false);
+                if (subResp.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await subResp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                    if (TryReadDouble(doc.RootElement, "hard_limit_usd", out double hardLimit) ||
+                        TryReadDouble(doc.RootElement, "system_hard_limit_usd", out hardLimit))
+                    {
+                        double usedUsd = 0;
+                        try
+                        {
+                            string start = DateTime.UtcNow.AddDays(-99).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                            string end = DateTime.UtcNow.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                            using var uReq = new HttpRequestMessage(HttpMethod.Get, $"{cleanBase}/v1/dashboard/billing/usage?start_date={start}&end_date={end}");
+                            uReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                            using var uResp = await Http.SendAsync(uReq).ConfigureAwait(false);
+                            if (uResp.IsSuccessStatusCode)
+                            {
+                                using var uDoc = JsonDocument.Parse(await uResp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                                if (TryReadDouble(uDoc.RootElement, "total_usage", out double cents)) usedUsd = cents / 100.0;
+                            }
+                        }
+                        catch { }
+
+                        bool unlimited = hardLimit >= 99_999_999;
+                        double remaining = unlimited ? Math.Max(1, budgetRef) : Math.Max(0, hardLimit - usedUsd);
+                        double refVal = unlimited ? Math.Max(1, budgetRef) : Math.Max(0.01, hardLimit);
+                        double pct = unlimited ? 100 : Math.Clamp(remaining / refVal * 100.0, 0, 100);
+                        return new AiQuotaSnapshotItem
+                        {
+                            ProviderId = "custom_relay",
+                            AccountLabel = hostLabel,
+                            Available = true,
+                            IsBalanceBased = true,
+                            Primary = new AiQuotaWindowInfo { Label = "余额", RemainingPercent = pct, ResetText = unlimited ? "无限额" : $"已用 ${usedUsd:0.00}" },
+                            BalanceAmount = remaining,
+                            BalanceCurrency = "USD",
+                            BalanceTotalReference = refVal,
+                            PlanLabel = hostLabel,
+                            UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                        };
+                    }
+                }
+            }
+            catch { }
+
+            // 2. Fallback: One-API / New-API /api/user/self
+            try
+            {
+                using var selfReq = new HttpRequestMessage(HttpMethod.Get, $"{cleanBase}/api/user/self");
+                selfReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                using var selfResp = await Http.SendAsync(selfReq).ConfigureAwait(false);
+                if (selfResp.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await selfResp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                    if (doc.RootElement.TryGetProperty("data", out var u) && TryReadDouble(u, "quota", out double qRaw))
+                    {
+                        double remaining = qRaw / 500_000.0;
+                        double usedUsd = TryReadDouble(u, "used_quota", out double uq) ? uq / 500_000.0 : 0;
+                        double refVal = Math.Max(1.0, budgetRef);
+                        double pct = Math.Clamp(remaining / refVal * 100.0, 0, 100);
+                        return new AiQuotaSnapshotItem
+                        {
+                            ProviderId = "custom_relay",
+                            AccountLabel = TryReadString(u, "username") ?? hostLabel,
+                            Available = true,
+                            IsBalanceBased = true,
+                            Primary = new AiQuotaWindowInfo { Label = "余额", RemainingPercent = pct, ResetText = $"已用 ${usedUsd:0.00}" },
+                            BalanceAmount = remaining,
+                            BalanceCurrency = "USD",
+                            BalanceTotalReference = refVal,
+                            PlanLabel = hostLabel,
+                            UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                        };
+                    }
+                }
+            }
+            catch { }
+
+            return Unavailable("custom_relay", true, "查询失败，请检查 Base URL 与 Key");
+        }
+
+        // MARK: - Phase 2 Total Billing Engine (Today / 30 Days / All-Time + Persistent Ledger)
+
+        public async Task RefreshBillingAsync(bool forceRescan = false)
+        {
+            if (!IsEnabled) return;
+            if (Interlocked.CompareExchange(ref _isRefreshingBillingFlag, 1, 0) != 0) return;
+            RaiseStateChanged();
+            try
+            {
+                var summary = await Task.Run(() => ComputeBillingSummary(forceRescan)).ConfigureAwait(false);
+                lock (StateLock)
+                {
+                    _billingSummary = summary;
+                    SaveBillingCacheLocked(summary);
+                }
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _isRefreshingBillingFlag, 0);
+                RaiseStateChanged();
+            }
+        }
+
+        private AiBillingSummary ComputeBillingSummary(bool forceRescan)
+        {
+            var state = LoadBillingLedger();
+            if (state.Version < 2) state = new BillingLedgerFile { Version = 2 };
+            if (forceRescan) state.FileCache.Clear();
+
+            var claudeDaily = ScanClaudeBilling(state.FileCache);
+            var codexDaily = ScanCodexBilling(state.FileCache);
+
+            MergeBillingProvider("claude", claudeDaily, forceRescan, state.Ledger);
+            MergeBillingProvider("codex", codexDaily, forceRescan, state.Ledger);
+            SaveBillingLedger(state);
+
+            var today = DateTime.Now.Date;
+            string todayKey = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string start30Key = today.AddDays(-29).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+            AiBillingPeriodTotals Aggregate(Func<string, bool> pred)
+            {
+                var tot = new AiBillingPeriodTotals();
+                foreach (string pid in new[] { "claude", "codex", "antigravity" })
+                {
+                    if (!state.Ledger.TryGetValue(pid, out var days)) continue;
+                    double pCost = 0;
+                    long pTok = 0;
+                    foreach (var kv in days)
+                    {
+                        if (!pred(kv.Key)) continue;
+                        pCost += kv.Value.CostUsd;
+                        pTok += kv.Value.Tokens;
+                    }
+                    if (pCost > 0.0001 || pTok > 0)
+                    {
+                        tot.ByProvider.Add(new AiBillingProviderItem { ProviderId = pid, CostUsd = pCost, Tokens = pTok });
+                        tot.CostUsd += pCost;
+                        tot.Tokens += pTok;
+                    }
+                }
+                tot.ByProvider.Sort((a, b) => b.CostUsd.CompareTo(a.CostUsd));
+                return tot;
+            }
+
+            var daily30 = new List<AiBillingDailyBucket>(30);
+            for (int d = -29; d <= 0; d++)
+            {
+                string key = today.AddDays(d).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                double cost = 0;
+                long toks = 0;
+                foreach (var days in state.Ledger.Values)
+                {
+                    if (days.TryGetValue(key, out var st))
+                    {
+                        cost += st.CostUsd;
+                        toks += st.Tokens;
+                    }
+                }
+                daily30.Add(new AiBillingDailyBucket { Date = key, CostUsd = cost, Tokens = toks });
+            }
+
+            return new AiBillingSummary
+            {
+                Today = Aggregate(d => d == todayKey),
+                Last30Days = Aggregate(d => string.CompareOrdinal(d, start30Key) >= 0 && string.CompareOrdinal(d, todayKey) <= 0),
+                AllTime = Aggregate(_ => true),
+                Daily30 = daily30,
+                ScannedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            };
+        }
+
+        private static void MergeBillingProvider(string pid, Dictionary<string, BillingDayStat> scanned, bool overwrite, Dictionary<string, Dictionary<string, BillingDayStat>> ledger)
+        {
+            if (!ledger.TryGetValue(pid, out var existing))
+            {
+                existing = new Dictionary<string, BillingDayStat>();
+                ledger[pid] = existing;
+            }
+            foreach (var kv in scanned)
+            {
+                if (!overwrite && existing.TryGetValue(kv.Key, out var prev))
+                {
+                    existing[kv.Key] = new BillingDayStat
+                    {
+                        Tokens = Math.Max(prev.Tokens, kv.Value.Tokens),
+                        CostUsd = Math.Max(prev.CostUsd, kv.Value.CostUsd)
+                    };
+                }
+                else
+                {
+                    existing[kv.Key] = kv.Value;
+                }
+            }
+        }
+
+        private static void AccumulateDaily(Dictionary<string, BillingDayStat> src, Dictionary<string, BillingDayStat> dst)
+        {
+            foreach (var kv in src)
+            {
+                if (!dst.TryGetValue(kv.Key, out var cur))
+                {
+                    cur = new BillingDayStat();
+                    dst[kv.Key] = cur;
+                }
+                cur.Tokens += kv.Value.Tokens;
+                cur.CostUsd += kv.Value.CostUsd;
+            }
+        }
+
+        private static Dictionary<string, BillingDayStat> ScanClaudeBilling(Dictionary<string, BillingFileCacheEntry> cache)
+        {
+            var total = new Dictionary<string, BillingDayStat>();
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects");
+            if (!Directory.Exists(root)) return total;
+
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(root, "*.jsonl", SearchOption.AllDirectories); }
+            catch { return total; }
+
+            foreach (string path in files)
+            {
+                try
+                {
+                    var fi = new FileInfo(path);
+                    long ticks = fi.LastWriteTimeUtc.Ticks;
+                    long size = fi.Length;
+                    if (cache.TryGetValue(path, out var hit) && hit.LastWriteTicks == ticks && hit.Size == size)
+                    {
+                        AccumulateDaily(hit.Daily, total);
+                        continue;
+                    }
+
+                    var perFile = ParseClaudeJsonl(path, fi.LastWriteTime.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                    cache[path] = new BillingFileCacheEntry { LastWriteTicks = ticks, Size = size, Daily = perFile };
+                    AccumulateDaily(perFile, total);
+                }
+                catch { }
+            }
+            return total;
+        }
+
+        private static Dictionary<string, BillingDayStat> ParseClaudeJsonl(string path, string fallbackDay)
+        {
+            var daily = new Dictionary<string, BillingDayStat>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string line in File.ReadLines(path))
+            {
+                if (!line.Contains("\"input_tokens\"", StringComparison.Ordinal)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var obj = doc.RootElement;
+                    if (!obj.TryGetProperty("message", out var msg) || !msg.TryGetProperty("usage", out var usage)) continue;
+
+                    string msgId = TryReadString(msg, "id") ?? "";
+                    string reqId = TryReadString(obj, "requestId") ?? "";
+                    if (!string.IsNullOrEmpty(msgId) || !string.IsNullOrEmpty(reqId))
+                    {
+                        if (!seen.Add($"{msgId}|{reqId}")) continue;
+                    }
+
+                    long inp = TryReadDouble(usage, "input_tokens", out double v1) ? (long)v1 : 0;
+                    long cCreate = TryReadDouble(usage, "cache_creation_input_tokens", out double v2) ? (long)v2 : 0;
+                    long cRead = TryReadDouble(usage, "cache_read_input_tokens", out double v3) ? (long)v3 : 0;
+                    long outp = TryReadDouble(usage, "output_tokens", out double v4) ? (long)v4 : 0;
+                    long sum = inp + cCreate + cRead + outp;
+                    if (sum <= 0) continue;
+
+                    string model = (TryReadString(msg, "model") ?? "claude-sonnet-4").ToLowerInvariant();
+                    double rIn, rOut, rCr, rRd;
+                    if (model.Contains("synthetic")) { rIn = rOut = rCr = rRd = 0; }
+                    else if (model.Contains("fable") || model.Contains("mythos")) { rIn = 10e-6; rOut = 50e-6; rCr = 12.5e-6; rRd = 1e-6; }
+                    else if (model.Contains("opus-4-1") || model.Contains("opus-4.1") || model.Contains("opus-3")) { rIn = 15e-6; rOut = 75e-6; rCr = 18.75e-6; rRd = 1.5e-6; }
+                    else if (model.Contains("opus")) { rIn = 5e-6; rOut = 25e-6; rCr = 6.25e-6; rRd = 5e-7; }
+                    else if (model.Contains("haiku-4") || model.Contains("haiku-5")) { rIn = 1e-6; rOut = 5e-6; rCr = 1.25e-6; rRd = 1e-7; }
+                    else if (model.Contains("haiku")) { rIn = 8e-7; rOut = 4e-6; rCr = 1e-6; rRd = 8e-8; }
+                    else { rIn = 3e-6; rOut = 15e-6; rCr = 3.75e-6; rRd = 3e-7; }
+
+                    double cost = inp * rIn + cCreate * rCr + cRead * rRd + outp * rOut;
+                    string day = fallbackDay;
+                    if (ParseIsoEpoch(TryReadString(obj, "timestamp")) is double ep)
+                        day = DateTimeOffset.FromUnixTimeSeconds((long)ep).ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+                    if (!daily.TryGetValue(day, out var st)) { st = new BillingDayStat(); daily[day] = st; }
+                    st.Tokens += sum;
+                    st.CostUsd += cost;
+                }
+                catch { }
+            }
+            return daily;
+        }
+
+        private static Dictionary<string, BillingDayStat> ScanCodexBilling(Dictionary<string, BillingFileCacheEntry> cache)
+        {
+            var total = new Dictionary<string, BillingDayStat>();
+            string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            foreach (string sub in new[] { "sessions", "archived_sessions" })
+            {
+                string root = Path.Combine(userHome, ".codex", sub);
+                if (!Directory.Exists(root)) continue;
+                IEnumerable<string> files;
+                try { files = Directory.EnumerateFiles(root, "*.jsonl", SearchOption.AllDirectories); }
+                catch { continue; }
+
+                foreach (string path in files)
+                {
+                    try
+                    {
+                        var fi = new FileInfo(path);
+                        long ticks = fi.LastWriteTimeUtc.Ticks;
+                        long size = fi.Length;
+                        if (cache.TryGetValue(path, out var hit) && hit.LastWriteTicks == ticks && hit.Size == size)
+                        {
+                            AccumulateDaily(hit.Daily, total);
+                            continue;
+                        }
+                        var perFile = ParseCodexJsonl(path, fi.LastWriteTime.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                        cache[path] = new BillingFileCacheEntry { LastWriteTicks = ticks, Size = size, Daily = perFile };
+                        AccumulateDaily(perFile, total);
+                    }
+                    catch { }
+                }
+            }
+            return total;
+        }
+
+        private static Dictionary<string, BillingDayStat> ParseCodexJsonl(string path, string fallbackDay)
+        {
+            var daily = new Dictionary<string, BillingDayStat>();
+            string model = "gpt-5.2-codex";
+            long prevIn = 0, prevCached = 0, prevOut = 0;
+
+            foreach (string line in File.ReadLines(path))
+            {
+                bool isTurn = line.Contains("\"turn_context\"", StringComparison.Ordinal);
+                bool isTok = line.Contains("\"token_count\"", StringComparison.Ordinal);
+                if (!isTurn && !isTok) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var obj = doc.RootElement;
+                    if (!obj.TryGetProperty("payload", out var payload)) continue;
+                    if (isTurn)
+                    {
+                        string? m = TryReadString(payload, "model");
+                        if (!string.IsNullOrWhiteSpace(m)) model = m;
+                        continue;
+                    }
+                    if (!payload.TryGetProperty("info", out var info) || info.ValueKind != JsonValueKind.Object) continue;
+
+                    long dIn = 0, dCached = 0, dOut = 0;
+                    if (info.TryGetProperty("total_token_usage", out var tot) && tot.ValueKind == JsonValueKind.Object)
+                    {
+                        long ti = TryReadDouble(tot, "input_tokens", out double a) ? (long)a : 0;
+                        long tc = TryReadDouble(tot, "cached_input_tokens", out double b) ? (long)b : 0;
+                        long to = TryReadDouble(tot, "output_tokens", out double c) ? (long)c : 0;
+                        if (ti >= prevIn && to >= prevOut)
+                        {
+                            dIn = ti - prevIn; dCached = Math.Max(0, tc - prevCached); dOut = to - prevOut;
+                        }
+                        else if (info.TryGetProperty("last_token_usage", out var last) && last.ValueKind == JsonValueKind.Object)
+                        {
+                            dIn = TryReadDouble(last, "input_tokens", out double la) ? (long)la : 0;
+                            dCached = TryReadDouble(last, "cached_input_tokens", out double lb) ? (long)lb : 0;
+                            dOut = TryReadDouble(last, "output_tokens", out double lc) ? (long)lc : 0;
+                        }
+                        prevIn = ti; prevCached = tc; prevOut = to;
+                    }
+                    else if (info.TryGetProperty("last_token_usage", out var last) && last.ValueKind == JsonValueKind.Object)
+                    {
+                        dIn = TryReadDouble(last, "input_tokens", out double la) ? (long)la : 0;
+                        dCached = TryReadDouble(last, "cached_input_tokens", out double lb) ? (long)lb : 0;
+                        dOut = TryReadDouble(last, "output_tokens", out double lc) ? (long)lc : 0;
+                    }
+
+                    long sum = dIn + dOut;
+                    if (sum <= 0) continue;
+                    string lm = model.ToLowerInvariant();
+                    double rIn, rOut, rRd;
+                    if (lm.Contains("nano")) { rIn = 5e-8; rOut = 4e-7; rRd = 5e-9; }
+                    else if (lm.Contains("mini")) { rIn = 2.5e-7; rOut = 2e-6; rRd = 2.5e-8; }
+                    else if (lm.Contains("5.2-pro") || lm.Contains("5.4-pro")) { rIn = 2.1e-5; rOut = 1.68e-4; rRd = 2.1e-6; }
+                    else if (lm.Contains("5-pro")) { rIn = 1.5e-5; rOut = 1.2e-4; rRd = 1.5e-6; }
+                    else if (lm.Contains("5.2") || lm.Contains("5.3") || lm.Contains("5.4")) { rIn = 1.75e-6; rOut = 1.4e-5; rRd = 1.75e-7; }
+                    else if (lm.Contains("gpt-5") || lm.Contains("codex")) { rIn = 1.25e-6; rOut = 1e-5; rRd = 1.25e-7; }
+                    else { rIn = 1.75e-6; rOut = 1.4e-5; rRd = 1.75e-7; }
+
+                    long uncached = Math.Max(0, dIn - dCached);
+                    double cost = uncached * rIn + dCached * rRd + dOut * rOut;
+                    string day = fallbackDay;
+                    if (ParseIsoEpoch(TryReadString(obj, "timestamp")) is double ep)
+                        day = DateTimeOffset.FromUnixTimeSeconds((long)ep).ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+                    if (!daily.TryGetValue(day, out var st)) { st = new BillingDayStat(); daily[day] = st; }
+                    st.Tokens += sum;
+                    st.CostUsd += cost;
+                }
+                catch { }
+            }
+            return daily;
+        }
+
+        private static BillingLedgerFile LoadBillingLedger()
+        {
+            try
+            {
+                if (File.Exists(BillingLedgerPath))
+                {
+                    var loaded = JsonSerializer.Deserialize<BillingLedgerFile>(File.ReadAllText(BillingLedgerPath));
+                    if (loaded != null) return loaded;
+                }
+            }
+            catch { }
+            return new BillingLedgerFile { Version = 2 };
+        }
+
+        private static void SaveBillingLedger(BillingLedgerFile ledger)
+        {
+            try
+            {
+                Directory.CreateDirectory(AppPaths.LocalDataDir);
+                File.WriteAllText(BillingLedgerPath, JsonSerializer.Serialize(ledger));
+            }
+            catch { }
+        }
+
+        private void LoadBillingCacheFromDisk()
+        {
+            try
+            {
+                if (!File.Exists(BillingCachePath)) return;
+                var loaded = JsonSerializer.Deserialize<AiBillingSummary>(File.ReadAllText(BillingCachePath));
+                if (loaded != null)
+                {
+                    lock (StateLock) _billingSummary = loaded;
+                }
+            }
+            catch { }
+        }
+
+        private static void SaveBillingCacheLocked(AiBillingSummary summary)
+        {
+            try
+            {
+                Directory.CreateDirectory(AppPaths.LocalDataDir);
+                File.WriteAllText(BillingCachePath, JsonSerializer.Serialize(summary, JsonOpts));
+            }
+            catch { }
         }
 
         public void Dispose()

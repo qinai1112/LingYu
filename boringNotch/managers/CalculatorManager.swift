@@ -106,6 +106,11 @@ final class CalculatorManager: ObservableObject {
         "SGD": 1.34
     ]
 
+    /// Live USD → CNY exchange rate (reused by AI Quota Total Billing currency toggle).
+    var usdToCnyRate: Double {
+        usdRates["CNY"] ?? 7.25
+    }
+
     private let maxHistoryCount = 15
 
     private var historyFileURL: URL {

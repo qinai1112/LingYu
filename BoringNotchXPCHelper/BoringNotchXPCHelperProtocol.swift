@@ -106,6 +106,7 @@ import Foundation
     func fetchAiQuotas(_ requestJSON: String, with reply: @escaping (String?) -> Void)
     func startAntigravityOAuthLogin(with reply: @escaping (String?) -> Void)
     func importCodexBarAntigravityAccounts(with reply: @escaping (String?) -> Void)
+    func fetchAiBillingSummary(_ forceRescan: Bool, with reply: @escaping (String?) -> Void)
 }
 
 /*

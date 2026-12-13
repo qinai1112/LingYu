@@ -110,14 +110,6 @@ struct BoringHeader: View {
                                                 .font(.system(size: 11.5, weight: .semibold))
                                                 .foregroundColor(peerOnline ? .green : .white.opacity(0.85))
                                         }
-                                        .overlay(alignment: .topTrailing) {
-                                            if peerOnline {
-                                                Circle()
-                                                    .fill(Color.green)
-                                                    .frame(width: 5.5, height: 5.5)
-                                                    .offset(x: -3, y: 3)
-                                            }
-                                        }
                                 }
                                 .buttonStyle(PlainButtonStyle())
                                 .help("一键接管局域网配对设备键鼠（联动开启时同步切显示器信号源）")
@@ -164,16 +156,6 @@ struct BoringHeader: View {
                                     Image(systemName: "slider.horizontal.3")
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundColor(coordinator.currentView == .mediaDeck ? .cyan : .white)
-                                }
-                                .overlay(alignment: .topTrailing) {
-                                    if mediaDeck.hasAnyActiveBackgroundFeature || aiQuota.hasAnyLowQuotaWarning {
-                                        Circle()
-                                            .fill(aiQuota.hasAnyLowQuotaWarning
-                                                ? Color(red: 0.94, green: 0.27, blue: 0.27)
-                                                : (mediaDeck.displayState.nightModeEnabled || mediaDeck.displayState.keepAwakeEnabled ? Color.orange : Color.cyan))
-                                            .frame(width: 5.5, height: 5.5)
-                                            .offset(x: -3, y: 3)
-                                    }
                                 }
                         }
                         .buttonStyle(PlainButtonStyle())

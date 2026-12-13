@@ -34,10 +34,17 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
     case antigravity
     case geminiWeb = "gemini_web"
     case gemini
+    case copilot
+    case cursor
     case deepseek
     case glm
     case kimi
+    case minimax
+    case qwen
+    case siliconflow
+    case doubao
     case openrouter
+    case customRelay = "custom_relay"
 
     var id: String { rawValue }
 
@@ -46,18 +53,27 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .antigravity: return "Antigravity"
-        case .geminiWeb: return "Gemini 网页端"
+        case .geminiWeb: return "Gemini 应用"
         case .gemini: return "Gemini CLI"
+        case .copilot: return "GitHub Copilot"
+        case .cursor: return "Cursor"
         case .deepseek: return "DeepSeek"
         case .glm: return "智谱 GLM"
         case .kimi: return "Kimi"
+        case .minimax: return "MiniMax"
+        case .qwen: return "通义千问"
+        case .siliconflow: return "硅基流动"
+        case .doubao: return "豆包方舟"
         case .openrouter: return "OpenRouter"
+        case .customRelay: return "自定义中转站"
         }
     }
 
     var cardDisplayName: String {
         switch self {
         case .geminiWeb: return "Gemini"
+        case .copilot: return "Copilot"
+        case .customRelay: return "中转站"
         default: return displayName
         }
     }
@@ -69,31 +85,50 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         case .antigravity: return "AGY"
         case .geminiWeb: return "Gemini"
         case .gemini: return "G-CLI"
+        case .copilot: return "Copilot"
+        case .cursor: return "Cursor"
         case .deepseek: return "DS"
         case .glm: return "GLM"
         case .kimi: return "Kimi"
+        case .minimax: return "MiniMax"
+        case .qwen: return "Qwen"
+        case .siliconflow: return "硅基"
+        case .doubao: return "豆包"
         case .openrouter: return "OR"
+        case .customRelay: return "中转"
         }
     }
 
     var categoryLabel: String {
         switch self {
-        case .claude, .codex, .antigravity, .gemini: return "本机自动探测"
-        case .geminiWeb: return "浏览器网页端"
-        case .deepseek, .glm, .kimi: return "国内主流模型"
-        case .openrouter: return "聚合网关"
+        case .claude, .codex, .antigravity, .gemini, .copilot, .cursor: return "本机自动探测"
+        case .geminiWeb: return "桌面 / 网页端"
+        case .deepseek, .glm, .kimi, .minimax, .qwen, .siliconflow, .doubao: return "国内主流模型"
+        case .openrouter, .customRelay: return "聚合与中转"
         }
     }
 
     var requiresApiKey: Bool {
         switch self {
-        case .claude, .codex, .antigravity, .geminiWeb, .gemini: return false
-        case .deepseek, .glm, .kimi, .openrouter: return true
+        case .claude, .codex, .antigravity, .geminiWeb, .gemini, .copilot, .cursor: return false
+        case .deepseek, .glm, .kimi, .minimax, .qwen, .siliconflow, .doubao, .openrouter, .customRelay: return true
         }
     }
 
     var supportsOptionalCookie: Bool {
+        self == .geminiWeb || self == .cursor
+    }
+
+    var supportsWebLogin: Bool {
         self == .geminiWeb
+    }
+
+    var supportsOptionalToken: Bool {
+        self == .copilot
+    }
+
+    var requiresBaseUrl: Bool {
+        self == .customRelay
     }
 
     var supportsMultiAccount: Bool {
@@ -101,17 +136,25 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
     }
 
     var supportsRegion: Bool {
-        self == .glm || self == .kimi
+        self == .glm || self == .kimi || self == .minimax || self == .qwen || self == .siliconflow
     }
 
     var isBalanceBased: Bool {
-        self == .deepseek || self == .kimi || self == .openrouter
+        self == .deepseek || self == .kimi || self == .siliconflow || self == .openrouter || self == .customRelay
+    }
+
+    var defaultEnabledByDefault: Bool {
+        switch self {
+        case .claude, .codex, .antigravity, .geminiWeb, .gemini, .copilot, .cursor: return true
+        default: return false
+        }
     }
 
     var defaultBudgetReference: Double {
         switch self {
-        case .deepseek, .kimi: return 100.0
+        case .deepseek, .kimi, .siliconflow, .doubao: return 100.0
         case .openrouter: return 20.0
+        case .customRelay: return 50.0
         default: return 100.0
         }
     }
@@ -120,13 +163,20 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .claude: return "无需配置 · 自动读取 Claude Code 登录凭据（5小时 + 7天双窗口）"
         case .codex: return "无需配置 · 自动读取 ~/.codex/auth.json 或钥匙串"
-        case .antigravity: return "仅监测 Gemini 模型配额（5小时 + 7天），支持多账号登录与一键导入"
-        case .geminiWeb: return "自动读取浏览器 gemini.google.com 登录态（Edge/Chrome/Arc/Brave），也可手动粘贴 Cookie"
+        case .antigravity: return "仅监测 Gemini 模型配额（外环 5 小时 / 内环 7 天），支持多账号登录"
+        case .geminiWeb: return "与 Gemini Mac 桌面端 / 网页端共享同一 Google 账号配额，点击下方一键登录即可"
         case .gemini: return "无需配置 · 自动读取 ~/.gemini/oauth_creds.json（Gemini CLI 额度）"
+        case .copilot: return "自动读取本机 Copilot / gh 登录令牌，也可手动填写 GitHub Token"
+        case .cursor: return "自动读取本机 Cursor 客户端登录状态，也可手动粘贴 Cookie"
         case .deepseek: return "填写 DeepSeek API Key，查询官方余额并按参考预算显示电量环"
         case .glm: return "填写智谱 Coding Plan / Z.ai API Key，查询 5 小时与工具额度"
         case .kimi: return "填写 Moonshot (Kimi) API Key，支持国内 .cn / 国际 .ai 节点"
+        case .minimax: return "填写 MiniMax Coding Plan API Key，支持国内 minimaxi.com / 国际 minimax.io"
+        case .qwen: return "填写阿里云百炼 API Key（留空则自动探测 Qwen CLI 登录态）"
+        case .siliconflow: return "填写硅基流动 API Key，查询总余额 / 充值余额 / 赠金（.cn / .com）"
+        case .doubao: return "填写火山方舟 ARK API Key，验证并监测方舟模型可用状态"
         case .openrouter: return "填写 OpenRouter Management Key 或普通 Key，查询剩余美元额度"
+        case .customRelay: return "填写 One-API / New-API 等兼容中转站的 Base URL 与 API Key，查询余额"
         }
     }
 
@@ -134,13 +184,20 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .claude: return Color(red: 0.98, green: 0.45, blue: 0.09)      // #F97316
         case .codex: return Color(red: 0.22, green: 0.74, blue: 0.97)       // #38BDF8
-        case .antigravity: return Color(red: 0.38, green: 0.73, blue: 0.49) // #60BA7E (CodexBar Antigravity green)
-        case .geminiWeb: return Color(red: 0.26, green: 0.52, blue: 0.96)   // #4285F4 (Google Gemini blue)
+        case .antigravity: return Color(red: 0.38, green: 0.73, blue: 0.49) // #60BA7E
+        case .geminiWeb: return Color(red: 0.26, green: 0.52, blue: 0.96)   // #4285F4
         case .gemini: return Color(red: 0.35, green: 0.62, blue: 0.98)      // #599EFA
+        case .copilot: return Color(red: 0.06, green: 0.73, blue: 0.51)     // #10B981
+        case .cursor: return Color(red: 0.39, green: 0.40, blue: 0.95)      // #6366F1
         case .deepseek: return Color(red: 0.30, green: 0.42, blue: 1.00)    // #4D6BFE
         case .glm: return Color(red: 0.15, green: 0.39, blue: 0.92)         // #2563EB
         case .kimi: return Color(red: 0.02, green: 0.71, blue: 0.83)        // #06B6D4
+        case .minimax: return Color(red: 0.93, green: 0.28, blue: 0.60)     // #EC4899
+        case .qwen: return Color(red: 0.96, green: 0.62, blue: 0.04)        // #F59E0B
+        case .siliconflow: return Color(red: 0.55, green: 0.36, blue: 0.96) // #8B5CF6
+        case .doubao: return Color(red: 0.08, green: 0.72, blue: 0.65)      // #14B8A6
         case .openrouter: return Color(red: 0.85, green: 0.27, blue: 0.94)  // #D946EF
+        case .customRelay: return Color(red: 0.92, green: 0.70, blue: 0.03) // #EAB308
         }
     }
 
@@ -150,10 +207,17 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         case .codex: return "AiProviderCodex"
         case .antigravity: return "AiProviderAntigravity"
         case .geminiWeb, .gemini: return "AiProviderGemini"
+        case .copilot: return "AiProviderCopilot"
+        case .cursor: return "AiProviderCursor"
         case .deepseek: return "AiProviderDeepSeek"
         case .glm: return "AiProviderGlm"
         case .kimi: return "AiProviderKimi"
+        case .minimax: return "AiProviderMiniMax"
+        case .qwen: return "AiProviderQwen"
+        case .siliconflow: return "AiProviderSiliconFlow"
+        case .doubao: return "AiProviderDoubao"
         case .openrouter: return "AiProviderOpenRouter"
+        case .customRelay: return "AiProviderRelay"
         }
     }
 
@@ -163,10 +227,17 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         case .codex: return "chevron.left.forwardslash.chevron.right"
         case .antigravity: return "atom"
         case .geminiWeb, .gemini: return "wand.and.stars"
+        case .copilot: return "airplane"
+        case .cursor: return "cursorarrow.rays"
         case .deepseek: return "water.waves"
         case .glm: return "cpu"
         case .kimi: return "moon.stars.fill"
+        case .minimax: return "waveform"
+        case .qwen: return "hexagon"
+        case .siliconflow: return "bolt.fill"
+        case .doubao: return "bubble.left.and.bubble.right.fill"
         case .openrouter: return "point.3.connected.trianglepath.dotted"
+        case .customRelay: return "network"
         }
     }
 }
@@ -176,8 +247,68 @@ struct AiQuotaProviderConfig: Codable, Equatable, Identifiable {
     var enabled: Bool
     var region: String // "cn" or "global"
     var budgetReference: Double
+    var baseUrl: String? = nil
 
     var id: String { providerId }
+}
+
+enum AiQuotaDeckViewMode: String {
+    case rings
+    case billing
+}
+
+enum AiBillingPeriod: String, CaseIterable, Identifiable {
+    case today
+    case last30Days
+    case allTime
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .today: return "今日"
+        case .last30Days: return "近30天"
+        case .allTime: return "全部"
+        }
+    }
+}
+
+struct AiBillingProviderItem: Codable, Equatable, Identifiable {
+    let providerId: String
+    let costUSD: Double
+    let tokens: Int
+
+    var id: String { providerId }
+    var provider: AiQuotaProviderId? { AiQuotaProviderId(rawValue: providerId) }
+}
+
+struct AiBillingPeriodTotals: Codable, Equatable {
+    let costUSD: Double
+    let tokens: Int
+    let byProvider: [AiBillingProviderItem]
+}
+
+struct AiBillingDailyBucket: Codable, Equatable, Identifiable {
+    let date: String
+    let costUSD: Double
+    let tokens: Int
+
+    var id: String { date }
+}
+
+struct AiBillingSummary: Codable, Equatable {
+    let today: AiBillingPeriodTotals
+    let last30Days: AiBillingPeriodTotals
+    let allTime: AiBillingPeriodTotals
+    let daily30: [AiBillingDailyBucket]
+    let scannedEpoch: Double
+
+    func totals(for period: AiBillingPeriod) -> AiBillingPeriodTotals {
+        switch period {
+        case .today: return today
+        case .last30Days: return last30Days
+        case .allTime: return allTime
+        }
+    }
 }
 
 struct AntigravityAccountRecord: Codable, Equatable, Identifiable {
@@ -324,6 +455,7 @@ private struct AiQuotaBridgeRequestItem: Codable {
     let apiKey: String?
     let region: String?
     let budgetReference: Double?
+    let baseUrl: String?
     let antigravityAccounts: [AntigravityAccountBridgePayload]?
 }
 
@@ -355,6 +487,11 @@ final class AiQuotaManager: ObservableObject {
     static let shared = AiQuotaManager()
 
     @Published var activeDeckSubMode: MediaDeckSubMode = .controls
+    @Published var deckViewMode: AiQuotaDeckViewMode = .rings
+    @Published var billingPeriod: AiBillingPeriod = .today
+    @Published var billingCurrencyCNY: Bool = false
+    @Published private(set) var billingSummary: AiBillingSummary? = nil
+    @Published private(set) var isRefreshingBilling: Bool = false
     @Published private(set) var providerConfigs: [AiQuotaProviderConfig] = []
     @Published private(set) var antigravityAccounts: [AntigravityAccountRecord] = []
     @Published private(set) var snapshots: [AiQuotaSnapshotItem] = []
@@ -389,10 +526,17 @@ final class AiQuotaManager: ObservableObject {
         return appSupport.appendingPathComponent("boringNotch/ai_quota_cache.json")
     }
 
+    private var billingCacheFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("boringNotch/ai_billing_cache.json")
+    }
+
     private init() {
         loadConfigsFromDisk()
         loadAntigravityAccountsFromDisk()
         loadCacheFromDisk()
+        loadBillingCacheFromDisk()
         observeSettings()
         if Defaults[.aiQuotaEnabled] {
             schedulePolling()
@@ -401,7 +545,71 @@ final class AiQuotaManager: ObservableObject {
                 guard let self else { return }
                 await self.autoImportCodexBarAccountsIfNeeded()
                 await self.refreshNow(force: true)
+                await self.refreshBilling(forceRescan: false)
             }
+        }
+    }
+
+    // MARK: - Total Billing Formatting & Refresh
+
+    var billingPillLabel: String {
+        guard let summary = billingSummary else { return "总账单" }
+        let usd = summary.today.costUSD > 0.005 ? summary.today.costUSD : summary.allTime.costUSD
+        let prefix = summary.today.costUSD > 0.005 ? "今日 " : "累计 "
+        return prefix + formatBillingCost(usd, compact: true)
+    }
+
+    func formatBillingCost(_ usd: Double, compact: Bool = false) -> String {
+        let rate = billingCurrencyCNY ? CalculatorManager.shared.usdToCnyRate : 1.0
+        let sym = billingCurrencyCNY ? "¥" : "$"
+        let val = usd * rate
+        if compact && val >= 1000 {
+            return String(format: "%@%.1fk", sym, val / 1000.0)
+        }
+        if val >= 100 {
+            return String(format: "%@%.1f", sym, val)
+        }
+        return String(format: "%@%.2f", sym, val)
+    }
+
+    func formatTokenCount(_ count: Int) -> String {
+        let d = Double(count)
+        if d >= 1_000_000_000 { return String(format: "%.2fB", d / 1_000_000_000.0) }
+        if d >= 1_000_000 { return String(format: "%.1fM", d / 1_000_000.0) }
+        if d >= 1_000 { return String(format: "%.1fK", d / 1_000.0) }
+        return "\(count)"
+    }
+
+    func refreshBilling(forceRescan: Bool = false) async {
+        guard Defaults[.aiQuotaEnabled] else { return }
+        if isRefreshingBilling { return }
+        isRefreshingBilling = true
+        defer { isRefreshingBilling = false }
+
+        guard let raw = await XPCHelperClient.shared.fetchAiBillingSummary(forceRescan: forceRescan),
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(AiBillingSummary.self, from: data) else {
+            return
+        }
+        billingSummary = decoded
+        saveBillingCacheToDisk(decoded)
+    }
+
+    private func loadBillingCacheFromDisk() {
+        guard let data = try? Data(contentsOf: billingCacheFileURL),
+              let decoded = try? JSONDecoder().decode(AiBillingSummary.self, from: data) else {
+            return
+        }
+        billingSummary = decoded
+    }
+
+    private func saveBillingCacheToDisk(_ summary: AiBillingSummary) {
+        do {
+            try FileManager.default.createDirectory(at: billingCacheFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(summary)
+            try data.write(to: billingCacheFileURL, options: .atomic)
+        } catch {
+            NSLog("AiQuotaManager saveBillingCache error: %@", error.localizedDescription)
         }
     }
 
@@ -603,6 +811,7 @@ final class AiQuotaManager: ObservableObject {
             apiKey: getApiKey(for: cfg.providerId).nilIfEmpty,
             region: cfg.region,
             budgetReference: cfg.budgetReference,
+            baseUrl: cfg.baseUrl?.nilIfEmpty,
             antigravityAccounts: agPayloads
         )
     }
@@ -792,6 +1001,13 @@ final class AiQuotaManager: ObservableObject {
         saveConfigsToDisk()
     }
 
+    func setProviderBaseUrl(_ providerId: String, baseUrl: String) {
+        guard let idx = providerConfigs.firstIndex(where: { $0.providerId == providerId }) else { return }
+        let trimmed = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        providerConfigs[idx].baseUrl = trimmed.isEmpty ? nil : trimmed
+        saveConfigsToDisk()
+    }
+
     func moveProvider(_ providerId: String, delta: Int) {
         guard let idx = providerConfigs.firstIndex(where: { $0.providerId == providerId }) else { return }
         let target = idx + delta
@@ -864,9 +1080,10 @@ final class AiQuotaManager: ObservableObject {
         AiQuotaProviderId.allCases.map { p in
             AiQuotaProviderConfig(
                 providerId: p.rawValue,
-                enabled: !p.requiresApiKey,
+                enabled: p.defaultEnabledByDefault,
                 region: "cn",
-                budgetReference: p.defaultBudgetReference
+                budgetReference: p.defaultBudgetReference,
+                baseUrl: nil
             )
         }
     }

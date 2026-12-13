@@ -28,6 +28,7 @@ struct AiQuotaFetchRequestItem: Codable {
     let apiKey: String?
     let region: String? // "cn" or "global"
     let budgetReference: Double?
+    let baseUrl: String?
     let antigravityAccounts: [AntigravityAccountPayload]?
 }
 
@@ -76,6 +77,34 @@ struct AntigravityOAuthLoginReply: Codable {
     let email: String?
     let credentialsJSON: String?
     let error: String?
+}
+
+// MARK: - Total Billing DTOs (Today / 30 Days / All-Time)
+
+struct AiBillingProviderBreakdown: Codable {
+    let providerId: String
+    let costUSD: Double
+    let tokens: Int
+}
+
+struct AiBillingPeriodTotals: Codable {
+    let costUSD: Double
+    let tokens: Int
+    let byProvider: [AiBillingProviderBreakdown]
+}
+
+struct AiBillingDailyBucket: Codable {
+    let date: String // yyyy-MM-dd
+    let costUSD: Double
+    let tokens: Int
+}
+
+struct AiBillingSummaryResponse: Codable {
+    let today: AiBillingPeriodTotals
+    let last30Days: AiBillingPeriodTotals
+    let allTime: AiBillingPeriodTotals
+    let daily30: [AiBillingDailyBucket]
+    let scannedEpoch: Double
 }
 
 private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
@@ -179,8 +208,22 @@ final class AiQuotaEngine {
             return [fetchGlm(apiKey: item.apiKey, region: item.region ?? "cn")]
         case "kimi":
             return [fetchKimi(apiKey: item.apiKey, region: item.region ?? "cn", budgetRef: item.budgetReference ?? 100)]
+        case "minimax":
+            return [fetchMiniMax(apiKey: item.apiKey, region: item.region ?? "cn")]
+        case "qwen":
+            return [fetchQwen(apiKey: item.apiKey, region: item.region ?? "cn")]
+        case "siliconflow":
+            return [fetchSiliconFlow(apiKey: item.apiKey, region: item.region ?? "cn", budgetRef: item.budgetReference ?? 100)]
+        case "doubao":
+            return [fetchDoubao(apiKey: item.apiKey, budgetRef: item.budgetReference ?? 100)]
+        case "copilot":
+            return [fetchCopilot(apiKey: item.apiKey)]
+        case "cursor":
+            return [fetchCursor(manualCookie: item.apiKey)]
         case "openrouter":
             return [fetchOpenRouter(apiKey: item.apiKey, budgetRef: item.budgetReference ?? 20)]
+        case "custom_relay":
+            return [fetchCustomRelay(apiKey: item.apiKey, baseUrl: item.baseUrl, budgetRef: item.budgetReference ?? 50)]
         default:
             return [unavailable(item.providerId, isBalance: false, message: "暂不支持的提供商")]
         }
@@ -497,16 +540,14 @@ final class AiQuotaEngine {
             }
         }
 
-        guard let f = fiveHour ?? weekly else { return nil }
-        if let fh = fiveHour, let wk = weekly {
-            // Surface the tighter window on the main battery ring (matches CodexBar):
-            // e.g. if 7d weekly is 4.5% while 5h is 100%, show 7d (5%) as primary red ring and 5h (100%) as secondary.
-            if wk.remainingPercent < fh.remainingPercent {
-                return (wk, fh)
-            }
-            return (fh, wk)
+        // Always keep 5-hour session window as primary (outer ring) and 7-day weekly window as secondary (inner ring).
+        if let fh = fiveHour {
+            return (fh, weekly)
         }
-        return (f, nil)
+        if let wk = weekly {
+            return (wk, nil)
+        }
+        return nil
     }
 
     private func fetchAntigravityAll(accounts: [AntigravityAccountPayload]) -> [AiQuotaProviderResult] {
@@ -2246,5 +2287,1269 @@ final class AiQuotaEngine {
         f2.formatOptions = [.withInternetDateTime]
         if let d = f2.date(from: s) { return d.timeIntervalSince1970 }
         return nil
+    }
+
+    // MARK: - Phase 2 Providers (7 New Providers)
+
+    // MARK: 9. MiniMax (Coding Plan CN / Global)
+
+    private func fetchMiniMax(apiKey: String?, region: String) -> AiQuotaProviderResult {
+        let key = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? ProcessInfo.processInfo.environment["MINIMAX_API_KEY"]
+        guard let key, !key.isEmpty else {
+            return unavailable("minimax", isBalance: false, message: "请填写 MiniMax API Key")
+        }
+
+        let isGlobal = (region == "global")
+        let base = isGlobal ? "https://api.minimax.io" : "https://api.minimaxi.com"
+        let endpoints = [
+            "\(base)/v1/api/openplatform/coding_plan/remains",
+            "\(base)/v1/token_plan/remains"
+        ]
+        let headers = [
+            "Authorization": "Bearer \(key)",
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+        ]
+
+        var lastStatus = 0
+        for ep in endpoints {
+            guard let (status, data) = httpRequest(url: ep, method: "GET", headers: headers, body: nil) else { continue }
+            lastStatus = status
+            guard status == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+
+            let payload = (root["data"] as? [String: Any]) ?? root
+            if let remains = payload["model_remains"] as? [[String: Any]], !remains.isEmpty {
+                // Pick the coding / text model row with lowest remaining or first valid row
+                var fiveHourWin: AiQuotaWindowResult?
+                var weeklyWin: AiQuotaWindowResult?
+                for row in remains {
+                    let total = numberDouble(row["current_interval_total_count"]) ?? 0
+                    let rem = numberDouble(row["current_interval_usage_count"]) ?? -1
+                    // MiniMax Coding Plan reports remaining count in current_interval_usage_count
+                    if total > 0 && rem >= 0 {
+                        let pct = max(0, min(100, (rem / total) * 100.0))
+                        let remMs = numberDouble(row["remains_time"]) ?? 0
+                        let resetEpoch = remMs > 0 ? (Date().timeIntervalSince1970 + remMs / 1000.0) : nil
+                        let cand = AiQuotaWindowResult(label: "5小时", remainingPercent: pct, resetEpoch: resetEpoch, resetText: nil)
+                        if fiveHourWin == nil || cand.remainingPercent < (fiveHourWin?.remainingPercent ?? 101) {
+                            fiveHourWin = cand
+                        }
+                    }
+                    let wkTotal = numberDouble(row["current_weekly_total_count"]) ?? 0
+                    let wkRem = numberDouble(row["current_weekly_usage_count"]) ?? -1
+                    if wkTotal > 0 && wkRem >= 0 {
+                        let pct = max(0, min(100, (wkRem / wkTotal) * 100.0))
+                        let remMs = numberDouble(row["weekly_remains_time"]) ?? 0
+                        let resetEpoch = remMs > 0 ? (Date().timeIntervalSince1970 + remMs / 1000.0) : nil
+                        let cand = AiQuotaWindowResult(label: "7天", remainingPercent: pct, resetEpoch: resetEpoch, resetText: nil)
+                        if weeklyWin == nil || cand.remainingPercent < (weeklyWin?.remainingPercent ?? 101) {
+                            weeklyWin = cand
+                        }
+                    }
+                }
+                if let p = fiveHourWin ?? weeklyWin {
+                    return AiQuotaProviderResult(
+                        providerId: "minimax",
+                        accountId: nil,
+                        accountLabel: nil,
+                        available: true,
+                        isBalanceBased: false,
+                        primary: p,
+                        secondary: fiveHourWin != nil ? weeklyWin : nil,
+                        balanceAmount: nil,
+                        balanceCurrency: nil,
+                        balanceTotalReference: nil,
+                        planLabel: isGlobal ? "MiniMax Global" : "MiniMax 国内",
+                        statusMessage: nil,
+                        updatedEpoch: Date().timeIntervalSince1970,
+                        updatedCredentialsJSON: nil
+                    )
+                }
+            }
+        }
+
+        if lastStatus == 401 || lastStatus == 403 {
+            return unavailable("minimax", isBalance: false, message: "API Key 无效或无 Coding Plan 权限")
+        }
+        return unavailable("minimax", isBalance: false, message: lastStatus > 0 ? "HTTP \(lastStatus)" : "网络请求失败")
+    }
+
+    // MARK: 10. 通义千问 / 阿里云百炼 (Qwen / DashScope)
+
+    private func fetchQwen(apiKey: String?, region: String) -> AiQuotaProviderResult {
+        var key = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? ProcessInfo.processInfo.environment["DASHSCOPE_API_KEY"]
+        var isCliOAuth = false
+
+        if key == nil {
+            let cliPath = NSHomeDirectory() + "/.qwen/oauth_creds.json"
+            if let d = try? Data(contentsOf: URL(fileURLWithPath: cliPath)),
+               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let tok = (obj["access_token"] as? String) ?? (obj["accessToken"] as? String), !tok.isEmpty {
+                key = tok
+                isCliOAuth = true
+            }
+        }
+
+        guard let key, !key.isEmpty else {
+            return unavailable("qwen", isBalance: false, message: "请填写阿里云百炼 API Key 或登录 Qwen CLI")
+        }
+
+        let isGlobal = (region == "global")
+        let host = isGlobal ? "https://dashscope-intl.aliyuncs.com" : "https://dashscope.aliyuncs.com"
+        let headers = [
+            "Authorization": "Bearer \(key)",
+            "Accept": "application/json"
+        ]
+
+        // Verify key & inspect any rate-limit headers returned by compatible-mode models endpoint
+        guard let (status, data) = httpRequest(url: "\(host)/compatible-mode/v1/models", method: "GET", headers: headers, body: nil) else {
+            return unavailable("qwen", isBalance: false, message: "网络请求失败")
+        }
+        if status == 401 || status == 403 {
+            return unavailable("qwen", isBalance: false, message: "API Key 无效或已过期")
+        }
+        guard status == 200 else {
+            return unavailable("qwen", isBalance: false, message: "HTTP \(status)")
+        }
+
+        var modelCount = 0
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let list = json["data"] as? [[String: Any]] {
+            modelCount = list.count
+        }
+        let subtitle = isCliOAuth ? "Qwen CLI 已授权" : (modelCount > 0 ? "百炼可用 (\(modelCount)模型)" : "百炼 Key 有效")
+        return AiQuotaProviderResult(
+            providerId: "qwen",
+            accountId: nil,
+            accountLabel: nil,
+            available: true,
+            isBalanceBased: false,
+            primary: AiQuotaWindowResult(label: "可用", remainingPercent: 100, resetEpoch: nil, resetText: subtitle),
+            secondary: nil,
+            balanceAmount: nil,
+            balanceCurrency: nil,
+            balanceTotalReference: nil,
+            planLabel: isGlobal ? "百炼国际" : "阿里云百炼",
+            statusMessage: nil,
+            updatedEpoch: Date().timeIntervalSince1970,
+            updatedCredentialsJSON: nil
+        )
+    }
+
+    // MARK: 11. 硅基流动 (SiliconFlow /v1/user/info)
+
+    private func fetchSiliconFlow(apiKey: String?, region: String, budgetRef: Double) -> AiQuotaProviderResult {
+        let key = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? ProcessInfo.processInfo.environment["SILICONFLOW_API_KEY"]
+        guard let key, !key.isEmpty else {
+            return unavailable("siliconflow", isBalance: true, message: "请填写硅基流动 API Key")
+        }
+
+        let isGlobal = (region == "global")
+        let host = isGlobal ? "https://api.siliconflow.com" : "https://api.siliconflow.cn"
+        guard let (status, data) = httpRequest(
+            url: "\(host)/v1/user/info",
+            method: "GET",
+            headers: ["Authorization": "Bearer \(key)", "Accept": "application/json"],
+            body: nil
+        ) else {
+            return unavailable("siliconflow", isBalance: true, message: "网络请求失败")
+        }
+        if status == 401 || status == 403 {
+            return unavailable("siliconflow", isBalance: true, message: "API Key 无效")
+        }
+        guard status == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = root["data"] as? [String: Any] else {
+            return unavailable("siliconflow", isBalance: true, message: "HTTP \(status)")
+        }
+
+        let total = numberDouble(d["totalBalance"])
+            ?? ((numberDouble(d["chargeBalance"]) ?? 0) + (numberDouble(d["balance"]) ?? 0))
+        let charge = numberDouble(d["chargeBalance"]) ?? 0
+        let gift = numberDouble(d["balance"]) ?? 0
+        let ref = max(1.0, budgetRef)
+        let pct = max(0, min(100, (total / ref) * 100.0))
+        let currency = isGlobal ? "USD" : "CNY"
+        let sym = isGlobal ? "$" : "¥"
+        let detail = gift > 0.005 ? "充值 \(sym)\(String(format: "%.1f", charge)) · 赠 \(sym)\(String(format: "%.1f", gift))" : "余额可用"
+
+        return AiQuotaProviderResult(
+            providerId: "siliconflow",
+            accountId: nil,
+            accountLabel: (d["email"] as? String) ?? (d["name"] as? String),
+            available: true,
+            isBalanceBased: true,
+            primary: AiQuotaWindowResult(label: "余额", remainingPercent: pct, resetEpoch: nil, resetText: detail),
+            secondary: nil,
+            balanceAmount: total,
+            balanceCurrency: currency,
+            balanceTotalReference: ref,
+            planLabel: isGlobal ? "SiliconFlow Global" : "硅基流动",
+            statusMessage: nil,
+            updatedEpoch: Date().timeIntervalSince1970,
+            updatedCredentialsJSON: nil
+        )
+    }
+
+    // MARK: 12. 豆包 / 火山方舟 (Doubao / Volcengine Ark)
+
+    private func fetchDoubao(apiKey: String?, budgetRef: Double) -> AiQuotaProviderResult {
+        let key = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? ProcessInfo.processInfo.environment["ARK_API_KEY"]
+        guard let key, !key.isEmpty else {
+            return unavailable("doubao", isBalance: false, message: "请填写火山方舟 ARK API Key")
+        }
+
+        guard let (status, data) = httpRequest(
+            url: "https://ark.cn-beijing.volces.com/api/v3/models",
+            method: "GET",
+            headers: ["Authorization": "Bearer \(key)", "Accept": "application/json"],
+            body: nil
+        ) else {
+            return unavailable("doubao", isBalance: false, message: "网络请求失败")
+        }
+        if status == 401 || status == 403 {
+            return unavailable("doubao", isBalance: false, message: "ARK API Key 无效")
+        }
+        guard status == 200 else {
+            return unavailable("doubao", isBalance: false, message: "HTTP \(status)")
+        }
+
+        var count = 0
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let arr = json["data"] as? [[String: Any]] {
+            count = arr.count
+        }
+        let hint = count > 0 ? "方舟可用 (\(count)模型)" : "方舟 Key 有效"
+        return AiQuotaProviderResult(
+            providerId: "doubao",
+            accountId: nil,
+            accountLabel: nil,
+            available: true,
+            isBalanceBased: false,
+            primary: AiQuotaWindowResult(label: "可用", remainingPercent: 100, resetEpoch: nil, resetText: hint),
+            secondary: nil,
+            balanceAmount: nil,
+            balanceCurrency: nil,
+            balanceTotalReference: max(1, budgetRef),
+            planLabel: "火山方舟",
+            statusMessage: nil,
+            updatedEpoch: Date().timeIntervalSince1970,
+            updatedCredentialsJSON: nil
+        )
+    }
+
+    // MARK: 13. GitHub Copilot (/copilot_internal/user)
+
+    private func resolveCopilotToken(manualKey: String?) -> String? {
+        if let k = manualKey?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty {
+            return k
+        }
+        if let env = ProcessInfo.processInfo.environment["COPILOT_API_TOKEN"], !env.isEmpty {
+            return env
+        }
+        let home = NSHomeDirectory()
+        for rel in ["/.config/github-copilot/apps.json", "/.config/github-copilot/hosts.json"] {
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: home + rel)),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for (_, val) in obj {
+                    if let dict = val as? [String: Any],
+                       let tok = dict["oauth_token"] as? String, !tok.isEmpty {
+                        return tok
+                    }
+                }
+            }
+        }
+        // Fallback: gh CLI auth token
+        for ghBin in ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"] {
+            if FileManager.default.isExecutableFile(atPath: ghBin),
+               let out = runCommand(ghBin, args: ["auth", "token"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !out.isEmpty {
+                return out
+            }
+        }
+        return nil
+    }
+
+    private func fetchCopilot(apiKey: String?) -> AiQuotaProviderResult {
+        guard let token = resolveCopilotToken(manualKey: apiKey) else {
+            return unavailable("copilot", isBalance: false, message: "未检测到本机 Copilot / gh 凭据")
+        }
+
+        let headers = [
+            "Authorization": "token \(token)",
+            "Accept": "application/json",
+            "Editor-Version": "vscode/1.96.2",
+            "Editor-Plugin-Version": "copilot-chat/0.26.7",
+            "User-Agent": "GitHubCopilotChat/0.26.7",
+            "X-Github-Api-Version": "2025-04-01"
+        ]
+        guard let (status, data) = httpRequest(url: "https://api.github.com/copilot_internal/user", method: "GET", headers: headers, body: nil) else {
+            return unavailable("copilot", isBalance: false, message: "网络请求失败")
+        }
+        if status == 401 || status == 403 {
+            return unavailable("copilot", isBalance: false, message: "Copilot 令牌无效或无订阅")
+        }
+        guard status == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return unavailable("copilot", isBalance: false, message: "HTTP \(status)")
+        }
+
+        let plan = (json["copilot_plan"] as? String) ?? "Copilot"
+        let resetEpoch = parseIsoEpoch(json["quota_reset_date_utc"] as? String)
+            ?? parseIsoEpoch(json["quota_reset_date"] as? String)
+        let snapshots = json["quota_snapshots"] as? [String: Any]
+        let premium = snapshots?["premium_interactions"] as? [String: Any]
+        let chat = snapshots?["chat"] as? [String: Any]
+
+        var primaryWin: AiQuotaWindowResult?
+        var secondaryWin: AiQuotaWindowResult?
+
+        if let prem = premium {
+            if let unlimited = prem["unlimited"] as? Bool, unlimited {
+                primaryWin = AiQuotaWindowResult(label: "高级", remainingPercent: 100, resetEpoch: resetEpoch, resetText: "无限制")
+            } else if let remPct = numberDouble(prem["percent_remaining"]) {
+                primaryWin = AiQuotaWindowResult(label: "高级", remainingPercent: max(0, min(100, remPct)), resetEpoch: resetEpoch, resetText: nil)
+            }
+        }
+        if let ch = chat {
+            if let unlimited = ch["unlimited"] as? Bool, unlimited {
+                if primaryWin == nil {
+                    primaryWin = AiQuotaWindowResult(label: "Chat", remainingPercent: 100, resetEpoch: resetEpoch, resetText: "无限制")
+                }
+            } else if let remPct = numberDouble(ch["percent_remaining"]) {
+                let win = AiQuotaWindowResult(label: "Chat", remainingPercent: max(0, min(100, remPct)), resetEpoch: resetEpoch, resetText: nil)
+                if primaryWin == nil { primaryWin = win } else { secondaryWin = win }
+            }
+        }
+
+        guard let p = primaryWin else {
+            return unavailable("copilot", isBalance: false, message: "未返回配额信息")
+        }
+
+        return AiQuotaProviderResult(
+            providerId: "copilot",
+            accountId: nil,
+            accountLabel: json["login"] as? String,
+            available: true,
+            isBalanceBased: false,
+            primary: p,
+            secondary: secondaryWin,
+            balanceAmount: nil,
+            balanceCurrency: nil,
+            balanceTotalReference: nil,
+            planLabel: plan.capitalized,
+            statusMessage: nil,
+            updatedEpoch: Date().timeIntervalSince1970,
+            updatedCredentialsJSON: nil
+        )
+    }
+
+    // MARK: 14. Cursor (Local state.vscdb + Manual Cookie)
+
+    private func resolveCursorCookie(manualCookie: String?) -> (cookie: String, email: String?)? {
+        if let raw = manualCookie?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let cleaned = raw.lowercased().hasPrefix("cookie:")
+                ? String(raw.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
+                : raw
+            if cleaned.contains("=") {
+                return (cleaned, nil)
+            }
+            return ("WorkosCursorSessionToken=\(cleaned)", nil)
+        }
+
+        // Read local Cursor SQLite state.vscdb (no Keychain prompt needed!)
+        let dbPath = NSHomeDirectory() + "/Library/Application Support/Cursor/User/globalStorage/state.vscdb"
+        guard FileManager.default.fileExists(atPath: dbPath) else { return nil }
+        var db: OpaquePointer?
+        let uri = "file:\(dbPath)?mode=ro&immutable=1"
+        guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return nil
+        }
+        defer { sqlite3_close(db) }
+
+        var accessToken: String?
+        var email: String?
+        var stmt: OpaquePointer?
+        let sql = "SELECT key, value FROM ItemTable WHERE key IN ('cursorAuth/accessToken', 'cursorAuth/cachedEmail')"
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+            defer { sqlite3_finalize(stmt) }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let kPtr = sqlite3_column_text(stmt, 0),
+                      let vPtr = sqlite3_column_text(stmt, 1) else { continue }
+                let k = String(cString: kPtr)
+                let v = String(cString: vPtr).trimmingCharacters(in: .whitespacesAndNewlines)
+                if k == "cursorAuth/accessToken" { accessToken = v }
+                if k == "cursorAuth/cachedEmail" { email = v }
+            }
+        }
+
+        guard let tok = accessToken, !tok.isEmpty else { return nil }
+        // Build WorkosCursorSessionToken from JWT sub + accessToken
+        let parts = tok.components(separatedBy: ".")
+        guard parts.count >= 2 else { return nil }
+        var payload = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let rem = payload.count % 4
+        if rem > 0 { payload += String(repeating: "=", count: 4 - rem) }
+        guard let pData = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
+              let pJson = try? JSONSerialization.jsonObject(with: pData) as? [String: Any],
+              let sub = pJson["sub"] as? String, !sub.isEmpty else {
+            return nil
+        }
+        let userId = sub.components(separatedBy: "|").last ?? sub
+        return ("WorkosCursorSessionToken=\(userId)%3A%3A\(tok)", email)
+    }
+
+    private func fetchCursor(manualCookie: String?) -> AiQuotaProviderResult {
+        guard let resolved = resolveCursorCookie(manualCookie: manualCookie) else {
+            return unavailable("cursor", isBalance: false, message: "未检测到 Cursor 登录状态")
+        }
+
+        let headers = [
+            "Cookie": resolved.cookie,
+            "Accept": "application/json",
+            "Referer": "https://cursor.com/dashboard?tab=usage",
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+        ]
+        guard let (status, data) = httpRequest(url: "https://cursor.com/api/usage-summary", method: "GET", headers: headers, body: nil) else {
+            return unavailable("cursor", isBalance: false, message: "网络请求失败")
+        }
+        if status == 401 || status == 403 {
+            return unavailable("cursor", isBalance: false, message: "Cursor 会话已过期")
+        }
+        guard status == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return unavailable("cursor", isBalance: false, message: "HTTP \(status)")
+        }
+
+        let plan = (json["membershipType"] as? String)?.capitalized ?? "Cursor"
+        let resetEpoch = parseIsoEpoch(json["billingCycleEnd"] as? String)
+        var usedPct: Double? = nil
+
+        if let ind = json["individualUsage"] as? [String: Any],
+           let planObj = ind["plan"] as? [String: Any] {
+            if let tp = numberDouble(planObj["totalPercentUsed"]) {
+                usedPct = tp
+            } else if let used = numberDouble(planObj["used"]),
+                      let limit = numberDouble(planObj["limit"]), limit > 0 {
+                usedPct = (used / limit) * 100.0
+            }
+        }
+
+        guard let used = usedPct else {
+            return unavailable("cursor", isBalance: false, message: "未解析到 Cursor 套餐配额")
+        }
+        let remPct = max(0, min(100, 100.0 - used))
+        return AiQuotaProviderResult(
+            providerId: "cursor",
+            accountId: nil,
+            accountLabel: resolved.email,
+            available: true,
+            isBalanceBased: false,
+            primary: AiQuotaWindowResult(label: "月度", remainingPercent: remPct, resetEpoch: resetEpoch, resetText: nil),
+            secondary: nil,
+            balanceAmount: nil,
+            balanceCurrency: nil,
+            balanceTotalReference: nil,
+            planLabel: plan,
+            statusMessage: nil,
+            updatedEpoch: Date().timeIntervalSince1970,
+            updatedCredentialsJSON: nil
+        )
+    }
+
+    // MARK: 15. 自定义中转站 (One-API / New-API)
+
+    private func fetchCustomRelay(apiKey: String?, baseUrl: String?, budgetRef: Double) -> AiQuotaProviderResult {
+        let key = (apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)) ?? ""
+        let rawBase = (baseUrl?.trimmingCharacters(in: .whitespacesAndNewlines)) ?? ""
+        guard !rawBase.isEmpty else {
+            return unavailable("custom_relay", isBalance: true, message: "请填写中转站 Base URL")
+        }
+        guard !key.isEmpty else {
+            return unavailable("custom_relay", isBalance: true, message: "请填写中转站 API Key")
+        }
+
+        var cleanBase = rawBase
+        while cleanBase.hasSuffix("/") { cleanBase.removeLast() }
+        if cleanBase.hasSuffix("/v1") { cleanBase = String(cleanBase.dropLast(3)) }
+        if !cleanBase.lowercased().hasPrefix("http://") && !cleanBase.lowercased().hasPrefix("https://") {
+            cleanBase = "https://" + cleanBase
+        }
+
+        let headers = [
+            "Authorization": "Bearer \(key)",
+            "Accept": "application/json"
+        ]
+
+        // Standard One-API / New-API / OpenAI-compatible billing endpoints
+        if let (st, d) = httpRequest(url: "\(cleanBase)/v1/dashboard/billing/subscription", method: "GET", headers: headers, body: nil),
+           st == 200,
+           let sub = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           let hardLimit = numberDouble(sub["hard_limit_usd"]) ?? numberDouble(sub["system_hard_limit_usd"]) {
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd"
+            let now = Date()
+            let start = Calendar.current.date(byAdding: .day, value: -99, to: now) ?? now
+            let end = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
+            var usedUSD = 0.0
+            if let (ust, ud) = httpRequest(
+                url: "\(cleanBase)/v1/dashboard/billing/usage?start_date=\(df.string(from: start))&end_date=\(df.string(from: end))",
+                method: "GET",
+                headers: headers,
+                body: nil
+            ), ust == 200,
+               let uJson = try? JSONSerialization.jsonObject(with: ud) as? [String: Any],
+               let totalUsageCents = numberDouble(uJson["total_usage"]) {
+                usedUSD = totalUsageCents / 100.0
+            }
+
+            let unlimited = hardLimit >= 99_999_999
+            let remaining = unlimited ? max(1, budgetRef) : max(0, hardLimit - usedUSD)
+            let ref = unlimited ? max(1, budgetRef) : max(0.01, hardLimit)
+            let pct = unlimited ? 100.0 : max(0, min(100, (remaining / ref) * 100.0))
+            let host = URL(string: cleanBase)?.host ?? "中转站"
+            return AiQuotaProviderResult(
+                providerId: "custom_relay",
+                accountId: nil,
+                accountLabel: host,
+                available: true,
+                isBalanceBased: true,
+                primary: AiQuotaWindowResult(label: "余额", remainingPercent: pct, resetEpoch: nil, resetText: unlimited ? "无限额" : String(format: "已用 $%.2f", usedUSD)),
+                secondary: nil,
+                balanceAmount: remaining,
+                balanceCurrency: "USD",
+                balanceTotalReference: ref,
+                planLabel: host,
+                statusMessage: nil,
+                updatedEpoch: Date().timeIntervalSince1970,
+                updatedCredentialsJSON: nil
+            )
+        }
+
+        // Fallback: New-API / One-API token check via /api/user/self
+        if let (st, d) = httpRequest(url: "\(cleanBase)/api/user/self", method: "GET", headers: headers, body: nil),
+           st == 200,
+           let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           let u = root["data"] as? [String: Any],
+           let quotaRaw = numberDouble(u["quota"]) {
+            // One-API quota unit: 500,000 = $1
+            let remaining = quotaRaw / 500_000.0
+            let usedUSD = (numberDouble(u["used_quota"]) ?? 0) / 500_000.0
+            let ref = max(1.0, budgetRef)
+            let pct = max(0, min(100, (remaining / ref) * 100.0))
+            let host = URL(string: cleanBase)?.host ?? "中转站"
+            return AiQuotaProviderResult(
+                providerId: "custom_relay",
+                accountId: nil,
+                accountLabel: (u["username"] as? String) ?? host,
+                available: true,
+                isBalanceBased: true,
+                primary: AiQuotaWindowResult(label: "余额", remainingPercent: pct, resetEpoch: nil, resetText: String(format: "已用 $%.2f", usedUSD)),
+                secondary: nil,
+                balanceAmount: remaining,
+                balanceCurrency: "USD",
+                balanceTotalReference: ref,
+                planLabel: host,
+                statusMessage: nil,
+                updatedEpoch: Date().timeIntervalSince1970,
+                updatedCredentialsJSON: nil
+            )
+        }
+
+        return unavailable("custom_relay", isBalance: true, message: "查询失败，请检查 Base URL 与 Key")
+    }
+
+    // MARK: - Phase 2 Total Billing Engine (Today / 30 Days / All-Time + Persistent Ledger)
+
+    private struct BillingDayStat: Codable {
+        var tokens: Int
+        var costUSD: Double
+    }
+
+    private struct BillingFileCacheEntry: Codable {
+        var mtime: Double
+        var size: Int64
+        var daily: [String: BillingDayStat] // date -> stat
+    }
+
+    private struct BillingLedgerFile: Codable {
+        var version: Int
+        /// Permanent daily ledger: [providerId: [yyyy-MM-dd: BillingDayStat]]
+        /// Never shrinks historical days if original session logs are later pruned.
+        var ledger: [String: [String: BillingDayStat]]
+        /// Incremental file scan cache keyed by absolute file path
+        var fileCache: [String: BillingFileCacheEntry]
+    }
+
+    private var billingLedgerURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("boringNotch/ai_billing_ledger.json")
+    }
+
+    func fetchBillingSummary(forceRescan: Bool = false) -> String {
+        let now = Date()
+        var state = loadBillingLedger()
+        if state.version < 2 {
+            state = BillingLedgerFile(version: 2, ledger: [:], fileCache: [:])
+        }
+        if forceRescan {
+            state.fileCache.removeAll()
+        }
+
+        let claudeDaily = scanClaudeBilling(fileCache: &state.fileCache)
+        let codexDaily = scanCodexBilling(fileCache: &state.fileCache)
+        let agyDaily = scanAntigravityBilling(fileCache: &state.fileCache)
+
+        mergeProviderDaily(providerId: "claude", scanned: claudeDaily, overwriteScanned: forceRescan, into: &state.ledger)
+        mergeProviderDaily(providerId: "codex", scanned: codexDaily, overwriteScanned: forceRescan, into: &state.ledger)
+        mergeProviderDaily(providerId: "antigravity", scanned: agyDaily, overwriteScanned: forceRescan, into: &state.ledger)
+
+        saveBillingLedger(state)
+
+        let cal = Calendar.current
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd"
+        let todayKey = df.string(from: now)
+        let start30Date = cal.date(byAdding: .day, value: -29, to: cal.startOfDay(for: now)) ?? now
+        let start30Key = df.string(from: start30Date)
+
+        func aggregate(filter: (String) -> Bool) -> AiBillingPeriodTotals {
+            var totalCost = 0.0
+            var totalTokens = 0
+            var byProv: [AiBillingProviderBreakdown] = []
+            for pid in ["claude", "codex", "antigravity"] {
+                guard let days = state.ledger[pid] else { continue }
+                var pCost = 0.0
+                var pTok = 0
+                for (day, stat) in days where filter(day) {
+                    pCost += stat.costUSD
+                    pTok += stat.tokens
+                }
+                if pCost > 0.0001 || pTok > 0 {
+                    byProv.append(AiBillingProviderBreakdown(providerId: pid, costUSD: pCost, tokens: pTok))
+                    totalCost += pCost
+                    totalTokens += pTok
+                }
+            }
+            byProv.sort { $0.costUSD > $1.costUSD }
+            return AiBillingPeriodTotals(costUSD: totalCost, tokens: totalTokens, byProvider: byProv)
+        }
+
+        let todayTotals = aggregate { $0 == todayKey }
+        let last30Totals = aggregate { $0 >= start30Key && $0 <= todayKey }
+        let allTimeTotals = aggregate { _ in true }
+
+        // Build contiguous 30-day series for trend bar chart
+        var daily30: [AiBillingDailyBucket] = []
+        for offset in stride(from: -29, through: 0, by: 1) {
+            if let d = cal.date(byAdding: .day, value: offset, to: cal.startOfDay(for: now)) {
+                let key = df.string(from: d)
+                var cost = 0.0
+                var toks = 0
+                for (_, days) in state.ledger {
+                    if let s = days[key] {
+                        cost += s.costUSD
+                        toks += s.tokens
+                    }
+                }
+                daily30.append(AiBillingDailyBucket(date: key, costUSD: cost, tokens: toks))
+            }
+        }
+
+        let resp = AiBillingSummaryResponse(
+            today: todayTotals,
+            last30Days: last30Totals,
+            allTime: allTimeTotals,
+            daily30: daily30,
+            scannedEpoch: now.timeIntervalSince1970
+        )
+        guard let data = try? JSONEncoder().encode(resp),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+
+    private func loadBillingLedger() -> BillingLedgerFile {
+        guard let data = try? Data(contentsOf: billingLedgerURL),
+              let decoded = try? JSONDecoder().decode(BillingLedgerFile.self, from: data) else {
+            return BillingLedgerFile(version: 2, ledger: [:], fileCache: [:])
+        }
+        return decoded
+    }
+
+    private func saveBillingLedger(_ state: BillingLedgerFile) {
+        let dir = billingLedgerURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(state) {
+            try? data.write(to: billingLedgerURL, options: .atomic)
+        }
+    }
+
+    private func mergeProviderDaily(
+        providerId: String,
+        scanned: [String: BillingDayStat],
+        overwriteScanned: Bool,
+        into ledger: inout [String: [String: BillingDayStat]]
+    ) {
+        var existing = ledger[providerId] ?? [:]
+        for (day, stat) in scanned {
+            if !overwriteScanned, let prev = existing[day] {
+                // Keep max so historical days never shrink if logs are pruned
+                existing[day] = BillingDayStat(
+                    tokens: max(prev.tokens, stat.tokens),
+                    costUSD: max(prev.costUSD, stat.costUSD)
+                )
+            } else {
+                existing[day] = stat
+            }
+        }
+        ledger[providerId] = existing
+    }
+
+    private func billingDayKey(fromEpoch epoch: Double) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd"
+        return df.string(from: Date(timeIntervalSince1970: epoch))
+    }
+
+    private func billingDayKey(fromISO iso: String?) -> String? {
+        guard let ep = parseIsoEpoch(iso) else { return nil }
+        return billingDayKey(fromEpoch: ep)
+    }
+
+    private func fileMeta(_ url: URL) -> (mtime: Double, size: Int64)? {
+        guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+              let mdate = vals.contentModificationDate else {
+            return nil
+        }
+        return (mdate.timeIntervalSince1970, Int64(vals.fileSize ?? 0))
+    }
+
+    private func accumulateDaily(_ map: [String: BillingDayStat], into total: inout [String: BillingDayStat]) {
+        for (day, s) in map {
+            var cur = total[day] ?? BillingDayStat(tokens: 0, costUSD: 0)
+            cur.tokens += s.tokens
+            cur.costUSD += s.costUSD
+            total[day] = cur
+        }
+    }
+
+    // MARK: - Billing Scanner 1: Claude Code (~/.claude/projects/**/*.jsonl)
+
+    private func claudePricingPerToken(model: String) -> (input: Double, output: Double, cacheCreate: Double, cacheRead: Double) {
+        let m = model.lowercased()
+        if m.contains("synthetic") || m.isEmpty {
+            return (0, 0, 0, 0)
+        }
+        if m.contains("fable") || m.contains("mythos") {
+            return (10e-6, 50e-6, 12.5e-6, 1e-6)
+        }
+        if m.contains("opus-4-1") || m.contains("opus-4.1") || m.contains("opus-4-2025") || m.contains("opus-3") {
+            return (15e-6, 75e-6, 18.75e-6, 1.5e-6)
+        }
+        if m.contains("opus") {
+            // Claude Opus 4.5 / 4.6 / 5.x ($5 / $25 per MTok)
+            return (5e-6, 25e-6, 6.25e-6, 5e-7)
+        }
+        if m.contains("haiku-4") || m.contains("haiku-5") {
+            return (1e-6, 5e-6, 1.25e-6, 1e-7)
+        }
+        if m.contains("haiku") {
+            return (8e-7, 4e-6, 1e-6, 8e-8)
+        }
+        // Sonnet 3.5 / 3.7 / 4 / 4.5 / 4.6
+        return (3e-6, 15e-6, 3.75e-6, 3e-7)
+    }
+
+    private func scanClaudeBilling(fileCache: inout [String: BillingFileCacheEntry]) -> [String: BillingDayStat] {
+        var total: [String: BillingDayStat] = [:]
+        let root = URL(fileURLWithPath: NSHomeDirectory() + "/.claude/projects", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: root.path),
+              let enumerator = FileManager.default.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+              ) else {
+            return total
+        }
+
+        for case let url as URL in enumerator {
+            guard url.pathExtension.lowercased() == "jsonl",
+                  let meta = fileMeta(url) else { continue }
+            let path = url.path
+            if let cached = fileCache[path],
+               abs(cached.mtime - meta.mtime) < 0.5,
+               cached.size == meta.size {
+                accumulateDaily(cached.daily, into: &total)
+                continue
+            }
+
+            let perFile = parseClaudeJsonlFile(url: url, fallbackMtime: meta.mtime)
+            fileCache[path] = BillingFileCacheEntry(mtime: meta.mtime, size: meta.size, daily: perFile)
+            accumulateDaily(perFile, into: &total)
+        }
+        return total
+    }
+
+    private func parseClaudeJsonlFile(url: URL, fallbackMtime: Double) -> [String: BillingDayStat] {
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        var daily: [String: BillingDayStat] = [:]
+        var seenKeys = Set<String>()
+        let fallbackDay = billingDayKey(fromEpoch: fallbackMtime)
+
+        for line in raw.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("\"input_tokens\""),
+                  let data = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let msg = obj["message"] as? [String: Any],
+                  let usage = msg["usage"] as? [String: Any] else { continue }
+
+            let msgId = (msg["id"] as? String) ?? ""
+            let reqId = (obj["requestId"] as? String) ?? ""
+            if !msgId.isEmpty || !reqId.isEmpty {
+                let dedup = "\(msgId)|\(reqId)"
+                if !seenKeys.insert(dedup).inserted { continue }
+            }
+
+            let inputTok = Int(numberDouble(usage["input_tokens"]) ?? 0)
+            let cacheCreateTok = Int(numberDouble(usage["cache_creation_input_tokens"]) ?? 0)
+            let cacheReadTok = Int(numberDouble(usage["cache_read_input_tokens"]) ?? 0)
+            let outputTok = Int(numberDouble(usage["output_tokens"]) ?? 0)
+            let sumTok = inputTok + cacheCreateTok + cacheReadTok + outputTok
+            guard sumTok > 0 else { continue }
+
+            let model = (msg["model"] as? String) ?? "claude-sonnet-4"
+            let rates = claudePricingPerToken(model: model)
+            let cost = Double(inputTok) * rates.input
+                + Double(cacheCreateTok) * rates.cacheCreate
+                + Double(cacheReadTok) * rates.cacheRead
+                + Double(outputTok) * rates.output
+
+            let day = billingDayKey(fromISO: obj["timestamp"] as? String) ?? fallbackDay
+            var cur = daily[day] ?? BillingDayStat(tokens: 0, costUSD: 0)
+            cur.tokens += sumTok
+            cur.costUSD += cost
+            daily[day] = cur
+        }
+        return daily
+    }
+
+    // MARK: - Billing Scanner 2: Codex (~/.codex/sessions/**/*.jsonl)
+
+    private func codexPricingPerToken(model: String) -> (input: Double, output: Double, cacheRead: Double) {
+        let m = model.lowercased()
+        if m.contains("nano") { return (5e-8, 4e-7, 5e-9) }
+        if m.contains("mini") { return (2.5e-7, 2e-6, 2.5e-8) }
+        if m.contains("5.2-pro") || m.contains("5.4-pro") { return (2.1e-5, 1.68e-4, 2.1e-6) }
+        if m.contains("5-pro") { return (1.5e-5, 1.2e-4, 1.5e-6) }
+        if m.contains("5.2") || m.contains("5.3") || m.contains("5.4") { return (1.75e-6, 1.4e-5, 1.75e-7) }
+        if m.contains("gpt-5") || m.contains("codex") { return (1.25e-6, 1e-5, 1.25e-7) }
+        if m.contains("o3") || m.contains("o4") { return (2e-6, 8e-6, 5e-7) }
+        return (1.75e-6, 1.4e-5, 1.75e-7)
+    }
+
+    private func scanCodexBilling(fileCache: inout [String: BillingFileCacheEntry]) -> [String: BillingDayStat] {
+        var total: [String: BillingDayStat] = [:]
+        var scannedRolloutPaths = Set<String>()
+        let home = NSHomeDirectory()
+
+        for sub in ["/.codex/sessions", "/.codex/archived_sessions"] {
+            let root = URL(fileURLWithPath: home + sub, isDirectory: true)
+            guard FileManager.default.fileExists(atPath: root.path),
+                  let enumerator = FileManager.default.enumerator(
+                    at: root,
+                    includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                    options: [.skipsHiddenFiles]
+                  ) else {
+                continue
+            }
+
+            for case let url as URL in enumerator {
+                guard url.pathExtension.lowercased() == "jsonl",
+                      let meta = fileMeta(url) else { continue }
+                let path = url.path
+                scannedRolloutPaths.insert(path)
+                if let cached = fileCache[path],
+                   abs(cached.mtime - meta.mtime) < 0.5,
+                   cached.size == meta.size {
+                    accumulateDaily(cached.daily, into: &total)
+                    continue
+                }
+
+                let perFile = parseCodexJsonlFile(url: url, fallbackMtime: meta.mtime)
+                fileCache[path] = BillingFileCacheEntry(mtime: meta.mtime, size: meta.size, daily: perFile)
+                accumulateDaily(perFile, into: &total)
+            }
+        }
+
+        // Also scan ~/.codex/state_*.sqlite threads whose JSONL rollouts were already pruned/compacted
+        let stateDaily = scanCodexStateSqlite(excludingPaths: scannedRolloutPaths)
+        accumulateDaily(stateDaily, into: &total)
+
+        return total
+    }
+
+    private func scanCodexStateSqlite(excludingPaths: Set<String>) -> [String: BillingDayStat] {
+        let codexDir = NSHomeDirectory() + "/.codex"
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: codexDir) else { return [:] }
+        let stateFiles = entries
+            .filter { $0.hasPrefix("state_") && $0.hasSuffix(".sqlite") }
+            .sorted()
+        guard let latest = stateFiles.last else { return [:] }
+
+        let dbPath = (codexDir as NSString).appendingPathComponent(latest)
+        let fm = FileManager.default
+        let hasWal = fm.fileExists(atPath: dbPath + "-wal")
+        var openPath = dbPath
+        var tempDir: URL? = nil
+        if hasWal {
+            let td = fm.temporaryDirectory.appendingPathComponent("lingyu_codex_state_\(UUID().uuidString)", isDirectory: true)
+            if (try? fm.createDirectory(at: td, withIntermediateDirectories: true)) != nil {
+                let dst = td.appendingPathComponent("state.sqlite").path
+                if (try? fm.copyItem(atPath: dbPath, toPath: dst)) != nil {
+                    try? fm.copyItem(atPath: dbPath + "-wal", toPath: dst + "-wal")
+                    try? fm.copyItem(atPath: dbPath + "-shm", toPath: dst + "-shm")
+                    openPath = dst
+                    tempDir = td
+                }
+            }
+        }
+        defer { if let td = tempDir { try? fm.removeItem(at: td) } }
+
+        var db: OpaquePointer?
+        let openOK = (hasWal && tempDir != nil)
+            ? (sqlite3_open_v2(openPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+            : (sqlite3_open_v2("file:\(openPath)?mode=ro&immutable=1", &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK)
+        guard openOK, let db else {
+            if let db { sqlite3_close(db) }
+            return [:]
+        }
+        defer { sqlite3_close(db) }
+
+        var stmt: OpaquePointer?
+        let sql = "SELECT rollout_path, updated_at, tokens_used FROM threads WHERE tokens_used > 0"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [:] }
+        defer { sqlite3_finalize(stmt) }
+
+        var daily: [String: BillingDayStat] = [:]
+        // Blended GPT-5 Codex effective rate (~80% cached input, ~15% uncached input, ~5% output ≈ $0.56 / 1M tokens)
+        let blendedPerToken = 0.56e-6
+
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let rPath = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
+            if !rPath.isEmpty && excludingPaths.contains(rPath) { continue }
+            let updatedSec = Double(sqlite3_column_int64(stmt, 1))
+            let toks = Int(sqlite3_column_int64(stmt, 2))
+            guard toks > 0, updatedSec > 1_500_000_000 else { continue }
+            let day = billingDayKey(fromEpoch: updatedSec)
+            var cur = daily[day] ?? BillingDayStat(tokens: 0, costUSD: 0)
+            cur.tokens += toks
+            cur.costUSD += Double(toks) * blendedPerToken
+            daily[day] = cur
+        }
+        return daily
+    }
+
+    private func parseCodexJsonlFile(url: URL, fallbackMtime: Double) -> [String: BillingDayStat] {
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        var daily: [String: BillingDayStat] = [:]
+        let fallbackDay = billingDayKey(fromEpoch: fallbackMtime)
+        var currentModel = "gpt-5.2-codex"
+        var prevTotalInput = 0
+        var prevTotalCached = 0
+        var prevTotalOutput = 0
+
+        for line in raw.split(separator: "\n", omittingEmptySubsequences: true) {
+            let isTurnCtx = line.contains("\"turn_context\"")
+            let isTokenCount = line.contains("\"token_count\"")
+            guard isTurnCtx || isTokenCount,
+                  let data = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let payload = obj["payload"] as? [String: Any] else { continue }
+
+            if isTurnCtx {
+                if let m = payload["model"] as? String, !m.isEmpty {
+                    currentModel = m
+                }
+                continue
+            }
+
+            guard let info = payload["info"] as? [String: Any] else { continue }
+
+            var dIn = 0
+            var dCached = 0
+            var dOut = 0
+
+            if let tot = info["total_token_usage"] as? [String: Any] {
+                let ti = Int(numberDouble(tot["input_tokens"]) ?? 0)
+                let tc = Int(numberDouble(tot["cached_input_tokens"]) ?? 0)
+                let to = Int(numberDouble(tot["output_tokens"]) ?? 0)
+                if ti >= prevTotalInput && to >= prevTotalOutput {
+                    dIn = ti - prevTotalInput
+                    dCached = max(0, tc - prevTotalCached)
+                    dOut = to - prevTotalOutput
+                    prevTotalInput = ti
+                    prevTotalCached = tc
+                    prevTotalOutput = to
+                } else if let last = info["last_token_usage"] as? [String: Any] {
+                    dIn = Int(numberDouble(last["input_tokens"]) ?? 0)
+                    dCached = Int(numberDouble(last["cached_input_tokens"]) ?? 0)
+                    dOut = Int(numberDouble(last["output_tokens"]) ?? 0)
+                    prevTotalInput = ti
+                    prevTotalCached = tc
+                    prevTotalOutput = to
+                }
+            } else if let last = info["last_token_usage"] as? [String: Any] {
+                dIn = Int(numberDouble(last["input_tokens"]) ?? 0)
+                dCached = Int(numberDouble(last["cached_input_tokens"]) ?? 0)
+                dOut = Int(numberDouble(last["output_tokens"]) ?? 0)
+            }
+
+            let sumTok = dIn + dOut
+            guard sumTok > 0 else { continue }
+            let uncachedIn = max(0, dIn - dCached)
+            let rates = codexPricingPerToken(model: currentModel)
+            let cost = Double(uncachedIn) * rates.input
+                + Double(dCached) * rates.cacheRead
+                + Double(dOut) * rates.output
+
+            let day = billingDayKey(fromISO: obj["timestamp"] as? String) ?? fallbackDay
+            var cur = daily[day] ?? BillingDayStat(tokens: 0, costUSD: 0)
+            cur.tokens += sumTok
+            cur.costUSD += cost
+            daily[day] = cur
+        }
+        return daily
+    }
+
+    // MARK: - Billing Scanner 3: Antigravity (~/.gemini/antigravity*/conversations/*.db)
+
+    private func antigravityPricingPerToken(model: String) -> (input: Double, cacheRead: Double, output: Double) {
+        let n = model.lowercased()
+        if n.contains("opus") { return (15e-6, 1.5e-6, 75e-6) }
+        if n.contains("sonnet") { return (3e-6, 3e-7, 15e-6) }
+        if n.contains("haiku") { return (8e-7, 8e-8, 4e-6) }
+        if n.contains("neon") || n.contains("ultra") { return (2.5e-6, 2.5e-7, 15e-6) }
+        if n.contains("carbon") || n.contains("pro") { return (2e-6, 2e-7, 12e-6) }
+        if n.contains("hydrogen") || n.contains("argon") { return (1.25e-6, 1.25e-7, 10e-6) }
+        if n.contains("flash") || n.contains("lite") || n.contains("mini") { return (3e-7, 3e-8, 2.5e-6) }
+        if n.contains("gpt") || n.contains("codex") || n.contains("o3") || n.contains("o4") { return (2.5e-6, 2.5e-7, 10e-6) }
+        return (2e-6, 2e-7, 12e-6)
+    }
+
+    private func scanAntigravityBilling(fileCache: inout [String: BillingFileCacheEntry]) -> [String: BillingDayStat] {
+        var total: [String: BillingDayStat] = [:]
+        let home = NSHomeDirectory()
+        let dirs = [
+            home + "/.gemini/antigravity/conversations",
+            home + "/.gemini/antigravity-cli/conversations"
+        ]
+        let fm = FileManager.default
+        for dir in dirs {
+            guard let files = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            for name in files where name.hasSuffix(".db") {
+                let full = (dir as NSString).appendingPathComponent(name)
+                let url = URL(fileURLWithPath: full)
+                guard let meta = fileMeta(url) else { continue }
+                // Also incorporate -wal mtime/size if present so live conversations refresh immediately
+                let walURL = URL(fileURLWithPath: full + "-wal")
+                let walMeta = fileMeta(walURL)
+                let effMtime = max(meta.mtime, walMeta?.mtime ?? 0)
+                let effSize = meta.size + (walMeta?.size ?? 0)
+
+                if let cached = fileCache[full],
+                   abs(cached.mtime - effMtime) < 0.5,
+                   cached.size == effSize {
+                    accumulateDaily(cached.daily, into: &total)
+                    continue
+                }
+
+                let perFile = parseAntigravityConversationDB(dbPath: full, fallbackMtime: effMtime)
+                fileCache[full] = BillingFileCacheEntry(mtime: effMtime, size: effSize, daily: perFile)
+                accumulateDaily(perFile, into: &total)
+            }
+        }
+        return total
+    }
+
+    private func parseAntigravityConversationDB(dbPath: String, fallbackMtime: Double) -> [String: BillingDayStat] {
+        let fm = FileManager.default
+        let hasWal = fm.fileExists(atPath: dbPath + "-wal")
+        var openPath = dbPath
+        var tempDir: URL? = nil
+
+        if hasWal {
+            let td = fm.temporaryDirectory.appendingPathComponent("lingyu_agy_\(UUID().uuidString)", isDirectory: true)
+            if (try? fm.createDirectory(at: td, withIntermediateDirectories: true)) != nil {
+                let dst = td.appendingPathComponent("conv.db").path
+                if (try? fm.copyItem(atPath: dbPath, toPath: dst)) != nil {
+                    try? fm.copyItem(atPath: dbPath + "-wal", toPath: dst + "-wal")
+                    try? fm.copyItem(atPath: dbPath + "-shm", toPath: dst + "-shm")
+                    openPath = dst
+                    tempDir = td
+                }
+            }
+        }
+        defer {
+            if let td = tempDir { try? fm.removeItem(at: td) }
+        }
+
+        var db: OpaquePointer?
+        let openOK: Bool
+        if hasWal && tempDir != nil {
+            openOK = sqlite3_open_v2(openPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK
+        } else {
+            let uri = "file:\(openPath)?mode=ro&immutable=1"
+            openOK = sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK
+        }
+        guard openOK, let db else {
+            if let db { sqlite3_close(db) }
+            return [:]
+        }
+        defer { sqlite3_close(db) }
+
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT data FROM gen_metadata", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            return [:]
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var daily: [String: BillingDayStat] = [:]
+        var seenResponseIDs = Set<String>()
+        let fallbackDay = billingDayKey(fromEpoch: fallbackMtime)
+
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let ptr = sqlite3_column_blob(stmt, 0) else { continue }
+            let len = Int(sqlite3_column_bytes(stmt, 0))
+            guard len > 0, len <= 4 * 1024 * 1024 else { continue }
+            let bytes = Array(UnsafeBufferPointer(start: ptr.assumingMemoryBound(to: UInt8.self), count: len))
+            guard let turn = decodeAntigravityGenMetadata(bytes) else { continue }
+            if let rid = turn.responseId, !rid.isEmpty {
+                if !seenResponseIDs.insert(rid).inserted { continue }
+            }
+            let sumTok = turn.newInput + turn.cacheRead + turn.output + turn.reasoning
+            guard sumTok > 0 else { continue }
+
+            let modelKey = turn.label.isEmpty ? turn.model : turn.label
+            let rates = antigravityPricingPerToken(model: modelKey)
+            let cost = Double(turn.newInput) * rates.input
+                + Double(turn.cacheRead) * rates.cacheRead
+                + Double(turn.output + turn.reasoning) * rates.output
+
+            let day = turn.timestampSec.map { billingDayKey(fromEpoch: Double($0)) } ?? fallbackDay
+            var cur = daily[day] ?? BillingDayStat(tokens: 0, costUSD: 0)
+            cur.tokens += sumTok
+            cur.costUSD += cost
+            daily[day] = cur
+        }
+        return daily
+    }
+
+    private struct AgyProtoTurn {
+        var newInput = 0
+        var cacheRead = 0
+        var output = 0
+        var reasoning = 0
+        var responseId: String? = nil
+        var model = ""
+        var label = ""
+        var timestampSec: Int64? = nil
+    }
+
+    private func decodeAntigravityGenMetadata(_ bytes: [UInt8]) -> AgyProtoTurn? {
+        func readVarint(_ slice: ArraySlice<UInt8>, idx: inout Int) -> UInt64? {
+            var res: UInt64 = 0
+            for shift in 0..<10 {
+                guard idx < slice.endIndex else { return nil }
+                let b = slice[idx]
+                idx += 1
+                res |= UInt64(b & 0x7F) << (shift * 7)
+                if b & 0x80 == 0 { return res }
+            }
+            return nil
+        }
+
+        func walkFields(_ slice: ArraySlice<UInt8>, visit: (Int, Int, UInt64?, ArraySlice<UInt8>?) -> Void) {
+            var idx = slice.startIndex
+            while idx < slice.endIndex {
+                guard let tag = readVarint(slice, idx: &idx) else { return }
+                let num = Int(tag >> 3)
+                let wire = Int(tag & 7)
+                if wire == 0 {
+                    guard let v = readVarint(slice, idx: &idx) else { return }
+                    visit(num, wire, v, nil)
+                } else if wire == 1 {
+                    guard idx + 8 <= slice.endIndex else { return }
+                    idx += 8
+                } else if wire == 2 {
+                    guard let len64 = readVarint(slice, idx: &idx),
+                          let len = Int(exactly: len64),
+                          len >= 0, idx + len <= slice.endIndex else { return }
+                    let sub = slice[idx..<(idx + len)]
+                    idx += len
+                    visit(num, wire, nil, sub)
+                } else if wire == 5 {
+                    guard idx + 4 <= slice.endIndex else { return }
+                    idx += 4
+                } else {
+                    return
+                }
+            }
+        }
+
+        var turn = AgyProtoTurn()
+        var foundChat = false
+
+        walkFields(bytes[...]) { num, wire, _, sub in
+            guard num == 1, wire == 2, let chatSlice = sub else { return }
+            foundChat = true
+            walkFields(chatSlice) { cNum, cWire, _, cSub in
+                guard cWire == 2, let data = cSub else { return }
+                switch cNum {
+                case 4: // Usage
+                    walkFields(data) { uNum, uWire, uVal, uSub in
+                        if uWire == 0, let v = uVal, let iv = Int(exactly: v) {
+                            switch uNum {
+                            case 2: turn.newInput = iv
+                            case 5: turn.cacheRead = iv
+                            case 9: turn.reasoning = iv
+                            case 10: turn.output = iv
+                            default: break
+                            }
+                        } else if uWire == 2, uNum == 11, let rs = uSub,
+                                  let s = String(bytes: rs, encoding: .utf8) {
+                            turn.responseId = s
+                        }
+                    }
+                case 9: // Generation -> field 4 Timestamp -> field 1 seconds
+                    walkFields(data) { gNum, gWire, _, gSub in
+                        guard gNum == 4, gWire == 2, let tSub = gSub else { return }
+                        walkFields(tSub) { tNum, tWire, tVal, _ in
+                            if tNum == 1, tWire == 0, let sec = tVal, sec > 1_500_000_000, sec < 2_500_000_000 {
+                                turn.timestampSec = Int64(sec)
+                            }
+                        }
+                    }
+                case 19:
+                    if let s = String(bytes: data, encoding: .utf8) { turn.model = s }
+                case 21:
+                    if let s = String(bytes: data, encoding: .utf8) { turn.label = s }
+                default:
+                    break
+                }
+            }
+        }
+
+        return foundChat ? turn : nil
     }
 }

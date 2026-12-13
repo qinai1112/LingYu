@@ -1219,6 +1219,19 @@ final class XPCHelperClient: NSObject {
             return nil
         }
     }
+
+    nonisolated func fetchAiBillingSummary(forceRescan: Bool = false) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.fetchAiBillingSummary(forceRescan) { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension Notification.Name {

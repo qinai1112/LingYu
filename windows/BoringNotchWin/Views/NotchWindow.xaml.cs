@@ -950,10 +950,6 @@ namespace BoringNotchWin.Views
             {
                 CalcTimerLiveDot.Fill = new SolidColorBrush(TimerService.Shared.GetTabIndicatorColor());
             }
-            var disp = DisplayControlService.Shared.GetStateSnapshot();
-            bool aiLowWarn = AiQuotaService.Shared.HasAnyLowQuotaWarning();
-            MediaDeckActiveDot.Visibility = (disp.NightModeEnabled || disp.KeepAwakeEnabled || aiLowWarn) ? Visibility.Visible : Visibility.Collapsed;
-            MediaDeckActiveDot.Fill = new SolidColorBrush(aiLowWarn ? Color.FromRgb(239, 68, 68) : Color.FromRgb(245, 158, 11));
 
             // Header KVM quick switch / live status pill
             var kvm = KvmService.Shared;
@@ -965,7 +961,6 @@ namespace BoringNotchWin.Views
                 {
                     bool controlling = kvm.IsControllingRemote;
                     KvmHeaderIcon.Visibility = Visibility.Collapsed;
-                    KvmHeaderOnlineDot.Visibility = Visibility.Collapsed;
                     KvmHeaderActiveDot.Visibility = Visibility.Visible;
                     KvmHeaderActiveDot.Fill = new SolidColorBrush(controlling ? Color.FromRgb(34, 197, 94) : Color.FromRgb(56, 189, 248));
                     KvmHeaderLabel.Visibility = Visibility.Visible;
@@ -981,7 +976,6 @@ namespace BoringNotchWin.Views
                     bool online = primary != null && kvm.IsPeerOnline(primary.PeerId);
                     KvmHeaderIcon.Visibility = Visibility.Visible;
                     KvmHeaderIcon.Stroke = new SolidColorBrush(online ? Color.FromRgb(74, 222, 128) : Color.FromArgb(225, 255, 255, 255));
-                    KvmHeaderOnlineDot.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
                     KvmHeaderActiveDot.Visibility = Visibility.Collapsed;
                     KvmHeaderLabel.Visibility = Visibility.Collapsed;
                     KvmHeaderBtn.Tag = "start";

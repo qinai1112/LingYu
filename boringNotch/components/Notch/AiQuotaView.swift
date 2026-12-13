@@ -11,6 +11,7 @@
 import AppKit
 import Defaults
 import SwiftUI
+import WebKit
 
 // MARK: - CodexBar-Style Brand Vector Icon
 
@@ -32,79 +33,91 @@ struct AiProviderIconView: View {
 // MARK: - Apple Battery Style Dual Quota Ring
 
 struct AiQuotaBatteryRing: View {
-    let primaryProgress: Double // 0...1
-    let secondaryProgress: Double? // 0...1
+    let primaryProgress: Double // 0...1 (Always 5h session / balance / single window)
+    let secondaryProgress: Double? // 0...1 (Always 7d weekly window, inner ring)
     let brandColor: Color
-    let isLowWarning: Bool
+    let isPrimaryLow: Bool
+    let isSecondaryLow: Bool
     let isAvailable: Bool
     let centerText: String
     var size: CGFloat = 52
 
     @State private var pulse: Bool = false
 
-    private var ringColor: Color {
+    private var coral: Color { Color(red: 0.94, green: 0.27, blue: 0.27) }
+
+    private var outerRingColor: Color {
         if !isAvailable { return Color.white.opacity(0.25) }
-        return isLowWarning ? Color(red: 0.94, green: 0.27, blue: 0.27) : brandColor
+        return isPrimaryLow ? coral : brandColor
+    }
+
+    private var innerRingColor: Color {
+        if !isAvailable { return Color.white.opacity(0.20) }
+        return isSecondaryLow ? coral : brandColor.opacity(0.78)
+    }
+
+    private var anyLowWarning: Bool {
+        isAvailable && (isPrimaryLow || isSecondaryLow)
     }
 
     var body: some View {
         let clampedPrimary = min(1.0, max(0.0, primaryProgress))
-        let innerSize = size - 13
+        let innerSize = size - 13.5
 
         ZStack {
-            if isAvailable && isLowWarning {
+            if anyLowWarning {
                 Circle()
-                    .stroke(ringColor.opacity(pulse ? 0.36 : 0.08), lineWidth: 7)
+                    .stroke(coral.opacity(pulse ? 0.34 : 0.08), lineWidth: 7)
                     .scaleEffect(pulse ? 1.07 : 0.98)
                     .blur(radius: 3)
                     .animation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true), value: pulse)
             }
 
-            // Outer track
+            // Outer track (5-hour session window)
             Circle()
-                .stroke(Color.white.opacity(0.11), lineWidth: 4.5)
+                .stroke(Color.white.opacity(0.12), lineWidth: 4.6)
 
-            // Outer primary arc
+            // Outer primary arc (ALWAYS 5h / primary)
             if isAvailable && clampedPrimary > 0.005 {
                 Circle()
                     .trim(from: 0, to: CGFloat(clampedPrimary))
-                    .stroke(ringColor, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                    .stroke(outerRingColor, style: StrokeStyle(lineWidth: 4.6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .shadow(color: ringColor.opacity(0.45), radius: 3)
+                    .shadow(color: outerRingColor.opacity(0.45), radius: 3)
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: clampedPrimary)
             }
 
-            // Optional inner secondary arc (7-day weekly window)
+            // Inner concentric ring (ALWAYS 7-day weekly window when present)
             if let sec = secondaryProgress {
                 let clampedSec = min(1.0, max(0.0, sec))
                 Circle()
-                    .stroke(Color.white.opacity(0.08), lineWidth: 2.2)
+                    .stroke(Color.white.opacity(0.09), lineWidth: 2.6)
                     .frame(width: innerSize, height: innerSize)
 
                 if isAvailable && clampedSec > 0.005 {
-                    let secColor: Color = clampedSec <= 0.2 ? Color(red: 0.94, green: 0.27, blue: 0.27) : ringColor.opacity(0.72)
                     Circle()
                         .trim(from: 0, to: CGFloat(clampedSec))
-                        .stroke(secColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        .stroke(innerRingColor, style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: innerSize, height: innerSize)
+                        .shadow(color: isSecondaryLow ? coral.opacity(0.45) : .clear, radius: 2)
                         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: clampedSec)
                 }
             }
 
             Text(centerText)
-                .font(.system(size: centerText.count >= 5 ? 10.5 : 12, weight: .bold, design: .rounded))
+                .font(.system(size: centerText.count >= 5 ? 10.0 : 11.5, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(isAvailable ? (isLowWarning ? ringColor : Color.white) : Color.white.opacity(0.45))
+                .foregroundStyle(isAvailable ? (isPrimaryLow ? coral : Color.white) : Color.white.opacity(0.45))
                 .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .padding(.horizontal, 5)
+                .minimumScaleFactor(0.70)
+                .padding(.horizontal, 6)
         }
         .frame(width: size, height: size)
         .onAppear {
-            if isAvailable && isLowWarning { pulse = true }
+            if anyLowWarning { pulse = true }
         }
-        .onChange(of: isAvailable && isLowWarning) { _, active in
+        .onChange(of: anyLowWarning) { _, active in
             pulse = active
         }
     }
@@ -146,8 +159,9 @@ struct AiQuotaCardView: View {
         let brand = provider?.brandColor ?? Color.cyan
         let title = item.cardTitle
         let coral = Color(red: 0.94, green: 0.27, blue: 0.27)
-        let lowWarning = item.available && item.lowestRemainingPercent <= alertThreshold
+        let primaryLow = item.available && item.primaryRemainingPercent <= alertThreshold
         let secLowWarning = item.available && ((item.secondary?.remainingPercent ?? 100) <= alertThreshold)
+        let lowWarning = primaryLow || secLowWarning
 
         let primaryRatio: Double = {
             guard item.available else { return 0 }
@@ -165,13 +179,12 @@ struct AiQuotaCardView: View {
             if !item.available {
                 return item.statusMessage ?? "暂无数据"
             }
-            // If 5h window is full while 7d window is constrained, show 7d reset hint
             if let sec = item.secondary,
                item.primaryRemainingPercent >= 99.5,
                sec.remainingPercent < 99.5 {
                 let secText = sec.formattedResetCountdown()
                 if !secText.isEmpty {
-                    return "\(sec.label) · \(secText)"
+                    return "周 · \(secText)"
                 }
             }
             if let text = item.primary?.formattedResetCountdown(), !text.isEmpty {
@@ -183,7 +196,7 @@ struct AiQuotaCardView: View {
         let secondaryBadge: String? = {
             guard item.available, let sec = item.secondary else { return nil }
             let val = Int(round(showRemaining ? sec.remainingPercent : sec.usedPercent))
-            return "\(sec.label) \(val)%"
+            return "周 \(val)%"
         }()
 
         let borderColor: Color = lowWarning
@@ -192,10 +205,18 @@ struct AiQuotaCardView: View {
 
         let tooltipText: String = {
             let base = provider?.displayName ?? item.providerId
+            var header = base
             if let acc = item.accountLabel, !acc.isEmpty {
-                return "\(base) · \(acc)"
+                header += " · \(acc)"
             }
-            return base
+            if item.available, let p = item.primary {
+                var detail = "\n外环 \(p.label): \(Int(round(p.remainingPercent)))%"
+                if let s = item.secondary {
+                    detail += " | 内环 \(s.label): \(Int(round(s.remainingPercent)))%"
+                }
+                return header + detail
+            }
+            return header
         }()
 
         VStack(spacing: 5) {
@@ -221,10 +242,11 @@ struct AiQuotaCardView: View {
                 primaryProgress: primaryRatio,
                 secondaryProgress: secondaryRatio,
                 brandColor: brand,
-                isLowWarning: lowWarning,
+                isPrimaryLow: primaryLow,
+                isSecondaryLow: secLowWarning,
                 isAvailable: item.available,
                 centerText: item.formattedCenterText(showRemaining: showRemaining),
-                size: 50
+                size: 52
             )
 
             Text(resetSubtitle)
@@ -259,7 +281,10 @@ struct AiQuotaPanelView: View {
         let items = manager.visibleSnapshots
 
         Group {
-            if items.isEmpty {
+            if manager.deckViewMode == .billing {
+                AiBillingPanelView()
+                    .transition(.opacity)
+            } else if items.isEmpty {
                 emptyStateView
             } else if items.count <= 4 {
                 HStack(spacing: 8) {
@@ -293,6 +318,9 @@ struct AiQuotaPanelView: View {
         .onAppear {
             Task {
                 await manager.refreshNow(force: false)
+                if manager.billingSummary == nil {
+                    await manager.refreshBilling(forceRescan: false)
+                }
             }
         }
     }
@@ -307,7 +335,7 @@ struct AiQuotaPanelView: View {
                 Text(manager.isRefreshing ? "正在探测本机 AI 额度…" : "暂未探测到可用 AI 额度")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.92))
-                Text("支持 Claude / Codex / Antigravity(多账号) / Gemini 网页端自动发现，以及 DeepSeek / 智谱 GLM / Kimi / OpenRouter 接入")
+                Text("支持 Claude / Codex / Antigravity / Gemini 应用 / Copilot / Cursor 自动发现，以及 DeepSeek / 智谱 / Kimi / MiniMax / 硅基流动 / 中转站接入")
                     .font(.system(size: 10))
                     .foregroundStyle(Color.white.opacity(0.55))
                     .lineLimit(2)
@@ -353,6 +381,366 @@ struct AiQuotaPanelView: View {
                         .strokeBorder(Color.white.opacity(0.11), lineWidth: 1)
                 )
         )
+    }
+}
+
+// MARK: - Phase 2 Total Billing Overview (Today / 30 Days / All-Time)
+
+struct AiBillingPanelView: View {
+    @ObservedObject var manager = AiQuotaManager.shared
+    @State private var hoveredDay: AiBillingDailyBucket? = nil
+
+    var body: some View {
+        if let summary = manager.billingSummary {
+            let totals = summary.totals(for: manager.billingPeriod)
+            let days = summary.daily30
+            let maxDaily = max(0.01, days.map(\.costUSD).max() ?? 0.01)
+
+            HStack(spacing: 8) {
+                // Left: Period Switcher + Total Spend + Tokens
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 3) {
+                        ForEach(AiBillingPeriod.allCases) { p in
+                            let sel = manager.billingPeriod == p
+                            Button {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    manager.billingPeriod = p
+                                }
+                            } label: {
+                                Text(p.title)
+                                    .font(.system(size: 9.5, weight: sel ? .semibold : .medium))
+                                    .foregroundStyle(sel ? Color.black : Color.white.opacity(0.72))
+                                    .padding(.horizontal, 6.5)
+                                    .frame(height: 18)
+                                    .background(Capsule().fill(sel ? Color.cyan : Color.white.opacity(0.09)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Spacer(minLength: 2)
+
+                        Button {
+                            manager.billingCurrencyCNY.toggle()
+                        } label: {
+                            Text(manager.billingCurrencyCNY ? "¥" : "$")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .frame(width: 20, height: 18)
+                                .background(Capsule().fill(Color.white.opacity(0.14)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("切换美元 ($) / 人民币 (¥) 实时汇率换算")
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Text(manager.formatBillingCost(totals.costUSD))
+                        .font(.system(size: 23, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+
+                    HStack(spacing: 4) {
+                        Text("\(manager.formatTokenCount(totals.tokens)) tokens")
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Color.cyan.opacity(0.88))
+                        Text("· API 估算")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                    }
+                    .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(width: 196, height: 108)
+                .background(cardBg)
+
+                // Middle: 30-Day Trend Bar Chart
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(hoveredDay == nil ? "近 30 日消耗趋势" : String(hoveredDay!.date.suffix(5)))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.78))
+                        Spacer()
+                        if let hd = hoveredDay {
+                            Text("\(manager.formatBillingCost(hd.costUSD)) · \(manager.formatTokenCount(hd.tokens))")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color.cyan)
+                        } else {
+                            Text("悬停查看单日")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(Color.white.opacity(0.42))
+                        }
+                    }
+
+                    GeometryReader { geo in
+                        let barH = max(12, geo.size.height - 2)
+                        HStack(alignment: .bottom, spacing: 2.5) {
+                            ForEach(Array(days.enumerated()), id: \.element.id) { idx, bucket in
+                                let ratio = bucket.costUSD > 0 ? max(0.08, min(1.0, bucket.costUSD / maxDaily)) : 0.03
+                                let isToday = (idx == days.count - 1)
+                                let isHov = hoveredDay?.id == bucket.id
+                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                    .fill(
+                                        isHov ? Color.white
+                                        : (isToday ? Color.cyan : (bucket.costUSD > 0 ? Color.cyan.opacity(0.55) : Color.white.opacity(0.10)))
+                                    )
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: max(2.5, barH * ratio))
+                                    .contentShape(Rectangle())
+                                    .onHover { over in
+                                        hoveredDay = over ? bucket : (hoveredDay?.id == bucket.id ? nil : hoveredDay)
+                                    }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .frame(height: 108)
+                .background(cardBg)
+
+                // Right: Provider Breakdown
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("按厂商分布")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.72))
+
+                    if totals.byProvider.isEmpty {
+                        Spacer()
+                        Text("该周期暂无本地记录")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                        Spacer()
+                    } else {
+                        let maxProv = max(0.001, totals.byProvider.first?.costUSD ?? 1.0)
+                        ForEach(totals.byProvider.prefix(3)) { item in
+                            let p = item.provider
+                            let color = p?.brandColor ?? Color.cyan
+                            let ratio = min(1.0, max(0.05, item.costUSD / maxProv))
+                            VStack(alignment: .leading, spacing: 2.5) {
+                                HStack(spacing: 4) {
+                                    if let p {
+                                        AiProviderIconView(provider: p, size: 10.5)
+                                    }
+                                    Text(p?.cardDisplayName ?? item.providerId)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(Color.white.opacity(0.90))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(manager.formatBillingCost(item.costUSD, compact: true))
+                                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(Color.white.opacity(0.85))
+                                }
+                                GeometryReader { g in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.09))
+                                        Capsule().fill(color).frame(width: max(4, g.size.width * ratio))
+                                    }
+                                }
+                                .frame(height: 3.5)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(width: 176, height: 108)
+                .background(cardBg)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(manager.isRefreshingBilling ? "正在扫描本机 Claude / Codex / Antigravity 历史账单…" : "暂无本地账单数据")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.78))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(cardBg)
+            .onAppear {
+                Task { await manager.refreshBilling(forceRescan: false) }
+            }
+        }
+    }
+
+    private var cardBg: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(Color.white.opacity(0.06))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.9)
+            )
+    }
+}
+
+// MARK: - Native In-App WKWebView Login Sheet for Gemini App (Desktop / Web Shared Quota)
+
+struct GeminiWebLoginSheet: View {
+    let onCapturedCookie: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var statusText: String = "请登录与 Gemini 桌面端一致的 Google 账号，登录成功后将自动读取额度"
+    @State private var isChecking: Bool = false
+    @State private var triggerManualCheck: Int = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                AiProviderIconView(provider: .geminiWeb, size: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("登录 Gemini Google 账号")
+                        .font(.headline)
+                    Text(statusText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button("我已登录，立即读取") {
+                    triggerManualCheck += 1
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(isChecking)
+
+                Button("取消") {
+                    dismiss()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            Divider()
+
+            GeminiWebViewRepresentable(
+                triggerManualCheck: triggerManualCheck,
+                onStatus: { msg in statusText = msg },
+                onCookieReady: { cookieHeader in
+                    onCapturedCookie(cookieHeader)
+                    dismiss()
+                }
+            )
+            .frame(minWidth: 540, minHeight: 580)
+        }
+        .frame(width: 560, height: 640)
+    }
+}
+
+private struct GeminiWebViewRepresentable: NSViewRepresentable {
+    let triggerManualCheck: Int
+    let onStatus: (String) -> Void
+    let onCookieReady: (String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onStatus: onStatus, onCookieReady: onCookieReady)
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        // Standard Safari UA ensures Google Sign-In works reliably inside WKWebView
+        wv.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        wv.navigationDelegate = context.coordinator
+        context.coordinator.attach(webView: wv)
+        if let url = URL(string: "https://gemini.google.com/usage") {
+            wv.load(URLRequest(url: url))
+        }
+        return wv
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        if triggerManualCheck != context.coordinator.lastManualCheck {
+            context.coordinator.lastManualCheck = triggerManualCheck
+            context.coordinator.inspectCookies(force: true)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        coordinator.stopPolling()
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        let onStatus: (String) -> Void
+        let onCookieReady: (String) -> Void
+        var lastManualCheck: Int = 0
+
+        private weak var webView: WKWebView?
+        private var pollTimer: Timer?
+        private var finished = false
+
+        init(onStatus: @escaping (String) -> Void, onCookieReady: @escaping (String) -> Void) {
+            self.onStatus = onStatus
+            self.onCookieReady = onCookieReady
+        }
+
+        func attach(webView: WKWebView) {
+            self.webView = webView
+            pollTimer?.invalidate()
+            pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                self?.inspectCookies(force: false)
+            }
+        }
+
+        func stopPolling() {
+            pollTimer?.invalidate()
+            pollTimer = nil
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            inspectCookies(force: false)
+        }
+
+        func inspectCookies(force: Bool) {
+            guard !finished, let wv = webView else { return }
+            let host = wv.url?.host?.lowercased() ?? ""
+            if !force && !host.contains("gemini.google.com") {
+                return
+            }
+
+            wv.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+                guard let self, !self.finished else { return }
+                let googleCookies = cookies.filter { c in
+                    let d = c.domain.lowercased()
+                    return d == "google.com" || d.hasSuffix(".google.com") || d == "gemini.google.com"
+                }
+                var map: [String: String] = [:]
+                for c in googleCookies {
+                    if map[c.name] == nil || c.domain.lowercased().contains("gemini.google.com") {
+                        map[c.name] = c.value
+                    }
+                }
+                let hasPsid = (map["__Secure-1PSID"]?.isEmpty == false)
+                let hasSid = (map["SID"]?.isEmpty == false) || (map["__Secure-3PSID"]?.isEmpty == false)
+                guard hasPsid && hasSid else {
+                    if force {
+                        DispatchQueue.main.async {
+                            self.onStatus("尚未检测到登录态，请先完成 Google 账号登录")
+                        }
+                    }
+                    return
+                }
+                let header = map.keys.sorted().compactMap { k -> String? in
+                    guard let v = map[k], !v.isEmpty else { return nil }
+                    return "\(k)=\(v)"
+                }.joined(separator: "; ")
+
+                self.finished = true
+                DispatchQueue.main.async {
+                    self.stopPolling()
+                    self.onStatus("已获取登录态，正在读取配额…")
+                    self.onCookieReady(header)
+                }
+            }
+        }
     }
 }
 
@@ -433,12 +821,15 @@ struct AiQuotaSettingsView: View {
     @Default(.aiQuotaRefreshIntervalMinutes) var refreshInterval
 
     @State private var draftKeys: [String: String] = [:]
+    @State private var draftBaseUrls: [String: String] = [:]
+    @State private var showGeminiLoginSheet: Bool = false
+    @State private var showManualCookieBox: Bool = false
 
     var body: some View {
         Form {
             Section {
                 Toggle("启用 AI 额度仪表盘", isOn: $aiQuotaEnabled)
-                Text("100% 灵屿内置独立采集，卸载 CodexBar 后完全不受影响。关闭后将彻底停止后台探测与网络请求，并自动隐藏视听控制台中的「AI 额度」页签。")
+                Text("100% 灵屿内置独立采集（含今日 / 近30天 / 历史全部离线账单）。关闭后将彻底停止后台探测与网络请求，并自动隐藏视听控制台中的「AI 额度」页签。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } header: {
@@ -505,9 +896,19 @@ struct AiQuotaSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showGeminiLoginSheet) {
+            GeminiWebLoginSheet { cookieHeader in
+                draftKeys[AiQuotaProviderId.geminiWeb.rawValue] = cookieHeader
+                manager.setApiKey(cookieHeader, for: AiQuotaProviderId.geminiWeb.rawValue)
+                Task { await manager.testSingleProvider(AiQuotaProviderId.geminiWeb.rawValue) }
+            }
+        }
         .onAppear {
-            for p in AiQuotaProviderId.allCases where p.requiresApiKey || p.supportsOptionalCookie {
+            for p in AiQuotaProviderId.allCases where p.requiresApiKey || p.supportsOptionalCookie || p.supportsOptionalToken {
                 draftKeys[p.rawValue] = manager.getApiKey(for: p.rawValue)
+            }
+            for cfg in manager.providerConfigs {
+                draftBaseUrls[cfg.providerId] = cfg.baseUrl ?? ""
             }
         }
     }
@@ -570,10 +971,36 @@ struct AiQuotaSettingsView: View {
                 antigravityAccountsBox
             }
 
-            if provider.requiresApiKey || provider.supportsOptionalCookie {
-                let placeholder = provider.supportsOptionalCookie
-                    ? "可选：粘贴 gemini.google.com 的 Cookie（留空则自动读取浏览器）"
-                    : "粘贴 \(provider.displayName) API Key"
+            if provider.supportsWebLogin {
+                geminiWebLoginBox
+            }
+
+            if provider.requiresBaseUrl {
+                HStack(spacing: 8) {
+                    TextField("中转站 Base URL（如 https://api.example.com）", text: Binding(
+                        get: { draftBaseUrls[cfg.providerId] ?? cfg.baseUrl ?? "" },
+                        set: { draftBaseUrls[cfg.providerId] = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+
+                    Button("保存地址") {
+                        manager.setProviderBaseUrl(cfg.providerId, baseUrl: draftBaseUrls[cfg.providerId] ?? "")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+
+            if provider.requiresApiKey || provider.supportsOptionalToken || (provider.supportsOptionalCookie && !provider.supportsWebLogin) {
+                let placeholder: String = {
+                    if provider == .cursor {
+                        return "可选：留空自动读取本机 Cursor，或粘贴 Cookie"
+                    } else if provider == .copilot {
+                        return "可选：留空自动读取本机 Copilot / gh，或粘贴 GitHub Token"
+                    } else if provider == .qwen {
+                        return "粘贴阿里云百炼 API Key（留空自动读取 Qwen CLI）"
+                    }
+                    return "粘贴 \(provider.displayName) API Key"
+                }()
                 HStack(spacing: 8) {
                     SecureField(placeholder, text: Binding(
                         get: { draftKeys[cfg.providerId] ?? "" },
@@ -582,6 +1009,9 @@ struct AiQuotaSettingsView: View {
                     .textFieldStyle(.roundedBorder)
 
                     Button("保存") {
+                        if provider.requiresBaseUrl {
+                            manager.setProviderBaseUrl(cfg.providerId, baseUrl: draftBaseUrls[cfg.providerId] ?? "")
+                        }
                         manager.setApiKey(draftKeys[cfg.providerId] ?? "", for: cfg.providerId)
                         Task { await manager.testSingleProvider(cfg.providerId) }
                     }
@@ -626,7 +1056,10 @@ struct AiQuotaSettingsView: View {
                 }
 
                 Button("测试连接") {
-                    if provider.requiresApiKey || provider.supportsOptionalCookie {
+                    if provider.requiresBaseUrl {
+                        manager.setProviderBaseUrl(cfg.providerId, baseUrl: draftBaseUrls[cfg.providerId] ?? "")
+                    }
+                    if provider.requiresApiKey || provider.supportsOptionalToken || (provider.supportsOptionalCookie && !provider.supportsWebLogin) {
                         manager.setApiKey(draftKeys[cfg.providerId] ?? "", for: cfg.providerId)
                     }
                     Task { await manager.testSingleProvider(cfg.providerId) }
@@ -678,15 +1111,63 @@ struct AiQuotaSettingsView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(manager.isLoggingInAntigravity)
-
-                Button {
-                    Task { _ = await manager.importAntigravityFromCodexBar(silent: false) }
-                } label: {
-                    Label("从 CodexBar 导入", systemImage: "square.and.arrow.down")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var geminiWebLoginBox: some View {
+        let savedCookie = manager.getApiKey(for: AiQuotaProviderId.geminiWeb.rawValue)
+        let isLoggedIn = !savedCookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    showGeminiLoginSheet = true
+                } label: {
+                    Label(
+                        isLoggedIn ? "重新登录 Google 账号" : "一键登录 Google 账号",
+                        systemImage: "person.badge.key.fill"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                if isLoggedIn {
+                    Label("已保存登录态", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+
+                    Spacer()
+
+                    Button("退出登录") {
+                        draftKeys[AiQuotaProviderId.geminiWeb.rawValue] = ""
+                        manager.setApiKey("", for: AiQuotaProviderId.geminiWeb.rawValue)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                }
+            }
+
+            DisclosureGroup("手动粘贴 Cookie（可选）", isExpanded: $showManualCookieBox) {
+                HStack(spacing: 8) {
+                    SecureField("粘贴 gemini.google.com 的 Cookie 请求头", text: Binding(
+                        get: { draftKeys[AiQuotaProviderId.geminiWeb.rawValue] ?? "" },
+                        set: { draftKeys[AiQuotaProviderId.geminiWeb.rawValue] = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+
+                    Button("保存") {
+                        manager.setApiKey(draftKeys[AiQuotaProviderId.geminiWeb.rawValue] ?? "", for: AiQuotaProviderId.geminiWeb.rawValue)
+                        Task { await manager.testSingleProvider(AiQuotaProviderId.geminiWeb.rawValue) }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(.top, 4)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
     }

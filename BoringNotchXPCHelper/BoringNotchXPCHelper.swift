@@ -1250,4 +1250,11 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             reply(response)
         }
     }
+
+    @objc func fetchAiBillingSummary(_ forceRescan: Bool, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let response = AiQuotaEngine.shared.fetchBillingSummary(forceRescan: forceRescan)
+            reply(response)
+        }
+    }
 }

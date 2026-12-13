@@ -1416,8 +1416,44 @@ namespace BoringNotchWin.Views
                     block.Children.Add(addAcctRow);
                 }
 
+                TextBox? baseUrlBox = null;
+                if (meta.RequiresBaseUrl)
+                {
+                    var urlRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+                    urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    baseUrlBox = new TextBox
+                    {
+                        Style = (Style)FindResource("NotchTextBox"),
+                        Height = 25,
+                        Text = cfg.BaseUrl ?? "",
+                        ToolTip = "填写中转站 Base URL（如 https://api.example.com）"
+                    };
+                    Grid.SetColumn(baseUrlBox, 0);
+                    urlRow.Children.Add(baseUrlBox);
+
+                    var saveUrlBtn = new Button
+                    {
+                        Content = "保存地址",
+                        Style = (Style)FindResource("NotchPillButton"),
+                        Height = 25,
+                        Padding = new Thickness(9, 0, 9, 0),
+                        Margin = new Thickness(6, 0, 0, 0)
+                    };
+                    saveUrlBtn.Click += (_, _) =>
+                    {
+                        AiQuotaService.Shared.SetProviderBaseUrl(pid, baseUrlBox.Text ?? "");
+                        feedbackText.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                        feedbackText.Text = "已保存地址";
+                    };
+                    Grid.SetColumn(saveUrlBtn, 1);
+                    urlRow.Children.Add(saveUrlBtn);
+                    block.Children.Add(urlRow);
+                }
+
                 PasswordBox? keyBox = null;
-                if (meta.RequiresApiKey || meta.SupportsOptionalCookie)
+                if (meta.RequiresApiKey || meta.SupportsOptionalCookie || meta.SupportsOptionalToken)
                 {
                     var keyRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
                     keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1428,7 +1464,9 @@ namespace BoringNotchWin.Views
                         Style = (Style)FindResource("NotchPasswordBox"),
                         Height = 26,
                         Password = AiQuotaService.Shared.GetApiKey(pid),
-                        ToolTip = meta.SupportsOptionalCookie ? "粘贴 gemini.google.com 的 Cookie" : $"粘贴 {meta.DisplayName} API Key"
+                        ToolTip = meta.SupportsOptionalCookie
+                            ? $"粘贴 {meta.DisplayName} 的 Cookie"
+                            : (meta.SupportsOptionalToken ? "可选：留空自动探测，或粘贴 GitHub Token" : $"粘贴 {meta.DisplayName} API Key")
                     };
                     Grid.SetColumn(keyBox, 0);
                     keyRow.Children.Add(keyBox);
@@ -1443,6 +1481,10 @@ namespace BoringNotchWin.Views
                     };
                     saveKeyBtn.Click += async (_, _) =>
                     {
+                        if (baseUrlBox != null)
+                        {
+                            AiQuotaService.Shared.SetProviderBaseUrl(pid, baseUrlBox.Text ?? "");
+                        }
                         AiQuotaService.Shared.SetApiKey(pid, keyBox.Password ?? "");
                         feedbackText.Text = "正在验证…";
                         var (ok, msg) = await AiQuotaService.Shared.TestSingleProviderAsync(pid);
@@ -1518,6 +1560,10 @@ namespace BoringNotchWin.Views
                 };
                 testBtn.Click += async (_, _) =>
                 {
+                    if (baseUrlBox != null)
+                    {
+                        AiQuotaService.Shared.SetProviderBaseUrl(pid, baseUrlBox.Text ?? "");
+                    }
                     if (keyBox != null)
                     {
                         AiQuotaService.Shared.SetApiKey(pid, keyBox.Password ?? "");
