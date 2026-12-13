@@ -48,6 +48,7 @@ namespace BoringNotchWin.Views
         private double _lastAnimTargetRadius = -1;
         private NotchTab _currentTab = NotchTab.Home;
         private NotchTab _lastNonDeckTab = NotchTab.Home;
+        private Action<bool>? _ddcBridgeChangedHandler;
 
         public event Action<string?>? OpenSettingsRequested;
 
@@ -89,6 +90,12 @@ namespace BoringNotchWin.Views
             _hotkeys.TranslateTriggered += () => _ = TriggerSelectionTranslateAsync();
             _hotkeys.CenterWindowTriggered += StartWindowCenterPicker;
             _hotkeys.PinWindowTriggered += () => WindowCenterService.Shared.ToggleForegroundWindowTopmost();
+            _hotkeys.VolumeUpTriggered += () => HandleDdcVolumeKey(+2);
+            _hotkeys.VolumeDownTriggered += () => HandleDdcVolumeKey(-2);
+            _hotkeys.VolumeMuteTriggered += HandleDdcMuteKey;
+
+            _ddcBridgeChangedHandler = enabled => Dispatcher.BeginInvoke(() => _hotkeys.SetDdcVolumeHotkeysEnabled(enabled));
+            AudioControlService.Shared.DdcBridgeStateChanged += _ddcBridgeChangedHandler;
 
             _hoverOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
             _hoverOpenTimer.Tick += (_, _) =>
@@ -222,6 +229,10 @@ namespace BoringNotchWin.Views
             Win32Native.AddClipboardFormatListener(_hwnd);
             Win32Native.AllowDragDropAcrossUIPI(_hwnd);
             _hotkeys.Attach(_hwnd);
+            if (AudioControlService.Shared.IsUsingDdcBridge)
+            {
+                _hotkeys.SetDdcVolumeHotkeysEnabled(true);
+            }
             ApplyWindowDisplayAffinity();
         }
 
@@ -251,6 +262,10 @@ namespace BoringNotchWin.Views
             _toastTimer.Stop();
             _imeFlashTimer.Stop();
 
+            if (_ddcBridgeChangedHandler != null)
+            {
+                AudioControlService.Shared.DdcBridgeStateChanged -= _ddcBridgeChangedHandler;
+            }
             _hotkeys.UnregisterAll();
             if (_hwnd != IntPtr.Zero)
             {
@@ -819,10 +834,25 @@ namespace BoringNotchWin.Views
             }
         }
 
-        private void ShowClosedToast(string message)
+        private void HandleDdcVolumeKey(int deltaPercent)
+        {
+            if (!AudioControlService.Shared.IsUsingDdcBridge) return;
+            var (vol, muted) = AudioControlService.Shared.StepDdcMasterVolume(deltaPercent);
+            ShowClosedToast(muted ? "🔇 显示器音量 0%（静音）" : $"🔊 显示器音量 {vol}%", 1.6);
+        }
+
+        private void HandleDdcMuteKey()
+        {
+            if (!AudioControlService.Shared.IsUsingDdcBridge) return;
+            var (vol, muted) = AudioControlService.Shared.ToggleMasterMuteWithResult();
+            ShowClosedToast(muted ? "🔇 显示器已静音" : $"🔊 显示器音量 {vol}%", 1.6);
+        }
+
+        private void ShowClosedToast(string message, double durationSeconds = 4.0)
         {
             _activeToastMessage = message;
             _toastTimer.Stop();
+            _toastTimer.Interval = TimeSpan.FromSeconds(durationSeconds);
             _toastTimer.Start();
             UpdateClosedBanner();
             if (!_isExpanded) ApplyCollapsedAppearance();

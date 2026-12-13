@@ -368,6 +368,7 @@ namespace BoringNotchWin.Models
     {
         public string DisplayName { get; set; } = "主显示器";
         public bool SupportsDdc { get; set; }
+        public bool SupportsDdcVolume { get; set; }
         public int Brightness { get; set; } = 70;
         public int Contrast { get; set; } = 50;
         public int InputSource { get; set; } = 0x0F;

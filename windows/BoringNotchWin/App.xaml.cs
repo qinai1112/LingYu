@@ -144,6 +144,8 @@ namespace BoringNotchWin
             if (!IsSmokeTestMode)
             {
                 UpdateCheckerService.Shared.CheckOnLaunchIfNeeded();
+                // Start audio endpoint watcher (HDMI/DP DDC bridge + on-demand per-app session guard)
+                AudioControlService.Shared.Start();
                 // Pre-warm DDC monitor detection in background so MediaDeck opens with live input-source state
                 DisplayControlService.Shared.RefreshInBackground(1200);
             }
@@ -435,6 +437,7 @@ namespace BoringNotchWin
                 try { TranslationService.Shared.Dispose(); } catch { }
                 try { ConverterService.Shared.CancelActive(); } catch { }
                 try { LanTransferService.Shared.StopServer(); } catch { }
+                try { AudioControlService.Shared.Dispose(); } catch { }
                 try { DisplayControlService.Shared.Dispose(); } catch { }
                 try { MusicService.Shared.Dispose(); } catch { }
                 try { _tray?.Dispose(); } catch { }

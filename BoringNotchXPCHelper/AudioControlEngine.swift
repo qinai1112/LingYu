@@ -64,6 +64,7 @@ final class AudioControlEngine {
     private var preMuteDDCVolume: Int = 50
     private var ddcMuted: Bool = false
     private var defaultDeviceListenerInstalled: Bool = false
+    private var processListListenerInstalled: Bool = false
 
     private static let privateAggregatePrefix = "com.boringnotch.tap."
     private static let ignoredBundlePrefixes = [
@@ -430,7 +431,8 @@ final class AudioControlEngine {
     private func updateDefaultDeviceListenerState() {
         lock.lock()
         let shouldListen = !activeTaps.isEmpty
-        let alreadyInstalled = defaultDeviceListenerInstalled
+        let alreadyInstalledDefault = defaultDeviceListenerInstalled
+        let alreadyInstalledProcessList = processListListenerInstalled
         lock.unlock()
 
         var addr = AudioObjectPropertyAddress(
@@ -439,7 +441,7 @@ final class AudioControlEngine {
             mElement: kAudioObjectPropertyElementMain
         )
 
-        if shouldListen && !alreadyInstalled {
+        if shouldListen && !alreadyInstalledDefault {
             let status = AudioObjectAddPropertyListenerBlock(
                 AudioObjectID(kAudioObjectSystemObject),
                 &addr,
@@ -451,7 +453,7 @@ final class AudioControlEngine {
                 defaultDeviceListenerInstalled = true
                 lock.unlock()
             }
-        } else if !shouldListen && alreadyInstalled {
+        } else if !shouldListen && alreadyInstalledDefault {
             _ = AudioObjectRemovePropertyListenerBlock(
                 AudioObjectID(kAudioObjectSystemObject),
                 &addr,
@@ -462,10 +464,97 @@ final class AudioControlEngine {
             defaultDeviceListenerInstalled = false
             lock.unlock()
         }
+
+        if #available(macOS 14.2, *) {
+            var procAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyProcessObjectList,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            if shouldListen && !alreadyInstalledProcessList {
+                let status = AudioObjectAddPropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject),
+                    &procAddr,
+                    DispatchQueue.global(qos: .userInitiated),
+                    processListChangedBlock
+                )
+                if status == noErr {
+                    lock.lock()
+                    processListListenerInstalled = true
+                    lock.unlock()
+                }
+            } else if !shouldListen && alreadyInstalledProcessList {
+                _ = AudioObjectRemovePropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject),
+                    &procAddr,
+                    DispatchQueue.global(qos: .userInitiated),
+                    processListChangedBlock
+                )
+                lock.lock()
+                processListListenerInstalled = false
+                lock.unlock()
+            }
+        }
     }
 
     private lazy var defaultDeviceChangedBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
         self?.rebindActiveTapsToCurrentDefaultOutput()
+    }
+
+    private lazy var processListChangedBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        self?.reconcileActiveTapsProcessList()
+    }
+
+    private func reconcileActiveTapsProcessList() {
+        guard #available(macOS 14.2, *) else { return }
+        lock.lock()
+        let keys = Array(activeTaps.keys)
+        let settingsCopy = appSettings
+        lock.unlock()
+        guard !keys.isEmpty else { return }
+
+        let grouped = collectGroupedAudioProcesses()
+        let defaultID = getDefaultOutputDeviceID()
+        guard let outputUID = getDeviceUID(defaultID), !outputUID.isEmpty else { return }
+
+        var changedAny = false
+        for appKey in keys {
+            guard let setting = settingsCopy[appKey] else { continue }
+            guard let group = grouped[appKey], !group.objectIDs.isEmpty else {
+                lock.lock()
+                let dead = activeTaps.removeValue(forKey: appKey)
+                appSettings.removeValue(forKey: appKey)
+                lock.unlock()
+                dead?.stopAndDestroy()
+                changedAny = true
+                continue
+            }
+
+            lock.lock()
+            let existing = activeTaps[appKey]
+            lock.unlock()
+            guard let existing else { continue }
+
+            // If the app spawned or recreated audio process objects (e.g. track switch / new renderer), hot-rebind the tap
+            if Set(existing.processObjectIDs) != Set(group.objectIDs) {
+                let gain: Float = setting.muted ? 0.0 : powf(setting.volume, 1.8)
+                if case .success(let fresh) = createTap(
+                    appKey: appKey,
+                    processObjectIDs: group.objectIDs,
+                    outputDeviceUID: outputUID,
+                    initialGain: gain
+                ) {
+                    lock.lock()
+                    let old = activeTaps.updateValue(fresh, forKey: appKey)
+                    lock.unlock()
+                    old?.stopAndDestroy()
+                    changedAny = true
+                }
+            }
+        }
+        if changedAny {
+            updateDefaultDeviceListenerState()
+        }
     }
 
     // MARK: - Active Audio Process Enumeration & Grouping
@@ -481,6 +570,7 @@ final class AudioControlEngine {
 
     private func enumerateAndReconcileApps() -> [AudioAppSnapshot] {
         guard #available(macOS 14.2, *) else { return [] }
+        reconcileActiveTapsProcessList()
         let grouped = collectGroupedAudioProcesses()
 
         // Clean up any taps whose owning app has completely exited

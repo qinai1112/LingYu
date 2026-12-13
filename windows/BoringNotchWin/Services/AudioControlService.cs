@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media;
 using BoringNotchWin.Interop;
@@ -13,20 +14,82 @@ using BoringNotchWin.Models;
 namespace BoringNotchWin.Services
 {
     /// <summary>
-    /// Native Windows WASAPI Audio Engine (zero virtual drivers, zero latency, zero permissions):
+    /// Native Windows WASAPI Audio Engine (zero virtual drivers, zero latency, zero game hooks):
     /// - Lists active playback endpoints and switches default endpoint via IPolicyConfig.
-    /// - Reads/writes master volume & mute (with HDMI monitor DDC VCP 0x62 fallback if needed).
-    /// - Enumerates per-app audio sessions via IAudioSessionManager2, collapsing multi-process
-    ///   browsers/apps (e.g. Microsoft Edge) into one clean 0%–100% slider per app.
+    /// - Automatic HDMI/DP Monitor DDC/CI VCP 0x62 volume bridge (1:1 macOS):
+    ///   when outputting to a DDC-capable HDMI/DP monitor, keeps Windows WASAPI endpoint at 100%
+    ///   (eliminating double attenuation) and controls the monitor's hardware volume directly.
+    /// - Enumerates per-app audio sessions via IAudioSessionManager2 and guards user-adjusted
+    ///   app volumes via on-demand IAudioSessionNotification + IAudioSessionEvents so apps/games
+    ///   that recreate sessions on track switch (e.g. Sky / browsers) never snap back to 100%.
     /// </summary>
-    public sealed class AudioControlService
+    public sealed class AudioControlService : IDisposable
     {
+        private static readonly Guid LingyuAudioEventContext = new Guid("6E8A2F4B-9C1D-4D73-A82E-51C0F3B94E11");
+
+        private static readonly PROPERTYKEY PkeyDeviceFriendlyName = new PROPERTYKEY
+        {
+            fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
+            pid = 14
+        };
+
         public static AudioControlService Shared { get; } = new AudioControlService();
 
+        private sealed class AppVolumeOverride
+        {
+            public int Percent;
+            public bool IsMuted;
+            public long LastEnforcedTick;
+        }
+
         private readonly ConcurrentDictionary<string, ImageSource?> _iconCache = new();
-        private bool _usingDdcBridge;
+        private readonly ConcurrentDictionary<string, AppVolumeOverride> _appOverrides = new(StringComparer.OrdinalIgnoreCase);
+
+        private readonly object _bridgeLock = new();
+        private readonly object _guardLock = new();
+
+        private volatile bool _started;
+        private volatile bool _disposed;
+        private volatile bool _usingDdcBridge;
+        private bool _ddcMuted;
+        private int _preMuteDdcVolume = 20;
+
+        // Long-lived COM references for default-device notifications & on-demand per-app session guard
+        private IMMDeviceEnumerator? _notifyEnumerator;
+        private EndpointNotificationClient? _endpointClient;
+
+        private IMMDevice? _guardDevice;
+        private IAudioSessionManager2? _guardSessionMgr;
+        private SessionCreatedNotification? _sessionCreatedHandler;
+        private readonly List<(IAudioSessionControl Control, SessionEventsHandler Handler)> _watchedSessions = new();
+        private long _reapplyVersion;
+
+        public bool IsUsingDdcBridge => _usingDdcBridge;
+
+        public event Action<bool>? DdcBridgeStateChanged;
+        public event Action<int, bool>? DdcVolumeChanged;
 
         private AudioControlService() { }
+
+        public void Start()
+        {
+            if (_disposed || _started) return;
+            _started = true;
+
+            DisplayControlService.Shared.StateChanged += OnDisplayStateChanged;
+
+            _ = Task.Run(() =>
+            {
+                RegisterDefaultDeviceWatcher();
+                EvaluateDdcBridgeMode();
+            });
+        }
+
+        private void OnDisplayStateChanged(DisplayState _)
+        {
+            if (_disposed) return;
+            _ = Task.Run(EvaluateDdcBridgeMode);
+        }
 
         public Task<AudioState> RefreshAsync()
         {
@@ -44,6 +107,7 @@ namespace BoringNotchWin.Services
                 enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
 
                 string defaultId = "";
+                string defaultFriendly = "";
                 if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out defaultDevice) == 0 &&
                     defaultDevice != null)
                 {
@@ -51,7 +115,10 @@ namespace BoringNotchWin.Services
                     {
                         defaultId = id ?? "";
                     }
+                    defaultFriendly = ReadFriendlyName(defaultDevice);
                 }
+
+                var displaySnap = DisplayControlService.Shared.GetStateSnapshot();
 
                 // 1. Enumerate active playback devices
                 if (enumerator.EnumAudioEndpoints(EDataFlow.eRender, DeviceStateActive, out var collection) == 0 &&
@@ -69,7 +136,7 @@ namespace BoringNotchWin.Services
                                 string friendly = ReadFriendlyName(dev);
                                 if (string.IsNullOrWhiteSpace(friendly)) friendly = "音频设备";
 
-                                bool isHdmi = IsMonitorOrHdmiName(friendly);
+                                bool isHdmi = IsMonitorOrHdmiName(friendly, displaySnap.DisplayName);
                                 state.Devices.Add(new AudioDeviceItem
                                 {
                                     Id = devId ?? "",
@@ -95,20 +162,45 @@ namespace BoringNotchWin.Services
                 // 2. Read Master Volume & Mute + Per-App Sessions from default device
                 if (defaultDevice != null)
                 {
-                    bool masterOk = TryReadEndpointMaster(defaultDevice, out int masterVol, out bool isMuted);
-                    if (masterOk)
+                    bool defaultIsMonitor = IsMonitorOrHdmiName(defaultFriendly, displaySnap.DisplayName);
+                    bool shouldUseDdc = defaultIsMonitor && displaySnap.SupportsDdcVolume;
+
+                    if (shouldUseDdc)
                     {
-                        _usingDdcBridge = false;
-                        state.MasterVolume = masterVol;
-                        state.IsMuted = isMuted;
-                        state.UsingDdcVolumeBridge = false;
-                    }
-                    else if (DisplayControlService.Shared.GetStateSnapshot().SupportsDdc)
-                    {
-                        _usingDdcBridge = true;
-                        state.MasterVolume = DisplayControlService.Shared.GetStateSnapshot().MonitorVolume;
-                        state.IsMuted = state.MasterVolume == 0;
+                        EnsureEndpointFullScaleForDdc(defaultDevice);
+                        UpdateBridgeFlag(true);
+
+                        int monVol = Math.Clamp(displaySnap.MonitorVolume, 0, 100);
+                        lock (_bridgeLock)
+                        {
+                            if (monVol > 0) _preMuteDdcVolume = monVol;
+                            if (monVol == 0) _ddcMuted = true;
+                            state.MasterVolume = _ddcMuted ? 0 : monVol;
+                            state.IsMuted = _ddcMuted || monVol == 0;
+                        }
                         state.UsingDdcVolumeBridge = true;
+                    }
+                    else
+                    {
+                        bool masterOk = TryReadEndpointMaster(defaultDevice, out int masterVol, out bool isMuted);
+                        if (masterOk)
+                        {
+                            UpdateBridgeFlag(false);
+                            state.MasterVolume = masterVol;
+                            state.IsMuted = isMuted;
+                            state.UsingDdcVolumeBridge = false;
+                        }
+                        else if (displaySnap.SupportsDdcVolume || displaySnap.SupportsDdc)
+                        {
+                            UpdateBridgeFlag(true);
+                            state.MasterVolume = displaySnap.MonitorVolume;
+                            state.IsMuted = state.MasterVolume == 0;
+                            state.UsingDdcVolumeBridge = true;
+                        }
+                        else
+                        {
+                            UpdateBridgeFlag(false);
+                        }
                     }
 
                     state.AppSessions = ReadAppSessions(defaultDevice);
@@ -127,6 +219,102 @@ namespace BoringNotchWin.Services
             return state;
         }
 
+        public void EvaluateDdcBridgeMode()
+        {
+            if (_disposed) return;
+
+            IMMDeviceEnumerator? enumerator = null;
+            IMMDevice? defaultDevice = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out defaultDevice) != 0 ||
+                    defaultDevice == null)
+                {
+                    UpdateBridgeFlag(false);
+                    return;
+                }
+
+                string friendly = ReadFriendlyName(defaultDevice);
+                var displaySnap = DisplayControlService.Shared.GetStateSnapshot();
+                bool defaultIsMonitor = IsMonitorOrHdmiName(friendly, displaySnap.DisplayName);
+                bool shouldUseDdc = defaultIsMonitor && displaySnap.SupportsDdcVolume;
+
+                if (shouldUseDdc)
+                {
+                    EnsureEndpointFullScaleForDdc(defaultDevice);
+                    lock (_bridgeLock)
+                    {
+                        int monVol = Math.Clamp(displaySnap.MonitorVolume, 0, 100);
+                        if (monVol > 0) _preMuteDdcVolume = monVol;
+                        _ddcMuted = monVol == 0;
+                    }
+                    UpdateBridgeFlag(true);
+                }
+                else
+                {
+                    bool masterOk = TryReadEndpointMaster(defaultDevice, out _, out _);
+                    UpdateBridgeFlag(!masterOk && (displaySnap.SupportsDdcVolume || displaySnap.SupportsDdc));
+                }
+            }
+            catch
+            {
+                // Ignore transient COM errors during device switch
+            }
+            finally
+            {
+                if (defaultDevice != null) Marshal.ReleaseComObject(defaultDevice);
+                if (enumerator != null) Marshal.ReleaseComObject(enumerator);
+            }
+        }
+
+        private void UpdateBridgeFlag(bool next)
+        {
+            bool changed = false;
+            lock (_bridgeLock)
+            {
+                if (_usingDdcBridge != next)
+                {
+                    _usingDdcBridge = next;
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                try { DdcBridgeStateChanged?.Invoke(next); } catch { }
+            }
+        }
+
+        private static void EnsureEndpointFullScaleForDdc(IMMDevice device)
+        {
+            IAudioEndpointVolume? ep = null;
+            try
+            {
+                Guid iid = typeof(IAudioEndpointVolume).GUID;
+                if (device.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out object obj) != 0 ||
+                    obj is not IAudioEndpointVolume endpointVol)
+                {
+                    return;
+                }
+                ep = endpointVol;
+                bool needsVol = ep.GetMasterVolumeLevelScalar(out float scalar) == 0 && scalar < 0.99f;
+                bool needsUnmute = ep.GetMute(out bool muted) == 0 && muted;
+                if (needsVol)
+                {
+                    ep.SetMasterVolumeLevelScalar(1.0f, LingyuAudioEventContext);
+                }
+                if (needsUnmute)
+                {
+                    ep.SetMute(false, LingyuAudioEventContext);
+                }
+            }
+            catch { }
+            finally
+            {
+                if (ep != null) Marshal.ReleaseComObject(ep);
+            }
+        }
+
         public bool SelectOutputDevice(string deviceId)
         {
             if (string.IsNullOrWhiteSpace(deviceId)) return false;
@@ -137,6 +325,12 @@ namespace BoringNotchWin.Services
                 policy.SetDefaultEndpoint(deviceId, (int)ERole.eConsole);
                 policy.SetDefaultEndpoint(deviceId, (int)ERole.eMultimedia);
                 policy.SetDefaultEndpoint(deviceId, (int)ERole.eCommunications);
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(120).ConfigureAwait(false);
+                    EvaluateDdcBridgeMode();
+                    RebuildSessionGuardIfNeeded();
+                });
                 return true;
             }
             catch
@@ -154,66 +348,531 @@ namespace BoringNotchWin.Services
             int clamped = Math.Clamp(percent, 0, 100);
             if (_usingDdcBridge)
             {
+                bool muted;
+                lock (_bridgeLock)
+                {
+                    muted = clamped == 0;
+                    _ddcMuted = muted;
+                    if (clamped > 0) _preMuteDdcVolume = clamped;
+                }
                 DisplayControlService.Shared.SetMonitorVolume(clamped);
+                WithDefaultEndpointVolume(ep =>
+                {
+                    if (ep.GetMasterVolumeLevelScalar(out float s) == 0 && s < 0.99f)
+                        ep.SetMasterVolumeLevelScalar(1.0f, LingyuAudioEventContext);
+                    if (ep.GetMute(out bool m) == 0 && m)
+                        ep.SetMute(false, LingyuAudioEventContext);
+                });
+                try { DdcVolumeChanged?.Invoke(clamped, muted); } catch { }
                 return;
             }
 
             WithDefaultEndpointVolume(ep =>
             {
                 float scalar = clamped / 100f;
-                ep.SetMasterVolumeLevelScalar(scalar, Guid.Empty);
+                ep.SetMasterVolumeLevelScalar(scalar, LingyuAudioEventContext);
                 if (clamped > 0)
                 {
-                    ep.SetMute(false, Guid.Empty);
+                    ep.SetMute(false, LingyuAudioEventContext);
                 }
             });
         }
 
-        public void ToggleMasterMute()
+        public (int Volume, bool IsMuted) StepDdcMasterVolume(int deltaPercent)
+        {
+            int current = DisplayControlService.Shared.GetStateSnapshot().MonitorVolume;
+            lock (_bridgeLock)
+            {
+                if (_ddcMuted) current = 0;
+            }
+            int next = Math.Clamp(current + deltaPercent, 0, 100);
+            SetMasterVolume(next);
+            return (next, next == 0);
+        }
+
+        public (int Volume, bool IsMuted) ToggleMasterMuteWithResult()
         {
             if (_usingDdcBridge)
             {
-                int cur = DisplayControlService.Shared.GetStateSnapshot().MonitorVolume;
-                DisplayControlService.Shared.SetMonitorVolume(cur > 0 ? 0 : 60);
-                return;
+                int targetVol;
+                bool targetMute;
+                lock (_bridgeLock)
+                {
+                    int cur = DisplayControlService.Shared.GetStateSnapshot().MonitorVolume;
+                    if (!_ddcMuted && cur > 0)
+                    {
+                        _preMuteDdcVolume = cur;
+                        _ddcMuted = true;
+                        targetMute = true;
+                        targetVol = 0;
+                    }
+                    else
+                    {
+                        _ddcMuted = false;
+                        targetMute = false;
+                        targetVol = Math.Clamp(_preMuteDdcVolume > 0 ? _preMuteDdcVolume : 10, 2, 100);
+                    }
+                }
+                DisplayControlService.Shared.SetMonitorVolume(targetVol);
+                try { DdcVolumeChanged?.Invoke(targetVol, targetMute); } catch { }
+                return (targetVol, targetMute);
             }
 
+            int resultVol = 50;
+            bool resultMuted = false;
             WithDefaultEndpointVolume(ep =>
             {
                 if (ep.GetMute(out bool muted) == 0)
                 {
-                    ep.SetMute(!muted, Guid.Empty);
+                    resultMuted = !muted;
+                    ep.SetMute(resultMuted, LingyuAudioEventContext);
+                }
+                if (ep.GetMasterVolumeLevelScalar(out float scalar) == 0)
+                {
+                    resultVol = (int)Math.Clamp(Math.Round(scalar * 100f), 0, 100);
                 }
             });
+            return (resultMuted ? 0 : resultVol, resultMuted);
+        }
+
+        public void ToggleMasterMute()
+        {
+            _ = ToggleMasterMuteWithResult();
         }
 
         public void SetAppVolume(string appKey, int percent)
         {
+            if (string.IsNullOrWhiteSpace(appKey)) return;
             int clamped = Math.Clamp(percent, 0, 100);
             float scalar = clamped / 100f;
 
+            if (clamped >= 100)
+            {
+                _appOverrides.TryRemove(appKey, out _);
+            }
+            else
+            {
+                _appOverrides[appKey] = new AppVolumeOverride
+                {
+                    Percent = clamped,
+                    IsMuted = false,
+                    LastEnforcedTick = Environment.TickCount64
+                };
+            }
+
             ModifyMatchingAppSessions(appKey, simpleVol =>
             {
-                simpleVol.SetMasterVolume(scalar, Guid.Empty);
+                simpleVol.SetMasterVolume(scalar, LingyuAudioEventContext);
                 if (clamped > 0)
                 {
-                    simpleVol.SetMute(false, Guid.Empty);
+                    simpleVol.SetMute(false, LingyuAudioEventContext);
                 }
             });
+
+            _ = Task.Run(EnsureSessionGuardState);
         }
 
         public void ToggleAppMute(string appKey)
         {
+            if (string.IsNullOrWhiteSpace(appKey)) return;
+
             bool? targetMute = null;
+            int? observedPercent = null;
             ModifyMatchingAppSessions(appKey, simpleVol =>
             {
                 if (targetMute == null)
                 {
                     simpleVol.GetMute(out bool cur);
                     targetMute = !cur;
+                    if (simpleVol.GetMasterVolume(out float sc) == 0)
+                    {
+                        observedPercent = (int)Math.Clamp(Math.Round(sc * 100f), 0, 100);
+                    }
                 }
-                simpleVol.SetMute(targetMute.Value, Guid.Empty);
+                simpleVol.SetMute(targetMute.Value, LingyuAudioEventContext);
             });
+
+            if (targetMute.HasValue)
+            {
+                int pct = observedPercent ?? (_appOverrides.TryGetValue(appKey, out var prev) ? prev.Percent : 100);
+                if (!targetMute.Value && pct >= 100)
+                {
+                    _appOverrides.TryRemove(appKey, out _);
+                }
+                else
+                {
+                    _appOverrides[appKey] = new AppVolumeOverride
+                    {
+                        Percent = Math.Clamp(pct, 0, 100),
+                        IsMuted = targetMute.Value,
+                        LastEnforcedTick = Environment.TickCount64
+                    };
+                }
+                _ = Task.Run(EnsureSessionGuardState);
+            }
+        }
+
+        // MARK: - On-Demand WASAPI Session Guard (Zero-Idle when no app overrides exist)
+
+        private void RegisterDefaultDeviceWatcher()
+        {
+            lock (_guardLock)
+            {
+                if (_disposed || _notifyEnumerator != null) return;
+                try
+                {
+                    var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+                    var client = new EndpointNotificationClient(this);
+                    if (enumerator.RegisterEndpointNotificationCallback(client) == 0)
+                    {
+                        _notifyEnumerator = enumerator;
+                        _endpointClient = client;
+                    }
+                    else
+                    {
+                        Marshal.ReleaseComObject(enumerator);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private void OnDefaultDeviceChangedAsync()
+        {
+            if (_disposed) return;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(160).ConfigureAwait(false);
+                if (_disposed) return;
+                EvaluateDdcBridgeMode();
+                RebuildSessionGuardIfNeeded();
+            });
+        }
+
+        private void EnsureSessionGuardState()
+        {
+            if (_disposed) return;
+
+            if (_appOverrides.IsEmpty)
+            {
+                ReleaseSessionGuard();
+                return;
+            }
+
+            bool needsAttach;
+            lock (_guardLock)
+            {
+                needsAttach = _guardSessionMgr == null;
+            }
+
+            if (needsAttach)
+            {
+                AttachSessionGuardToDefaultDevice();
+            }
+            else
+            {
+                RefreshWatchedSessionsOnCurrentGuard();
+            }
+        }
+
+        private void RebuildSessionGuardIfNeeded()
+        {
+            ReleaseSessionGuard();
+            if (!_disposed && !_appOverrides.IsEmpty)
+            {
+                AttachSessionGuardToDefaultDevice();
+                ReapplyAllOverridesSafe();
+            }
+        }
+
+        private void AttachSessionGuardToDefaultDevice()
+        {
+            lock (_guardLock)
+            {
+                if (_disposed || _appOverrides.IsEmpty) return;
+                ReleaseSessionGuardLocked();
+
+                IMMDeviceEnumerator? enumerator = null;
+                IMMDevice? dev = null;
+                IAudioSessionManager2? mgr = null;
+                try
+                {
+                    enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+                    if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out dev) != 0 ||
+                        dev == null)
+                    {
+                        return;
+                    }
+
+                    Guid iid = typeof(IAudioSessionManager2).GUID;
+                    if (dev.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out object mgrObj) != 0 ||
+                        mgrObj is not IAudioSessionManager2 manager)
+                    {
+                        Marshal.ReleaseComObject(dev);
+                        return;
+                    }
+                    mgr = manager;
+
+                    var createdHandler = new SessionCreatedNotification(this);
+                    if (mgr.RegisterSessionNotification(createdHandler) != 0)
+                    {
+                        Marshal.ReleaseComObject(mgr);
+                        Marshal.ReleaseComObject(dev);
+                        return;
+                    }
+
+                    _guardDevice = dev;
+                    _guardSessionMgr = mgr;
+                    _sessionCreatedHandler = createdHandler;
+
+                    // Windows Audio SDK requirement: enumerate sessions at least once AFTER
+                    // RegisterSessionNotification so OnSessionCreated notifications are activated.
+                    AttachEventsToExistingSessionsLocked(mgr);
+                }
+                catch
+                {
+                    if (mgr != null && _guardSessionMgr == null) Marshal.ReleaseComObject(mgr);
+                    if (dev != null && _guardDevice == null) Marshal.ReleaseComObject(dev);
+                }
+                finally
+                {
+                    if (enumerator != null) Marshal.ReleaseComObject(enumerator);
+                }
+            }
+        }
+
+        private void RefreshWatchedSessionsOnCurrentGuard()
+        {
+            lock (_guardLock)
+            {
+                if (_disposed || _guardSessionMgr == null) return;
+                ReleaseWatchedSessionsLocked();
+                AttachEventsToExistingSessionsLocked(_guardSessionMgr);
+            }
+        }
+
+        private void AttachEventsToExistingSessionsLocked(IAudioSessionManager2 mgr)
+        {
+            IAudioSessionEnumerator? sessionEnum = null;
+            try
+            {
+                if (mgr.GetSessionEnumerator(out sessionEnum) != 0 || sessionEnum == null) return;
+                sessionEnum.GetCount(out int count);
+                uint ownPid = (uint)Environment.ProcessId;
+
+                for (int i = 0; i < count; i++)
+                {
+                    if (sessionEnum.GetSession(i, out var ctrl) != 0 || ctrl == null) continue;
+                    bool kept = false;
+                    try
+                    {
+                        ctrl.GetState(out int stateVal);
+                        if (stateVal == 2) continue; // Expired
+
+                        if (ctrl is not IAudioSessionControl2 ctrl2) continue;
+                        if (ctrl2.IsSystemSoundsSession() == 0) continue;
+
+                        ctrl2.GetProcessId(out uint pid);
+                        if (pid == 0 || pid == ownPid) continue;
+
+                        var info = ResolveProcessKey(pid);
+                        if (string.IsNullOrWhiteSpace(info.Key) || !_appOverrides.ContainsKey(info.Key))
+                            continue;
+
+                        var handler = new SessionEventsHandler(this, info.Key);
+                        if (ctrl.RegisterAudioSessionNotification(handler) == 0)
+                        {
+                            _watchedSessions.Add((ctrl, handler));
+                            kept = true;
+                        }
+                    }
+                    finally
+                    {
+                        if (!kept) Marshal.ReleaseComObject(ctrl);
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (sessionEnum != null) Marshal.ReleaseComObject(sessionEnum);
+            }
+        }
+
+        private void ReleaseSessionGuard()
+        {
+            lock (_guardLock)
+            {
+                ReleaseSessionGuardLocked();
+            }
+        }
+
+        private void ReleaseWatchedSessionsLocked()
+        {
+            foreach (var (ctrl, handler) in _watchedSessions)
+            {
+                try { ctrl.UnregisterAudioSessionNotification(handler); } catch { }
+                try { Marshal.ReleaseComObject(ctrl); } catch { }
+            }
+            _watchedSessions.Clear();
+        }
+
+        private void ReleaseSessionGuardLocked()
+        {
+            ReleaseWatchedSessionsLocked();
+
+            if (_guardSessionMgr != null)
+            {
+                if (_sessionCreatedHandler != null)
+                {
+                    try { _guardSessionMgr.UnregisterSessionNotification(_sessionCreatedHandler); } catch { }
+                }
+                try { Marshal.ReleaseComObject(_guardSessionMgr); } catch { }
+                _guardSessionMgr = null;
+            }
+            _sessionCreatedHandler = null;
+
+            if (_guardDevice != null)
+            {
+                try { Marshal.ReleaseComObject(_guardDevice); } catch { }
+                _guardDevice = null;
+            }
+        }
+
+        private void ScheduleReapplyAfterSessionEvent(string? specificAppKey = null)
+        {
+            if (_disposed || _appOverrides.IsEmpty) return;
+
+            long ver = Interlocked.Increment(ref _reapplyVersion);
+            _ = Task.Run(async () =>
+            {
+                // Immediate pass (30ms) + delayed follow-up (180ms) to catch games/players
+                // that create a new session and then reset its volume to 100% right after starting playback.
+                await Task.Delay(30).ConfigureAwait(false);
+                if (_disposed || _appOverrides.IsEmpty) return;
+
+                if (string.IsNullOrWhiteSpace(specificAppKey))
+                {
+                    ReapplyAllOverridesSafe();
+                    RefreshWatchedSessionsOnCurrentGuard();
+                }
+                else
+                {
+                    ReapplySingleOverrideSafe(specificAppKey);
+                }
+
+                await Task.Delay(150).ConfigureAwait(false);
+                if (_disposed || _appOverrides.IsEmpty || Interlocked.Read(ref _reapplyVersion) != ver) return;
+
+                if (string.IsNullOrWhiteSpace(specificAppKey))
+                {
+                    ReapplyAllOverridesSafe();
+                }
+                else
+                {
+                    ReapplySingleOverrideSafe(specificAppKey);
+                }
+            });
+        }
+
+        private void ReapplySingleOverrideSafe(string appKey)
+        {
+            if (!_appOverrides.TryGetValue(appKey, out var ov)) return;
+            long now = Environment.TickCount64;
+            if (now - ov.LastEnforcedTick < 90) return;
+            ov.LastEnforcedTick = now;
+
+            float targetScalar = Math.Clamp(ov.Percent, 0, 100) / 100f;
+            bool targetMuted = ov.IsMuted;
+
+            ModifyMatchingAppSessions(appKey, simpleVol =>
+            {
+                if (simpleVol.GetMasterVolume(out float curScalar) == 0 && Math.Abs(curScalar - targetScalar) > 0.015f)
+                {
+                    simpleVol.SetMasterVolume(targetScalar, LingyuAudioEventContext);
+                }
+                if (simpleVol.GetMute(out bool curMute) == 0 && curMute != targetMuted)
+                {
+                    simpleVol.SetMute(targetMuted, LingyuAudioEventContext);
+                }
+            });
+        }
+
+        private void ReapplyAllOverridesSafe()
+        {
+            if (_appOverrides.IsEmpty) return;
+
+            IMMDeviceEnumerator? enumerator = null;
+            IMMDevice? defaultDevice = null;
+            IAudioSessionManager2? mgr = null;
+            IAudioSessionEnumerator? sessionEnum = null;
+
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out defaultDevice) != 0 ||
+                    defaultDevice == null)
+                {
+                    return;
+                }
+
+                Guid iid = typeof(IAudioSessionManager2).GUID;
+                if (defaultDevice.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out object mgrObj) != 0 ||
+                    mgrObj is not IAudioSessionManager2 manager)
+                {
+                    return;
+                }
+                mgr = manager;
+
+                if (mgr.GetSessionEnumerator(out sessionEnum) != 0 || sessionEnum == null) return;
+                sessionEnum.GetCount(out int count);
+                uint ownPid = (uint)Environment.ProcessId;
+
+                for (int i = 0; i < count; i++)
+                {
+                    if (sessionEnum.GetSession(i, out var ctrl) != 0 || ctrl == null) continue;
+                    try
+                    {
+                        ctrl.GetState(out int stateVal);
+                        if (stateVal == 2) continue;
+
+                        if (ctrl is not IAudioSessionControl2 ctrl2) continue;
+                        if (ctrl2.IsSystemSoundsSession() == 0) continue;
+
+                        ctrl2.GetProcessId(out uint pid);
+                        if (pid == 0 || pid == ownPid) continue;
+
+                        var info = ResolveProcessKey(pid);
+                        if (string.IsNullOrWhiteSpace(info.Key) || !_appOverrides.TryGetValue(info.Key, out var ov))
+                            continue;
+
+                        if (ctrl is ISimpleAudioVolume simpleVol)
+                        {
+                            float targetScalar = Math.Clamp(ov.Percent, 0, 100) / 100f;
+                            if (simpleVol.GetMasterVolume(out float curScalar) == 0 && Math.Abs(curScalar - targetScalar) > 0.015f)
+                            {
+                                simpleVol.SetMasterVolume(targetScalar, LingyuAudioEventContext);
+                            }
+                            if (simpleVol.GetMute(out bool curMute) == 0 && curMute != ov.IsMuted)
+                            {
+                                simpleVol.SetMute(ov.IsMuted, LingyuAudioEventContext);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(ctrl);
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (sessionEnum != null) Marshal.ReleaseComObject(sessionEnum);
+                if (mgr != null) Marshal.ReleaseComObject(mgr);
+                if (defaultDevice != null) Marshal.ReleaseComObject(defaultDevice);
+                if (enumerator != null) Marshal.ReleaseComObject(enumerator);
+            }
         }
 
         private void ModifyMatchingAppSessions(string appKey, Action<ISimpleAudioVolume> mutator)
@@ -329,6 +988,22 @@ namespace BoringNotchWin.Services
                             if (simpleVol.GetMasterVolume(out float scalar) == 0)
                                 volPercent = (int)Math.Clamp(Math.Round(scalar * 100f), 0, 100);
                             simpleVol.GetMute(out isMuted);
+
+                            // Reconcile drifted session against active user override (e.g. game track switch)
+                            if (_appOverrides.TryGetValue(key, out var ov))
+                            {
+                                float targetScalar = Math.Clamp(ov.Percent, 0, 100) / 100f;
+                                if (Math.Abs(volPercent - ov.Percent) > 1)
+                                {
+                                    simpleVol.SetMasterVolume(targetScalar, LingyuAudioEventContext);
+                                    volPercent = ov.Percent;
+                                }
+                                if (isMuted != ov.IsMuted)
+                                {
+                                    simpleVol.SetMute(ov.IsMuted, LingyuAudioEventContext);
+                                    isMuted = ov.IsMuted;
+                                }
+                            }
                         }
 
                         if (!grouped.TryGetValue(key, out var existing))
@@ -377,6 +1052,24 @@ namespace BoringNotchWin.Services
             {
                 if (sessionEnum != null) Marshal.ReleaseComObject(sessionEnum);
                 if (mgr != null) Marshal.ReleaseComObject(mgr);
+            }
+
+            // Prune overrides for apps that have completely exited (no remaining sessions)
+            if (!_appOverrides.IsEmpty)
+            {
+                bool pruned = false;
+                foreach (string k in _appOverrides.Keys.ToArray())
+                {
+                    if (!grouped.ContainsKey(k))
+                    {
+                        _appOverrides.TryRemove(k, out _);
+                        pruned = true;
+                    }
+                }
+                if (pruned && _appOverrides.IsEmpty)
+                {
+                    _ = Task.Run(ReleaseSessionGuard);
+                }
             }
 
             return grouped.Values
@@ -533,12 +1226,24 @@ namespace BoringNotchWin.Services
             }
         }
 
-        private static bool IsMonitorOrHdmiName(string name)
+        private static bool IsMonitorOrHdmiName(string name, string? activeDisplayName = null)
         {
+            if (string.IsNullOrWhiteSpace(name)) return false;
             string l = name.ToLowerInvariant();
-            return l.Contains("hdmi") || l.Contains("displayport") || l.Contains("monitor") ||
-                   l.Contains("nvidia high definition") || l.Contains("amd high definition") ||
-                   l.Contains("intel(r) display audio");
+            if (l.Contains("hdmi") || l.Contains("displayport") || l.Contains("monitor") ||
+                l.Contains("nvidia high definition") || l.Contains("amd high definition") ||
+                l.Contains("intel(r) display audio") || l.Contains("display audio"))
+            {
+                return true;
+            }
+            if (!string.IsNullOrWhiteSpace(activeDisplayName) &&
+                !string.Equals(activeDisplayName, "主显示器", StringComparison.Ordinal) &&
+                activeDisplayName.Length >= 4 &&
+                name.Contains(activeDisplayName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            return false;
         }
 
         private static string ShortenDeviceName(string full)
@@ -558,17 +1263,130 @@ namespace BoringNotchWin.Services
             return "🔊";
         }
 
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            try { DisplayControlService.Shared.StateChanged -= OnDisplayStateChanged; } catch { }
+
+            lock (_guardLock)
+            {
+                ReleaseSessionGuardLocked();
+                if (_notifyEnumerator != null)
+                {
+                    if (_endpointClient != null)
+                    {
+                        try { _notifyEnumerator.UnregisterEndpointNotificationCallback(_endpointClient); } catch { }
+                    }
+                    try { Marshal.ReleaseComObject(_notifyEnumerator); } catch { }
+                    _notifyEnumerator = null;
+                }
+                _endpointClient = null;
+            }
+        }
+
+        #region COM Callback Implementations (Strictly Exception-Safe)
+
+        private sealed class EndpointNotificationClient : IMMNotificationClient
+        {
+            private readonly AudioControlService _owner;
+            public EndpointNotificationClient(AudioControlService owner) => _owner = owner;
+
+            public int OnDeviceStateChanged(string deviceId, uint newState) => 0;
+            public int OnDeviceAdded(string pwstrDeviceId) => 0;
+            public int OnDeviceRemoved(string deviceId) => 0;
+
+            public int OnDefaultDeviceChanged(EDataFlow flow, ERole role, string defaultDeviceId)
+            {
+                try
+                {
+                    if (flow == EDataFlow.eRender && role == ERole.eMultimedia)
+                    {
+                        _owner.OnDefaultDeviceChangedAsync();
+                    }
+                }
+                catch { }
+                return 0;
+            }
+
+            public int OnPropertyValueChanged(string pwstrDeviceId, PROPERTYKEY key) => 0;
+        }
+
+        private sealed class SessionCreatedNotification : IAudioSessionNotification
+        {
+            private readonly AudioControlService _owner;
+            public SessionCreatedNotification(AudioControlService owner) => _owner = owner;
+
+            public int OnSessionCreated(IAudioSessionControl newSession)
+            {
+                try
+                {
+                    _owner.ScheduleReapplyAfterSessionEvent(null);
+                }
+                catch { }
+                return 0;
+            }
+        }
+
+        private sealed class SessionEventsHandler : IAudioSessionEvents
+        {
+            private readonly AudioControlService _owner;
+            private readonly string _appKey;
+
+            public SessionEventsHandler(AudioControlService owner, string appKey)
+            {
+                _owner = owner;
+                _appKey = appKey;
+            }
+
+            public int OnDisplayNameChanged(string newDisplayName, ref Guid eventContext) => 0;
+            public int OnIconPathChanged(string newIconPath, ref Guid eventContext) => 0;
+
+            public int OnSimpleVolumeChanged(float newVolume, bool newMute, ref Guid eventContext)
+            {
+                try
+                {
+                    if (eventContext == LingyuAudioEventContext) return 0;
+                    if (_owner._appOverrides.TryGetValue(_appKey, out var ov))
+                    {
+                        int reportedPct = (int)Math.Clamp(Math.Round(newVolume * 100f), 0, 100);
+                        if (Math.Abs(reportedPct - ov.Percent) > 1 || newMute != ov.IsMuted)
+                        {
+                            _owner.ScheduleReapplyAfterSessionEvent(_appKey);
+                        }
+                    }
+                }
+                catch { }
+                return 0;
+            }
+
+            public int OnChannelVolumeChanged(uint channelCount, IntPtr newChannelVolumeArray, uint changedChannel, ref Guid eventContext) => 0;
+            public int OnGroupingParamChanged(ref Guid newGroupingParam, ref Guid eventContext) => 0;
+
+            public int OnStateChanged(int newState)
+            {
+                try
+                {
+                    if (newState == 1) // AudioSessionStateActive
+                    {
+                        _owner.ScheduleReapplyAfterSessionEvent(_appKey);
+                    }
+                }
+                catch { }
+                return 0;
+            }
+
+            public int OnSessionDisconnected(int disconnectReason) => 0;
+        }
+
+        #endregion
+
         #region WASAPI & IPolicyConfig COM Interop
 
         private const uint DeviceStateActive = 0x00000001;
         private const uint ClsCtxAll = 23;
         private const uint StgmRead = 0;
-
-        private static readonly PROPERTYKEY PkeyDeviceFriendlyName = new PROPERTYKEY
-        {
-            fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
-            pid = 14
-        };
 
         private enum EDataFlow { eRender = 0, eCapture = 1, eAll = 2 }
         private enum ERole { eConsole = 0, eMultimedia = 1, eCommunications = 2 }
@@ -600,14 +1418,24 @@ namespace BoringNotchWin.Services
         [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
         private class PolicyConfigClientComObject { }
 
+        [ComImport, Guid("7991EEC9-7E89-4D85-8390-6C703CEC60C0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMMNotificationClient
+        {
+            [PreserveSig] int OnDeviceStateChanged([MarshalAs(UnmanagedType.LPWStr)] string deviceId, uint newState);
+            [PreserveSig] int OnDeviceAdded([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId);
+            [PreserveSig] int OnDeviceRemoved([MarshalAs(UnmanagedType.LPWStr)] string deviceId);
+            [PreserveSig] int OnDefaultDeviceChanged(EDataFlow flow, ERole role, [MarshalAs(UnmanagedType.LPWStr)] string defaultDeviceId);
+            [PreserveSig] int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId, PROPERTYKEY key);
+        }
+
         [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IMMDeviceEnumerator
         {
             [PreserveSig] int EnumAudioEndpoints(EDataFlow dataFlow, uint dwStateMask, out IMMDeviceCollection ppDevices);
             [PreserveSig] int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice ppEndpoint);
             [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string pwstrId, out IMMDevice ppDevice);
-            [PreserveSig] int RegisterEndpointNotificationCallback(IntPtr pClient);
-            [PreserveSig] int UnregisterEndpointNotificationCallback(IntPtr pClient);
+            [PreserveSig] int RegisterEndpointNotificationCallback(IMMNotificationClient pClient);
+            [PreserveSig] int UnregisterEndpointNotificationCallback(IMMNotificationClient pClient);
         }
 
         [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -654,14 +1482,32 @@ namespace BoringNotchWin.Services
             [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
         }
 
+        [ComImport, Guid("641DD20B-4D41-49CC-ABA3-174B9477BB08"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioSessionNotification
+        {
+            [PreserveSig] int OnSessionCreated(IAudioSessionControl newSession);
+        }
+
+        [ComImport, Guid("24918ACC-64B3-37C1-8CA9-74A66E9957A8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioSessionEvents
+        {
+            [PreserveSig] int OnDisplayNameChanged([MarshalAs(UnmanagedType.LPWStr)] string newDisplayName, ref Guid eventContext);
+            [PreserveSig] int OnIconPathChanged([MarshalAs(UnmanagedType.LPWStr)] string newIconPath, ref Guid eventContext);
+            [PreserveSig] int OnSimpleVolumeChanged(float newVolume, [MarshalAs(UnmanagedType.Bool)] bool newMute, ref Guid eventContext);
+            [PreserveSig] int OnChannelVolumeChanged(uint channelCount, IntPtr newChannelVolumeArray, uint changedChannel, ref Guid eventContext);
+            [PreserveSig] int OnGroupingParamChanged(ref Guid newGroupingParam, ref Guid eventContext);
+            [PreserveSig] int OnStateChanged(int newState);
+            [PreserveSig] int OnSessionDisconnected(int disconnectReason);
+        }
+
         [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IAudioSessionManager2
         {
             [PreserveSig] int GetAudioSessionControl(IntPtr audioSessionGuid, uint streamFlags, out IAudioSessionControl sessionControl);
             [PreserveSig] int GetSimpleAudioVolume(IntPtr audioSessionGuid, uint streamFlags, out ISimpleAudioVolume audioVolume);
             [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator sessionEnum);
-            [PreserveSig] int RegisterSessionNotification(IntPtr sessionNotification);
-            [PreserveSig] int UnregisterSessionNotification(IntPtr sessionNotification);
+            [PreserveSig] int RegisterSessionNotification(IAudioSessionNotification sessionNotification);
+            [PreserveSig] int UnregisterSessionNotification(IAudioSessionNotification sessionNotification);
             [PreserveSig] int RegisterDuckNotification([MarshalAs(UnmanagedType.LPWStr)] string sessionID, IntPtr duckNotification);
             [PreserveSig] int UnregisterDuckNotification(IntPtr duckNotification);
         }
@@ -683,8 +1529,8 @@ namespace BoringNotchWin.Services
             [PreserveSig] int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string value, Guid eventContext);
             [PreserveSig] int GetGroupingParam(out Guid pRetVal);
             [PreserveSig] int SetGroupingParam(Guid overrideVal, Guid eventContext);
-            [PreserveSig] int RegisterAudioSessionNotification(IntPtr newNotifications);
-            [PreserveSig] int UnregisterAudioSessionNotification(IntPtr newNotifications);
+            [PreserveSig] int RegisterAudioSessionNotification(IAudioSessionEvents newNotifications);
+            [PreserveSig] int UnregisterAudioSessionNotification(IAudioSessionEvents newNotifications);
         }
 
         [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -697,8 +1543,8 @@ namespace BoringNotchWin.Services
             [PreserveSig] int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string value, Guid eventContext);
             [PreserveSig] int GetGroupingParam(out Guid pRetVal);
             [PreserveSig] int SetGroupingParam(Guid overrideVal, Guid eventContext);
-            [PreserveSig] int RegisterAudioSessionNotification(IntPtr newNotifications);
-            [PreserveSig] int UnregisterAudioSessionNotification(IntPtr newNotifications);
+            [PreserveSig] int RegisterAudioSessionNotification(IAudioSessionEvents newNotifications);
+            [PreserveSig] int UnregisterAudioSessionNotification(IAudioSessionEvents newNotifications);
             [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
             [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
             [PreserveSig] int GetProcessId(out uint pRetVal);

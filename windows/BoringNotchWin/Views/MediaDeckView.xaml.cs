@@ -17,6 +17,7 @@ namespace BoringNotchWin.Views
     {
         private readonly DispatcherTimer _refreshTimer;
         private readonly Action _kvmStateHandler;
+        private readonly Action<int, bool> _ddcVolumeHandler;
         private bool _draggingBrightness;
         private bool _draggingContrast;
         private bool _draggingMaster;
@@ -85,10 +86,21 @@ namespace BoringNotchWin.Views
 
             _kvmStateHandler = () => Dispatcher.BeginInvoke(RenderKvmStrip);
             KvmService.Shared.StateChanged += _kvmStateHandler;
+            _ddcVolumeHandler = (vol, muted) => Dispatcher.BeginInvoke(() =>
+            {
+                if (_draggingMaster) return;
+                bool mutedOrZero = muted || vol == 0;
+                MasterVolumeIcon.Data = (Geometry)FindResource(mutedOrZero ? "IconMute" : "IconVolume");
+                MasterVolumeIcon.Stroke = new SolidColorBrush(mutedOrZero ? Color.FromRgb(248, 113, 113) : Color.FromArgb(240, 255, 255, 255));
+                MasterVolumeSlider.Value = muted ? 0 : vol;
+                MasterVolumeText.Text = $"DDC {(muted ? 0 : vol)}%";
+            });
+            AudioControlService.Shared.DdcVolumeChanged += _ddcVolumeHandler;
             Unloaded += (_, _) =>
             {
                 _refreshTimer.Stop();
                 KvmService.Shared.StateChanged -= _kvmStateHandler;
+                AudioControlService.Shared.DdcVolumeChanged -= _ddcVolumeHandler;
             };
             RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
             RenderKvmStrip();

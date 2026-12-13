@@ -167,7 +167,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="20"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="42"/>
+                    <ColumnDefinition Width="52"/>
                 </Grid.ColumnDefinitions>
                 <Button x:Name="MasterMuteBtn" Grid.Column="0" Style="{StaticResource NotchCircleButton}"
                         Width="20" Height="20" Background="Transparent" Click="OnMasterMuteClick" ToolTip="静音 / 取消静音">

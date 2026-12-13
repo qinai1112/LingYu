@@ -16,6 +16,13 @@ namespace BoringNotchWin.Services
         public const int IdCenterWindow = 9004;
         public const int IdPinWindow = 9005;
         public const int IdScrollingScreenshot = 9006;
+        public const int IdDdcVolumeUp = 9010;
+        public const int IdDdcVolumeDown = 9011;
+        public const int IdDdcVolumeMute = 9012;
+
+        private const uint VkVolumeMute = 0xAD;
+        private const uint VkVolumeDown = 0xAE;
+        private const uint VkVolumeUp = 0xAF;
 
         public static readonly string[] ToggleNotchPresets =
         {
@@ -49,6 +56,7 @@ namespace BoringNotchWin.Services
 
         private IntPtr _hwnd;
         private readonly HashSet<int> _registeredIds = new();
+        private bool _ddcVolumeHotkeysEnabled;
 
         public event Action? ToggleNotchTriggered;
         public event Action? ScreenshotTriggered;
@@ -56,6 +64,9 @@ namespace BoringNotchWin.Services
         public event Action? CenterWindowTriggered;
         public event Action? PinWindowTriggered;
         public event Action? ScrollingScreenshotTriggered;
+        public event Action? VolumeUpTriggered;
+        public event Action? VolumeDownTriggered;
+        public event Action? VolumeMuteTriggered;
 
         public void Attach(IntPtr hwnd)
         {
@@ -66,6 +77,7 @@ namespace BoringNotchWin.Services
         public void ReloadFromSettings()
         {
             if (_hwnd == IntPtr.Zero) return;
+            bool keepDdcVolume = _ddcVolumeHotkeysEnabled;
             UnregisterAll();
 
             var s = SettingsService.Shared.Current;
@@ -75,6 +87,39 @@ namespace BoringNotchWin.Services
             TryRegister(IdCenterWindow, s.HotkeyCenterWindow);
             TryRegister(IdPinWindow, s.HotkeyPinWindow);
             TryRegister(IdScrollingScreenshot, s.HotkeyScrollingScreenshot);
+
+            if (keepDdcVolume)
+            {
+                SetDdcVolumeHotkeysEnabled(true);
+            }
+        }
+
+        public void SetDdcVolumeHotkeysEnabled(bool enabled)
+        {
+            _ddcVolumeHotkeysEnabled = enabled;
+            if (_hwnd == IntPtr.Zero) return;
+
+            UnregisterId(IdDdcVolumeUp);
+            UnregisterId(IdDdcVolumeDown);
+            UnregisterId(IdDdcVolumeMute);
+
+            if (!enabled) return;
+
+            // Allow key-repeat on Up/Down for smooth continuous adjustment; no-repeat on Mute toggle
+            if (Win32Native.RegisterHotKey(_hwnd, IdDdcVolumeUp, 0, VkVolumeUp))
+                _registeredIds.Add(IdDdcVolumeUp);
+            if (Win32Native.RegisterHotKey(_hwnd, IdDdcVolumeDown, 0, VkVolumeDown))
+                _registeredIds.Add(IdDdcVolumeDown);
+            if (Win32Native.RegisterHotKey(_hwnd, IdDdcVolumeMute, Win32Native.MOD_NOREPEAT, VkVolumeMute))
+                _registeredIds.Add(IdDdcVolumeMute);
+        }
+
+        private void UnregisterId(int id)
+        {
+            if (_registeredIds.Remove(id) && _hwnd != IntPtr.Zero)
+            {
+                Win32Native.UnregisterHotKey(_hwnd, id);
+            }
         }
 
         public bool HandleHotkeyMessage(int hotkeyId)
@@ -98,6 +143,15 @@ namespace BoringNotchWin.Services
                     return true;
                 case IdScrollingScreenshot:
                     ScrollingScreenshotTriggered?.Invoke();
+                    return true;
+                case IdDdcVolumeUp:
+                    VolumeUpTriggered?.Invoke();
+                    return true;
+                case IdDdcVolumeDown:
+                    VolumeDownTriggered?.Invoke();
+                    return true;
+                case IdDdcVolumeMute:
+                    VolumeMuteTriggered?.Invoke();
                     return true;
                 default:
                     return false;

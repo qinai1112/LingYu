@@ -33,6 +33,8 @@ namespace BoringNotchWin.Services
 
         private DisplayState _state = new();
         private readonly bool _isKvmAgentProcess;
+
+        public event Action<DisplayState>? StateChanged;
         private bool _canWriteBrightnessDdc;
         private bool _hasConfirmedDdc;
         private int _preferredMonitorIndex;
@@ -84,6 +86,7 @@ namespace BoringNotchWin.Services
                 {
                     DisplayName = _state.DisplayName,
                     SupportsDdc = _state.SupportsDdc,
+                    SupportsDdcVolume = _state.SupportsDdcVolume,
                     Brightness = _state.Brightness,
                     Contrast = _state.Contrast,
                     InputSource = _state.InputSource,
@@ -188,6 +191,7 @@ namespace BoringNotchWin.Services
                 {
                     _state.DisplayName = displayName;
                     _state.SupportsDdc = supportsDdc;
+                    _state.SupportsDdcVolume = supportsDdc && gotVolume;
                     if (supportsDdc)
                     {
                         _hasConfirmedDdc = true;
@@ -207,7 +211,9 @@ namespace BoringNotchWin.Services
                     }
                 }
 
-                return GetStateSnapshot();
+                var snapshot = GetStateSnapshot();
+                try { StateChanged?.Invoke(snapshot); } catch { }
+                return snapshot;
             });
         }
 
@@ -262,7 +268,7 @@ namespace BoringNotchWin.Services
             int clamped = Math.Clamp(percent, 0, 100);
             lock (_stateLock)
             {
-                if (!_state.SupportsDdc) return;
+                if (!_state.SupportsDdc && !_state.SupportsDdcVolume) return;
                 _state.MonitorVolume = clamped;
             }
             uint raw = (uint)Math.Clamp(Math.Round(clamped * _volumeMax / 100.0), 0, _volumeMax);
