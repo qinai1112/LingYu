@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
 using BoringNotchWin.Models;
 
 namespace BoringNotchWin.Services
@@ -15,9 +17,8 @@ namespace BoringNotchWin.Services
 
     public sealed class CalculatorService
     {
-        public static CalculatorService Shared { get; } = new CalculatorService();
-
-        public List<CalcHistoryItem> History { get; } = new();
+        private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = false };
+        private static readonly string StorePath = Path.Combine(AppPaths.LocalDataDir, "calculator_history.json");
 
         public static readonly Dictionary<string, UnitDef[]> UnitCategories = new()
         {
@@ -86,7 +87,14 @@ namespace BoringNotchWin.Services
             }
         };
 
-        private CalculatorService() { }
+        public static CalculatorService Shared { get; } = new CalculatorService();
+
+        public List<CalcHistoryItem> History { get; } = new();
+
+        private CalculatorService()
+        {
+            LoadHistoryFromDisk();
+        }
 
         public bool TryEvaluate(string rawExpression, out string formattedResult, out string error)
         {
@@ -128,6 +136,39 @@ namespace BoringNotchWin.Services
             if (string.IsNullOrWhiteSpace(expr) || string.IsNullOrWhiteSpace(result)) return;
             History.Insert(0, new CalcHistoryItem { Expression = expr.Trim(), Result = result, Timestamp = DateTime.Now });
             if (History.Count > 20) History.RemoveRange(20, History.Count - 20);
+            SaveHistoryToDisk();
+        }
+
+        public void ClearHistory()
+        {
+            if (History.Count == 0) return;
+            History.Clear();
+            SaveHistoryToDisk();
+        }
+
+        private void LoadHistoryFromDisk()
+        {
+            try
+            {
+                if (!File.Exists(StorePath)) return;
+                string json = File.ReadAllText(StorePath);
+                var items = JsonSerializer.Deserialize<List<CalcHistoryItem>>(json, JsonOpts);
+                if (items == null || items.Count == 0) return;
+                History.AddRange(items.Where(x => !string.IsNullOrWhiteSpace(x.Expression) && !string.IsNullOrWhiteSpace(x.Result)).Take(20));
+            }
+            catch { }
+        }
+
+        private void SaveHistoryToDisk()
+        {
+            try
+            {
+                Directory.CreateDirectory(AppPaths.LocalDataDir);
+                string tmp = StorePath + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(History, JsonOpts));
+                File.Move(tmp, StorePath, overwrite: true);
+            }
+            catch { }
         }
 
         public static double ConvertUnit(string category, double value, UnitDef from, UnitDef to)

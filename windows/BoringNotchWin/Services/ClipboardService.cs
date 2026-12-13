@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using BoringNotchWin.Models;
@@ -10,9 +11,14 @@ namespace BoringNotchWin.Services
 {
     /// <summary>
     /// Event-driven clipboard history service powered by Win32 WM_CLIPBOARDUPDATE (zero polling).
+    /// Persists text & image history to %LocalAppData%\LingYu\clipboard.json + ClipboardImages\.
     /// </summary>
     public sealed class ClipboardService
     {
+        private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = false };
+        private static readonly string StorePath = Path.Combine(AppPaths.LocalDataDir, "clipboard.json");
+        private static readonly string ImagesDir = Path.Combine(AppPaths.LocalDataDir, "ClipboardImages");
+
         public static ClipboardService Shared { get; } = new ClipboardService();
 
         private readonly List<ClipboardEntry> _entries = new();
@@ -22,11 +28,28 @@ namespace BoringNotchWin.Services
         public IReadOnlyList<ClipboardEntry> Entries => _entries;
         public event Action? EntriesChanged;
 
+        private sealed class ClipboardRecord
+        {
+            public string Id { get; set; } = "";
+            public bool IsImage { get; set; }
+            public string Text { get; set; } = "";
+            public string PreviewTitle { get; set; } = "";
+            public string? ImageFile { get; set; }
+            public int ImageWidth { get; set; }
+            public int ImageHeight { get; set; }
+            public bool IsPinned { get; set; }
+            public DateTime Timestamp { get; set; }
+        }
+
         private ClipboardService()
         {
+            LoadFromDisk();
             SettingsService.Shared.SettingsChanged += () =>
             {
-                TrimEntries();
+                if (TrimEntries())
+                {
+                    SaveToDisk();
+                }
                 EntriesChanged?.Invoke();
             };
         }
@@ -82,6 +105,7 @@ namespace BoringNotchWin.Services
                         existing.Timestamp = DateTime.Now;
                         _entries.RemoveAt(existingIdx);
                         InsertOrdered(existing);
+                        SaveToDisk();
                         EntriesChanged?.Invoke();
                         return;
                     }
@@ -98,6 +122,7 @@ namespace BoringNotchWin.Services
                     };
                     InsertOrdered(entry);
                     TrimEntries();
+                    SaveToDisk();
                     EntriesChanged?.Invoke();
                 }
                 else if (Clipboard.ContainsImage())
@@ -126,6 +151,7 @@ namespace BoringNotchWin.Services
                     };
                     InsertOrdered(entry);
                     TrimEntries();
+                    SaveToDisk();
                     EntriesChanged?.Invoke();
                 }
             }
@@ -169,6 +195,7 @@ namespace BoringNotchWin.Services
             if (item == null) return;
             item.IsPinned = !item.IsPinned;
             Resort();
+            SaveToDisk();
             EntriesChanged?.Invoke();
         }
 
@@ -178,6 +205,7 @@ namespace BoringNotchWin.Services
             if (idx >= 0)
             {
                 _entries.RemoveAt(idx);
+                SaveToDisk();
                 EntriesChanged?.Invoke();
             }
         }
@@ -185,7 +213,11 @@ namespace BoringNotchWin.Services
         public void ClearUnpinned()
         {
             int removed = _entries.RemoveAll(e => !e.IsPinned);
-            if (removed > 0) EntriesChanged?.Invoke();
+            if (removed > 0)
+            {
+                SaveToDisk();
+                EntriesChanged?.Invoke();
+            }
         }
 
         public void ClearAll()
@@ -193,6 +225,7 @@ namespace BoringNotchWin.Services
             if (_entries.Count == 0) return;
             _entries.Clear();
             _lastTextHash = "";
+            SaveToDisk();
             EntriesChanged?.Invoke();
         }
 
@@ -212,15 +245,147 @@ namespace BoringNotchWin.Services
             _entries.AddRange(ordered);
         }
 
-        private void TrimEntries()
+        private bool TrimEntries()
         {
+            bool trimmed = false;
             int maxCount = Math.Clamp(SettingsService.Shared.Current.ClipboardHistoryMaxCount, 10, 200);
             while (_entries.Count(e => !e.IsPinned) > maxCount)
             {
                 int idx = _entries.FindLastIndex(e => !e.IsPinned);
                 if (idx < 0) break;
                 _entries.RemoveAt(idx);
+                trimmed = true;
             }
+            return trimmed;
+        }
+
+        private void LoadFromDisk()
+        {
+            try
+            {
+                if (!File.Exists(StorePath)) return;
+                string json = File.ReadAllText(StorePath);
+                var records = JsonSerializer.Deserialize<List<ClipboardRecord>>(json, JsonOpts);
+                if (records == null || records.Count == 0) return;
+
+                foreach (var rec in records)
+                {
+                    string id = string.IsNullOrWhiteSpace(rec.Id) ? Guid.NewGuid().ToString("N") : rec.Id;
+                    if (rec.IsImage)
+                    {
+                        if (string.IsNullOrWhiteSpace(rec.ImageFile)) continue;
+                        string imgPath = Path.Combine(ImagesDir, Path.GetFileName(rec.ImageFile));
+                        if (!File.Exists(imgPath)) continue;
+                        try
+                        {
+                            byte[] pngBytes = File.ReadAllBytes(imgPath);
+                            if (pngBytes.Length == 0 || pngBytes.Length > 15 * 1024 * 1024) continue;
+                            var thumb = CreateThumbnail(pngBytes);
+                            _entries.Add(new ClipboardEntry
+                            {
+                                Id = id,
+                                IsImage = true,
+                                PreviewTitle = string.IsNullOrWhiteSpace(rec.PreviewTitle)
+                                    ? $"图片 {rec.ImageWidth}×{rec.ImageHeight}"
+                                    : rec.PreviewTitle,
+                                ImagePngBytes = pngBytes,
+                                Thumbnail = thumb,
+                                ImageWidth = rec.ImageWidth,
+                                ImageHeight = rec.ImageHeight,
+                                IsPinned = rec.IsPinned,
+                                Timestamp = rec.Timestamp
+                            });
+                        }
+                        catch { }
+                    }
+                    else
+                    {
+                        if (string.IsNullOrWhiteSpace(rec.Text)) continue;
+                        string preview = rec.PreviewTitle;
+                        if (string.IsNullOrWhiteSpace(preview))
+                        {
+                            preview = rec.Text.Trim().Replace("\r\n", " ").Replace("\n", " ");
+                            if (preview.Length > 72) preview = preview.Substring(0, 72) + "…";
+                        }
+                        _entries.Add(new ClipboardEntry
+                        {
+                            Id = id,
+                            IsImage = false,
+                            Text = rec.Text,
+                            PreviewTitle = preview,
+                            IsPinned = rec.IsPinned,
+                            Timestamp = rec.Timestamp
+                        });
+                    }
+                }
+
+                Resort();
+                TrimEntries();
+            }
+            catch { }
+        }
+
+        private void SaveToDisk()
+        {
+            try
+            {
+                Directory.CreateDirectory(AppPaths.LocalDataDir);
+                bool hasImages = _entries.Any(e => e.IsImage && e.ImagePngBytes != null);
+                if (hasImages)
+                {
+                    Directory.CreateDirectory(ImagesDir);
+                }
+
+                var activeImageFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var records = new List<ClipboardRecord>(_entries.Count);
+
+                foreach (var entry in _entries)
+                {
+                    string? imgFile = null;
+                    if (entry.IsImage)
+                    {
+                        if (entry.ImagePngBytes == null || entry.ImagePngBytes.Length == 0) continue;
+                        imgFile = $"{entry.Id}.png";
+                        string imgPath = Path.Combine(ImagesDir, imgFile);
+                        if (!File.Exists(imgPath))
+                        {
+                            try { File.WriteAllBytes(imgPath, entry.ImagePngBytes); } catch { continue; }
+                        }
+                        activeImageFiles.Add(imgFile);
+                    }
+
+                    records.Add(new ClipboardRecord
+                    {
+                        Id = entry.Id,
+                        IsImage = entry.IsImage,
+                        Text = entry.IsImage ? "" : entry.Text,
+                        PreviewTitle = entry.PreviewTitle,
+                        ImageFile = imgFile,
+                        ImageWidth = entry.ImageWidth,
+                        ImageHeight = entry.ImageHeight,
+                        IsPinned = entry.IsPinned,
+                        Timestamp = entry.Timestamp
+                    });
+                }
+
+                string tmp = StorePath + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(records, JsonOpts));
+                File.Move(tmp, StorePath, overwrite: true);
+
+                // Clean up orphaned PNG files no longer referenced by history
+                if (Directory.Exists(ImagesDir))
+                {
+                    foreach (string file in Directory.EnumerateFiles(ImagesDir, "*.png"))
+                    {
+                        string name = Path.GetFileName(file);
+                        if (!activeImageFiles.Contains(name))
+                        {
+                            try { File.Delete(file); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
         }
 
         private static BitmapImage CreateThumbnail(byte[] pngBytes)

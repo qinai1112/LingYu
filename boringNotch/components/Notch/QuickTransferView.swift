@@ -55,7 +55,7 @@ struct QuickTransferView: View {
             vm.dropZoneTargeting = peerId != nil || isDropTargeted || isQrDropTargeted
         }
         .onAppear {
-            manager.probePeers()
+            manager.onViewAppear()
         }
         .onDisappear {
             manager.releaseKeyboardFocus()

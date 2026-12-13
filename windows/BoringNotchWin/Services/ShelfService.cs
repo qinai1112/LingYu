@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using BoringNotchWin.Interop;
 using BoringNotchWin.Models;
 
@@ -10,6 +11,9 @@ namespace BoringNotchWin.Services
 {
     public sealed class ShelfService
     {
+        private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = false };
+        private static readonly string StorePath = Path.Combine(AppPaths.LocalDataDir, "shelf.json");
+
         public static ShelfService Shared { get; } = new ShelfService();
 
         private readonly List<ShelfFileItem> _items = new();
@@ -17,7 +21,20 @@ namespace BoringNotchWin.Services
 
         public event Action? ItemsChanged;
 
-        private ShelfService() { }
+        private sealed class ShelfRecord
+        {
+            public string Id { get; set; } = "";
+            public string FilePath { get; set; } = "";
+            public string FileName { get; set; } = "";
+            public long FileSize { get; set; }
+            public bool IsDirectory { get; set; }
+            public DateTime AddedAt { get; set; }
+        }
+
+        private ShelfService()
+        {
+            LoadFromDisk();
+        }
 
         public void AddPaths(IEnumerable<string> paths)
         {
@@ -64,6 +81,7 @@ namespace BoringNotchWin.Services
                 {
                     _items.RemoveRange(40, _items.Count - 40);
                 }
+                SaveToDisk();
                 ItemsChanged?.Invoke();
             }
         }
@@ -74,6 +92,7 @@ namespace BoringNotchWin.Services
             if (idx >= 0)
             {
                 _items.RemoveAt(idx);
+                SaveToDisk();
                 ItemsChanged?.Invoke();
             }
         }
@@ -82,7 +101,78 @@ namespace BoringNotchWin.Services
         {
             if (_items.Count == 0) return;
             _items.Clear();
+            SaveToDisk();
             ItemsChanged?.Invoke();
+        }
+
+        private void LoadFromDisk()
+        {
+            try
+            {
+                if (!File.Exists(StorePath)) return;
+                string json = File.ReadAllText(StorePath);
+                var records = JsonSerializer.Deserialize<List<ShelfRecord>>(json, JsonOpts);
+                if (records == null || records.Count == 0) return;
+
+                bool pruned = false;
+                foreach (var rec in records)
+                {
+                    if (string.IsNullOrWhiteSpace(rec.FilePath)) { pruned = true; continue; }
+                    bool isFile = File.Exists(rec.FilePath);
+                    bool isDir = !isFile && Directory.Exists(rec.FilePath);
+                    if (!isFile && !isDir) { pruned = true; continue; }
+
+                    long size = rec.FileSize;
+                    if (isFile)
+                    {
+                        try { size = new FileInfo(rec.FilePath).Length; } catch { }
+                    }
+
+                    string fileName = string.IsNullOrWhiteSpace(rec.FileName)
+                        ? Path.GetFileName(rec.FilePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                        : rec.FileName;
+
+                    _items.Add(new ShelfFileItem
+                    {
+                        Id = string.IsNullOrWhiteSpace(rec.Id) ? Guid.NewGuid().ToString("N") : rec.Id,
+                        FilePath = rec.FilePath,
+                        FileName = fileName,
+                        FileSize = size,
+                        IsDirectory = isDir,
+                        AddedAt = rec.AddedAt == default ? DateTime.Now : rec.AddedAt,
+                        Icon = Win32Native.ExtractSmallIcon(rec.FilePath)
+                    });
+                    if (_items.Count >= 40) break;
+                }
+
+                if (pruned)
+                {
+                    SaveToDisk();
+                }
+            }
+            catch { }
+        }
+
+        private void SaveToDisk()
+        {
+            try
+            {
+                Directory.CreateDirectory(AppPaths.LocalDataDir);
+                var records = _items.Select(x => new ShelfRecord
+                {
+                    Id = x.Id,
+                    FilePath = x.FilePath,
+                    FileName = x.FileName,
+                    FileSize = x.FileSize,
+                    IsDirectory = x.IsDirectory,
+                    AddedAt = x.AddedAt
+                }).ToList();
+
+                string tmp = StorePath + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(records, JsonOpts));
+                File.Move(tmp, StorePath, overwrite: true);
+            }
+            catch { }
         }
 
         public static void RevealInExplorer(string path)

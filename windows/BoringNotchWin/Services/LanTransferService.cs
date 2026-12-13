@@ -20,13 +20,14 @@ namespace BoringNotchWin.Services
 {
     public sealed class LanTransferService : IDisposable
     {
-        public static LanTransferService Shared { get; } = new LanTransferService();
-
         private const int ChunkSize = 524_288; // 512 KB high-speed LAN streaming chunks
         private const int MaxHeaderBytes = 32_768;
         private const int MaxTextPayloadBytes = 2 * 1024 * 1024;
         private const int MaxHistoryItems = 60;
         private const int MaxConcurrentClients = 16;
+
+        private static readonly JsonSerializerOptions HistoryJsonOpts = new() { WriteIndented = false };
+        private static readonly string HistoryStorePath = Path.Combine(AppPaths.LocalDataDir, "transfer_history.json");
 
         private static readonly HashSet<string> SafePreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -82,7 +83,23 @@ namespace BoringNotchWin.Services
             Timeout = Timeout.InfiniteTimeSpan
         };
 
+        public static LanTransferService Shared { get; } = new LanTransferService();
+
+        private sealed class TransferItemRecord
+        {
+            public string Id { get; set; } = "";
+            public string Kind { get; set; } = "receivedFile";
+            public string Title { get; set; } = "";
+            public string? FilePath { get; set; }
+            public long FileSize { get; set; }
+            public string? Text { get; set; }
+            public string? SenderName { get; set; }
+            public string? SenderPlatform { get; set; }
+            public double Timestamp { get; set; }
+        }
+
         private readonly object _lock = new();
+        private readonly object _saveLock = new();
         private readonly List<TransferItemModel> _items = new();
         private readonly LanDiscoveryService _discovery = new();
         private readonly SemaphoreSlim _clientSlots = new(MaxConcurrentClients, MaxConcurrentClients);
@@ -108,6 +125,7 @@ namespace BoringNotchWin.Services
 
         private LanTransferService()
         {
+            LoadHistoryFromDisk();
             _discovery.PeersChanged += _ => StateChanged?.Invoke();
             NetworkChange.NetworkAddressChanged += (_, _) => RefreshNetworkIp();
         }
@@ -141,7 +159,11 @@ namespace BoringNotchWin.Services
                 removed = _items.Count != before;
                 if (removed) _revision++;
             }
-            if (removed) StateChanged?.Invoke();
+            if (removed)
+            {
+                SaveHistoryToDisk();
+                StateChanged?.Invoke();
+            }
             return removed;
         }
 
@@ -284,7 +306,11 @@ namespace BoringNotchWin.Services
                 addedAny = true;
             }
 
-            if (addedAny) StateChanged?.Invoke();
+            if (addedAny)
+            {
+                SaveHistoryToDisk();
+                StateChanged?.Invoke();
+            }
         }
 
         public void ShareLocalText(string text)
@@ -311,6 +337,7 @@ namespace BoringNotchWin.Services
                 TrimHistoryLocked();
                 _revision++;
             }
+            SaveHistoryToDisk();
             StateChanged?.Invoke();
         }
 
@@ -321,6 +348,7 @@ namespace BoringNotchWin.Services
                 _items.Clear();
                 _revision++;
             }
+            SaveHistoryToDisk();
             StateChanged?.Invoke();
         }
 
@@ -461,6 +489,7 @@ namespace BoringNotchWin.Services
                         TrimHistoryLocked();
                         _revision++;
                     }
+                    SaveHistoryToDisk();
                 }
                 catch (OperationCanceledException)
                 {
@@ -890,6 +919,7 @@ namespace BoringNotchWin.Services
                 _revision++;
             }
 
+            SaveHistoryToDisk();
             StateChanged?.Invoke();
             IncomingToast?.Invoke(string.IsNullOrWhiteSpace(sender) ? "收到手机文字" : $"收到来自 {sender} 的文字");
 
@@ -1003,6 +1033,7 @@ namespace BoringNotchWin.Services
                     _revision++;
                 }
 
+                SaveHistoryToDisk();
                 ActiveTransfer = null;
                 StateChanged?.Invoke();
                 IncomingToast?.Invoke(string.IsNullOrWhiteSpace(sender)
@@ -1259,6 +1290,71 @@ namespace BoringNotchWin.Services
             {
                 _items.RemoveRange(MaxHistoryItems, _items.Count - MaxHistoryItems);
             }
+        }
+
+        private void LoadHistoryFromDisk()
+        {
+            try
+            {
+                if (!File.Exists(HistoryStorePath)) return;
+                string json = File.ReadAllText(HistoryStorePath);
+                var records = JsonSerializer.Deserialize<List<TransferItemRecord>>(json, HistoryJsonOpts);
+                if (records == null || records.Count == 0) return;
+
+                lock (_lock)
+                {
+                    _items.Clear();
+                    foreach (var r in records.Take(MaxHistoryItems))
+                    {
+                        if (string.IsNullOrWhiteSpace(r.Id) || string.IsNullOrWhiteSpace(r.Kind)) continue;
+                        _items.Add(new TransferItemModel
+                        {
+                            Id = r.Id,
+                            Kind = r.Kind,
+                            Title = r.Title,
+                            FilePath = r.FilePath,
+                            FileSize = r.FileSize,
+                            Text = r.Text,
+                            SenderName = r.SenderName,
+                            SenderPlatform = r.SenderPlatform,
+                            Timestamp = r.Timestamp
+                        });
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void SaveHistoryToDisk()
+        {
+            try
+            {
+                List<TransferItemRecord> records;
+                lock (_lock)
+                {
+                    records = _items.Select(x => new TransferItemRecord
+                    {
+                        Id = x.Id,
+                        Kind = x.Kind,
+                        Title = x.Title,
+                        FilePath = x.FilePath,
+                        FileSize = x.FileSize,
+                        Text = x.Text,
+                        SenderName = x.SenderName,
+                        SenderPlatform = x.SenderPlatform,
+                        Timestamp = x.Timestamp
+                    }).ToList();
+                }
+
+                lock (_saveLock)
+                {
+                    Directory.CreateDirectory(AppPaths.LocalDataDir);
+                    string tmp = HistoryStorePath + ".tmp";
+                    File.WriteAllText(tmp, JsonSerializer.Serialize(records, HistoryJsonOpts));
+                    File.Move(tmp, HistoryStorePath, overwrite: true);
+                }
+            }
+            catch { }
         }
 
         public void Dispose() => StopServer();

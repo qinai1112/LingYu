@@ -104,9 +104,39 @@ final class LanTransferServer {
     private static let safePreviewExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif"]
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "bmp", "tiff", "tif"]
 
+    private var historyFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("boringNotch/transfer_history.json")
+    }
+
+    private let saveQueue = DispatchQueue(label: "theboringteam.boringnotch.lantransfer.save", qos: .utility)
+
     private init() {
         let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         cachedDeviceName = name.isEmpty ? "Mac" : name
+        loadHistoryFromDisk()
+    }
+
+    private func loadHistoryFromDisk() {
+        guard let data = try? Data(contentsOf: historyFileURL),
+              let decoded = try? JSONDecoder().decode([TransferItem].self, from: data) else {
+            return
+        }
+        stateLock.lock()
+        items = Array(decoded.prefix(Self.maxHistoryItems))
+        stateLock.unlock()
+    }
+
+    private func persistHistorySnapshot(_ snapshot: [TransferItem]) {
+        let url = historyFileURL
+        saveQueue.async {
+            let dir = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
     }
 
     private static func randomTokenHex(bytes: Int = 12) -> String {
@@ -544,7 +574,9 @@ final class LanTransferServer {
             items = Array(items.prefix(Self.maxHistoryItems))
         }
         revision += 1
+        let snapshot = items
         stateLock.unlock()
+        persistHistorySnapshot(snapshot)
         return true
     }
 
@@ -571,7 +603,9 @@ final class LanTransferServer {
             items = Array(items.prefix(Self.maxHistoryItems))
         }
         revision += 1
+        let snapshot = items
         stateLock.unlock()
+        persistHistorySnapshot(snapshot)
         return true
     }
 
@@ -580,10 +614,15 @@ final class LanTransferServer {
         let before = items.count
         items.removeAll { $0.id == itemId }
         let removed = items.count != before
+        var snapshot: [TransferItem]? = nil
         if removed {
             revision += 1
+            snapshot = items
         }
         stateLock.unlock()
+        if let snapshot {
+            persistHistorySnapshot(snapshot)
+        }
         return removed
     }
 
@@ -591,7 +630,9 @@ final class LanTransferServer {
         stateLock.lock()
         items.removeAll()
         revision += 1
+        let snapshot = items
         stateLock.unlock()
+        persistHistorySnapshot(snapshot)
         return true
     }
 
@@ -722,7 +763,9 @@ final class LanTransferServer {
                     items = Array(items.prefix(Self.maxHistoryItems))
                 }
                 revision += 1
+                let snapshot = items
                 stateLock.unlock()
+                persistHistorySnapshot(snapshot)
             }
         }
 
@@ -801,7 +844,9 @@ final class LanTransferServer {
                 items = Array(items.prefix(Self.maxHistoryItems))
             }
             revision += 1
+            let snapshot = items
             stateLock.unlock()
+            persistHistorySnapshot(snapshot)
         }
         return ok
     }
@@ -1421,7 +1466,9 @@ final class LanTransferServer {
                 self.items = Array(self.items.prefix(Self.maxHistoryItems))
             }
             self.revision += 1
+            let snapshot = self.items
             self.stateLock.unlock()
+            self.persistHistorySnapshot(snapshot)
 
             let resp = "{\"ok\":true,\"id\":\"\(newItem.id)\"}"
             self.sendSimpleResponse(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(resp.utf8))
@@ -1610,7 +1657,9 @@ final class LanTransferServer {
             items = Array(items.prefix(Self.maxHistoryItems))
         }
         revision += 1
+        let snapshot = items
         stateLock.unlock()
+        persistHistorySnapshot(snapshot)
 
         struct UploadResp: Codable {
             let ok: Bool

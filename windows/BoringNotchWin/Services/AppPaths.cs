@@ -57,7 +57,7 @@ namespace BoringNotchWin.Services
                     if (!Directory.Exists(legacy) || File.Exists(targetSettings)) return;
 
                     // Copy core config files and media subfolders without deleting legacy backup
-                    foreach (string file in new[] { "settings.json", "kvm_config.json", "translation_history.json", "clipboard.json", "shelf.json" })
+                    foreach (string file in new[] { "settings.json", "kvm_config.json", "translation_history.json", "clipboard.json", "shelf.json", "calculator_history.json", "transfer_history.json" })
                     {
                         string src = Path.Combine(legacy, file);
                         string dst = Path.Combine(targetDir, file);
@@ -67,7 +67,7 @@ namespace BoringNotchWin.Services
                         }
                     }
 
-                    foreach (string sub in new[] { "tools", "Screenshots", "Recordings" })
+                    foreach (string sub in new[] { "tools", "Screenshots", "Recordings", "ClipboardImages" })
                     {
                         string srcSub = Path.Combine(legacy, sub);
                         string dstSub = Path.Combine(targetDir, sub);

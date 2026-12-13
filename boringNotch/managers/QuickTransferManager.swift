@@ -169,8 +169,48 @@ final class QuickTransferManager: ObservableObject {
     private var seenItemIds: Set<String> = []
     private var hasSeededSeenIds: Bool = false
 
+    private var historyFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("boringNotch/transfer_history.json")
+    }
+
     private init() {
         // Strictly OFF by default on app launch — zero timers, zero network sockets.
+        loadHistoryFromDisk()
+    }
+
+    func onViewAppear() {
+        if isRunning {
+            probePeers()
+        } else {
+            loadHistoryFromDisk()
+        }
+    }
+
+    private func loadHistoryFromDisk() {
+        guard let data = try? Data(contentsOf: historyFileURL),
+              let decoded = try? JSONDecoder().decode([QuickTransferItem].self, from: data) else {
+            return
+        }
+        let trimmed = Array(decoded.prefix(60))
+        if items != trimmed {
+            items = trimmed
+        }
+        for item in trimmed {
+            seenItemIds.insert(item.id)
+        }
+        hasSeededSeenIds = true
+    }
+
+    private func saveHistoryToDisk() {
+        let snapshot = items
+        let url = historyFileURL
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(snapshot) {
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     var shouldShowClosedBanner: Bool {
@@ -838,19 +878,19 @@ final class QuickTransferManager: ObservableObject {
     }
 
     func removeItem(_ id: String) {
-        Task { @MainActor [weak self] in
-            guard let self = self else { return }
+        self.items.removeAll { $0.id == id }
+        self.saveHistoryToDisk()
+        Task { @MainActor in
             _ = await XPCHelperClient.shared.lanTransferRemoveItem(id)
-            self.items.removeAll { $0.id == id }
         }
     }
 
     func clearItems() {
-        Task { @MainActor [weak self] in
-            guard let self = self else { return }
+        self.items = []
+        self.saveHistoryToDisk()
+        self.showStatus("已清空列表（原文件保留在磁盘）")
+        Task { @MainActor in
             _ = await XPCHelperClient.shared.lanTransferClearItems()
-            self.items = []
-            self.showStatus("已清空列表（原文件保留在磁盘）")
         }
     }
 

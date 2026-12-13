@@ -25,6 +25,7 @@ namespace BoringNotchWin.Views
             BuildUnitCategories();
             SwitchSubMode(0);
             UpdateBaseConversion();
+            RenderCalcHistory();
         }
 
         private void SwitchSubMode(int mode)
