@@ -783,9 +783,10 @@ namespace BoringNotchWin.Views
         private Border BuildAiQuotaCard(AiQuotaSnapshotItem item, bool showRemaining, double alertThreshold, double width, bool addRightMargin)
         {
             var meta = AiQuotaService.GetMeta(item.ProviderId);
-            string name = meta?.DisplayName ?? item.ProviderId;
+            string name = item.CardTitle;
             Color brand = AiQuotaService.GetBrandColor(item.ProviderId);
             bool lowWarn = item.Available && item.LowestRemainingPercent <= alertThreshold;
+            bool secLowWarn = item.Available && (item.Secondary?.RemainingPercent ?? 100) <= alertThreshold;
             Color coral = Color.FromRgb(239, 68, 68);
             Color ringColor = !item.Available ? Color.FromArgb(64, 255, 255, 255) : (lowWarn ? coral : brand);
 
@@ -795,28 +796,40 @@ namespace BoringNotchWin.Views
                 : null;
 
             string centerText = item.FormatCenterText(showRemaining);
-            string subtitle = !item.Available
-                ? (item.StatusMessage ?? "暂无数据")
-                : (!string.IsNullOrWhiteSpace(item.Primary?.FormatResetCountdown())
-                    ? item.Primary!.FormatResetCountdown()
-                    : (item.PlanLabel ?? "实时监测中"));
+            string subtitle;
+            if (!item.Available)
+            {
+                subtitle = item.StatusMessage ?? "暂无数据";
+            }
+            else if (item.Secondary != null && item.PrimaryRemainingPercent >= 99.5 && item.Secondary.RemainingPercent < 99.5 &&
+                     !string.IsNullOrWhiteSpace(item.Secondary.FormatResetCountdown()))
+            {
+                subtitle = $"{item.Secondary.Label} · {item.Secondary.FormatResetCountdown()}";
+            }
+            else if (!string.IsNullOrWhiteSpace(item.Primary?.FormatResetCountdown()))
+            {
+                subtitle = item.Primary!.FormatResetCountdown();
+            }
+            else
+            {
+                subtitle = item.PlanLabel ?? "实时监测中";
+            }
+
+            string tooltipText = !string.IsNullOrWhiteSpace(item.AccountLabel)
+                ? $"{meta?.DisplayName ?? item.ProviderId} · {item.AccountLabel}"
+                : (meta?.DisplayName ?? item.ProviderId);
 
             var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 
-            // Header row: brand dot + name + optional secondary badge
+            // Header row: CodexBar-style brand vector icon + name + optional secondary badge
             var header = new Grid { Margin = new Thickness(0, 0, 0, 5) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            titleStack.Children.Add(new Ellipse
-            {
-                Width = 6,
-                Height = 6,
-                Fill = new SolidColorBrush(brand),
-                Margin = new Thickness(0, 0, 5, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            });
+            var iconEl = AiQuotaService.BuildProviderIconElement(item.ProviderId, brand, 12.5);
+            iconEl.Margin = new Thickness(0, 0, 5, 0);
+            titleStack.Children.Add(iconEl);
             titleStack.Children.Add(new TextBlock
             {
                 Text = name,
@@ -836,7 +849,8 @@ namespace BoringNotchWin.Views
                     Text = $"{item.Secondary.Label} {Math.Round(secPct.Value):0}%",
                     FontFamily = (FontFamily)FindResource("NotchFont"),
                     FontSize = 8.5,
-                    Foreground = new SolidColorBrush(Color.FromArgb(148, 255, 255, 255)),
+                    FontWeight = secLowWarn ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = new SolidColorBrush(secLowWarn ? Color.FromRgb(248, 113, 113) : Color.FromArgb(148, 255, 255, 255)),
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(4, 0, 0, 0)
                 };
@@ -931,6 +945,7 @@ namespace BoringNotchWin.Views
                 BorderThickness = new Thickness(lowWarn ? 1.15 : 0.9),
                 Padding = new Thickness(9, 7, 9, 7),
                 Margin = new Thickness(0, 0, addRightMargin ? 8 : 0, 0),
+                ToolTip = tooltipText,
                 Child = root
             };
         }

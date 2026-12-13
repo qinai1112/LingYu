@@ -4,11 +4,30 @@
 //
 //  Apple-battery-style circular AI Quota Dashboard embedded inside MediaDeckView,
 //  plus closed-notch low-quota alert banner, optional idle mini rings, and Settings UI.
+//  Features CodexBar-style crisp brand vector icons, Gemini Web App quota, and
+//  Antigravity Gemini-only multi-account management.
 //
 
 import AppKit
 import Defaults
 import SwiftUI
+
+// MARK: - CodexBar-Style Brand Vector Icon
+
+struct AiProviderIconView: View {
+    let provider: AiQuotaProviderId
+    var size: CGFloat = 13
+    var tint: Color? = nil
+
+    var body: some View {
+        Image(provider.iconAssetName)
+            .renderingMode(.template)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: size, height: size)
+            .foregroundStyle(tint ?? provider.brandColor)
+    }
+}
 
 // MARK: - Apple Battery Style Dual Quota Ring
 
@@ -125,8 +144,10 @@ struct AiQuotaCardView: View {
     var body: some View {
         let provider = item.provider
         let brand = provider?.brandColor ?? Color.cyan
-        let name = provider?.displayName ?? item.providerId
+        let title = item.cardTitle
+        let coral = Color(red: 0.94, green: 0.27, blue: 0.27)
         let lowWarning = item.available && item.lowestRemainingPercent <= alertThreshold
+        let secLowWarning = item.available && ((item.secondary?.remainingPercent ?? 100) <= alertThreshold)
 
         let primaryRatio: Double = {
             guard item.available else { return 0 }
@@ -144,6 +165,15 @@ struct AiQuotaCardView: View {
             if !item.available {
                 return item.statusMessage ?? "暂无数据"
             }
+            // If 5h window is full while 7d window is constrained, show 7d reset hint
+            if let sec = item.secondary,
+               item.primaryRemainingPercent >= 99.5,
+               sec.remainingPercent < 99.5 {
+                let secText = sec.formattedResetCountdown()
+                if !secText.isEmpty {
+                    return "\(sec.label) · \(secText)"
+                }
+            }
             if let text = item.primary?.formattedResetCountdown(), !text.isEmpty {
                 return text
             }
@@ -157,25 +187,32 @@ struct AiQuotaCardView: View {
         }()
 
         let borderColor: Color = lowWarning
-            ? Color(red: 0.94, green: 0.27, blue: 0.27).opacity(0.55)
+            ? coral.opacity(0.55)
             : Color.white.opacity(0.11)
+
+        let tooltipText: String = {
+            let base = provider?.displayName ?? item.providerId
+            if let acc = item.accountLabel, !acc.isEmpty {
+                return "\(base) · \(acc)"
+            }
+            return base
+        }()
 
         VStack(spacing: 5) {
             HStack(spacing: 4) {
-                if let sym = provider?.symbolName {
-                    Image(systemName: sym)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(brand)
+                if let p = provider {
+                    AiProviderIconView(provider: p, size: 12.5)
                 }
-                Text(name)
+                Text(title)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.92))
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer(minLength: 2)
                 if let secText = secondaryBadge {
                     Text(secText)
-                        .font(.system(size: 8.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.58))
+                        .font(.system(size: 8.5, weight: secLowWarning ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(secLowWarning ? Color(red: 0.96, green: 0.42, blue: 0.42) : Color.white.opacity(0.58))
                         .lineLimit(1)
                 }
             }
@@ -207,6 +244,7 @@ struct AiQuotaCardView: View {
                         .strokeBorder(borderColor, lineWidth: lowWarning ? 1.15 : 0.9)
                 )
         )
+        .help(tooltipText)
     }
 }
 
@@ -269,7 +307,7 @@ struct AiQuotaPanelView: View {
                 Text(manager.isRefreshing ? "正在探测本机 AI 额度…" : "暂未探测到可用 AI 额度")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.92))
-                Text("支持 Claude / Codex / Antigravity / Gemini 自动发现，以及 DeepSeek / 智谱 GLM / Kimi / OpenRouter 密钥接入")
+                Text("支持 Claude / Codex / Antigravity(多账号) / Gemini 网页端自动发现，以及 DeepSeek / 智谱 GLM / Kimi / OpenRouter 接入")
                     .font(.system(size: 10))
                     .foregroundStyle(Color.white.opacity(0.55))
                     .lineLimit(2)
@@ -294,7 +332,7 @@ struct AiQuotaPanelView: View {
                 Button {
                     SettingsWindowController.shared.showWindow(tab: "AiQuota")
                 } label: {
-                    Text("配置密钥")
+                    Text("配置账号")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.88))
                         .padding(.horizontal, 10)
@@ -327,11 +365,14 @@ struct AiQuotaClosedAlertBanner: View {
     var body: some View {
         let coral = Color(red: 0.94, green: 0.27, blue: 0.27)
         HStack(spacing: 7) {
+            if let provider = AiQuotaProviderId(rawValue: alert.providerId) {
+                AiProviderIconView(provider: provider, size: 13, tint: coral)
+            }
             AiQuotaMiniRing(
                 remainingPercent: Double(alert.remainingPercent),
                 brandColor: coral,
                 isLowWarning: true,
-                size: 16
+                size: 15
             )
             Text("\(alert.providerName) 仅剩 \(alert.remainingPercent)%")
                 .font(.system(size: 11.5, weight: .semibold))
@@ -363,12 +404,12 @@ struct AiQuotaIdleRingsBanner: View {
                 let isLow = item.lowestRemainingPercent <= alertThreshold
                 HStack(spacing: 3) {
                     AiQuotaMiniRing(
-                        remainingPercent: item.primaryRemainingPercent,
+                        remainingPercent: item.lowestRemainingPercent,
                         brandColor: brand,
                         isLowWarning: isLow,
                         size: 14
                     )
-                    Text("\(Int(round(item.primaryRemainingPercent)))%")
+                    Text("\(Int(round(item.lowestRemainingPercent)))%")
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(isLow ? Color(red: 0.96, green: 0.42, blue: 0.42) : Color.white.opacity(0.85))
@@ -459,13 +500,13 @@ struct AiQuotaSettingsView: View {
                         }
                     }
                 } header: {
-                    Text("AI 平台配置与排序（密钥仅安全加密保存在系统钥匙串）")
+                    Text("AI 平台配置与排序（密钥与 OAuth 凭据均加密保存在系统钥匙串）")
                 }
             }
         }
         .formStyle(.grouped)
         .onAppear {
-            for p in AiQuotaProviderId.allCases where p.requiresApiKey {
+            for p in AiQuotaProviderId.allCases where p.requiresApiKey || p.supportsOptionalCookie {
                 draftKeys[p.rawValue] = manager.getApiKey(for: p.rawValue)
             }
         }
@@ -479,9 +520,8 @@ struct AiQuotaSettingsView: View {
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: provider.symbolName)
-                    .foregroundStyle(provider.brandColor)
-                    .frame(width: 16)
+                AiProviderIconView(provider: provider, size: 16)
+                    .frame(width: 18, height: 18)
 
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
@@ -526,9 +566,16 @@ struct AiQuotaSettingsView: View {
                 .labelsHidden()
             }
 
-            if provider.requiresApiKey {
+            if provider.supportsMultiAccount {
+                antigravityAccountsBox
+            }
+
+            if provider.requiresApiKey || provider.supportsOptionalCookie {
+                let placeholder = provider.supportsOptionalCookie
+                    ? "可选：粘贴 gemini.google.com 的 Cookie（留空则自动读取浏览器）"
+                    : "粘贴 \(provider.displayName) API Key"
                 HStack(spacing: 8) {
-                    SecureField("粘贴 \(provider.displayName) API Key", text: Binding(
+                    SecureField(placeholder, text: Binding(
                         get: { draftKeys[cfg.providerId] ?? "" },
                         set: { draftKeys[cfg.providerId] = $0 }
                     ))
@@ -574,12 +621,12 @@ struct AiQuotaSettingsView: View {
                 if let fb = feedback {
                     Text(fb)
                         .font(.caption)
-                        .foregroundStyle(fb.contains("成功") ? Color.green : Color.orange)
+                        .foregroundStyle(fb.contains("成功") || fb.contains("已添加") ? Color.green : Color.orange)
                         .lineLimit(1)
                 }
 
                 Button("测试连接") {
-                    if provider.requiresApiKey {
+                    if provider.requiresApiKey || provider.supportsOptionalCookie {
                         manager.setApiKey(draftKeys[cfg.providerId] ?? "", for: cfg.providerId)
                     }
                     Task { await manager.testSingleProvider(cfg.providerId) }
@@ -589,5 +636,58 @@ struct AiQuotaSettingsView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var antigravityAccountsBox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !manager.antigravityAccounts.isEmpty {
+                ForEach(manager.antigravityAccounts) { acct in
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.crop.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(AiQuotaProviderId.antigravity.brandColor)
+                        Text(acct.email)
+                            .font(.caption)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("移除") {
+                            manager.removeAntigravityAccount(acct.id)
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.secondary.opacity(0.08))
+                    )
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    Task { await manager.addAntigravityAccountViaOAuth() }
+                } label: {
+                    Label(
+                        manager.isLoggingInAntigravity ? "等待浏览器授权…" : "登录添加账号",
+                        systemImage: "plus.circle.fill"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(manager.isLoggingInAntigravity)
+
+                Button {
+                    Task { _ = await manager.importAntigravityFromCodexBar(silent: false) }
+                } label: {
+                    Label("从 CodexBar 导入", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

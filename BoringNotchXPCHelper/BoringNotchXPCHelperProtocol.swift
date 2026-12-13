@@ -104,6 +104,8 @@ import Foundation
     func sendSmoothScrollWheel(_ screenX: Double, screenY: Double, deltaLines: Int32, moveCursor: Bool, with reply: @escaping (Bool) -> Void)
     // Self-contained AI Quota collector (unsandboxed local OAuth / Antigravity / API balance probes)
     func fetchAiQuotas(_ requestJSON: String, with reply: @escaping (String?) -> Void)
+    func startAntigravityOAuthLogin(with reply: @escaping (String?) -> Void)
+    func importCodexBarAntigravityAccounts(with reply: @escaping (String?) -> Void)
 }
 
 /*

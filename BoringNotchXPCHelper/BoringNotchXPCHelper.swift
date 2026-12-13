@@ -1236,4 +1236,18 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             reply(response)
         }
     }
+
+    @objc func startAntigravityOAuthLogin(with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let response = AiQuotaEngine.shared.startAntigravityOAuthLogin()
+            reply(response)
+        }
+    }
+
+    @objc func importCodexBarAntigravityAccounts(with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let response = AiQuotaEngine.shared.importCodexBarAntigravityAccounts()
+            reply(response)
+        }
+    }
 }

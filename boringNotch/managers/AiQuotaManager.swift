@@ -4,8 +4,9 @@
 //
 //  Main-app state manager for LingYu's self-contained AI Quota Dashboard.
 //  Zero external app dependency; calls BoringNotchXPCHelper for unsandboxed
-//  local/API probes, stores user API keys securely in macOS Keychain, and
-//  honors the master toggle with true zero overhead when disabled.
+//  local/API/browser-cookie/OAuth probes, stores user API keys & multi-account
+//  OAuth credentials securely in macOS Keychain, and honors the master toggle
+//  with true zero overhead when disabled.
 //
 
 import AppKit
@@ -31,6 +32,7 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
     case claude
     case codex
     case antigravity
+    case geminiWeb = "gemini_web"
     case gemini
     case deepseek
     case glm
@@ -44,6 +46,7 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .antigravity: return "Antigravity"
+        case .geminiWeb: return "Gemini 网页端"
         case .gemini: return "Gemini CLI"
         case .deepseek: return "DeepSeek"
         case .glm: return "智谱 GLM"
@@ -52,12 +55,20 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    var cardDisplayName: String {
+        switch self {
+        case .geminiWeb: return "Gemini"
+        default: return displayName
+        }
+    }
+
     var shortName: String {
         switch self {
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .antigravity: return "AGY"
-        case .gemini: return "Gemini"
+        case .geminiWeb: return "Gemini"
+        case .gemini: return "G-CLI"
         case .deepseek: return "DS"
         case .glm: return "GLM"
         case .kimi: return "Kimi"
@@ -68,6 +79,7 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
     var categoryLabel: String {
         switch self {
         case .claude, .codex, .antigravity, .gemini: return "本机自动探测"
+        case .geminiWeb: return "浏览器网页端"
         case .deepseek, .glm, .kimi: return "国内主流模型"
         case .openrouter: return "聚合网关"
         }
@@ -75,9 +87,17 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
 
     var requiresApiKey: Bool {
         switch self {
-        case .claude, .codex, .antigravity, .gemini: return false
+        case .claude, .codex, .antigravity, .geminiWeb, .gemini: return false
         case .deepseek, .glm, .kimi, .openrouter: return true
         }
+    }
+
+    var supportsOptionalCookie: Bool {
+        self == .geminiWeb
+    }
+
+    var supportsMultiAccount: Bool {
+        self == .antigravity
     }
 
     var supportsRegion: Bool {
@@ -100,8 +120,9 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .claude: return "无需配置 · 自动读取 Claude Code 登录凭据（5小时 + 7天双窗口）"
         case .codex: return "无需配置 · 自动读取 ~/.codex/auth.json 或钥匙串"
-        case .antigravity: return "无需配置 · 自动探测本机运行中的 Antigravity 本地服务"
-        case .gemini: return "无需配置 · 自动读取 ~/.gemini/oauth_creds.json"
+        case .antigravity: return "仅监测 Gemini 模型配额（5小时 + 7天），支持多账号登录与一键导入"
+        case .geminiWeb: return "自动读取浏览器 gemini.google.com 登录态（Edge/Chrome/Arc/Brave），也可手动粘贴 Cookie"
+        case .gemini: return "无需配置 · 自动读取 ~/.gemini/oauth_creds.json（Gemini CLI 额度）"
         case .deepseek: return "填写 DeepSeek API Key，查询官方余额并按参考预算显示电量环"
         case .glm: return "填写智谱 Coding Plan / Z.ai API Key，查询 5 小时与工具额度"
         case .kimi: return "填写 Moonshot (Kimi) API Key，支持国内 .cn / 国际 .ai 节点"
@@ -113,12 +134,26 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .claude: return Color(red: 0.98, green: 0.45, blue: 0.09)      // #F97316
         case .codex: return Color(red: 0.22, green: 0.74, blue: 0.97)       // #38BDF8
-        case .antigravity: return Color(red: 0.66, green: 0.33, blue: 0.97) // #A855F7
-        case .gemini: return Color(red: 0.23, green: 0.51, blue: 0.96)      // #3B82F6
+        case .antigravity: return Color(red: 0.38, green: 0.73, blue: 0.49) // #60BA7E (CodexBar Antigravity green)
+        case .geminiWeb: return Color(red: 0.26, green: 0.52, blue: 0.96)   // #4285F4 (Google Gemini blue)
+        case .gemini: return Color(red: 0.35, green: 0.62, blue: 0.98)      // #599EFA
         case .deepseek: return Color(red: 0.30, green: 0.42, blue: 1.00)    // #4D6BFE
         case .glm: return Color(red: 0.15, green: 0.39, blue: 0.92)         // #2563EB
         case .kimi: return Color(red: 0.02, green: 0.71, blue: 0.83)        // #06B6D4
         case .openrouter: return Color(red: 0.85, green: 0.27, blue: 0.94)  // #D946EF
+        }
+    }
+
+    var iconAssetName: String {
+        switch self {
+        case .claude: return "AiProviderClaude"
+        case .codex: return "AiProviderCodex"
+        case .antigravity: return "AiProviderAntigravity"
+        case .geminiWeb, .gemini: return "AiProviderGemini"
+        case .deepseek: return "AiProviderDeepSeek"
+        case .glm: return "AiProviderGlm"
+        case .kimi: return "AiProviderKimi"
+        case .openrouter: return "AiProviderOpenRouter"
         }
     }
 
@@ -127,7 +162,7 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         case .claude: return "sparkles"
         case .codex: return "chevron.left.forwardslash.chevron.right"
         case .antigravity: return "atom"
-        case .gemini: return "wand.and.stars"
+        case .geminiWeb, .gemini: return "wand.and.stars"
         case .deepseek: return "water.waves"
         case .glm: return "cpu"
         case .kimi: return "moon.stars.fill"
@@ -143,6 +178,21 @@ struct AiQuotaProviderConfig: Codable, Equatable, Identifiable {
     var budgetReference: Double
 
     var id: String { providerId }
+}
+
+struct AntigravityAccountRecord: Codable, Equatable, Identifiable {
+    let id: String
+    var email: String
+    var label: String
+
+    var shortDisplayName: String {
+        let base = email.isEmpty ? label : email
+        if let at = base.firstIndex(of: "@") {
+            let prefix = String(base[..<at])
+            if !prefix.isEmpty { return prefix }
+        }
+        return base
+    }
 }
 
 struct AiQuotaWindow: Codable, Equatable {
@@ -179,6 +229,8 @@ struct AiQuotaWindow: Codable, Equatable {
 
 struct AiQuotaSnapshotItem: Codable, Equatable, Identifiable {
     let providerId: String
+    let accountId: String?
+    let accountLabel: String?
     let available: Bool
     let isBalanceBased: Bool
     let primary: AiQuotaWindow?
@@ -189,11 +241,42 @@ struct AiQuotaSnapshotItem: Codable, Equatable, Identifiable {
     let planLabel: String?
     let statusMessage: String?
     let updatedEpoch: Double
+    let updatedCredentialsJSON: String?
 
-    var id: String { providerId }
+    var id: String {
+        if let aid = accountId, !aid.isEmpty {
+            return "\(providerId):\(aid)"
+        }
+        return providerId
+    }
 
     var provider: AiQuotaProviderId? {
         AiQuotaProviderId(rawValue: providerId)
+    }
+
+    var shortAccountTag: String? {
+        guard let lbl = accountLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !lbl.isEmpty else {
+            return nil
+        }
+        if let at = lbl.firstIndex(of: "@") {
+            let prefix = String(lbl[..<at])
+            if !prefix.isEmpty { return prefix }
+        }
+        return lbl
+    }
+
+    var cardTitle: String {
+        if providerId == "antigravity", let tag = shortAccountTag {
+            return tag
+        }
+        return provider?.cardDisplayName ?? providerId
+    }
+
+    var alertDisplayName: String {
+        if providerId == "antigravity", let tag = shortAccountTag {
+            return "Antigravity (\(tag))"
+        }
+        return provider?.cardDisplayName ?? providerId
     }
 
     var primaryRemainingPercent: Double {
@@ -230,11 +313,18 @@ struct AiLowQuotaAlert: Equatable {
     let resetHint: String
 }
 
+private struct AntigravityAccountBridgePayload: Codable {
+    let id: String
+    let label: String?
+    let credentialsJSON: String
+}
+
 private struct AiQuotaBridgeRequestItem: Codable {
     let providerId: String
     let apiKey: String?
     let region: String?
     let budgetReference: Double?
+    let antigravityAccounts: [AntigravityAccountBridgePayload]?
 }
 
 private struct AiQuotaBridgeRequest: Codable {
@@ -246,19 +336,36 @@ private struct AiQuotaBridgeResponse: Codable {
     let fetchedEpoch: Double
 }
 
+private struct ImportedAntigravityDTO: Codable {
+    let id: String
+    let email: String
+    let label: String
+    let credentialsJSON: String
+}
+
+private struct AntigravityOAuthReplyDTO: Codable {
+    let ok: Bool
+    let email: String?
+    let credentialsJSON: String?
+    let error: String?
+}
+
 @MainActor
 final class AiQuotaManager: ObservableObject {
     static let shared = AiQuotaManager()
 
     @Published var activeDeckSubMode: MediaDeckSubMode = .controls
     @Published private(set) var providerConfigs: [AiQuotaProviderConfig] = []
+    @Published private(set) var antigravityAccounts: [AntigravityAccountRecord] = []
     @Published private(set) var snapshots: [AiQuotaSnapshotItem] = []
     @Published private(set) var isRefreshing: Bool = false
+    @Published private(set) var isLoggingInAntigravity: Bool = false
     @Published private(set) var lastUpdated: Date? = nil
     @Published private(set) var lowQuotaBanner: AiLowQuotaAlert? = nil
     @Published private(set) var lastTestFeedback: [String: String] = [:]
 
     private let keychainService = "com.lingyu.aiquota.apikeys"
+    private let codexBarAutoImportKey = "aiQuotaCodexBarAutoImportedV1"
     private var pollTimer: Timer?
     private var bannerDismissTask: Task<Void, Never>?
     private var lastAlertTimestamps: [String: Date] = [:]
@@ -270,6 +377,12 @@ final class AiQuotaManager: ObservableObject {
         return appSupport.appendingPathComponent("boringNotch/ai_quota_config.json")
     }
 
+    private var accountsFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("boringNotch/ai_quota_antigravity_accounts.json")
+    }
+
     private var cacheFileURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
@@ -278,13 +391,16 @@ final class AiQuotaManager: ObservableObject {
 
     private init() {
         loadConfigsFromDisk()
+        loadAntigravityAccountsFromDisk()
         loadCacheFromDisk()
         observeSettings()
         if Defaults[.aiQuotaEnabled] {
             schedulePolling()
             Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(2.0))
-                await self?.refreshNow(force: false)
+                try? await Task.sleep(for: .seconds(1.8))
+                guard let self else { return }
+                await self.autoImportCodexBarAccountsIfNeeded()
+                await self.refreshNow(force: true)
             }
         }
     }
@@ -295,20 +411,21 @@ final class AiQuotaManager: ObservableObject {
         Defaults[.aiQuotaEnabled]
     }
 
-    /// Snapshots visible in the MediaDeck AI Quota strip (available or configured with an API key).
+    /// Snapshots visible in the MediaDeck AI Quota strip (supports multiple cards for Antigravity accounts).
     var visibleSnapshots: [AiQuotaSnapshotItem] {
         guard isEnabled else { return [] }
-        let enabledIds = Set(providerConfigs.filter { $0.enabled }.map { $0.providerId })
-        let ordered = providerConfigs.filter { enabledIds.contains($0.providerId) }.compactMap { cfg -> AiQuotaSnapshotItem? in
-            if let snap = snapshots.first(where: { $0.providerId == cfg.providerId }) {
-                if snap.available { return snap }
-                // Show API-key providers that have a key entered so user sees auth errors clearly
-                if let p = AiQuotaProviderId(rawValue: cfg.providerId), p.requiresApiKey, !getApiKey(for: cfg.providerId).isEmpty {
-                    return snap
+        var ordered: [AiQuotaSnapshotItem] = []
+        for cfg in providerConfigs where cfg.enabled {
+            let matching = snapshots.filter { $0.providerId == cfg.providerId }
+            for snap in matching {
+                if snap.available {
+                    ordered.append(snap)
+                } else if let p = AiQuotaProviderId(rawValue: cfg.providerId),
+                          p.requiresApiKey,
+                          !getApiKey(for: cfg.providerId).isEmpty {
+                    ordered.append(snap)
                 }
-                return nil
             }
-            return nil
         }
         return ordered
     }
@@ -334,6 +451,7 @@ final class AiQuotaManager: ObservableObject {
                     guard let self else { return }
                     if change.newValue {
                         self.schedulePolling()
+                        await self.autoImportCodexBarAccountsIfNeeded()
                         await self.refreshNow(force: true)
                     } else {
                         self.stopPolling()
@@ -364,7 +482,7 @@ final class AiQuotaManager: ObservableObject {
         stopPolling()
         guard Defaults[.aiQuotaEnabled] else { return }
         let mins = Defaults[.aiQuotaRefreshIntervalMinutes]
-        guard mins > 0 else { return } // 0 = manual only
+        guard mins > 0 else { return }
         let interval = TimeInterval(max(2, mins) * 60)
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -375,7 +493,131 @@ final class AiQuotaManager: ObservableObject {
         pollTimer = timer
     }
 
+    // MARK: - Antigravity Multi-Account OAuth & One-Click Import
+
+    private func autoImportCodexBarAccountsIfNeeded() async {
+        guard !UserDefaults.standard.bool(forKey: codexBarAutoImportKey) else { return }
+        UserDefaults.standard.set(true, forKey: codexBarAutoImportKey)
+        guard antigravityAccounts.isEmpty else { return }
+        _ = await importAntigravityFromCodexBar(silent: true)
+    }
+
+    @discardableResult
+    func importAntigravityFromCodexBar(silent: Bool = false) async -> Int {
+        if !silent {
+            lastTestFeedback["antigravity"] = "正在从 CodexBar 导入…"
+        }
+        guard let raw = await XPCHelperClient.shared.importCodexBarAntigravityAccounts(),
+              let data = raw.data(using: .utf8),
+              let imported = try? JSONDecoder().decode([ImportedAntigravityDTO].self, from: data) else {
+            if !silent {
+                lastTestFeedback["antigravity"] = "未检测到 CodexBar 中的 Antigravity 账号"
+            }
+            return 0
+        }
+
+        var added = 0
+        for item in imported {
+            if let existingIdx = antigravityAccounts.firstIndex(where: { $0.email.lowercased() == item.email.lowercased() }) {
+                let existingId = antigravityAccounts[existingIdx].id
+                setSecret(item.credentialsJSON, accountKey: antigravityKeychainKey(existingId))
+            } else {
+                let rec = AntigravityAccountRecord(id: item.id, email: item.email, label: item.label)
+                antigravityAccounts.append(rec)
+                setSecret(item.credentialsJSON, accountKey: antigravityKeychainKey(rec.id))
+                added += 1
+            }
+        }
+        saveAntigravityAccountsToDisk()
+
+        if !silent {
+            if imported.isEmpty {
+                lastTestFeedback["antigravity"] = "未在 CodexBar 中找到已登录账号"
+            } else {
+                lastTestFeedback["antigravity"] = "导入成功 · 共 \(antigravityAccounts.count) 个账号（卸载 CodexBar 后仍可用）"
+                await testSingleProvider("antigravity")
+            }
+        }
+        return added
+    }
+
+    func addAntigravityAccountViaOAuth() async {
+        guard !isLoggingInAntigravity else { return }
+        isLoggingInAntigravity = true
+        lastTestFeedback["antigravity"] = "请在打开的浏览器页面完成 Google 授权…"
+        defer { isLoggingInAntigravity = false }
+
+        guard let raw = await XPCHelperClient.shared.startAntigravityOAuthLogin(),
+              let data = raw.data(using: .utf8),
+              let reply = try? JSONDecoder().decode(AntigravityOAuthReplyDTO.self, from: data) else {
+            lastTestFeedback["antigravity"] = "OAuth 通信失败"
+            return
+        }
+
+        guard reply.ok, let credJSON = reply.credentialsJSON, !credJSON.isEmpty else {
+            lastTestFeedback["antigravity"] = reply.error ?? "授权未完成"
+            return
+        }
+
+        let email = (reply.email?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Google 账号"
+        if let existingIdx = antigravityAccounts.firstIndex(where: { $0.email.lowercased() == email.lowercased() }) {
+            let existingId = antigravityAccounts[existingIdx].id
+            setSecret(credJSON, accountKey: antigravityKeychainKey(existingId))
+        } else {
+            let rec = AntigravityAccountRecord(id: UUID().uuidString, email: email, label: email)
+            antigravityAccounts.append(rec)
+            setSecret(credJSON, accountKey: antigravityKeychainKey(rec.id))
+        }
+        saveAntigravityAccountsToDisk()
+        lastTestFeedback["antigravity"] = "已添加 \(email)，正在拉取额度…"
+        await testSingleProvider("antigravity")
+    }
+
+    func removeAntigravityAccount(_ accountId: String) {
+        antigravityAccounts.removeAll { $0.id == accountId }
+        setSecret("", accountKey: antigravityKeychainKey(accountId))
+        snapshots.removeAll { $0.providerId == "antigravity" && $0.accountId == accountId }
+        saveAntigravityAccountsToDisk()
+        saveCacheToDisk()
+        objectWillChange.send()
+    }
+
+    private func antigravityKeychainKey(_ accountId: String) -> String {
+        "antigravity_acct_\(accountId)"
+    }
+
+    private func buildAntigravityPayloads() -> [AntigravityAccountBridgePayload] {
+        antigravityAccounts.compactMap { rec in
+            let json = getSecret(accountKey: antigravityKeychainKey(rec.id))
+            guard !json.isEmpty else { return nil }
+            return AntigravityAccountBridgePayload(id: rec.id, label: rec.email, credentialsJSON: json)
+        }
+    }
+
     // MARK: - Refresh & Single Provider Test
+
+    private func buildRequestItem(for cfg: AiQuotaProviderConfig) -> AiQuotaBridgeRequestItem {
+        let agPayloads = (cfg.providerId == "antigravity") ? buildAntigravityPayloads() : nil
+        return AiQuotaBridgeRequestItem(
+            providerId: cfg.providerId,
+            apiKey: getApiKey(for: cfg.providerId).nilIfEmpty,
+            region: cfg.region,
+            budgetReference: cfg.budgetReference,
+            antigravityAccounts: agPayloads
+        )
+    }
+
+    private func persistRefreshedCredentialsIfNeeded(_ items: [AiQuotaSnapshotItem]) {
+        for item in items {
+            if item.providerId == "antigravity",
+               let aid = item.accountId,
+               let updated = item.updatedCredentialsJSON,
+               !updated.isEmpty,
+               antigravityAccounts.contains(where: { $0.id == aid }) {
+                setSecret(updated, accountKey: antigravityKeychainKey(aid))
+            }
+        }
+    }
 
     func refreshNow(force: Bool = true) async {
         guard Defaults[.aiQuotaEnabled] else { return }
@@ -393,14 +635,7 @@ final class AiQuotaManager: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        let requestItems = enabledConfigs.map { cfg in
-            AiQuotaBridgeRequestItem(
-                providerId: cfg.providerId,
-                apiKey: getApiKey(for: cfg.providerId).nilIfEmpty,
-                region: cfg.region,
-                budgetReference: cfg.budgetReference
-            )
-        }
+        let requestItems = enabledConfigs.map { buildRequestItem(for: $0) }
 
         guard let reqData = try? JSONEncoder().encode(AiQuotaBridgeRequest(items: requestItems)),
               let reqStr = String(data: reqData, encoding: .utf8),
@@ -410,17 +645,19 @@ final class AiQuotaManager: ObservableObject {
             return
         }
 
-        // Preserve previous valid snapshot if a transient network glitch happened on a single provider
+        persistRefreshedCredentialsIfNeeded(decoded.results)
+
         var merged: [AiQuotaSnapshotItem] = []
         for fresh in decoded.results {
-            if fresh.available {
-                merged.append(fresh)
-            } else if let prev = snapshots.first(where: { $0.providerId == fresh.providerId && $0.available }),
+            let cleaned = stripCredentials(fresh)
+            if cleaned.available {
+                merged.append(cleaned)
+            } else if let prev = snapshots.first(where: { $0.id == cleaned.id && $0.available }),
                       Date().timeIntervalSince1970 - prev.updatedEpoch < 3600,
-                      fresh.statusMessage == "网络不可达" {
+                      cleaned.statusMessage == "网络不可达" {
                 merged.append(prev)
             } else {
-                merged.append(fresh)
+                merged.append(cleaned)
             }
         }
 
@@ -433,38 +670,56 @@ final class AiQuotaManager: ObservableObject {
     func testSingleProvider(_ providerId: String) async {
         guard let cfg = providerConfigs.first(where: { $0.providerId == providerId }) else { return }
         lastTestFeedback[providerId] = "正在测试…"
-        let req = AiQuotaBridgeRequest(items: [
-            AiQuotaBridgeRequestItem(
-                providerId: cfg.providerId,
-                apiKey: getApiKey(for: cfg.providerId).nilIfEmpty,
-                region: cfg.region,
-                budgetReference: cfg.budgetReference
-            )
-        ])
+        let req = AiQuotaBridgeRequest(items: [buildRequestItem(for: cfg)])
         guard let reqData = try? JSONEncoder().encode(req),
               let reqStr = String(data: reqData, encoding: .utf8),
               let respStr = await XPCHelperClient.shared.fetchAiQuotas(requestJSON: reqStr),
               let respData = respStr.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(AiQuotaBridgeResponse.self, from: respData),
-              let item = decoded.results.first else {
+              !decoded.results.isEmpty else {
             lastTestFeedback[providerId] = "XPC 通信失败"
             return
         }
 
-        // Merge into live snapshots
-        if let idx = snapshots.firstIndex(where: { $0.providerId == providerId }) {
-            snapshots[idx] = item
-        } else {
-            snapshots.append(item)
-        }
+        persistRefreshedCredentialsIfNeeded(decoded.results)
+        let cleaned = decoded.results.map { stripCredentials($0) }
+
+        snapshots.removeAll { $0.providerId == providerId }
+        snapshots.append(contentsOf: cleaned)
+        lastUpdated = Date()
         saveCacheToDisk()
 
-        if item.available {
-            let center = item.formattedCenterText(showRemaining: true)
-            lastTestFeedback[providerId] = "连接成功 · 剩余 \(center)"
+        let okItems = cleaned.filter { $0.available }
+        if !okItems.isEmpty {
+            if okItems.count > 1 {
+                let summary = okItems.map { "\($0.cardTitle) \($0.formattedCenterText(showRemaining: true))" }.joined(separator: " / ")
+                lastTestFeedback[providerId] = "连接成功 · \(summary)"
+            } else {
+                let center = okItems[0].formattedCenterText(showRemaining: true)
+                lastTestFeedback[providerId] = "连接成功 · 剩余 \(center)"
+            }
         } else {
-            lastTestFeedback[providerId] = item.statusMessage ?? "暂无数据"
+            lastTestFeedback[providerId] = cleaned.first?.statusMessage ?? "暂无数据"
         }
+    }
+
+    private func stripCredentials(_ item: AiQuotaSnapshotItem) -> AiQuotaSnapshotItem {
+        AiQuotaSnapshotItem(
+            providerId: item.providerId,
+            accountId: item.accountId,
+            accountLabel: item.accountLabel,
+            available: item.available,
+            isBalanceBased: item.isBalanceBased,
+            primary: item.primary,
+            secondary: item.secondary,
+            balanceAmount: item.balanceAmount,
+            balanceCurrency: item.balanceCurrency,
+            balanceTotalReference: item.balanceTotalReference,
+            planLabel: item.planLabel,
+            statusMessage: item.statusMessage,
+            updatedEpoch: item.updatedEpoch,
+            updatedCredentialsJSON: nil
+        )
     }
 
     // MARK: - Low-Quota Alert Banner
@@ -477,22 +732,23 @@ final class AiQuotaManager: ObservableObject {
         for item in items where item.available {
             let rem = item.lowestRemainingPercent
             if rem <= threshold {
-                if let lastAlert = lastAlertTimestamps[item.providerId], now.timeIntervalSince(lastAlert) < 1800 {
+                if let lastAlert = lastAlertTimestamps[item.id], now.timeIntervalSince(lastAlert) < 1800 {
                     continue
                 }
-                lastAlertTimestamps[item.providerId] = now
-                let name = item.provider?.displayName ?? item.providerId
-                let resetHint = item.primary?.formattedResetCountdown(at: now) ?? ""
+                lastAlertTimestamps[item.id] = now
+                let tighterWin = (item.secondary != nil && (item.secondary!.remainingPercent < item.primaryRemainingPercent))
+                    ? item.secondary
+                    : item.primary
+                let resetHint = tighterWin?.formattedResetCountdown(at: now) ?? ""
                 showLowQuotaBanner(AiLowQuotaAlert(
                     providerId: item.providerId,
-                    providerName: name,
+                    providerName: item.alertDisplayName,
                     remainingPercent: Int(round(rem)),
                     resetHint: resetHint
                 ))
                 break
             } else if rem > threshold + 10 {
-                // Recharged/reset -> allow alerting again next time it drops
-                lastAlertTimestamps.removeValue(forKey: item.providerId)
+                lastAlertTimestamps.removeValue(forKey: item.id)
             }
         }
     }
@@ -545,13 +801,29 @@ final class AiQuotaManager: ObservableObject {
         saveConfigsToDisk()
     }
 
-    // MARK: - Keychain API Key Storage (Zero Plaintext on Disk)
+    // MARK: - Keychain Secret Storage (Zero Plaintext on Disk)
 
     func getApiKey(for providerId: String) -> String {
+        getSecret(accountKey: providerId)
+    }
+
+    func setApiKey(_ key: String, for providerId: String) {
+        setSecret(key, accountKey: providerId)
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty,
+           let idx = providerConfigs.firstIndex(where: { $0.providerId == providerId }),
+           !providerConfigs[idx].enabled {
+            providerConfigs[idx].enabled = true
+            saveConfigsToDisk()
+        }
+        objectWillChange.send()
+    }
+
+    private func getSecret(accountKey: String) -> String {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: providerId,
+            kSecAttrAccount as String: accountKey,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -565,16 +837,15 @@ final class AiQuotaManager: ObservableObject {
         return str
     }
 
-    func setApiKey(_ key: String, for providerId: String) {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func setSecret(_ value: String, accountKey: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: providerId
+            kSecAttrAccount as String: accountKey
         ]
         if trimmed.isEmpty {
             SecItemDelete(baseQuery as CFDictionary)
-            objectWillChange.send()
             return
         }
         guard let data = trimmed.data(using: .utf8) else { return }
@@ -585,12 +856,6 @@ final class AiQuotaManager: ObservableObject {
             addQuery[kSecValueData as String] = data
             SecItemAdd(addQuery as CFDictionary, nil)
         }
-        // Automatically enable provider when user saves an API key
-        if let idx = providerConfigs.firstIndex(where: { $0.providerId == providerId }), !providerConfigs[idx].enabled {
-            providerConfigs[idx].enabled = true
-            saveConfigsToDisk()
-        }
-        objectWillChange.send()
     }
 
     // MARK: - Disk Persistence
@@ -599,7 +864,7 @@ final class AiQuotaManager: ObservableObject {
         AiQuotaProviderId.allCases.map { p in
             AiQuotaProviderConfig(
                 providerId: p.rawValue,
-                enabled: !p.requiresApiKey, // Auto-local providers enabled by default; API-key providers enabled when user adds key or toggles
+                enabled: !p.requiresApiKey,
                 region: "cn",
                 budgetReference: p.defaultBudgetReference
             )
@@ -615,7 +880,13 @@ final class AiQuotaManager: ObservableObject {
         let defaults = defaultConfigs()
         var merged = loaded.filter { AiQuotaProviderId(rawValue: $0.providerId) != nil }
         for def in defaults where !merged.contains(where: { $0.providerId == def.providerId }) {
-            merged.append(def)
+            // Place newly introduced gemini_web right after antigravity for natural grouping
+            if def.providerId == AiQuotaProviderId.geminiWeb.rawValue,
+               let agIdx = merged.firstIndex(where: { $0.providerId == AiQuotaProviderId.antigravity.rawValue }) {
+                merged.insert(def, at: agIdx + 1)
+            } else {
+                merged.append(def)
+            }
         }
         providerConfigs = merged
     }
@@ -627,6 +898,25 @@ final class AiQuotaManager: ObservableObject {
             try data.write(to: configFileURL, options: .atomic)
         } catch {
             NSLog("AiQuotaManager saveConfigs error: %@", error.localizedDescription)
+        }
+    }
+
+    private func loadAntigravityAccountsFromDisk() {
+        guard let data = try? Data(contentsOf: accountsFileURL),
+              let decoded = try? JSONDecoder().decode([AntigravityAccountRecord].self, from: data) else {
+            antigravityAccounts = []
+            return
+        }
+        antigravityAccounts = decoded
+    }
+
+    private func saveAntigravityAccountsToDisk() {
+        do {
+            try FileManager.default.createDirectory(at: accountsFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(antigravityAccounts)
+            try data.write(to: accountsFileURL, options: .atomic)
+        } catch {
+            NSLog("AiQuotaManager saveAntigravityAccounts error: %@", error.localizedDescription)
         }
     }
 
@@ -643,7 +933,7 @@ final class AiQuotaManager: ObservableObject {
 
     private func saveCacheToDisk() {
         let payload = AiQuotaBridgeResponse(
-            results: snapshots,
+            results: snapshots.map { stripCredentials($0) },
             fetchedEpoch: lastUpdated?.timeIntervalSince1970 ?? Date().timeIntervalSince1970
         )
         do {

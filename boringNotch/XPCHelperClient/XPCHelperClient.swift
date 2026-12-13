@@ -1193,6 +1193,32 @@ final class XPCHelperClient: NSObject {
             return nil
         }
     }
+
+    nonisolated func startAntigravityOAuthLogin() async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.startAntigravityOAuthLogin { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func importCodexBarAntigravityAccounts() async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.importCodexBarAntigravityAccounts { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension Notification.Name {

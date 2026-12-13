@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
@@ -11,7 +12,11 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Shapes;
+using Path = System.IO.Path;
 
 namespace BoringNotchWin.Services
 {
@@ -24,12 +29,16 @@ namespace BoringNotchWin.Services
     public sealed record AiQuotaProviderMeta(
         string ProviderId,
         string DisplayName,
+        string CardDisplayName,
         string CategoryLabel,
         bool RequiresApiKey,
+        bool SupportsOptionalCookie,
+        bool SupportsMultiAccount,
         bool SupportsRegion,
         bool IsBalanceBased,
         double DefaultBudgetReference,
         string BrandColorHex,
+        string IconResourceKey,
         string SetupHint);
 
     public sealed class AiQuotaProviderConfig
@@ -38,6 +47,13 @@ namespace BoringNotchWin.Services
         public bool Enabled { get; set; }
         public string Region { get; set; } = "cn";
         public double BudgetReference { get; set; } = 100.0;
+    }
+
+    public sealed class AntigravityAccountRecord
+    {
+        public string Id { get; set; } = "";
+        public string Email { get; set; } = "";
+        public string Label { get; set; } = "";
     }
 
     public sealed class AiQuotaWindowInfo
@@ -69,6 +85,8 @@ namespace BoringNotchWin.Services
     public sealed class AiQuotaSnapshotItem
     {
         public string ProviderId { get; set; } = "";
+        public string? AccountId { get; set; }
+        public string? AccountLabel { get; set; }
         public bool Available { get; set; }
         public bool IsBalanceBased { get; set; }
         public AiQuotaWindowInfo? Primary { get; set; }
@@ -79,6 +97,45 @@ namespace BoringNotchWin.Services
         public string? PlanLabel { get; set; }
         public string? StatusMessage { get; set; }
         public double UpdatedEpoch { get; set; }
+
+        public string SnapshotKey => !string.IsNullOrWhiteSpace(AccountId) ? $"{ProviderId}:{AccountId}" : ProviderId;
+
+        public string? ShortAccountTag
+        {
+            get
+            {
+                string lbl = (AccountLabel ?? "").Trim();
+                if (string.IsNullOrEmpty(lbl)) return null;
+                int at = lbl.IndexOf('@');
+                return at > 0 ? lbl[..at] : lbl;
+            }
+        }
+
+        public string CardTitle
+        {
+            get
+            {
+                if (string.Equals(ProviderId, "antigravity", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(ShortAccountTag))
+                {
+                    return ShortAccountTag!;
+                }
+                return AiQuotaService.GetMeta(ProviderId)?.CardDisplayName ?? ProviderId;
+            }
+        }
+
+        public string AlertDisplayName
+        {
+            get
+            {
+                if (string.Equals(ProviderId, "antigravity", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(ShortAccountTag))
+                {
+                    return $"Antigravity ({ShortAccountTag})";
+                }
+                return AiQuotaService.GetMeta(ProviderId)?.CardDisplayName ?? ProviderId;
+            }
+        }
 
         public double PrimaryRemainingPercent => Primary?.RemainingPercent ?? 0;
 
@@ -127,10 +184,20 @@ namespace BoringNotchWin.Services
         private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
         private static readonly object StateLock = new();
         private static readonly string ConfigPath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_config.json");
+        private static readonly string AccountsPath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_antigravity_accounts.json");
         private static readonly string CachePath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_cache.json");
         private static readonly string SecretsPath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_keys.dpapi.json");
 
         private static readonly HttpClient Http = new()
+        {
+            Timeout = TimeSpan.FromSeconds(10)
+        };
+
+        private static readonly HttpClient NoRedirectHttp = new(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false
+        })
         {
             Timeout = TimeSpan.FromSeconds(10)
         };
@@ -145,14 +212,15 @@ namespace BoringNotchWin.Services
 
         public static readonly AiQuotaProviderMeta[] ProviderCatalog =
         {
-            new("claude", "Claude", "本机自动探测", false, false, false, 100, "#FFF97316", "无需配置 · 自动读取 %USERPROFILE%\\.claude\\.credentials.json"),
-            new("codex", "Codex", "本机自动探测", false, false, false, 100, "#FF38BDF8", "无需配置 · 自动读取 %USERPROFILE%\\.codex\\auth.json"),
-            new("antigravity", "Antigravity", "本机自动探测", false, false, false, 100, "#FFA855F7", "无需配置 · 自动探测本机运行中的 Antigravity 服务"),
-            new("gemini", "Gemini CLI", "本机自动探测", false, false, false, 100, "#FF3B82F6", "无需配置 · 自动读取 %USERPROFILE%\\.gemini\\oauth_creds.json"),
-            new("deepseek", "DeepSeek", "国内主流模型", true, false, true, 100, "#FF4D6BFE", "填写 DeepSeek API Key，查询官方余额并按参考预算显示电量环"),
-            new("glm", "智谱 GLM", "国内主流模型", true, true, false, 100, "#FF2563EB", "填写智谱 Coding Plan / Z.ai API Key，查询 5 小时与工具额度"),
-            new("kimi", "Kimi", "国内主流模型", true, true, true, 100, "#FF06B6D4", "填写 Moonshot (Kimi) API Key，支持国内 .cn / 国际 .ai 节点"),
-            new("openrouter", "OpenRouter", "聚合网关", true, false, true, 20, "#FFD946EF", "填写 OpenRouter Management Key 或普通 Key，查询剩余美元额度")
+            new("claude", "Claude", "Claude", "本机自动探测", false, false, false, false, false, 100, "#FFF97316", "AiIconClaude", "无需配置 · 自动读取 %USERPROFILE%\\.claude\\.credentials.json"),
+            new("codex", "Codex", "Codex", "本机自动探测", false, false, false, false, false, 100, "#FF38BDF8", "AiIconCodex", "无需配置 · 自动读取 %USERPROFILE%\\.codex\\auth.json"),
+            new("antigravity", "Antigravity", "Antigravity", "本机自动探测", false, false, true, false, false, 100, "#FF60BA7E", "AiIconAntigravity", "仅监测 Gemini 模型配额（5小时 + 7天），支持本地服务与多账号 OAuth 凭据"),
+            new("gemini_web", "Gemini 网页端", "Gemini", "浏览器网页端", false, true, false, false, false, 100, "#FF4285F4", "AiIconGemini", "在浏览器登录 gemini.google.com/usage 后粘贴 Cookie，即可检测 5小时 + 7天网页端额度"),
+            new("gemini", "Gemini CLI", "Gemini CLI", "本机自动探测", false, false, false, false, false, 100, "#FF599EFA", "AiIconGemini", "无需配置 · 自动读取 %USERPROFILE%\\.gemini\\oauth_creds.json"),
+            new("deepseek", "DeepSeek", "DeepSeek", "国内主流模型", true, false, false, false, true, 100, "#FF4D6BFE", "AiIconDeepSeek", "填写 DeepSeek API Key，查询官方余额并按参考预算显示电量环"),
+            new("glm", "智谱 GLM", "智谱 GLM", "国内主流模型", true, false, false, true, false, 100, "#FF2563EB", "AiIconGlm", "填写智谱 Coding Plan / Z.ai API Key，查询 5 小时与工具额度"),
+            new("kimi", "Kimi", "Kimi", "国内主流模型", true, false, false, true, true, 100, "#FF06B6D4", "AiIconKimi", "填写 Moonshot (Kimi) API Key，支持国内 .cn / 国际 .ai 节点"),
+            new("openrouter", "OpenRouter", "OpenRouter", "聚合网关", true, false, false, false, true, 20, "#FFD946EF", "AiIconOpenRouterArrows", "填写 OpenRouter Management Key 或普通 Key，查询剩余美元额度")
         };
 
         private static readonly Dictionary<string, AiQuotaProviderMeta> CatalogById =
@@ -164,6 +232,7 @@ namespace BoringNotchWin.Services
         public event Action<AiLowQuotaAlert>? LowQuotaAlertTriggered;
 
         private readonly List<AiQuotaProviderConfig> _configs = new();
+        private readonly List<AntigravityAccountRecord> _antigravityAccounts = new();
         private readonly List<AiQuotaSnapshotItem> _snapshots = new();
         private readonly Dictionary<string, string> _encryptedKeys = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTimeOffset> _lastAlertUtc = new(StringComparer.OrdinalIgnoreCase);
@@ -177,6 +246,7 @@ namespace BoringNotchWin.Services
         private AiQuotaService()
         {
             LoadConfigsFromDisk();
+            LoadAntigravityAccountsFromDisk();
             LoadSecretsFromDisk();
             LoadCacheFromDisk();
 
@@ -231,6 +301,64 @@ namespace BoringNotchWin.Services
             return Color.FromRgb(56, 189, 248);
         }
 
+        /// <summary>Builds a crisp CodexBar-style vector brand icon FrameworkElement for WPF.</summary>
+        public static FrameworkElement BuildProviderIconElement(string providerId, Color color, double size = 13)
+        {
+            var brush = new SolidColorBrush(color);
+            if (string.Equals(providerId, "openrouter", StringComparison.OrdinalIgnoreCase))
+            {
+                var canvas = new Canvas { Width = 512, Height = 512 };
+                if (Application.Current?.TryFindResource("AiIconOpenRouterCurves") is Geometry curves)
+                {
+                    canvas.Children.Add(new System.Windows.Shapes.Path
+                    {
+                        Data = curves,
+                        Stroke = brush,
+                        StrokeThickness = 90,
+                        Fill = Brushes.Transparent
+                    });
+                }
+                if (Application.Current?.TryFindResource("AiIconOpenRouterArrows") is Geometry arrows)
+                {
+                    canvas.Children.Add(new System.Windows.Shapes.Path
+                    {
+                        Data = arrows,
+                        Fill = brush
+                    });
+                }
+                return new Viewbox
+                {
+                    Width = size,
+                    Height = size,
+                    Stretch = Stretch.Uniform,
+                    Child = canvas,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+            }
+
+            string resKey = GetMeta(providerId)?.IconResourceKey ?? "IconGauge";
+            if (Application.Current?.TryFindResource(resKey) is Geometry geo)
+            {
+                return new System.Windows.Shapes.Path
+                {
+                    Data = geo,
+                    Fill = brush,
+                    Stretch = Stretch.Uniform,
+                    Width = size,
+                    Height = size,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+            }
+
+            return new Ellipse
+            {
+                Width = Math.Max(6, size * 0.55),
+                Height = Math.Max(6, size * 0.55),
+                Fill = brush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
         public List<AiQuotaProviderConfig> GetConfigsSnapshot()
         {
             lock (StateLock)
@@ -245,6 +373,19 @@ namespace BoringNotchWin.Services
             }
         }
 
+        public List<AntigravityAccountRecord> GetAntigravityAccountsSnapshot()
+        {
+            lock (StateLock)
+            {
+                return _antigravityAccounts.Select(a => new AntigravityAccountRecord
+                {
+                    Id = a.Id,
+                    Email = a.Email,
+                    Label = a.Label
+                }).ToList();
+            }
+        }
+
         public List<AiQuotaSnapshotItem> GetVisibleSnapshots()
         {
             if (!IsEnabled) return new List<AiQuotaSnapshotItem>();
@@ -254,15 +395,17 @@ namespace BoringNotchWin.Services
                 foreach (var cfg in _configs)
                 {
                     if (!cfg.Enabled) continue;
-                    var snap = _snapshots.FirstOrDefault(s => string.Equals(s.ProviderId, cfg.ProviderId, StringComparison.OrdinalIgnoreCase));
-                    if (snap == null) continue;
-                    if (snap.Available)
+                    var matches = _snapshots.Where(s => string.Equals(s.ProviderId, cfg.ProviderId, StringComparison.OrdinalIgnoreCase));
+                    foreach (var snap in matches)
                     {
-                        list.Add(snap);
-                    }
-                    else if (GetMeta(cfg.ProviderId)?.RequiresApiKey == true && !string.IsNullOrWhiteSpace(GetApiKeyLocked(cfg.ProviderId)))
-                    {
-                        list.Add(snap);
+                        if (snap.Available)
+                        {
+                            list.Add(snap);
+                        }
+                        else if (GetMeta(cfg.ProviderId)?.RequiresApiKey == true && !string.IsNullOrWhiteSpace(GetSecretLocked(cfg.ProviderId)))
+                        {
+                            list.Add(snap);
+                        }
                     }
                 }
                 return list;
@@ -351,7 +494,8 @@ namespace BoringNotchWin.Services
                 }
 
                 var tasks = enabled.Select(cfg => FetchSingleSafeAsync(cfg)).ToArray();
-                var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+                var batchResults = await Task.WhenAll(tasks).ConfigureAwait(false);
+                var results = batchResults.SelectMany(x => x).ToList();
 
                 List<AiQuotaSnapshotItem> merged = new();
                 lock (StateLock)
@@ -366,7 +510,7 @@ namespace BoringNotchWin.Services
                         else
                         {
                             var prev = _snapshots.FirstOrDefault(x =>
-                                string.Equals(x.ProviderId, fresh.ProviderId, StringComparison.OrdinalIgnoreCase) && x.Available);
+                                string.Equals(x.SnapshotKey, fresh.SnapshotKey, StringComparison.OrdinalIgnoreCase) && x.Available);
                             if (prev != null && nowEpoch - prev.UpdatedEpoch < 3600 && fresh.StatusMessage == "网络不可达")
                                 merged.Add(prev);
                             else
@@ -398,21 +542,27 @@ namespace BoringNotchWin.Services
             }
             if (cfg == null) return (false, "未找到该提供商");
 
-            var item = await FetchSingleSafeAsync(cfg).ConfigureAwait(false);
+            var items = await FetchSingleSafeAsync(cfg).ConfigureAwait(false);
             lock (StateLock)
             {
-                int idx = _snapshots.FindIndex(x => string.Equals(x.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
-                if (idx >= 0) _snapshots[idx] = item;
-                else _snapshots.Add(item);
+                _snapshots.RemoveAll(x => string.Equals(x.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
+                _snapshots.AddRange(items);
+                _lastUpdatedUtc = DateTimeOffset.UtcNow;
                 SaveCacheToDiskLocked();
             }
             RaiseStateChanged();
 
-            if (item.Available)
+            var okItems = items.Where(x => x.Available).ToList();
+            if (okItems.Count > 1)
             {
-                return (true, $"连接成功 · 剩余 {item.FormatCenterText(showRemaining: true)}");
+                string summary = string.Join(" / ", okItems.Select(x => $"{x.CardTitle} {x.FormatCenterText(true)}"));
+                return (true, $"连接成功 · {summary}");
             }
-            return (false, item.StatusMessage ?? "暂无数据");
+            if (okItems.Count == 1)
+            {
+                return (true, $"连接成功 · 剩余 {okItems[0].FormatCenterText(showRemaining: true)}");
+            }
+            return (false, items.FirstOrDefault()?.StatusMessage ?? "暂无数据");
         }
 
         private void EvaluateLowQuotaAlerts(List<AiQuotaSnapshotItem> items)
@@ -430,25 +580,92 @@ namespace BoringNotchWin.Services
                 {
                     lock (StateLock)
                     {
-                        if (_lastAlertUtc.TryGetValue(item.ProviderId, out var prev) && (now - prev).TotalMinutes < 30)
+                        if (_lastAlertUtc.TryGetValue(item.SnapshotKey, out var prev) && (now - prev).TotalMinutes < 30)
                             continue;
-                        _lastAlertUtc[item.ProviderId] = now;
+                        _lastAlertUtc[item.SnapshotKey] = now;
                     }
+                    var tighter = (item.Secondary != null && item.Secondary.RemainingPercent < item.PrimaryRemainingPercent)
+                        ? item.Secondary
+                        : item.Primary;
                     var alert = new AiLowQuotaAlert
                     {
                         ProviderId = item.ProviderId,
-                        ProviderName = GetMeta(item.ProviderId)?.DisplayName ?? item.ProviderId,
+                        ProviderName = item.AlertDisplayName,
                         RemainingPercent = (int)Math.Round(rem),
-                        ResetHint = item.Primary?.FormatResetCountdown() ?? ""
+                        ResetHint = tighter?.FormatResetCountdown() ?? ""
                     };
                     try { LowQuotaAlertTriggered?.Invoke(alert); } catch { }
                     break;
                 }
                 else if (rem > threshold + 10)
                 {
-                    lock (StateLock) { _lastAlertUtc.Remove(item.ProviderId); }
+                    lock (StateLock) { _lastAlertUtc.Remove(item.SnapshotKey); }
                 }
             }
+        }
+
+        // MARK: - Antigravity Multi-Account Management (DPAPI Encrypted)
+
+        public (bool Ok, string Message) AddAntigravityAccountFromJson(string rawJson)
+        {
+            string trimmed = (rawJson ?? "").Trim();
+            if (string.IsNullOrEmpty(trimmed)) return (false, "请粘贴 Antigravity OAuth JSON 凭据");
+
+            try
+            {
+                if (!trimmed.StartsWith("{"))
+                {
+                    trimmed = Encoding.UTF8.GetString(Convert.FromBase64String(trimmed));
+                }
+                using var doc = JsonDocument.Parse(trimmed);
+                var root = doc.RootElement;
+                string refresh = TryReadString(root, "refresh_token") ?? TryReadString(root, "refreshToken") ?? "";
+                if (string.IsNullOrWhiteSpace(refresh))
+                    return (false, "JSON 中缺少 refresh_token");
+
+                string email = TryReadString(root, "email")
+                    ?? ExtractEmailFromJwt(TryReadString(root, "id_token") ?? TryReadString(root, "idToken"))
+                    ?? $"Account-{DateTimeOffset.UtcNow.ToUnixTimeSeconds() % 10000}";
+
+                lock (StateLock)
+                {
+                    var existing = _antigravityAccounts.FirstOrDefault(a => string.Equals(a.Email, email, StringComparison.OrdinalIgnoreCase));
+                    string id;
+                    if (existing != null)
+                    {
+                        id = existing.Id;
+                    }
+                    else
+                    {
+                        id = Guid.NewGuid().ToString("N");
+                        _antigravityAccounts.Add(new AntigravityAccountRecord { Id = id, Email = email, Label = email });
+                        SaveAntigravityAccountsToDiskLocked();
+                    }
+                    _encryptedKeys[$"antigravity_acct_{id}"] = ProtectDpapi(trimmed);
+                    SaveSecretsToDiskLocked();
+                }
+                RaiseStateChanged();
+                return (true, $"已保存账号 {email}");
+            }
+            catch
+            {
+                return (false, "凭据 JSON 格式无效");
+            }
+        }
+
+        public void RemoveAntigravityAccount(string accountId)
+        {
+            lock (StateLock)
+            {
+                _antigravityAccounts.RemoveAll(a => string.Equals(a.Id, accountId, StringComparison.OrdinalIgnoreCase));
+                _encryptedKeys.Remove($"antigravity_acct_{accountId}");
+                _snapshots.RemoveAll(s => string.Equals(s.ProviderId, "antigravity", StringComparison.OrdinalIgnoreCase) &&
+                                          string.Equals(s.AccountId, accountId, StringComparison.OrdinalIgnoreCase));
+                SaveAntigravityAccountsToDiskLocked();
+                SaveSecretsToDiskLocked();
+                SaveCacheToDiskLocked();
+            }
+            RaiseStateChanged();
         }
 
         // MARK: - Config & DPAPI Key Management
@@ -506,7 +723,7 @@ namespace BoringNotchWin.Services
 
         public string GetApiKey(string providerId)
         {
-            lock (StateLock) return GetApiKeyLocked(providerId);
+            lock (StateLock) return GetSecretLocked(providerId);
         }
 
         public void SetApiKey(string providerId, string rawKey)
@@ -533,42 +750,48 @@ namespace BoringNotchWin.Services
             RaiseStateChanged();
         }
 
-        private string GetApiKeyLocked(string providerId)
+        private string GetSecretLocked(string key)
         {
-            if (!_encryptedKeys.TryGetValue(providerId, out var blob) || string.IsNullOrWhiteSpace(blob))
+            if (!_encryptedKeys.TryGetValue(key, out var blob) || string.IsNullOrWhiteSpace(blob))
                 return "";
             return UnprotectDpapi(blob);
         }
 
-        // MARK: - Provider Fetchers (8 Native Providers)
+        // MARK: - Provider Fetchers (9 Native Providers + Multi-Account Antigravity)
 
-        private async Task<AiQuotaSnapshotItem> FetchSingleSafeAsync(AiQuotaProviderConfig cfg)
+        private async Task<List<AiQuotaSnapshotItem>> FetchSingleSafeAsync(AiQuotaProviderConfig cfg)
         {
             string key = GetApiKey(cfg.ProviderId);
             try
             {
                 return cfg.ProviderId.ToLowerInvariant() switch
                 {
-                    "claude" => await FetchClaudeAsync().ConfigureAwait(false),
-                    "codex" => await FetchCodexAsync().ConfigureAwait(false),
-                    "antigravity" => await FetchAntigravityAsync().ConfigureAwait(false),
-                    "gemini" => await FetchGeminiCliAsync().ConfigureAwait(false),
-                    "deepseek" => await FetchDeepSeekAsync(key, cfg.BudgetReference).ConfigureAwait(false),
-                    "glm" => await FetchGlmAsync(key, cfg.Region).ConfigureAwait(false),
-                    "kimi" => await FetchKimiAsync(key, cfg.Region, cfg.BudgetReference).ConfigureAwait(false),
-                    "openrouter" => await FetchOpenRouterAsync(key, cfg.BudgetReference).ConfigureAwait(false),
-                    _ => Unavailable(cfg.ProviderId, false, "暂不支持")
+                    "claude" => new List<AiQuotaSnapshotItem> { await FetchClaudeAsync().ConfigureAwait(false) },
+                    "codex" => new List<AiQuotaSnapshotItem> { await FetchCodexAsync().ConfigureAwait(false) },
+                    "antigravity" => await FetchAntigravityAllAsync().ConfigureAwait(false),
+                    "gemini_web" => new List<AiQuotaSnapshotItem> { await FetchGeminiWebAsync(key).ConfigureAwait(false) },
+                    "gemini" => new List<AiQuotaSnapshotItem> { await FetchGeminiCliAsync().ConfigureAwait(false) },
+                    "deepseek" => new List<AiQuotaSnapshotItem> { await FetchDeepSeekAsync(key, cfg.BudgetReference).ConfigureAwait(false) },
+                    "glm" => new List<AiQuotaSnapshotItem> { await FetchGlmAsync(key, cfg.Region).ConfigureAwait(false) },
+                    "kimi" => new List<AiQuotaSnapshotItem> { await FetchKimiAsync(key, cfg.Region, cfg.BudgetReference).ConfigureAwait(false) },
+                    "openrouter" => new List<AiQuotaSnapshotItem> { await FetchOpenRouterAsync(key, cfg.BudgetReference).ConfigureAwait(false) },
+                    _ => new List<AiQuotaSnapshotItem> { Unavailable(cfg.ProviderId, false, "暂不支持") }
                 };
             }
             catch
             {
-                return Unavailable(cfg.ProviderId, GetMeta(cfg.ProviderId)?.IsBalanceBased ?? false, "网络不可达");
+                return new List<AiQuotaSnapshotItem>
+                {
+                    Unavailable(cfg.ProviderId, GetMeta(cfg.ProviderId)?.IsBalanceBased ?? false, "网络不可达")
+                };
             }
         }
 
-        private static AiQuotaSnapshotItem Unavailable(string id, bool isBalance, string message) => new()
+        private static AiQuotaSnapshotItem Unavailable(string id, bool isBalance, string message, string? accountId = null, string? accountLabel = null) => new()
         {
             ProviderId = id,
+            AccountId = accountId,
+            AccountLabel = accountLabel,
             Available = false,
             IsBalanceBased = isBalance,
             StatusMessage = message,
@@ -639,10 +862,8 @@ namespace BoringNotchWin.Services
                 using var doc = JsonDocument.Parse(File.ReadAllText(path));
                 if (doc.RootElement.TryGetProperty("tokens", out var tokens) && tokens.ValueKind == JsonValueKind.Object)
                 {
-                    if (tokens.TryGetProperty("access_token", out var t1)) token = t1.GetString();
-                    else if (tokens.TryGetProperty("accessToken", out var t2)) token = t2.GetString();
-                    if (tokens.TryGetProperty("account_id", out var a1)) accountId = a1.GetString();
-                    else if (tokens.TryGetProperty("accountId", out var a2)) accountId = a2.GetString();
+                    token = TryReadString(tokens, "access_token") ?? TryReadString(tokens, "accessToken");
+                    accountId = TryReadString(tokens, "account_id") ?? TryReadString(tokens, "accountId");
                 }
             }
             catch { }
@@ -696,7 +917,213 @@ namespace BoringNotchWin.Services
             };
         }
 
-        private async Task<AiQuotaSnapshotItem> FetchAntigravityAsync()
+        // MARK: - Antigravity (Gemini Models ONLY · Multi-Account OAuth + Local Daemon)
+
+        private static (AiQuotaWindowInfo Primary, AiQuotaWindowInfo? Secondary)? ParseAntigravityGeminiSummary(JsonElement groups)
+        {
+            if (groups.ValueKind != JsonValueKind.Array) return null;
+            AiQuotaWindowInfo? fiveHour = null;
+            AiQuotaWindowInfo? weekly = null;
+
+            foreach (var g in groups.EnumerateArray())
+            {
+                string gName = (TryReadString(g, "displayName") ?? TryReadString(g, "name") ?? "").ToLowerInvariant();
+                if (gName.Contains("claude") || gName.Contains("gpt") || gName.Contains("3p")) continue;
+                if (!g.TryGetProperty("buckets", out var bs) || bs.ValueKind != JsonValueKind.Array) continue;
+                bool isGeminiGroup = gName.Contains("gemini");
+
+                foreach (var b in bs.EnumerateArray())
+                {
+                    string bid = (TryReadString(b, "bucketId") ?? TryReadString(b, "bucket_id") ?? TryReadString(b, "id") ?? "").ToLowerInvariant();
+                    if (bid.StartsWith("3p") || bid.Contains("claude") || bid.Contains("gpt")) continue;
+                    if (!isGeminiGroup && !bid.StartsWith("gemini")) continue;
+
+                    string winStr = (TryReadString(b, "window") ?? "").ToLowerInvariant();
+                    string? resetStr = TryReadString(b, "resetTime") ?? TryReadString(b, "reset_time");
+                    double? resetEpoch = ParseIsoEpoch(resetStr);
+                    double frac;
+                    if (TryReadDouble(b, "remainingFraction", out double f1)) frac = f1;
+                    else if (TryReadDouble(b, "remaining_fraction", out double f2)) frac = f2;
+                    else frac = (resetEpoch.HasValue && resetEpoch.Value > 0) ? 0.0 : 1.0;
+
+                    double pct = Math.Clamp(frac * 100.0, 0, 100);
+                    if (winStr == "5h" || bid.Contains("5h") || bid.Contains("session"))
+                        fiveHour = new AiQuotaWindowInfo { Label = "5小时", RemainingPercent = pct, ResetEpoch = resetEpoch };
+                    else if (winStr == "weekly" || bid.Contains("week"))
+                        weekly = new AiQuotaWindowInfo { Label = "7天", RemainingPercent = pct, ResetEpoch = resetEpoch };
+                    else if (fiveHour == null)
+                        fiveHour = new AiQuotaWindowInfo { Label = "Gemini", RemainingPercent = pct, ResetEpoch = resetEpoch };
+                    else if (weekly == null)
+                        weekly = new AiQuotaWindowInfo { Label = "备用", RemainingPercent = pct, ResetEpoch = resetEpoch };
+                }
+            }
+
+            if (fiveHour == null && weekly == null) return null;
+            return (fiveHour ?? weekly!, fiveHour != null ? weekly : null);
+        }
+
+        private async Task<List<AiQuotaSnapshotItem>> FetchAntigravityAllAsync()
+        {
+            var accounts = GetAntigravityAccountsSnapshot();
+            if (accounts.Count == 0)
+            {
+                return new List<AiQuotaSnapshotItem> { await FetchAntigravityLocalAsync().ConfigureAwait(false) };
+            }
+
+            var tasks = accounts.Select(FetchAntigravityOAuthAccountAsync).ToArray();
+            var list = (await Task.WhenAll(tasks).ConfigureAwait(false)).ToList();
+
+            var localSnap = await FetchAntigravityLocalAsync().ConfigureAwait(false);
+            if (localSnap.Available)
+            {
+                string localEmail = (localSnap.AccountLabel ?? "").Trim().ToLowerInvariant();
+                if (!string.IsNullOrEmpty(localEmail))
+                {
+                    int failedIdx = list.FindIndex(x => !x.Available && string.Equals(x.AccountLabel, localEmail, StringComparison.OrdinalIgnoreCase));
+                    if (failedIdx >= 0)
+                    {
+                        localSnap.AccountId = list[failedIdx].AccountId;
+                        list[failedIdx] = localSnap;
+                    }
+                    else if (!list.Any(x => string.Equals(x.AccountLabel, localEmail, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        list.Add(localSnap);
+                    }
+                }
+            }
+            return list;
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchAntigravityOAuthAccountAsync(AntigravityAccountRecord acct)
+        {
+            string credRaw;
+            lock (StateLock) credRaw = GetSecretLocked($"antigravity_acct_{acct.Id}");
+            if (string.IsNullOrWhiteSpace(credRaw))
+                return Unavailable("antigravity", false, "凭据缺失", acct.Id, acct.Email);
+
+            Dictionary<string, JsonElement>? dict;
+            try
+            {
+                dict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(credRaw);
+            }
+            catch
+            {
+                return Unavailable("antigravity", false, "凭据损坏", acct.Id, acct.Email);
+            }
+            if (dict == null) return Unavailable("antigravity", false, "凭据损坏", acct.Id, acct.Email);
+
+            string accessToken = GetDictStr(dict, "access_token") ?? GetDictStr(dict, "accessToken") ?? "";
+            string refreshToken = GetDictStr(dict, "refresh_token") ?? GetDictStr(dict, "refreshToken") ?? "";
+            string clientId = GetDictStr(dict, "client_id") ?? GetDictStr(dict, "clientId") ?? "";
+            string clientSecret = GetDictStr(dict, "client_secret") ?? GetDictStr(dict, "clientSecret") ?? "";
+            string projectId = GetDictStr(dict, "project_id") ?? GetDictStr(dict, "projectId") ?? "";
+            double expiryMs = GetDictDouble(dict, "expiry_date") ?? GetDictDouble(dict, "expiresAt") ?? 0;
+
+            double nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (string.IsNullOrWhiteSpace(accessToken) || (expiryMs > 0 && expiryMs - nowMs <= 120_000))
+            {
+                string? refreshed = await RefreshGoogleAccessTokenAsync(clientId, clientSecret, refreshToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(refreshed))
+                {
+                    accessToken = refreshed!;
+                }
+                else if (string.IsNullOrWhiteSpace(accessToken))
+                {
+                    return Unavailable("antigravity", false, "登录已过期，请重新导入账号", acct.Id, acct.Email);
+                }
+            }
+
+            const string ua = "antigravity/hub/2.40.0 windows/amd64";
+            if (string.IsNullOrWhiteSpace(projectId))
+            {
+                try
+                {
+                    using var lcReq = new HttpRequestMessage(HttpMethod.Post, "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")
+                    {
+                        Content = new StringContent("{\"metadata\":{\"ideType\":\"ANTIGRAVITY\",\"platform\":\"PLATFORM_UNSPECIFIED\",\"pluginType\":\"GEMINI\"}}", Encoding.UTF8, "application/json")
+                    };
+                    lcReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+                    lcReq.Headers.TryAddWithoutValidation("User-Agent", ua);
+                    using var lcResp = await Http.SendAsync(lcReq).ConfigureAwait(false);
+                    if (lcResp.IsSuccessStatusCode)
+                    {
+                        using var lcDoc = JsonDocument.Parse(await lcResp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                        if (lcDoc.RootElement.TryGetProperty("cloudaicompanionProject", out var pEl))
+                        {
+                            if (pEl.ValueKind == JsonValueKind.String) projectId = pEl.GetString() ?? "";
+                            else if (pEl.ValueKind == JsonValueKind.Object)
+                                projectId = TryReadString(pEl, "id") ?? TryReadString(pEl, "projectId") ?? "";
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            string payload = string.IsNullOrWhiteSpace(projectId) ? "{}" : JsonSerializer.Serialize(new { project = projectId });
+            using var req = new HttpRequestMessage(HttpMethod.Post, "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            req.Headers.TryAddWithoutValidation("User-Agent", ua);
+            using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+            if ((int)resp.StatusCode is 401 or 403)
+                return Unavailable("antigravity", false, "授权失效，请重新导入", acct.Id, acct.Email);
+
+            if (resp.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                JsonElement groupsEl = default;
+                bool hasGroups = doc.RootElement.TryGetProperty("groups", out groupsEl) ||
+                    (doc.RootElement.TryGetProperty("response", out var rEl) && rEl.TryGetProperty("groups", out groupsEl));
+                if (hasGroups)
+                {
+                    var parsed = ParseAntigravityGeminiSummary(groupsEl);
+                    if (parsed.HasValue)
+                    {
+                        return new AiQuotaSnapshotItem
+                        {
+                            ProviderId = "antigravity",
+                            AccountId = acct.Id,
+                            AccountLabel = acct.Email,
+                            Available = true,
+                            Primary = parsed.Value.Primary,
+                            Secondary = parsed.Value.Secondary,
+                            PlanLabel = "Gemini",
+                            UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                        };
+                    }
+                }
+            }
+
+            return Unavailable("antigravity", false, "未能获取 Gemini 配额", acct.Id, acct.Email);
+        }
+
+        private static async Task<string?> RefreshGoogleAccessTokenAsync(string clientId, string clientSecret, string refreshToken)
+        {
+            if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret) || string.IsNullOrWhiteSpace(refreshToken))
+                return null;
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, "https://oauth2.googleapis.com/token")
+                {
+                    Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                    {
+                        ["client_id"] = clientId,
+                        ["client_secret"] = clientSecret,
+                        ["refresh_token"] = refreshToken,
+                        ["grant_type"] = "refresh_token"
+                    })
+                };
+                using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) return null;
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                return TryReadString(doc.RootElement, "access_token");
+            }
+            catch { return null; }
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchAntigravityLocalAsync()
         {
             string daemonDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity", "daemon");
             if (!Directory.Exists(daemonDir)) return Unavailable("antigravity", false, "需打开 Antigravity 应用");
@@ -725,7 +1152,8 @@ namespace BoringNotchWin.Services
                 {
                     try
                     {
-                        string url = $"{(tls ? "https" : "http")}://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
+                        string baseScheme = tls ? "https" : "http";
+                        string url = $"{baseScheme}://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
                         using var req = new HttpRequestMessage(HttpMethod.Post, url)
                         {
                             Version = new Version(2, 0),
@@ -738,40 +1166,43 @@ namespace BoringNotchWin.Services
                         if (!resp.IsSuccessStatusCode) continue;
 
                         using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
-                        var buckets = new List<(double Pct, double? Reset)>();
-                        if (body.RootElement.TryGetProperty("response", out var rEl) &&
-                            rEl.TryGetProperty("groups", out var groups) && groups.ValueKind == JsonValueKind.Array)
+                        if (!body.RootElement.TryGetProperty("response", out var rEl) ||
+                            !rEl.TryGetProperty("groups", out var groups)) continue;
+
+                        var parsed = ParseAntigravityGeminiSummary(groups);
+                        if (!parsed.HasValue) continue;
+
+                        // Best-effort GetUserStatus for email
+                        string? email = null;
+                        try
                         {
-                            foreach (var g in groups.EnumerateArray())
+                            using var sReq = new HttpRequestMessage(HttpMethod.Post, $"{baseScheme}://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/GetUserStatus")
                             {
-                                if (!g.TryGetProperty("buckets", out var bs) || bs.ValueKind != JsonValueKind.Array) continue;
-                                foreach (var b in bs.EnumerateArray())
-                                {
-                                    string? resetStr = b.TryGetProperty("resetTime", out var rt1) ? rt1.GetString()
-                                        : (b.TryGetProperty("reset_time", out var rt2) ? rt2.GetString() : null);
-                                    double? resetEpoch = ParseIsoEpoch(resetStr);
-                                    double frac;
-                                    if (TryReadDouble(b, "remainingFraction", out double f1)) frac = f1;
-                                    else if (TryReadDouble(b, "remaining_fraction", out double f2)) frac = f2;
-                                    else frac = (resetEpoch.HasValue && resetEpoch.Value > 0) ? 0.0 : 1.0;
-                                    buckets.Add((Math.Clamp(frac * 100.0, 0, 100), resetEpoch));
-                                }
+                                Version = new Version(2, 0),
+                                VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+                                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+                            };
+                            sReq.Headers.TryAddWithoutValidation("Connect-Protocol-Version", "1");
+                            sReq.Headers.TryAddWithoutValidation("X-Codeium-Csrf-Token", csrf);
+                            using var sResp = await LocalInsecureHttp.SendAsync(sReq).ConfigureAwait(false);
+                            if (sResp.IsSuccessStatusCode)
+                            {
+                                using var sDoc = JsonDocument.Parse(await sResp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                                if (sDoc.RootElement.TryGetProperty("userStatus", out var us))
+                                    email = TryReadString(us, "email");
                             }
                         }
+                        catch { }
 
-                        if (buckets.Count == 0) continue;
-                        buckets.Sort((a, b) => a.Pct.CompareTo(b.Pct));
-                        var primary = new AiQuotaWindowInfo { Label = "当前池", RemainingPercent = buckets[0].Pct, ResetEpoch = buckets[0].Reset };
-                        var secondary = buckets.Count > 1
-                            ? new AiQuotaWindowInfo { Label = "备用池", RemainingPercent = buckets[^1].Pct, ResetEpoch = buckets[^1].Reset }
-                            : null;
                         return new AiQuotaSnapshotItem
                         {
                             ProviderId = "antigravity",
+                            AccountId = !string.IsNullOrWhiteSpace(email) ? $"local:{email!.ToLowerInvariant()}" : "local",
+                            AccountLabel = email,
                             Available = true,
-                            Primary = primary,
-                            Secondary = secondary,
-                            PlanLabel = "本地服务",
+                            Primary = parsed.Value.Primary,
+                            Secondary = parsed.Value.Secondary,
+                            PlanLabel = "Gemini",
                             UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                         };
                     }
@@ -780,6 +1211,126 @@ namespace BoringNotchWin.Services
             }
 
             return Unavailable("antigravity", false, "本地服务未响应");
+        }
+
+        // MARK: - Gemini Web App (gemini.google.com/usage)
+
+        private async Task<AiQuotaSnapshotItem> FetchGeminiWebAsync(string manualCookie)
+        {
+            string cookie = (manualCookie ?? "").Trim();
+            if (cookie.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase))
+                cookie = cookie[7..].Trim();
+            if (string.IsNullOrWhiteSpace(cookie))
+                return Unavailable("gemini_web", false, "请在设置粘贴 gemini.google.com 的 Cookie");
+
+            const string signature = "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=";
+            const string variables = "{\"g1Request\":{\"entrypoints\":[\"GEMINI_USAGE_SETTINGS_UPGRADE_BANNER\"]},\"workspaceRequest\":{\"recommendationsForSurfaceRequests\":[]},\"includeUsageLimits\":true}";
+            string sigEnc = Uri.EscapeDataString(signature);
+            string varEnc = Uri.EscapeDataString(variables);
+
+            foreach (string prefix in new[] { "", "/u/1", "/u/2", "/u/3" })
+            {
+                string url = $"https://gemini.google.com{prefix}/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature={sigEnc}&variables={varEnc}";
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("Cookie", cookie);
+                req.Headers.TryAddWithoutValidation("Referer", "https://gemini.google.com/usage");
+                req.Headers.TryAddWithoutValidation("Origin", "https://gemini.google.com");
+                req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
+
+                using var resp = await NoRedirectHttp.SendAsync(req).ConfigureAwait(false);
+                int code = (int)resp.StatusCode;
+                if (code is >= 300 and <= 399)
+                {
+                    string loc = (resp.Headers.Location?.ToString() ?? "").ToLowerInvariant();
+                    if (loc.Contains("google.com/sorry"))
+                        return Unavailable("gemini_web", false, "需在浏览器打开 gemini.google.com/usage 验证");
+                    if (loc.Contains("accounts.google.com"))
+                        break;
+                }
+                if (code is 401 or 403) break;
+                if (code == 429) return Unavailable("gemini_web", false, "请求频繁，稍后重试");
+                if (code != 200) continue;
+
+                string text = (await resp.Content.ReadAsStringAsync().ConfigureAwait(false)).Trim();
+                if (text.StartsWith("<")) break;
+                if (text.StartsWith(")]}'")) text = text[4..].TrimStart();
+
+                try
+                {
+                    using var doc = JsonDocument.Parse(text);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Array) continue;
+
+                    JsonElement? usageEl = null;
+                    bool sawNullViewer = false;
+                    foreach (var entry in doc.RootElement.EnumerateArray())
+                    {
+                        if (!entry.TryGetProperty("data", out var dataEl) || dataEl.ValueKind != JsonValueKind.Object) continue;
+                        if (!dataEl.TryGetProperty("viewer", out var viewerEl)) continue;
+                        if (viewerEl.ValueKind == JsonValueKind.Null) { sawNullViewer = true; continue; }
+                        if (viewerEl.ValueKind != JsonValueKind.Object) continue;
+
+                        if (viewerEl.TryGetProperty("if_can_see_usage_limits", out var limEl) &&
+                            limEl.ValueKind == JsonValueKind.Object &&
+                            limEl.TryGetProperty("rpcs", out var rpcs1) &&
+                            rpcs1.TryGetProperty("getUsageInfo", out var info1) &&
+                            info1.ValueKind == JsonValueKind.Object)
+                        {
+                            usageEl = info1;
+                            break;
+                        }
+                        if (viewerEl.TryGetProperty("rpcs", out var rpcs2) &&
+                            rpcs2.TryGetProperty("getUsageInfo", out var info2) &&
+                            info2.ValueKind == JsonValueKind.Object)
+                        {
+                            usageEl = info2;
+                            break;
+                        }
+                    }
+
+                    if (usageEl.HasValue &&
+                        usageEl.Value.TryGetProperty("pools", out var poolsEl) &&
+                        poolsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        AiQuotaWindowInfo? five = null;
+                        AiQuotaWindowInfo? weekly = null;
+
+                        foreach (var pool in poolsEl.EnumerateArray())
+                        {
+                            string pType = TryReadString(pool, "poolType") ?? "";
+                            if (!TryReadDouble(pool, "percentageUsed", out double usedFrac) || usedFrac < 0) continue;
+                            double remPct = Math.Clamp((1.0 - usedFrac) * 100.0, 0, 100);
+                            double? resetEpoch = null;
+                            if (pool.TryGetProperty("gxu", out var gxuEl) && gxuEl.ValueKind == JsonValueKind.Object)
+                                resetEpoch = ParseIsoEpoch(TryReadString(gxuEl, "windowRefreshesAt"));
+
+                            if (pType == "GXU_FIVE_HOURLY")
+                                five = new AiQuotaWindowInfo { Label = "5小时", RemainingPercent = remPct, ResetEpoch = resetEpoch };
+                            else if (pType == "GXU_WEEKLY")
+                                weekly = new AiQuotaWindowInfo { Label = "7天", RemainingPercent = remPct, ResetEpoch = resetEpoch };
+                        }
+
+                        if (five != null || weekly != null)
+                        {
+                            string tier = TryReadString(usageEl.Value, "subscriptionTier") ?? "";
+                            string plan = tier == "TIER1" ? "Pro" : (tier == "TIER2" ? "Ultra" : "网页端");
+                            return new AiQuotaSnapshotItem
+                            {
+                                ProviderId = "gemini_web",
+                                Available = true,
+                                Primary = five ?? weekly,
+                                Secondary = five != null ? weekly : null,
+                                PlanLabel = plan,
+                                UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                            };
+                        }
+                    }
+
+                    if (sawNullViewer) break;
+                }
+                catch { }
+            }
+
+            return Unavailable("gemini_web", false, "Cookie 已失效或未开通 Gemini 额度页");
         }
 
         private async Task<AiQuotaSnapshotItem> FetchGeminiCliAsync()
@@ -1122,6 +1673,42 @@ namespace BoringNotchWin.Services
 
         // MARK: - Helpers & Persistence
 
+        private static string? TryReadString(JsonElement el, string prop)
+        {
+            if (el.ValueKind == JsonValueKind.Object &&
+                el.TryGetProperty(prop, out var p) &&
+                p.ValueKind == JsonValueKind.String)
+                return p.GetString();
+            return null;
+        }
+
+        private static string? GetDictStr(Dictionary<string, JsonElement> dict, string key) =>
+            dict.TryGetValue(key, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+
+        private static double? GetDictDouble(Dictionary<string, JsonElement> dict, string key)
+        {
+            if (!dict.TryGetValue(key, out var el)) return null;
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double d)) return d;
+            return null;
+        }
+
+        private static string? ExtractEmailFromJwt(string? jwt)
+        {
+            if (string.IsNullOrWhiteSpace(jwt)) return null;
+            var parts = jwt.Split('.');
+            if (parts.Length < 2) return null;
+            try
+            {
+                string payload = parts[1].Replace('-', '+').Replace('_', '/');
+                int rem = payload.Length % 4;
+                if (rem > 0) payload += new string('=', 4 - rem);
+                byte[] bytes = Convert.FromBase64String(payload);
+                using var doc = JsonDocument.Parse(bytes);
+                return TryReadString(doc.RootElement, "email");
+            }
+            catch { return null; }
+        }
+
         private static bool TryReadDouble(JsonElement el, string prop, out double value)
         {
             value = 0;
@@ -1158,13 +1745,23 @@ namespace BoringNotchWin.Services
             {
                 if (!loaded.Any(x => string.Equals(x.ProviderId, meta.ProviderId, StringComparison.OrdinalIgnoreCase)))
                 {
-                    loaded.Add(new AiQuotaProviderConfig
+                    var item = new AiQuotaProviderConfig
                     {
                         ProviderId = meta.ProviderId,
                         Enabled = !meta.RequiresApiKey,
                         Region = "cn",
                         BudgetReference = meta.DefaultBudgetReference
-                    });
+                    };
+                    if (meta.ProviderId == "gemini_web")
+                    {
+                        int agIdx = loaded.FindIndex(x => string.Equals(x.ProviderId, "antigravity", StringComparison.OrdinalIgnoreCase));
+                        if (agIdx >= 0) loaded.Insert(agIdx + 1, item);
+                        else loaded.Add(item);
+                    }
+                    else
+                    {
+                        loaded.Add(item);
+                    }
                 }
             }
             lock (StateLock)
@@ -1180,6 +1777,32 @@ namespace BoringNotchWin.Services
             {
                 Directory.CreateDirectory(AppPaths.LocalDataDir);
                 File.WriteAllText(ConfigPath, JsonSerializer.Serialize(_configs, JsonOpts));
+            }
+            catch { }
+        }
+
+        private void LoadAntigravityAccountsFromDisk()
+        {
+            try
+            {
+                if (!File.Exists(AccountsPath)) return;
+                var list = JsonSerializer.Deserialize<List<AntigravityAccountRecord>>(File.ReadAllText(AccountsPath));
+                if (list == null) return;
+                lock (StateLock)
+                {
+                    _antigravityAccounts.Clear();
+                    _antigravityAccounts.AddRange(list);
+                }
+            }
+            catch { }
+        }
+
+        private void SaveAntigravityAccountsToDiskLocked()
+        {
+            try
+            {
+                Directory.CreateDirectory(AppPaths.LocalDataDir);
+                File.WriteAllText(AccountsPath, JsonSerializer.Serialize(_antigravityAccounts, JsonOpts));
             }
             catch { }
         }

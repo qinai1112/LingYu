@@ -1259,14 +1259,9 @@ namespace BoringNotchWin.Views
 
                 var titleStack = new StackPanel();
                 var nameRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                nameRow.Children.Add(new Ellipse
-                {
-                    Width = 8,
-                    Height = 8,
-                    Fill = new SolidColorBrush(AiQuotaService.GetBrandColor(pid)),
-                    Margin = new Thickness(0, 0, 7, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
+                var brandIcon = AiQuotaService.BuildProviderIconElement(pid, AiQuotaService.GetBrandColor(pid), 14.5);
+                brandIcon.Margin = new Thickness(0, 0, 7, 0);
+                nameRow.Children.Add(brandIcon);
                 nameRow.Children.Add(new TextBlock
                 {
                     Text = meta.DisplayName,
@@ -1353,8 +1348,76 @@ namespace BoringNotchWin.Views
                     Margin = new Thickness(0, 0, 8, 0)
                 };
 
+                if (meta.SupportsMultiAccount)
+                {
+                    var agAccounts = AiQuotaService.Shared.GetAntigravityAccountsSnapshot();
+                    foreach (var acct in agAccounts)
+                    {
+                        var acctRow = new Grid { Margin = new Thickness(0, 5, 0, 0) };
+                        acctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        acctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        acctRow.Children.Add(new TextBlock
+                        {
+                            Text = $"• {acct.Email}",
+                            FontFamily = (FontFamily)FindResource("NotchFont"),
+                            FontSize = 10.5,
+                            Foreground = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
+                            VerticalAlignment = VerticalAlignment.Center
+                        });
+                        string capturedId = acct.Id;
+                        var rmBtn = new Button
+                        {
+                            Content = "移除",
+                            Style = (Style)FindResource("NotchPillButton"),
+                            Height = 20,
+                            Padding = new Thickness(7, 0, 7, 0),
+                            FontSize = 9.5,
+                            Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113))
+                        };
+                        rmBtn.Click += (_, _) => { AiQuotaService.Shared.RemoveAntigravityAccount(capturedId); RefreshAiQuotaSection(); };
+                        Grid.SetColumn(rmBtn, 1);
+                        acctRow.Children.Add(rmBtn);
+                        block.Children.Add(acctRow);
+                    }
+
+                    var addAcctRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+                    addAcctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    addAcctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var jsonBox = new PasswordBox
+                    {
+                        Style = (Style)FindResource("NotchPasswordBox"),
+                        Height = 25,
+                        ToolTip = "粘贴 Antigravity OAuth JSON 凭据以添加多个账号"
+                    };
+                    Grid.SetColumn(jsonBox, 0);
+                    addAcctRow.Children.Add(jsonBox);
+                    var addAcctBtn = new Button
+                    {
+                        Content = "添加账号",
+                        Style = (Style)FindResource("NotchPillButton"),
+                        Height = 25,
+                        Padding = new Thickness(9, 0, 9, 0),
+                        Margin = new Thickness(6, 0, 0, 0)
+                    };
+                    addAcctBtn.Click += async (_, _) =>
+                    {
+                        var (addedOk, addMsg) = AiQuotaService.Shared.AddAntigravityAccountFromJson(jsonBox.Password ?? "");
+                        if (!addedOk)
+                        {
+                            feedbackText.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
+                            feedbackText.Text = addMsg;
+                            return;
+                        }
+                        RefreshAiQuotaSection();
+                        await AiQuotaService.Shared.TestSingleProviderAsync(pid);
+                    };
+                    Grid.SetColumn(addAcctBtn, 1);
+                    addAcctRow.Children.Add(addAcctBtn);
+                    block.Children.Add(addAcctRow);
+                }
+
                 PasswordBox? keyBox = null;
-                if (meta.RequiresApiKey)
+                if (meta.RequiresApiKey || meta.SupportsOptionalCookie)
                 {
                     var keyRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
                     keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1364,14 +1427,15 @@ namespace BoringNotchWin.Views
                     {
                         Style = (Style)FindResource("NotchPasswordBox"),
                         Height = 26,
-                        Password = AiQuotaService.Shared.GetApiKey(pid)
+                        Password = AiQuotaService.Shared.GetApiKey(pid),
+                        ToolTip = meta.SupportsOptionalCookie ? "粘贴 gemini.google.com 的 Cookie" : $"粘贴 {meta.DisplayName} API Key"
                     };
                     Grid.SetColumn(keyBox, 0);
                     keyRow.Children.Add(keyBox);
 
                     var saveKeyBtn = new Button
                     {
-                        Content = "保存密钥",
+                        Content = meta.SupportsOptionalCookie ? "保存 Cookie" : "保存密钥",
                         Style = (Style)FindResource("NotchPillButton"),
                         Height = 26,
                         Padding = new Thickness(10, 0, 10, 0),

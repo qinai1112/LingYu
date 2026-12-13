@@ -1283,12 +1283,12 @@ namespace BoringNotchWin.Views
                         StrokeThickness = 2.0,
                         StrokeStartLineCap = PenLineCap.Round,
                         StrokeEndLineCap = PenLineCap.Round,
-                        Data = CalculatorTabView.BuildArcGeometry(7, 7, 6, 0, Math.Clamp(ai.PrimaryRemainingPercent / 100.0, 0.04, 0.9999))
+                        Data = CalculatorTabView.BuildArcGeometry(7, 7, 6, 0, Math.Clamp(ai.LowestRemainingPercent / 100.0, 0.04, 0.9999))
                     });
                     chip.Children.Add(miniCanvas);
                     chip.Children.Add(new TextBlock
                     {
-                        Text = $"{Math.Round(ai.PrimaryRemainingPercent):0}%",
+                        Text = $"{Math.Round(ai.LowestRemainingPercent):0}%",
                         FontFamily = new FontFamily("Cascadia Mono, Consolas"),
                         FontSize = 9.5,
                         FontWeight = FontWeights.SemiBold,
