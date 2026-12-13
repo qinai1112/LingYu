@@ -430,4 +430,12 @@ extension Defaults.Keys {
     }
 
     static let didClearLegacyURLCacheV1 = Key<Bool>("didClearLegacyURLCache_v1", default: false)
+
+    // MARK: AI Quota Dashboard (Self-contained)
+    static let aiQuotaEnabled = Key<Bool>("aiQuotaEnabled", default: true)
+    static let aiQuotaShowRemaining = Key<Bool>("aiQuotaShowRemaining", default: true)
+    static let aiQuotaAlertEnabled = Key<Bool>("aiQuotaAlertEnabled", default: true)
+    static let aiQuotaAlertThreshold = Key<Int>("aiQuotaAlertThreshold", default: 20)
+    static let aiQuotaShowIdleMiniRings = Key<Bool>("aiQuotaShowIdleMiniRings", default: false)
+    static let aiQuotaRefreshIntervalMinutes = Key<Int>("aiQuotaRefreshIntervalMinutes", default: 3)
 }

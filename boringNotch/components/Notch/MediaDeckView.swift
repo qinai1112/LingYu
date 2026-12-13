@@ -15,10 +15,13 @@ import SwiftUI
 
 struct MediaDeckView: View {
     @ObservedObject var manager = MediaDeckManager.shared
+    @ObservedObject var aiQuota = AiQuotaManager.shared
     @ObservedObject var kvm = KvmManager.shared
     @Default(.kvmEnabled) var kvmEnabled
     @Default(.kvmLinkDisplaySwitch) var kvmLinkDisplaySwitch
+    @Default(.aiQuotaEnabled) var aiQuotaEnabled
     @State private var selectedKvmPeerId: String = ""
+    @Namespace private var deckSubModeNamespace
 
     private struct DeckKvmPeerEntry: Identifiable {
         let id: String
@@ -78,29 +81,136 @@ struct MediaDeckView: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            displayPane
-                .frame(width: 244)
-                .frame(maxHeight: .infinity)
+        VStack(spacing: aiQuotaEnabled ? 5 : 0) {
+            if aiQuotaEnabled {
+                deckSubModeBar
+            }
 
-            Rectangle()
-                .fill(Color.white.opacity(0.10))
-                .frame(width: 1)
-                .padding(.vertical, 4)
+            if aiQuotaEnabled && aiQuota.activeDeckSubMode == .aiQuota {
+                AiQuotaPanelView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            } else {
+                HStack(spacing: 10) {
+                    displayPane
+                        .frame(width: 244)
+                        .frame(maxHeight: .infinity)
 
-            audioPane
+                    Rectangle()
+                        .fill(Color.white.opacity(0.10))
+                        .frame(width: 1)
+                        .padding(.vertical, 4)
+
+                    audioPane
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
+            }
         }
         .padding(.horizontal, 6)
         .padding(.top, 2)
         .padding(.bottom, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            manager.startLiveRefresh()
+            if !aiQuotaEnabled || aiQuota.activeDeckSubMode == .controls {
+                manager.startLiveRefresh()
+            }
+        }
+        .onChange(of: aiQuota.activeDeckSubMode) { _, newMode in
+            if newMode == .controls {
+                manager.startLiveRefresh()
+            } else {
+                manager.stopLiveRefresh()
+            }
         }
         .onDisappear {
             manager.stopLiveRefresh()
         }
+    }
+
+    private var deckSubModeBar: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                ForEach(MediaDeckSubMode.allCases, id: \.self) { mode in
+                    let selected = (aiQuota.activeDeckSubMode == mode)
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            aiQuota.activeDeckSubMode = mode
+                        }
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: mode == .controls ? "slider.horizontal.3" : "gauge.with.dots.needle.67percent")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(mode.title)
+                                .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                            if mode == .aiQuota && aiQuota.hasAnyLowQuotaWarning {
+                                Circle()
+                                    .fill(Color(red: 0.94, green: 0.27, blue: 0.27))
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
+                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.65))
+                        .padding(.horizontal, 8)
+                        .frame(height: 19)
+                        .background {
+                            if selected {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.18))
+                                    .matchedGeometryEffect(id: "mediaDeckSubPill", in: deckSubModeNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+
+            Spacer(minLength: 4)
+
+            if aiQuota.activeDeckSubMode == .aiQuota {
+                if let updated = aiQuota.lastUpdated {
+                    Text(updated.formatted(date: .omitted, time: .shortened))
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.48))
+                }
+
+                Button {
+                    Task { await aiQuota.refreshNow(force: true) }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .rotationEffect(.degrees(aiQuota.isRefreshing ? 360 : 0))
+                            .animation(aiQuota.isRefreshing ? .linear(duration: 0.85).repeatForever(autoreverses: false) : .default, value: aiQuota.isRefreshing)
+                        Text(aiQuota.isRefreshing ? "刷新中" : "刷新")
+                            .font(.system(size: 10, weight: .medium))
+                    }
+                    .foregroundStyle(Color.white.opacity(0.86))
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+                .disabled(aiQuota.isRefreshing)
+                .help("立即刷新全部已启用 AI 额度")
+
+                Button {
+                    SettingsWindowController.shared.showWindow(tab: "AiQuota")
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.78))
+                        .frame(width: 21, height: 20)
+                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                }
+                .buttonStyle(.plain)
+                .help("配置 AI 额度平台、密钥与预警阈值")
+            }
+        }
+        .frame(height: 22)
     }
 
     // MARK: - Left Pane: External Display DDC / Gamma / Keep-Awake

@@ -1179,6 +1179,20 @@ final class XPCHelperClient: NSObject {
             return false
         }
     }
+    // MARK: - Self-Contained AI Quota Collector
+
+    nonisolated func fetchAiQuotas(requestJSON: String) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.fetchAiQuotas(requestJSON) { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension Notification.Name {

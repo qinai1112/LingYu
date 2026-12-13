@@ -124,6 +124,7 @@ namespace BoringNotchWin.Views
                 ["Clipboard"] = (NavClipboard, SectionClipboard),
                 ["Kvm"] = (NavKvm, SectionKvm),
                 ["InputSource"] = (NavInputSource, SectionInputSource),
+                ["AiQuota"] = (NavAiQuota, SectionAiQuota),
                 ["Shortcuts"] = (NavShortcuts, SectionShortcuts),
                 ["About"] = (NavAbout, SectionAbout)
             };
@@ -151,6 +152,10 @@ namespace BoringNotchWin.Views
             else if (string.Equals(key, "InputSource", StringComparison.OrdinalIgnoreCase))
             {
                 RefreshInputSourceSection();
+            }
+            else if (string.Equals(key, "AiQuota", StringComparison.OrdinalIgnoreCase))
+            {
+                RefreshAiQuotaSection();
             }
         }
 
@@ -237,6 +242,15 @@ namespace BoringNotchWin.Views
                 SmartInputManualHudToggle.IsChecked = s.SmartInputShowHudOnManualSwitch;
                 SmartInputAutoRememberToggle.IsChecked = s.SmartInputAutoRemember;
                 SmartInputBrowserDomainToggle.IsChecked = s.SmartInputEnableBrowserDomains;
+
+                // AI Quota Dashboard
+                AiQuotaEnabledToggle.IsChecked = s.AiQuotaEnabled;
+                AiQuotaDisplayModeCombo.SelectedIndex = s.AiQuotaShowRemaining ? 0 : 1;
+                SelectComboByTag(AiQuotaRefreshCombo, s.AiQuotaRefreshIntervalMinutes.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
+                AiQuotaAlertToggle.IsChecked = s.AiQuotaAlertEnabled;
+                SelectComboByTag(AiQuotaThresholdCombo, s.AiQuotaAlertThreshold.ToString(CultureInfo.InvariantCulture), fallbackIndex: 2);
+                AiQuotaIdleRingsToggle.IsChecked = s.AiQuotaShowIdleMiniRings;
+                AiQuotaOptionsGroup.Visibility = s.AiQuotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
                 // Shortcuts
                 SelectStringItem(HotkeyToggleCombo, s.HotkeyToggleNotch);
@@ -463,6 +477,14 @@ namespace BoringNotchWin.Views
             s.SmartInputAutoRemember = SmartInputAutoRememberToggle.IsChecked == true;
             s.SmartInputEnableBrowserDomains = SmartInputBrowserDomainToggle.IsChecked == true;
 
+            // AI Quota Dashboard
+            s.AiQuotaEnabled = AiQuotaEnabledToggle.IsChecked == true;
+            s.AiQuotaShowRemaining = AiQuotaDisplayModeCombo.SelectedIndex == 0;
+            s.AiQuotaRefreshIntervalMinutes = ReadIntTag(AiQuotaRefreshCombo, 3);
+            s.AiQuotaAlertEnabled = AiQuotaAlertToggle.IsChecked == true;
+            s.AiQuotaAlertThreshold = ReadIntTag(AiQuotaThresholdCombo, 20);
+            s.AiQuotaShowIdleMiniRings = AiQuotaIdleRingsToggle.IsChecked == true;
+
             // Shortcuts
             if (HotkeyToggleCombo.SelectedItem is string hkToggle) s.HotkeyToggleNotch = hkToggle;
             if (HotkeyScreenshotCombo.SelectedItem is string hkShot) s.HotkeyScreenshot = hkShot;
@@ -514,7 +536,7 @@ namespace BoringNotchWin.Views
             string[] allSections =
             {
                 "General", "Appearance", "Media", "Calendar", "Shelf", "Capture",
-                "Translation", "Clipboard", "Kvm", "InputSource", "Shortcuts", "About"
+                "Translation", "Clipboard", "Kvm", "InputSource", "AiQuota", "Shortcuts", "About"
             };
             foreach (string sec in allSections)
             {
@@ -1168,6 +1190,295 @@ namespace BoringNotchWin.Views
             NewDomainPatternBox.Text = "";
             SettingsService.Shared.Save();
             RefreshInputSourceSection();
+        }
+
+        // MARK: - AI Quota Settings Section
+
+        private void OnAiQuotaMasterToggleChanged(object sender, RoutedEventArgs e)
+        {
+            if (_isLoading || !IsLoaded) return;
+            bool enabled = AiQuotaEnabledToggle.IsChecked == true;
+            AiQuotaOptionsGroup.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+            CommitAllSettings();
+            if (enabled)
+            {
+                RefreshAiQuotaSection();
+            }
+        }
+
+        private async void OnAiQuotaRefreshAllSettingsClick(object sender, RoutedEventArgs e)
+        {
+            AiQuotaRefreshAllBtn.IsEnabled = false;
+            AiQuotaSettingsStatusText.Text = "正在刷新全部已启用平台…";
+            try
+            {
+                await AiQuotaService.Shared.RefreshNowAsync(force: true);
+            }
+            finally
+            {
+                AiQuotaRefreshAllBtn.IsEnabled = true;
+                RefreshAiQuotaSection();
+            }
+        }
+
+        private void RefreshAiQuotaSection()
+        {
+            var s = SettingsService.Shared.Current;
+            AiQuotaOptionsGroup.Visibility = s.AiQuotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+            var last = AiQuotaService.Shared.LastUpdatedUtc;
+            AiQuotaSettingsStatusText.Text = last.HasValue
+                ? $"上次更新：{last.Value.ToLocalTime():HH:mm:ss}"
+                : "尚未刷新";
+
+            AiQuotaProvidersPanel.Children.Clear();
+            var configs = AiQuotaService.Shared.GetConfigsSnapshot();
+
+            for (int i = 0; i < configs.Count; i++)
+            {
+                var cfg = configs[i];
+                var meta = AiQuotaService.GetMeta(cfg.ProviderId);
+                if (meta == null) continue;
+                string pid = cfg.ProviderId;
+                int idx = i;
+
+                var block = new StackPanel();
+                if (i > 0)
+                {
+                    block.Children.Add(new Border
+                    {
+                        Height = 1,
+                        Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
+                        Margin = new Thickness(0, 9, 0, 9)
+                    });
+                }
+
+                // Header row: Color dot + Name + Category badge + Up/Down + Enable toggle
+                var header = new Grid();
+                header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var titleStack = new StackPanel();
+                var nameRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                nameRow.Children.Add(new Ellipse
+                {
+                    Width = 8,
+                    Height = 8,
+                    Fill = new SolidColorBrush(AiQuotaService.GetBrandColor(pid)),
+                    Margin = new Thickness(0, 0, 7, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                nameRow.Children.Add(new TextBlock
+                {
+                    Text = meta.DisplayName,
+                    FontFamily = (FontFamily)FindResource("NotchFont"),
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                nameRow.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(7, 0, 0, 0),
+                    Child = new TextBlock
+                    {
+                        Text = meta.CategoryLabel,
+                        FontFamily = (FontFamily)FindResource("NotchFont"),
+                        FontSize = 9.5,
+                        Foreground = new SolidColorBrush(Color.FromArgb(175, 255, 255, 255))
+                    }
+                });
+                titleStack.Children.Add(nameRow);
+                titleStack.Children.Add(new TextBlock
+                {
+                    Text = meta.SetupHint,
+                    FontFamily = (FontFamily)FindResource("NotchFont"),
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(Color.FromRgb(142, 142, 147)),
+                    Margin = new Thickness(0, 2, 10, 0),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                Grid.SetColumn(titleStack, 0);
+                header.Children.Add(titleStack);
+
+                var rightCtrl = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var upBtn = new Button
+                {
+                    Content = "↑",
+                    Style = (Style)FindResource("NotchCircleButton"),
+                    Width = 22,
+                    Height = 22,
+                    FontSize = 10,
+                    IsEnabled = idx > 0,
+                    ToolTip = "上移"
+                };
+                upBtn.Click += (_, _) => { AiQuotaService.Shared.MoveProvider(pid, -1); RefreshAiQuotaSection(); };
+                var downBtn = new Button
+                {
+                    Content = "↓",
+                    Style = (Style)FindResource("NotchCircleButton"),
+                    Width = 22,
+                    Height = 22,
+                    FontSize = 10,
+                    Margin = new Thickness(4, 0, 8, 0),
+                    IsEnabled = idx < configs.Count - 1,
+                    ToolTip = "下移"
+                };
+                downBtn.Click += (_, _) => { AiQuotaService.Shared.MoveProvider(pid, +1); RefreshAiQuotaSection(); };
+
+                var toggle = new CheckBox
+                {
+                    Style = (Style)FindResource("NotchToggleSwitch"),
+                    IsChecked = cfg.Enabled
+                };
+                toggle.Checked += (_, _) => AiQuotaService.Shared.SetProviderEnabled(pid, true);
+                toggle.Unchecked += (_, _) => AiQuotaService.Shared.SetProviderEnabled(pid, false);
+
+                rightCtrl.Children.Add(upBtn);
+                rightCtrl.Children.Add(downBtn);
+                rightCtrl.Children.Add(toggle);
+                Grid.SetColumn(rightCtrl, 1);
+                header.Children.Add(rightCtrl);
+                block.Children.Add(header);
+
+                var feedbackText = new TextBlock
+                {
+                    Text = "",
+                    FontFamily = (FontFamily)FindResource("NotchFont"),
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0)
+                };
+
+                PasswordBox? keyBox = null;
+                if (meta.RequiresApiKey)
+                {
+                    var keyRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+                    keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    keyBox = new PasswordBox
+                    {
+                        Style = (Style)FindResource("NotchPasswordBox"),
+                        Height = 26,
+                        Password = AiQuotaService.Shared.GetApiKey(pid)
+                    };
+                    Grid.SetColumn(keyBox, 0);
+                    keyRow.Children.Add(keyBox);
+
+                    var saveKeyBtn = new Button
+                    {
+                        Content = "保存密钥",
+                        Style = (Style)FindResource("NotchPillButton"),
+                        Height = 26,
+                        Padding = new Thickness(10, 0, 10, 0),
+                        Margin = new Thickness(6, 0, 0, 0)
+                    };
+                    saveKeyBtn.Click += async (_, _) =>
+                    {
+                        AiQuotaService.Shared.SetApiKey(pid, keyBox.Password ?? "");
+                        feedbackText.Text = "正在验证…";
+                        var (ok, msg) = await AiQuotaService.Shared.TestSingleProviderAsync(pid);
+                        feedbackText.Foreground = new SolidColorBrush(ok ? Color.FromRgb(74, 222, 128) : Color.FromRgb(251, 146, 60));
+                        feedbackText.Text = msg;
+                    };
+                    Grid.SetColumn(saveKeyBtn, 1);
+                    keyRow.Children.Add(saveKeyBtn);
+                    block.Children.Add(keyRow);
+                }
+
+                // Bottom options row: Region / Budget + Feedback + Test button
+                var optRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+                optRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                optRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var leftOpts = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                if (meta.SupportsRegion)
+                {
+                    var regionCombo = new ComboBox
+                    {
+                        Style = (Style)FindResource("NotchComboBox"),
+                        Width = 116,
+                        Height = 24,
+                        Margin = new Thickness(0, 0, 8, 0)
+                    };
+                    regionCombo.Items.Add(new ComboBoxItem { Content = "中国大陆 (.cn)", Tag = "cn" });
+                    regionCombo.Items.Add(new ComboBoxItem { Content = "国际版 (Global)", Tag = "global" });
+                    regionCombo.SelectedIndex = string.Equals(cfg.Region, "global", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                    regionCombo.SelectionChanged += (_, _) =>
+                    {
+                        AiQuotaService.Shared.SetProviderRegion(pid, regionCombo.SelectedIndex == 1 ? "global" : "cn");
+                    };
+                    leftOpts.Children.Add(regionCombo);
+                }
+
+                if (meta.IsBalanceBased)
+                {
+                    leftOpts.Children.Add(new TextBlock
+                    {
+                        Text = "满环参考：",
+                        FontFamily = (FontFamily)FindResource("NotchFont"),
+                        FontSize = 10,
+                        Foreground = new SolidColorBrush(Color.FromRgb(142, 142, 147)),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    var budgetBox = new TextBox
+                    {
+                        Style = (Style)FindResource("NotchTextBox"),
+                        Width = 58,
+                        Height = 24,
+                        Text = cfg.BudgetReference.ToString("0", CultureInfo.InvariantCulture)
+                    };
+                    budgetBox.LostFocus += (_, _) =>
+                    {
+                        if (double.TryParse(budgetBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v >= 1)
+                            AiQuotaService.Shared.SetProviderBudget(pid, v);
+                    };
+                    leftOpts.Children.Add(budgetBox);
+                }
+                Grid.SetColumn(leftOpts, 0);
+                optRow.Children.Add(leftOpts);
+
+                var rightOpts = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                rightOpts.Children.Add(feedbackText);
+                var testBtn = new Button
+                {
+                    Content = "测试连接",
+                    Style = (Style)FindResource("NotchPillButton"),
+                    Height = 23,
+                    Padding = new Thickness(9, 0, 9, 0),
+                    FontSize = 10
+                };
+                testBtn.Click += async (_, _) =>
+                {
+                    if (keyBox != null)
+                    {
+                        AiQuotaService.Shared.SetApiKey(pid, keyBox.Password ?? "");
+                    }
+                    testBtn.IsEnabled = false;
+                    feedbackText.Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252));
+                    feedbackText.Text = "测试中…";
+                    try
+                    {
+                        var (ok, msg) = await AiQuotaService.Shared.TestSingleProviderAsync(pid);
+                        feedbackText.Foreground = new SolidColorBrush(ok ? Color.FromRgb(74, 222, 128) : Color.FromRgb(251, 146, 60));
+                        feedbackText.Text = msg;
+                    }
+                    finally
+                    {
+                        testBtn.IsEnabled = true;
+                    }
+                };
+                rightOpts.Children.Add(testBtn);
+                Grid.SetColumn(rightOpts, 1);
+                optRow.Children.Add(rightOpts);
+
+                block.Children.Add(optRow);
+                AiQuotaProvidersPanel.Children.Add(block);
+            }
         }
     }
 }

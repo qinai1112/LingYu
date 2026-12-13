@@ -217,6 +217,14 @@ namespace BoringNotchWin.Models
         public bool SmartInputEnableBrowserDomains { get; set; } = true;
         public List<InputAppRule>? SmartInputAppRules { get; set; }
         public List<InputDomainRule>? SmartInputDomainRules { get; set; }
+
+        // Self-contained AI Quota Dashboard (Default OFF on Windows for zero gaming overhead)
+        public bool AiQuotaEnabled { get; set; } = false;
+        public bool AiQuotaShowRemaining { get; set; } = true;
+        public bool AiQuotaAlertEnabled { get; set; } = true;
+        public int AiQuotaAlertThreshold { get; set; } = 20;
+        public bool AiQuotaShowIdleMiniRings { get; set; } = false;
+        public int AiQuotaRefreshIntervalMinutes { get; set; } = 3;
     }
 
     public sealed class MusicTrackInfo : INotifyPropertyChanged

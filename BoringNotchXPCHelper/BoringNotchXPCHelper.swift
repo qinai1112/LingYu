@@ -1227,4 +1227,13 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             reply(true)
         }
     }
+
+    // MARK: - Self-Contained AI Quota Collector
+
+    @objc func fetchAiQuotas(_ requestJSON: String, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let response = AiQuotaEngine.shared.fetchQuotas(requestJSON: requestJSON)
+            reply(response)
+        }
+    }
 }

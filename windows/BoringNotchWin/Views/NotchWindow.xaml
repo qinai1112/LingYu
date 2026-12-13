@@ -72,6 +72,9 @@
                                    VerticalAlignment="Center" HorizontalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"/>
 
+                        <StackPanel x:Name="ClosedAiIdleRingsPanel" Grid.Column="1" Orientation="Horizontal"
+                                    VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"/>
+
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button x:Name="ClosedStopRecBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5"
                                     Margin="6,0,0,0" Background="#FFEF4444" Foreground="White" FontWeight="SemiBold"

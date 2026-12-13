@@ -58,6 +58,9 @@ struct SettingsView: View {
                 NavigationLink(value: "InputSource") {
                     Label("输入法", systemImage: "character.bubble")
                 }
+                NavigationLink(value: "AiQuota") {
+                    Label("AI 额度", systemImage: "gauge.with.dots.needle.67percent")
+                }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
@@ -100,6 +103,8 @@ struct SettingsView: View {
                     KvmSettings()
                 case "InputSource":
                     InputSourceSettings()
+                case "AiQuota":
+                    AiQuotaSettingsView()
                 case "Shortcuts":
                     Shortcuts()
                 case "Extensions":

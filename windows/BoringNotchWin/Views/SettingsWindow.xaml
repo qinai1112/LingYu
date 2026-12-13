@@ -155,6 +155,14 @@
                             </StackPanel>
                         </Button>
 
+                        <Button x:Name="NavAiQuota" Style="{StaticResource NotchSidebarButton}" Tag="AiQuota" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconGauge}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.7" Stretch="Uniform" Width="13" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="AI 额度" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
                         <Button x:Name="NavShortcuts" Style="{StaticResource NotchSidebarButton}" Tag="Shortcuts" Click="OnNavClick" Margin="0,0,0,2">
                             <StackPanel Orientation="Horizontal">
                                 <Path Data="{StaticResource IconKeyboard}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -1020,6 +1028,98 @@
                         <TextBlock Text="安全说明：全部热键均采用 Windows 官方 RegisterHotKey 机制，零底层键盘钩子、零 DLL 注入，兼容各类主流网游反作弊系统。"
                                    FontFamily="{StaticResource NotchFont}" FontSize="10.8" Foreground="#D8FFFFFF" TextWrapping="Wrap"/>
                     </Border>
+                </StackPanel>
+
+                <!-- 13. AI QUOTA -->
+                <StackPanel x:Name="SectionAiQuota" Visibility="Collapsed">
+                    <TextBlock Text="AI 额度仪表盘" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="总开关（默认关闭 · 游戏零负担）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <Grid>
+                            <StackPanel Margin="0,0,48,0">
+                                <TextBlock Text="启用 AI 额度仪表盘" Style="{StaticResource RowTitle}"/>
+                                <TextBlock Text="100% 灵屿原生独立采集，覆盖 Claude / Codex / Antigravity / Gemini / DeepSeek / 智谱 GLM / Kimi / OpenRouter。关闭时零后台轮询、零网络请求，并自动隐藏视听控制台中的「AI 额度」页签。"
+                                           Style="{StaticResource RowSubtitle}"/>
+                            </StackPanel>
+                            <CheckBox x:Name="AiQuotaEnabledToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                      Checked="OnAiQuotaMasterToggleChanged" Unchecked="OnAiQuotaMasterToggleChanged"/>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel x:Name="AiQuotaOptionsGroup" Visibility="Collapsed">
+                        <TextBlock Text="显示与预警" Style="{StaticResource GroupCaption}"/>
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel>
+                                <Grid>
+                                    <StackPanel Margin="0,0,170,0">
+                                        <TextBlock Text="圆环数值模式" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock Text="默认采用苹果电量风格（显示剩余比例，低额度自动变红）" Style="{StaticResource RowSubtitle}"/>
+                                    </StackPanel>
+                                    <ComboBox x:Name="AiQuotaDisplayModeCombo" Style="{StaticResource NotchComboBox}" Width="162" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                        <ComboBoxItem Content="剩余电量 %（推荐）"/>
+                                        <ComboBoxItem Content="已用比例 %"/>
+                                    </ComboBox>
+                                </Grid>
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <StackPanel Margin="0,0,150,0">
+                                        <TextBlock Text="自动刷新间隔" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock Text="仅在功能开启时按冷却间隔静默刷新" Style="{StaticResource RowSubtitle}"/>
+                                    </StackPanel>
+                                    <ComboBox x:Name="AiQuotaRefreshCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                        <ComboBoxItem Content="每 2 分钟" Tag="2"/>
+                                        <ComboBoxItem Content="每 3 分钟（推荐）" Tag="3"/>
+                                        <ComboBoxItem Content="每 5 分钟" Tag="5"/>
+                                        <ComboBoxItem Content="每 10 分钟" Tag="10"/>
+                                        <ComboBoxItem Content="仅手动刷新" Tag="0"/>
+                                    </ComboBox>
+                                </Grid>
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <StackPanel Margin="0,0,48,0">
+                                        <TextBlock Text="低额度自动弹出收起态预警" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock Text="任一平台首次跌破阈值时，顶部灵动岛弹出 4 秒红环提醒" Style="{StaticResource RowSubtitle}"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="AiQuotaAlertToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                              Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                                </Grid>
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <StackPanel Margin="0,0,150,0">
+                                        <TextBlock Text="低额度变红与预警阈值" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock Text="低于此剩余比例时圆环转珊瑚红" Style="{StaticResource RowSubtitle}"/>
+                                    </StackPanel>
+                                    <ComboBox x:Name="AiQuotaThresholdCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                        <ComboBoxItem Content="剩余 ≤ 10%" Tag="10"/>
+                                        <ComboBoxItem Content="剩余 ≤ 15%" Tag="15"/>
+                                        <ComboBoxItem Content="剩余 ≤ 20%（推荐）" Tag="20"/>
+                                        <ComboBoxItem Content="剩余 ≤ 30%" Tag="30"/>
+                                    </ComboBox>
+                                </Grid>
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <StackPanel Margin="0,0,48,0">
+                                        <TextBlock Text="空闲收起态常驻迷你 AI 电量环" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock Text="无音乐播放与计时器运行时，收起态展示最多 4 个迷你彩色圆环" Style="{StaticResource RowSubtitle}"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="AiQuotaIdleRingsToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                              Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                                </Grid>
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <TextBlock x:Name="AiQuotaSettingsStatusText" Text="尚未刷新" Style="{StaticResource RowSubtitle}" VerticalAlignment="Center"/>
+                                    <Button x:Name="AiQuotaRefreshAllBtn" Content="立即刷新全部" Style="{StaticResource NotchPillButton}" Height="24" Padding="11,0"
+                                            HorizontalAlignment="Right" Click="OnAiQuotaRefreshAllSettingsClick"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="AI 平台配置与排序（API Key 经 Windows DPAPI 当前用户加密保存）" Style="{StaticResource GroupCaption}"/>
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel x:Name="AiQuotaProvidersPanel"/>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- 10. ABOUT -->

@@ -32,6 +32,7 @@ namespace BoringNotchWin.Views
         private readonly DispatcherTimer _toastTimer;
         private readonly DispatcherTimer _imeFlashTimer;
         private readonly DispatcherTimer _closedTimerTick;
+        private readonly DispatcherTimer _aiAlertTimer;
 
         private IntPtr _hwnd;
         private HwndSource? _hwndSource;
@@ -44,6 +45,7 @@ namespace BoringNotchWin.Views
         private ScrollingCaptureOverlayWindow? _activeScrollingOverlay;
         private string? _activeToastMessage;
         private InputTargetLanguage? _activeImeBadge;
+        private AiLowQuotaAlert? _activeAiLowAlert;
         private double _lastAnimTargetW = -1;
         private double _lastAnimTargetH = -1;
         private double _lastAnimTargetRadius = -1;
@@ -84,6 +86,7 @@ namespace BoringNotchWin.Views
             };
             TranslateView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
             TranslateView.OpenSettingsTabRequested += tab => OpenSettingsRequested?.Invoke(tab);
+            MediaDeckView.OpenSettingsRequested += tab => OpenSettingsRequested?.Invoke(tab);
 
             // Global Hotkey hooks
             _hotkeys.ToggleNotchTriggered += ToggleExpandedFromUser;
@@ -154,6 +157,14 @@ namespace BoringNotchWin.Views
                 UpdateClosedBanner();
             };
 
+            _aiAlertTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4.2) };
+            _aiAlertTimer.Tick += (_, _) =>
+            {
+                _aiAlertTimer.Stop();
+                _activeAiLowAlert = null;
+                UpdateClosedBanner();
+            };
+
             SourceInitialized += OnSourceInitialized;
             Loaded += OnLoaded;
             Closed += OnWindowClosed;
@@ -186,6 +197,8 @@ namespace BoringNotchWin.Views
             ArchiveService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateClosedBanner);
             ConverterService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateClosedBanner);
             TimerService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
+            AiQuotaService.Shared.StateChanged += () => Dispatcher.BeginInvoke(UpdateIndicators);
+            AiQuotaService.Shared.LowQuotaAlertTriggered += alert => Dispatcher.BeginInvoke(() => ShowAiLowQuotaAlert(alert));
             InputSourceService.Shared.NotchBadgeFlashed += lang => Dispatcher.BeginInvoke(() => FlashImeBadgeInNotch(lang));
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplySettingsFromCurrent);
         }
@@ -281,6 +294,7 @@ namespace BoringNotchWin.Views
             _toastTimer.Stop();
             _imeFlashTimer.Stop();
             _closedTimerTick.Stop();
+            _aiAlertTimer.Stop();
 
             if (_ddcBridgeChangedHandler != null)
             {
@@ -690,7 +704,8 @@ namespace BoringNotchWin.Views
             bool recActive = ScreenRecorderService.Shared.IsRecording || ScreenRecorderService.Shared.IsFinalizing;
             bool taskActive = ArchiveService.Shared.ShouldShowClosedBanner || ConverterService.Shared.Phase == ConverterPhase.Converting;
             bool timerUrgent = TimerService.Shared.IsCountdownCompleted || TimerService.Shared.IsCountdownCritical();
-            bool peek = SettingsService.Shared.Current.PeekModeEnabled && string.IsNullOrEmpty(_activeToastMessage) && !recActive && !taskActive && !timerUrgent;
+            bool aiAlertActive = _activeAiLowAlert != null;
+            bool peek = SettingsService.Shared.Current.PeekModeEnabled && string.IsNullOrEmpty(_activeToastMessage) && !recActive && !taskActive && !timerUrgent && !aiAlertActive;
             PeekBar.Visibility = peek ? Visibility.Visible : Visibility.Collapsed;
             ClosedPillContent.Visibility = peek ? Visibility.Collapsed : Visibility.Visible;
 
@@ -707,7 +722,21 @@ namespace BoringNotchWin.Views
             if (ArchiveService.Shared.ShouldShowClosedBanner || ConverterService.Shared.Phase == ConverterPhase.Converting)
                 return Math.Max(CollapsedPillWidth, 290);
             if (TimerService.Shared.IsCountdownCompleted) return 304;
+            if (_activeAiLowAlert != null) return 288;
             double lyricsW = GetCollapsedLyricsWidth();
+            if (_activeAiLowAlert != null)
+            {
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Visible;
+                ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                string hint = string.IsNullOrWhiteSpace(_activeAiLowAlert.ResetHint) ? "" : $" · {_activeAiLowAlert.ResetHint}";
+                ClosedBannerText.Text = $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%{hint}";
+                ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                if (!_isExpanded) ApplyCollapsedAppearance();
+                return;
+            }
+
             if (!string.IsNullOrEmpty(_activeToastMessage)) return Math.Max(320, lyricsW);
             var track = MusicService.Shared.CurrentTrack;
             var s = SettingsService.Shared.Current;
@@ -915,6 +944,16 @@ namespace BoringNotchWin.Views
             UpdateClosedBanner();
         }
 
+        private void ShowAiLowQuotaAlert(AiLowQuotaAlert alert)
+        {
+            if (_isHiddenForFullscreen || !AiQuotaService.Shared.IsEnabled) return;
+            _activeAiLowAlert = alert;
+            _aiAlertTimer.Stop();
+            _aiAlertTimer.Start();
+            UpdateClosedBanner();
+            if (!_isExpanded) ApplyCollapsedAppearance();
+        }
+
         private void UpdateIndicators()
         {
             TransferLiveDot.Visibility = LanTransferService.Shared.IsRunning ? Visibility.Visible : Visibility.Collapsed;
@@ -925,7 +964,9 @@ namespace BoringNotchWin.Views
                 CalcTimerLiveDot.Fill = new SolidColorBrush(TimerService.Shared.GetTabIndicatorColor());
             }
             var disp = DisplayControlService.Shared.GetStateSnapshot();
-            MediaDeckActiveDot.Visibility = (disp.NightModeEnabled || disp.KeepAwakeEnabled) ? Visibility.Visible : Visibility.Collapsed;
+            bool aiLowWarn = AiQuotaService.Shared.HasAnyLowQuotaWarning();
+            MediaDeckActiveDot.Visibility = (disp.NightModeEnabled || disp.KeepAwakeEnabled || aiLowWarn) ? Visibility.Visible : Visibility.Collapsed;
+            MediaDeckActiveDot.Fill = new SolidColorBrush(aiLowWarn ? Color.FromRgb(239, 68, 68) : Color.FromRgb(245, 158, 11));
 
             // Header KVM quick switch / live status pill
             var kvm = KvmService.Shared;
@@ -974,6 +1015,8 @@ namespace BoringNotchWin.Views
             ClosedTimerCoexistChip.Visibility = Visibility.Collapsed;
             ClosedTimerExtendBtn.Visibility = Visibility.Collapsed;
             ClosedTimerDismissBtn.Visibility = Visibility.Collapsed;
+            ClosedAiIdleRingsPanel.Visibility = Visibility.Collapsed;
+            ClosedBannerText.Visibility = Visibility.Visible;
         }
 
         private void RenderClosedTimerMiniRing(bool leftHost, LingYuTimerMode mode, DateTimeOffset now)
@@ -1111,6 +1154,19 @@ namespace BoringNotchWin.Views
                 return;
             }
 
+            if (_activeAiLowAlert != null)
+            {
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Visible;
+                ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                string hint = string.IsNullOrWhiteSpace(_activeAiLowAlert.ResetHint) ? "" : $" · {_activeAiLowAlert.ResetHint}";
+                ClosedBannerText.Text = $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%{hint}";
+                ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                if (!_isExpanded) ApplyCollapsedAppearance();
+                return;
+            }
+
             if (!string.IsNullOrEmpty(_activeToastMessage))
             {
                 ClosedArtHost.Visibility = Visibility.Collapsed;
@@ -1208,6 +1264,56 @@ namespace BoringNotchWin.Views
                 if (!_isExpanded && (!s.PeekModeEnabled || isCrit))
                 {
                     ApplyCollapsedAppearance();
+                }
+                UpdateClosedTimerLoop();
+                return;
+            }
+
+            var idleAiItems = AiQuotaService.Shared.GetIdleMiniRingSnapshots();
+            if (idleAiItems.Count > 0)
+            {
+                double thresh = Math.Clamp(s.AiQuotaAlertThreshold, 5, 50);
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Collapsed;
+                ClosedBannerText.Visibility = Visibility.Collapsed;
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                ClosedAiIdleRingsPanel.Children.Clear();
+                ClosedAiIdleRingsPanel.Visibility = Visibility.Visible;
+
+                foreach (var ai in idleAiItems)
+                {
+                    bool low = ai.LowestRemainingPercent <= thresh;
+                    Color col = low ? Color.FromRgb(239, 68, 68) : AiQuotaService.GetBrandColor(ai.ProviderId);
+                    var chip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
+                    var miniCanvas = new Canvas { Width = 14, Height = 14, Margin = new Thickness(0, 0, 3, 0) };
+                    var trk = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Stroke = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)), StrokeThickness = 1.8 };
+                    Canvas.SetLeft(trk, 1);
+                    Canvas.SetTop(trk, 1);
+                    miniCanvas.Children.Add(trk);
+                    miniCanvas.Children.Add(new System.Windows.Shapes.Path
+                    {
+                        Stroke = new SolidColorBrush(col),
+                        StrokeThickness = 2.0,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        Data = CalculatorTabView.BuildArcGeometry(7, 7, 6, 0, Math.Clamp(ai.PrimaryRemainingPercent / 100.0, 0.04, 0.9999))
+                    });
+                    chip.Children.Add(miniCanvas);
+                    chip.Children.Add(new TextBlock
+                    {
+                        Text = $"{Math.Round(ai.PrimaryRemainingPercent):0}%",
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(low ? Color.FromRgb(248, 113, 113) : Color.FromArgb(220, 255, 255, 255)),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    ClosedAiIdleRingsPanel.Children.Add(chip);
+                }
+
+                if (!_isExpanded && !s.PeekModeEnabled)
+                {
+                    AnimateIslandSize(Math.Max(CollapsedPillWidth, idleAiItems.Count * 54 + 28), pillH, radius);
                 }
                 UpdateClosedTimerLoop();
                 return;
@@ -1331,6 +1437,14 @@ namespace BoringNotchWin.Views
                 {
                     SelectTab(NotchTab.Calculator);
                     CalculatorView.SwitchToTimerSubMode();
+                }
+                else if (_activeAiLowAlert != null ||
+                         (AiQuotaService.Shared.GetIdleMiniRingSnapshots().Count > 0 && !(MusicService.Shared.CurrentTrack.HasTrack && MusicService.Shared.CurrentTrack.IsPlaying)))
+                {
+                    _activeAiLowAlert = null;
+                    _aiAlertTimer.Stop();
+                    AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.AiQuota;
+                    SelectTab(NotchTab.MediaDeck);
                 }
                 SetExpanded(true);
             }

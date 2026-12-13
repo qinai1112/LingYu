@@ -17,7 +17,10 @@ namespace BoringNotchWin.Views
     {
         private readonly DispatcherTimer _refreshTimer;
         private readonly Action _kvmStateHandler;
+        private readonly Action _aiQuotaStateHandler;
         private readonly Action<int, bool> _ddcVolumeHandler;
+
+        public event Action<string?>? OpenSettingsRequested;
         private bool _draggingBrightness;
         private bool _draggingContrast;
         private bool _draggingMaster;
@@ -73,10 +76,19 @@ namespace BoringNotchWin.Views
                 if ((bool)e.NewValue)
                 {
                     _scheduledDdcRetry = false;
-                    RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
-                    RenderKvmStrip();
-                    await RefreshAllAsync();
-                    _refreshTimer.Start();
+                    RenderDeckSubModeChrome();
+                    if (AiQuotaService.Shared.IsEnabled && AiQuotaService.Shared.ActiveDeckSubMode == MediaDeckSubMode.AiQuota)
+                    {
+                        RenderAiQuotaPanel();
+                        _ = AiQuotaService.Shared.RefreshNowAsync(force: false);
+                    }
+                    else
+                    {
+                        RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
+                        RenderKvmStrip();
+                        await RefreshAllAsync();
+                        _refreshTimer.Start();
+                    }
                 }
                 else
                 {
@@ -86,6 +98,16 @@ namespace BoringNotchWin.Views
 
             _kvmStateHandler = () => Dispatcher.BeginInvoke(RenderKvmStrip);
             KvmService.Shared.StateChanged += _kvmStateHandler;
+            _aiQuotaStateHandler = () => Dispatcher.BeginInvoke(() =>
+            {
+                RenderDeckSubModeChrome();
+                if (IsVisible && AiQuotaService.Shared.IsEnabled && AiQuotaService.Shared.ActiveDeckSubMode == MediaDeckSubMode.AiQuota)
+                {
+                    RenderAiQuotaPanel();
+                }
+            });
+            AiQuotaService.Shared.StateChanged += _aiQuotaStateHandler;
+            RenderDeckSubModeChrome();
             _ddcVolumeHandler = (vol, muted) => Dispatcher.BeginInvoke(() =>
             {
                 if (_draggingMaster) return;
@@ -100,6 +122,7 @@ namespace BoringNotchWin.Views
             {
                 _refreshTimer.Stop();
                 KvmService.Shared.StateChanged -= _kvmStateHandler;
+                AiQuotaService.Shared.StateChanged -= _aiQuotaStateHandler;
                 AudioControlService.Shared.DdcVolumeChanged -= _ddcVolumeHandler;
             };
             RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
@@ -698,6 +721,247 @@ namespace BoringNotchWin.Views
         {
             AudioControlService.Shared.ToggleMasterMute();
             await RefreshAllAsync();
+        }
+
+        // MARK: - AI Quota Sub-Mode UI (1:1 macOS MediaDeckView + AiQuotaView)
+
+        public void RenderDeckSubModeChrome()
+        {
+            var svc = AiQuotaService.Shared;
+            bool enabled = svc.IsEnabled;
+            DeckSubModeBar.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+
+            bool showAi = enabled && svc.ActiveDeckSubMode == MediaDeckSubMode.AiQuota;
+            ControlsBodyGrid.Visibility = showAi ? Visibility.Collapsed : Visibility.Visible;
+            AiQuotaBodyGrid.Visibility = showAi ? Visibility.Visible : Visibility.Collapsed;
+            AiQuotaTopActions.Visibility = showAi ? Visibility.Visible : Visibility.Collapsed;
+
+            DeckModeControlsBtn.Background = new SolidColorBrush(!showAi ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
+            DeckModeControlsBtn.Foreground = new SolidColorBrush(!showAi ? Colors.White : Color.FromRgb(142, 142, 147));
+            DeckModeControlsBtn.FontWeight = !showAi ? FontWeights.SemiBold : FontWeights.Normal;
+
+            DeckModeAiQuotaBtn.Background = new SolidColorBrush(showAi ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
+            DeckModeAiQuotaBtn.Foreground = new SolidColorBrush(showAi ? Colors.White : Color.FromRgb(142, 142, 147));
+            DeckModeAiQuotaBtn.FontWeight = showAi ? FontWeights.SemiBold : FontWeights.Normal;
+
+            DeckAiWarnDot.Visibility = (enabled && svc.HasAnyLowQuotaWarning()) ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        public void RenderAiQuotaPanel()
+        {
+            var svc = AiQuotaService.Shared;
+            var s = SettingsService.Shared.Current;
+            bool showRemaining = s.AiQuotaShowRemaining;
+            double threshold = Math.Clamp(s.AiQuotaAlertThreshold, 5, 50);
+
+            AiQuotaRefreshBtn.IsEnabled = !svc.IsRefreshing;
+            AiQuotaRefreshLabel.Text = svc.IsRefreshing ? "刷新中" : "刷新";
+            AiQuotaUpdatedText.Text = svc.LastUpdatedUtc.HasValue
+                ? svc.LastUpdatedUtc.Value.ToLocalTime().ToString("HH:mm")
+                : "";
+
+            var items = svc.GetVisibleSnapshots();
+            if (items.Count == 0)
+            {
+                AiQuotaEmptyTitle.Text = svc.IsRefreshing ? "正在探测本机 AI 额度…" : "暂未探测到可用 AI 额度";
+                AiQuotaEmptyCard.Visibility = Visibility.Visible;
+                AiQuotaCardsScroll.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            AiQuotaEmptyCard.Visibility = Visibility.Collapsed;
+            AiQuotaCardsScroll.Visibility = Visibility.Visible;
+            AiQuotaCardsPanel.Children.Clear();
+
+            double cardWidth = items.Count <= 4 ? Math.Max(148, (648.0 - (items.Count - 1) * 8.0) / items.Count) : 152;
+            for (int i = 0; i < items.Count; i++)
+            {
+                AiQuotaCardsPanel.Children.Add(BuildAiQuotaCard(items[i], showRemaining, threshold, cardWidth, i < items.Count - 1));
+            }
+        }
+
+        private Border BuildAiQuotaCard(AiQuotaSnapshotItem item, bool showRemaining, double alertThreshold, double width, bool addRightMargin)
+        {
+            var meta = AiQuotaService.GetMeta(item.ProviderId);
+            string name = meta?.DisplayName ?? item.ProviderId;
+            Color brand = AiQuotaService.GetBrandColor(item.ProviderId);
+            bool lowWarn = item.Available && item.LowestRemainingPercent <= alertThreshold;
+            Color coral = Color.FromRgb(239, 68, 68);
+            Color ringColor = !item.Available ? Color.FromArgb(64, 255, 255, 255) : (lowWarn ? coral : brand);
+
+            double primaryPct = item.Available ? (showRemaining ? item.PrimaryRemainingPercent : 100.0 - item.PrimaryRemainingPercent) : 0;
+            double? secPct = (item.Available && item.Secondary != null)
+                ? (showRemaining ? item.Secondary.RemainingPercent : item.Secondary.UsedPercent)
+                : null;
+
+            string centerText = item.FormatCenterText(showRemaining);
+            string subtitle = !item.Available
+                ? (item.StatusMessage ?? "暂无数据")
+                : (!string.IsNullOrWhiteSpace(item.Primary?.FormatResetCountdown())
+                    ? item.Primary!.FormatResetCountdown()
+                    : (item.PlanLabel ?? "实时监测中"));
+
+            var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+
+            // Header row: brand dot + name + optional secondary badge
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleStack.Children.Add(new Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = new SolidColorBrush(brand),
+                Margin = new Thickness(0, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            titleStack.Children.Add(new TextBlock
+            {
+                Text = name,
+                FontFamily = (FontFamily)FindResource("NotchFont"),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromArgb(236, 255, 255, 255)),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            Grid.SetColumn(titleStack, 0);
+            header.Children.Add(titleStack);
+
+            if (item.Available && item.Secondary != null && secPct.HasValue)
+            {
+                var secText = new TextBlock
+                {
+                    Text = $"{item.Secondary.Label} {Math.Round(secPct.Value):0}%",
+                    FontFamily = (FontFamily)FindResource("NotchFont"),
+                    FontSize = 8.5,
+                    Foreground = new SolidColorBrush(Color.FromArgb(148, 255, 255, 255)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(4, 0, 0, 0)
+                };
+                Grid.SetColumn(secText, 1);
+                header.Children.Add(secText);
+            }
+            root.Children.Add(header);
+
+            // Dual Apple Battery Ring (52x52)
+            var ringHost = new Grid { Width = 52, Height = 52, HorizontalAlignment = HorizontalAlignment.Center };
+            var canvas = new Canvas { Width = 52, Height = 52 };
+            canvas.Children.Add(new Ellipse
+            {
+                Width = 44,
+                Height = 44,
+                Stroke = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)),
+                StrokeThickness = 4.4
+            });
+            Canvas.SetLeft(canvas.Children[0], 4);
+            Canvas.SetTop(canvas.Children[0], 4);
+
+            if (item.Available && primaryPct > 0.5)
+            {
+                canvas.Children.Add(new Path
+                {
+                    Stroke = new SolidColorBrush(ringColor),
+                    StrokeThickness = 4.4,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    Data = CalculatorTabView.BuildArcGeometry(26, 26, 22, 0, Math.Min(0.9999, primaryPct / 100.0))
+                });
+            }
+
+            if (secPct.HasValue)
+            {
+                var innerTrack = new Ellipse
+                {
+                    Width = 31,
+                    Height = 31,
+                    Stroke = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
+                    StrokeThickness = 2.2
+                };
+                Canvas.SetLeft(innerTrack, 10.5);
+                Canvas.SetTop(innerTrack, 10.5);
+                canvas.Children.Add(innerTrack);
+
+                if (item.Available && secPct.Value > 0.5)
+                {
+                    Color secCol = secPct.Value <= 20 ? coral : Color.FromArgb(185, ringColor.R, ringColor.G, ringColor.B);
+                    canvas.Children.Add(new Path
+                    {
+                        Stroke = new SolidColorBrush(secCol),
+                        StrokeThickness = 2.2,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        Data = CalculatorTabView.BuildArcGeometry(26, 26, 15.5, 0, Math.Min(0.9999, secPct.Value / 100.0))
+                    });
+                }
+            }
+
+            ringHost.Children.Add(canvas);
+            ringHost.Children.Add(new TextBlock
+            {
+                Text = centerText,
+                FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+                FontSize = centerText.Length >= 5 ? 10 : 11.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(!item.Available ? Color.FromArgb(115, 255, 255, 255) : (lowWarn ? coral : Colors.White)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            root.Children.Add(ringHost);
+
+            root.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontFamily = (FontFamily)FindResource("NotchFont"),
+                FontSize = 9.5,
+                Foreground = new SolidColorBrush(lowWarn ? Color.FromRgb(248, 113, 113) : Color.FromArgb(152, 255, 255, 255)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 5, 0, 0)
+            });
+
+            return new Border
+            {
+                Width = width,
+                Height = 114,
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(lowWarn ? Color.FromArgb(145, 239, 68, 68) : Color.FromArgb(28, 255, 255, 255)),
+                BorderThickness = new Thickness(lowWarn ? 1.15 : 0.9),
+                Padding = new Thickness(9, 7, 9, 7),
+                Margin = new Thickness(0, 0, addRightMargin ? 8 : 0, 0),
+                Child = root
+            };
+        }
+
+        private async void OnDeckModeControlsClick(object sender, RoutedEventArgs e)
+        {
+            AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.Controls;
+            RenderDeckSubModeChrome();
+            RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
+            RenderKvmStrip();
+            await RefreshAllAsync();
+            if (IsVisible) _refreshTimer.Start();
+        }
+
+        private void OnDeckModeAiQuotaClick(object sender, RoutedEventArgs e)
+        {
+            _refreshTimer.Stop();
+            AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.AiQuota;
+            RenderDeckSubModeChrome();
+            RenderAiQuotaPanel();
+            _ = AiQuotaService.Shared.RefreshNowAsync(force: false);
+        }
+
+        private void OnAiQuotaRefreshClick(object sender, RoutedEventArgs e)
+        {
+            _ = AiQuotaService.Shared.RefreshNowAsync(force: true);
+        }
+
+        private void OnAiQuotaSettingsClick(object sender, RoutedEventArgs e)
+        {
+            OpenSettingsRequested?.Invoke("AiQuota");
         }
     }
 }

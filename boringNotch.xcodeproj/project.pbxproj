@@ -91,6 +91,8 @@
 		A1B2C3D42F00001200AA0001 /* CalculatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001100AA0001 /* CalculatorView.swift */; };
 		A1B2C3D42F00004400AA0001 /* TimerManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004300AA0001 /* TimerManager.swift */; };
 		A1B2C3D42F00004600AA0001 /* TimerContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004500AA0001 /* TimerContentView.swift */; };
+		A1B2C3D42F00004800AA0001 /* AiQuotaManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004700AA0001 /* AiQuotaManager.swift */; };
+		A1B2C3D42F00004A00AA0001 /* AiQuotaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004900AA0001 /* AiQuotaView.swift */; };
 		A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */; };
 		A1B2C3D42F00001600AA0001 /* FileConverterManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */; };
 		A1B2C3D42F00001800AA0001 /* FileConverterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001700AA0001 /* FileConverterView.swift */; };
@@ -291,6 +293,8 @@
 		A1B2C3D42F00001100AA0001 /* CalculatorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatorView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004300AA0001 /* TimerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004500AA0001 /* TimerContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerContentView.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00004700AA0001 /* AiQuotaManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AiQuotaManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00004900AA0001 /* AiQuotaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AiQuotaView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageToolsManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileConverterManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001700AA0001 /* FileConverterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileConverterView.swift; sourceTree = "<group>"; };
@@ -584,6 +588,7 @@
 				A1B2C3D42F00000D00AA0001 /* PinnedImageManager.swift */,
 				A1B2C3D42F00000F00AA0001 /* CalculatorManager.swift */,
 				A1B2C3D42F00004300AA0001 /* TimerManager.swift */,
+				A1B2C3D42F00004700AA0001 /* AiQuotaManager.swift */,
 				A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */,
 				A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */,
 				A1B2C3D42F00001900AA0001 /* QuickTransferManager.swift */,
@@ -795,6 +800,7 @@
 				A1B2C3D42F00000B00AA0001 /* ClipboardView.swift */,
 				A1B2C3D42F00001100AA0001 /* CalculatorView.swift */,
 				A1B2C3D42F00004500AA0001 /* TimerContentView.swift */,
+				A1B2C3D42F00004900AA0001 /* AiQuotaView.swift */,
 				A1B2C3D42F00001700AA0001 /* FileConverterView.swift */,
 				A1B2C3D42F00003900AA0001 /* ArchiveView.swift */,
 				A1B2C3D42F00003F00AA0001 /* InputSourceHudWindow.swift */,
@@ -1060,6 +1066,8 @@
 				A1B2C3D42F00001200AA0001 /* CalculatorView.swift in Sources */,
 				A1B2C3D42F00004400AA0001 /* TimerManager.swift in Sources */,
 				A1B2C3D42F00004600AA0001 /* TimerContentView.swift in Sources */,
+				A1B2C3D42F00004800AA0001 /* AiQuotaManager.swift in Sources */,
+				A1B2C3D42F00004A00AA0001 /* AiQuotaView.swift in Sources */,
 				A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */,
 				A1B2C3D42F00001600AA0001 /* FileConverterManager.swift in Sources */,
 				A1B2C3D42F00001800AA0001 /* FileConverterView.swift in Sources */,

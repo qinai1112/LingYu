@@ -430,6 +430,7 @@ namespace BoringNotchWin
                 try { _activateCts?.Dispose(); } catch { }
 
                 try { WindowCenterService.Shared.CancelPicker(); } catch { }
+                try { AiQuotaService.Shared.Dispose(); } catch { }
                 try { InputSourceService.Shared.Stop(); } catch { }
                 try { KvmService.Shared.Stop(); } catch { }
                 try { ScreenRecorderService.Shared.Dispose(); } catch { }

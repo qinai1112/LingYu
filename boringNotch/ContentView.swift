@@ -31,6 +31,7 @@ struct ContentView: View {
     @ObservedObject var archiveManager = ArchiveManager.shared
     @ObservedObject var transferManager = QuickTransferManager.shared
     @ObservedObject var timerManager = TimerManager.shared
+    @ObservedObject var aiQuotaManager = AiQuotaManager.shared
     @ObservedObject var kvmManager = KvmManager.shared
     @ObservedObject var inputSourceManager = InputSourceManager.shared
     @State private var hoverTask: Task<Void, Never>?
@@ -134,6 +135,8 @@ struct ContentView: View {
             chinWidth += 96
         } else if timerManager.isCountdownCompleted && vm.notchState == .closed {
             chinWidth += 140
+        } else if aiQuotaManager.lowQuotaBanner != nil && vm.notchState == .closed {
+            chinWidth += 126
         } else if inputSourceManager.closedNotchBadge != nil && vm.notchState == .closed {
             chinWidth += 78
         } else if isMusicLiveActivityShowing {
@@ -146,6 +149,8 @@ struct ContentView: View {
             }
         } else if timerManager.shouldShowClosedPill && vm.notchState == .closed && !vm.hideOnClosed {
             chinWidth += 86
+        } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty && vm.notchState == .closed && !vm.hideOnClosed {
+            chinWidth += CGFloat(aiQuotaManager.idleMiniRingSnapshots.count * 38)
         } else if !coordinator.expandingView.show && vm.notchState == .closed
             && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace]
             && !vm.hideOnClosed
@@ -231,6 +236,10 @@ struct ContentView: View {
                         } else if (timerManager.isCountdownCompleted || (timerManager.shouldShowClosedPill && !isMusicLiveActivityShowing)) && vm.notchState == .closed {
                             calculatorManager.activeSubTab = .timer
                             coordinator.currentView = .calculator
+                        } else if (aiQuotaManager.lowQuotaBanner != nil || (!aiQuotaManager.idleMiniRingSnapshots.isEmpty && !isMusicLiveActivityShowing)) && vm.notchState == .closed {
+                            aiQuotaManager.dismissLowQuotaBanner()
+                            aiQuotaManager.activeDeckSubMode = .aiQuota
+                            coordinator.currentView = .mediaDeck
                         }
                         doOpen()
                     }
@@ -471,6 +480,9 @@ struct ContentView: View {
                     } else if timerManager.isCountdownCompleted && vm.notchState == .closed {
                         TimerClosedBanner(hasHardwareNotch: hasHardwareNotch)
                             .transition(.opacity)
+                    } else if let quotaAlert = aiQuotaManager.lowQuotaBanner, vm.notchState == .closed {
+                        AiQuotaClosedAlertBanner(alert: quotaAlert)
+                            .transition(.opacity)
                     } else if let lang = inputSourceManager.closedNotchBadge, vm.notchState == .closed {
                         InputSourceClosedBanner(language: lang)
                             .transition(.opacity)
@@ -483,6 +495,12 @@ struct ContentView: View {
                       } else if timerManager.shouldShowClosedPill && vm.notchState == .closed && !vm.hideOnClosed {
                           TimerClosedBanner(hasHardwareNotch: hasHardwareNotch)
                               .transition(.opacity)
+                      } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty && vm.notchState == .closed && !vm.hideOnClosed {
+                          AiQuotaIdleRingsBanner(
+                              items: aiQuotaManager.idleMiniRingSnapshots,
+                              alertThreshold: Double(Defaults[.aiQuotaAlertThreshold])
+                          )
+                          .transition(.opacity)
                       } else if !coordinator.expandingView.show && vm.notchState == .closed && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace] && !vm.hideOnClosed  {
                           BoringFaceAnimation()
                        } else if vm.notchState == .open {

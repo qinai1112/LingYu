@@ -12,6 +12,7 @@ struct BoringHeader: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @ObservedObject var mediaDeck = MediaDeckManager.shared
+    @ObservedObject var aiQuota = AiQuotaManager.shared
     @ObservedObject var kvm = KvmManager.shared
     @Default(.kvmEnabled) var kvmEnabled
     @StateObject var tvm = ShelfStateViewModel.shared
@@ -165,9 +166,11 @@ struct BoringHeader: View {
                                         .foregroundColor(coordinator.currentView == .mediaDeck ? .cyan : .white)
                                 }
                                 .overlay(alignment: .topTrailing) {
-                                    if mediaDeck.hasAnyActiveBackgroundFeature {
+                                    if mediaDeck.hasAnyActiveBackgroundFeature || aiQuota.hasAnyLowQuotaWarning {
                                         Circle()
-                                            .fill(mediaDeck.displayState.nightModeEnabled || mediaDeck.displayState.keepAwakeEnabled ? Color.orange : Color.cyan)
+                                            .fill(aiQuota.hasAnyLowQuotaWarning
+                                                ? Color(red: 0.94, green: 0.27, blue: 0.27)
+                                                : (mediaDeck.displayState.nightModeEnabled || mediaDeck.displayState.keepAwakeEnabled ? Color.orange : Color.cyan))
                                             .frame(width: 5.5, height: 5.5)
                                             .offset(x: -3, y: 3)
                                     }
