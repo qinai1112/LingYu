@@ -830,8 +830,12 @@ struct ContentView: View {
     @ViewBuilder
     var dragDetector: some View {
         if Defaults[.boringShelf] && vm.notchState == .closed {
-            // Use a nearly-invisible hit-testable fill (not Color.clear) so macOS WindowServer never drag-through skips it
-            Color.black.opacity(0.001)
+            // Keep alpha strictly 0 (Color.clear) on the full 640x210 window when closed:
+            // any non-zero alpha (even 0.001) makes macOS WindowServer swallow clicks/hovers
+            // across the entire expanded-notch rectangle behind the collapsed pill.
+            // Global file drags are detected by DragDetector which opens the solid notch before drop,
+            // and NotchLayout itself also handles direct drops on the closed pill.
+            Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onDrop(
