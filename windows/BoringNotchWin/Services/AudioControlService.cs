@@ -85,7 +85,7 @@ namespace BoringNotchWin.Services
             });
         }
 
-        private void OnDisplayStateChanged(DisplayState _)
+        private void OnDisplayStateChanged(DisplayState state)
         {
             if (_disposed) return;
             _ = Task.Run(EvaluateDdcBridgeMode);
