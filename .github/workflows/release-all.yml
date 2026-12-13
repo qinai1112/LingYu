@@ -58,6 +58,10 @@ jobs:
             codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework"
           fi
           codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/xpc.entitlements" "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc"
+          if [[ -d "$APP_PATH/Contents/PlugIns/LingYuWidgetExtension.appex" ]]; then
+            codesign -d --entitlements :- "$APP_PATH/Contents/PlugIns/LingYuWidgetExtension.appex" > "$RUNNER_TEMP/ent/widget.entitlements" 2>/dev/null
+            codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/widget.entitlements" "$APP_PATH/Contents/PlugIns/LingYuWidgetExtension.appex"
+          fi
           codesign --force --sign - --entitlements "$RUNNER_TEMP/ent/app.entitlements" "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 

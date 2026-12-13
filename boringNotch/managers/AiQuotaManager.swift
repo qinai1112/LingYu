@@ -15,6 +15,7 @@ import Defaults
 import Foundation
 import Security
 import SwiftUI
+import WidgetKit
 
 enum MediaDeckSubMode: String, CaseIterable {
     case controls
@@ -198,6 +199,27 @@ enum AiQuotaProviderId: String, CaseIterable, Codable, Identifiable {
         case .doubao: return Color(red: 0.08, green: 0.72, blue: 0.65)      // #14B8A6
         case .openrouter: return Color(red: 0.85, green: 0.27, blue: 0.94)  // #D946EF
         case .customRelay: return Color(red: 0.92, green: 0.70, blue: 0.03) // #EAB308
+        }
+    }
+
+    var brandHex: String {
+        switch self {
+        case .claude: return "#F97316"
+        case .codex: return "#38BDF8"
+        case .antigravity: return "#60BA7E"
+        case .geminiWeb: return "#4285F4"
+        case .gemini: return "#599EFA"
+        case .copilot: return "#10B981"
+        case .cursor: return "#6366F1"
+        case .deepseek: return "#4D6BFE"
+        case .glm: return "#2563EB"
+        case .kimi: return "#06B6D4"
+        case .minimax: return "#EC4899"
+        case .qwen: return "#F59E0B"
+        case .siliconflow: return "#8B5CF6"
+        case .doubao: return "#14B8A6"
+        case .openrouter: return "#D946EF"
+        case .customRelay: return "#EAB308"
         }
     }
 
@@ -489,7 +511,9 @@ final class AiQuotaManager: ObservableObject {
     @Published var activeDeckSubMode: MediaDeckSubMode = .controls
     @Published var deckViewMode: AiQuotaDeckViewMode = .rings
     @Published var billingPeriod: AiBillingPeriod = .today
-    @Published var billingCurrencyCNY: Bool = false
+    @Published var billingCurrencyCNY: Bool = false {
+        didSet { publishWidgetSnapshot() }
+    }
     @Published private(set) var billingSummary: AiBillingSummary? = nil
     @Published private(set) var isRefreshingBilling: Bool = false
     @Published private(set) var providerConfigs: [AiQuotaProviderConfig] = []
@@ -538,6 +562,7 @@ final class AiQuotaManager: ObservableObject {
         loadCacheFromDisk()
         loadBillingCacheFromDisk()
         observeSettings()
+        publishWidgetSnapshot()
         if Defaults[.aiQuotaEnabled] {
             schedulePolling()
             Task { @MainActor [weak self] in
@@ -593,6 +618,7 @@ final class AiQuotaManager: ObservableObject {
         }
         billingSummary = decoded
         saveBillingCacheToDisk(decoded)
+        publishWidgetSnapshot()
     }
 
     private func loadBillingCacheFromDisk() {
@@ -873,6 +899,7 @@ final class AiQuotaManager: ObservableObject {
         snapshots = merged
         lastUpdated = Date()
         saveCacheToDisk()
+        publishWidgetSnapshot()
         evaluateLowQuotaAlerts(from: merged)
     }
 
@@ -897,6 +924,7 @@ final class AiQuotaManager: ObservableObject {
         snapshots.append(contentsOf: cleaned)
         lastUpdated = Date()
         saveCacheToDisk()
+        publishWidgetSnapshot()
 
         let okItems = cleaned.filter { $0.available }
         if !okItems.isEmpty {
@@ -987,18 +1015,21 @@ final class AiQuotaManager: ObservableObject {
         guard let idx = providerConfigs.firstIndex(where: { $0.providerId == providerId }) else { return }
         providerConfigs[idx].enabled = enabled
         saveConfigsToDisk()
+        publishWidgetSnapshot()
     }
 
     func setProviderRegion(_ providerId: String, region: String) {
         guard let idx = providerConfigs.firstIndex(where: { $0.providerId == providerId }) else { return }
         providerConfigs[idx].region = region
         saveConfigsToDisk()
+        publishWidgetSnapshot()
     }
 
     func setProviderBudget(_ providerId: String, budget: Double) {
         guard let idx = providerConfigs.firstIndex(where: { $0.providerId == providerId }) else { return }
         providerConfigs[idx].budgetReference = max(1, min(100000, budget))
         saveConfigsToDisk()
+        publishWidgetSnapshot()
     }
 
     func setProviderBaseUrl(_ providerId: String, baseUrl: String) {
@@ -1006,6 +1037,7 @@ final class AiQuotaManager: ObservableObject {
         let trimmed = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         providerConfigs[idx].baseUrl = trimmed.isEmpty ? nil : trimmed
         saveConfigsToDisk()
+        publishWidgetSnapshot()
     }
 
     func moveProvider(_ providerId: String, delta: Int) {
@@ -1015,6 +1047,139 @@ final class AiQuotaManager: ObservableObject {
         let item = providerConfigs.remove(at: idx)
         providerConfigs.insert(item, at: target)
         saveConfigsToDisk()
+        publishWidgetSnapshot()
+    }
+
+    // MARK: - macOS Desktop WidgetKit Snapshot Publisher (App Group)
+
+    private struct WidgetExportQuotaItem: Codable {
+        let id: String
+        let providerId: String
+        let title: String
+        let accountLabel: String?
+        let iconAssetName: String
+        let brandHex: String
+        let available: Bool
+        let isBalanceBased: Bool
+        let primaryPercent: Double
+        let secondaryPercent: Double?
+        let centerText: String
+        let resetText: String
+    }
+
+    private struct WidgetExportBillingProvider: Codable {
+        let providerId: String
+        let name: String
+        let iconAssetName: String
+        let brandHex: String
+        let costUSD: Double
+        let tokens: Int
+    }
+
+    private struct WidgetExportDailyPoint: Codable {
+        let date: String
+        let costUSD: Double
+        let tokens: Int
+    }
+
+    private struct WidgetExportBillingPayload: Codable {
+        let todayCostUSD: Double
+        let todayTokens: Int
+        let last30CostUSD: Double
+        let last30Tokens: Int
+        let allTimeCostUSD: Double
+        let allTimeTokens: Int
+        let currencyCNY: Bool
+        let usdToCnyRate: Double
+        let topProvidersAllTime: [WidgetExportBillingProvider]
+        let daily30: [WidgetExportDailyPoint]
+    }
+
+    private struct WidgetExportPayload: Codable {
+        let generatedEpoch: Double
+        let showRemaining: Bool
+        let alertThreshold: Double
+        let items: [WidgetExportQuotaItem]
+        let billing: WidgetExportBillingPayload?
+    }
+
+    func publishWidgetSnapshot() {
+        let showRem = Defaults[.aiQuotaShowRemaining]
+        let threshold = Double(max(5, min(50, Defaults[.aiQuotaAlertThreshold])))
+
+        let exportedItems: [WidgetExportQuotaItem] = visibleSnapshots.map { snap in
+            let p = snap.provider
+            let resetStr: String = {
+                if !snap.available { return snap.statusMessage ?? "暂无数据" }
+                if let sec = snap.secondary, snap.primaryRemainingPercent >= 99.5, sec.remainingPercent < 99.5 {
+                    let st = sec.formattedResetCountdown()
+                    if !st.isEmpty { return "周 · \(st)" }
+                }
+                if let pt = snap.primary?.formattedResetCountdown(), !pt.isEmpty { return pt }
+                return snap.planLabel ?? "实时"
+            }()
+
+            return WidgetExportQuotaItem(
+                id: snap.id,
+                providerId: snap.providerId,
+                title: snap.cardTitle,
+                accountLabel: snap.accountLabel,
+                iconAssetName: p?.iconAssetName ?? "AiProviderClaude",
+                brandHex: p?.brandHex ?? "#38BDF8",
+                available: snap.available,
+                isBalanceBased: snap.isBalanceBased,
+                primaryPercent: snap.primaryRemainingPercent,
+                secondaryPercent: snap.secondary?.remainingPercent,
+                centerText: snap.formattedCenterText(showRemaining: showRem),
+                resetText: resetStr
+            )
+        }
+
+        let exportedBilling: WidgetExportBillingPayload? = billingSummary.map { b in
+            let topProvs = b.allTime.byProvider.map { item -> WidgetExportBillingProvider in
+                let p = item.provider
+                return WidgetExportBillingProvider(
+                    providerId: item.providerId,
+                    name: p?.cardDisplayName ?? item.providerId,
+                    iconAssetName: p?.iconAssetName ?? "AiProviderClaude",
+                    brandHex: p?.brandHex ?? "#38BDF8",
+                    costUSD: item.costUSD,
+                    tokens: item.tokens
+                )
+            }
+            let daily = b.daily30.map { WidgetExportDailyPoint(date: $0.date, costUSD: $0.costUSD, tokens: $0.tokens) }
+            return WidgetExportBillingPayload(
+                todayCostUSD: b.today.costUSD,
+                todayTokens: b.today.tokens,
+                last30CostUSD: b.last30Days.costUSD,
+                last30Tokens: b.last30Days.tokens,
+                allTimeCostUSD: b.allTime.costUSD,
+                allTimeTokens: b.allTime.tokens,
+                currencyCNY: billingCurrencyCNY,
+                usdToCnyRate: CalculatorManager.shared.usdToCnyRate,
+                topProvidersAllTime: topProvs,
+                daily30: daily
+            )
+        }
+
+        let payload = WidgetExportPayload(
+            generatedEpoch: lastUpdated?.timeIntervalSince1970 ?? Date().timeIntervalSince1970,
+            showRemaining: showRem,
+            alertThreshold: threshold,
+            items: exportedItems,
+            billing: exportedBilling
+        )
+
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+        let appGroupId = "group.theboringteam.boringnotch"
+        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
+            let fileURL = container.appendingPathComponent("ai_widget_snapshot.json")
+            try? data.write(to: fileURL, options: .atomic)
+        }
+        if let defaults = UserDefaults(suiteName: appGroupId) {
+            defaults.set(data, forKey: "ai_widget_snapshot_v1")
+        }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: - Keychain Secret Storage (Zero Plaintext on Disk)
