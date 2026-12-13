@@ -539,12 +539,12 @@ struct TimerContentView: View {
             HStack {
                 Text("计次记录")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(Color.white.opacity(0.62))
                 Spacer()
                 if !manager.laps.isEmpty {
                     Text("\(manager.laps.count) 圈")
                         .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(Color.white.opacity(0.48))
                 }
             }
 
@@ -552,57 +552,21 @@ struct TimerContentView: View {
                 VStack(spacing: 4) {
                     Image(systemName: "flag")
                         .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.28))
+                        .foregroundStyle(Color.white.opacity(0.28))
                     Text("开始后点「计次」记录分段")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .foregroundStyle(Color.white.opacity(0.42))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 3.5) {
                         ForEach(manager.laps) { lap in
-                            let isFastest = (lap.id == fastest)
-                            let isSlowest = (lap.id == slowest)
-                            HStack(spacing: 5) {
-                                Text(String(format: "#%02d", lap.index))
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(isFastest ? .green : (isSlowest ? .red : .white.opacity(0.55)))
-                                    .frame(width: 24, alignment: .leading)
-
-                                if isFastest {
-                                    Text("最快")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundStyle(.green)
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(Capsule().fill(Color.green.opacity(0.18)))
-                                } else if isSlowest {
-                                    Text("最慢")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundStyle(.red)
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(Capsule().fill(Color.red.opacity(0.18)))
-                                }
-
-                                Spacer(minLength: 2)
-
-                                Text("+\(TimerManager.formatStopwatch(lap.lapDuration))")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(isFastest ? .green : (isSlowest ? .red : .white.opacity(0.92)))
-
-                                Text(TimerManager.formatStopwatch(lap.totalDuration))
-                                    .font(.system(size: 9.5, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.45))
-                            }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.white.opacity(0.055))
+                            stopwatchLapRow(
+                                lap: lap,
+                                isFastest: lap.id == fastest,
+                                isSlowest: lap.id == slowest
                             )
-                            .transition(.move(edge: .top).combined(with: .opacity))
                         }
                     }
                 }
@@ -619,6 +583,53 @@ struct TimerContentView: View {
                         .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
                 )
         )
+    }
+
+    private func stopwatchLapRow(lap: StopwatchLap, isFastest: Bool, isSlowest: Bool) -> some View {
+        let indexColor: Color = isFastest ? Color.green : (isSlowest ? Color.red : Color.white.opacity(0.55))
+        let deltaColor: Color = isFastest ? Color.green : (isSlowest ? Color.red : Color.white.opacity(0.92))
+        let deltaText = "+\(TimerManager.formatStopwatch(lap.lapDuration))"
+        let totalText = TimerManager.formatStopwatch(lap.totalDuration)
+
+        return HStack(spacing: 5) {
+            Text(String(format: "#%02d", lap.index))
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(indexColor)
+                .frame(width: 24, alignment: .leading)
+
+            if isFastest {
+                Text("最快")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Color.green)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.green.opacity(0.18)))
+            } else if isSlowest {
+                Text("最慢")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Color.red)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.red.opacity(0.18)))
+            }
+
+            Spacer(minLength: 2)
+
+            Text(deltaText)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(deltaColor)
+
+            Text(totalText)
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.45))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3.5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color.white.opacity(0.055))
+        )
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     private func handleInputFocus(_ focused: Bool) {
