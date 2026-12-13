@@ -959,6 +959,8 @@ namespace BoringNotchWin.Services
             }
 
             if (fiveHour == null && weekly == null) return null;
+            if (fiveHour != null && weekly != null && weekly.RemainingPercent < fiveHour.RemainingPercent)
+                return (weekly, fiveHour);
             return (fiveHour ?? weekly!, fiveHour != null ? weekly : null);
         }
 

@@ -497,9 +497,16 @@ final class AiQuotaEngine {
             }
         }
 
-        guard let primary = fiveHour ?? weekly else { return nil }
-        let secondary = (fiveHour != nil) ? weekly : nil
-        return (primary, secondary)
+        guard let f = fiveHour ?? weekly else { return nil }
+        if let fh = fiveHour, let wk = weekly {
+            // Surface the tighter window on the main battery ring (matches CodexBar):
+            // e.g. if 7d weekly is 4.5% while 5h is 100%, show 7d (5%) as primary red ring and 5h (100%) as secondary.
+            if wk.remainingPercent < fh.remainingPercent {
+                return (wk, fh)
+            }
+            return (fh, wk)
+        }
+        return (f, nil)
     }
 
     private func fetchAntigravityAll(accounts: [AntigravityAccountPayload]) -> [AiQuotaProviderResult] {
@@ -1520,10 +1527,12 @@ final class AiQuotaEngine {
         for b in browsers {
             guard let entries = try? fm.contentsOfDirectory(atPath: b.baseDir) else { continue }
             for entry in entries where entry == "Default" || entry.hasPrefix("Profile ") {
-                let cPath = (b.baseDir as NSString).appendingPathComponent("\(entry)/Cookies")
-                guard let attrs = try? fm.attributesOfItem(atPath: cPath),
-                      let mtime = attrs[.modificationDate] as? Date else { continue }
-                candidates.append(CandidateProfile(browser: b, cookiesPath: cPath, mtime: mtime))
+                for rel in ["\(entry)/Network/Cookies", "\(entry)/Cookies"] {
+                    let cPath = (b.baseDir as NSString).appendingPathComponent(rel)
+                    guard let attrs = try? fm.attributesOfItem(atPath: cPath),
+                          let mtime = attrs[.modificationDate] as? Date else { continue }
+                    candidates.append(CandidateProfile(browser: b, cookiesPath: cPath, mtime: mtime))
+                }
             }
         }
         candidates.sort { $0.mtime > $1.mtime }
@@ -1561,7 +1570,9 @@ final class AiQuotaEngine {
         }
 
         var db: OpaquePointer?
-        guard sqlite3_open_v2(dstDB.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+        // Open disposable copy read-write so SQLite can cleanly replay WAL sidecars (-wal/-shm)
+        guard sqlite3_open_v2(dstDB.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
             return nil
         }
         defer { sqlite3_close(db) }
@@ -1647,25 +1658,43 @@ final class AiQuotaEngine {
         cacheLock.unlock()
 
         if password == nil {
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: browser.keychainService,
-                kSecReturnData as String: true,
-                kSecMatchLimit as String: kSecMatchLimitOne
-            ]
-            var item: CFTypeRef?
-            let status = SecItemCopyMatching(query as CFDictionary, &item)
-            if status == errSecSuccess, let data = item as? Data, let pw = String(data: data, encoding: .utf8), !pw.isEmpty {
-                password = pw
-                cacheLock.lock()
-                browserPasswordCache[browser.keychainService] = pw
-                cacheLock.unlock()
-            } else {
-                // Avoid spamming Keychain prompts if user denied or item absent
-                cacheLock.lock()
-                browserDeniedUntil[browser.keychainService] = Date().addingTimeInterval(600)
-                cacheLock.unlock()
-                return nil
+            // Prefer /usr/bin/security (Apple-signed binary so user's "Always Allow" survives LingYu updates,
+            // and works reliably even when invoked from a background XPC service).
+            if let out = runCommand("/usr/bin/security", args: [
+                "find-generic-password",
+                "-s", browser.keychainService,
+                "-a", browser.keychainAccount,
+                "-w"
+            ]) {
+                let pw = out.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !pw.isEmpty {
+                    password = pw
+                    cacheLock.lock()
+                    browserPasswordCache[browser.keychainService] = pw
+                    cacheLock.unlock()
+                }
+            }
+            if password == nil {
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: browser.keychainService,
+                    kSecAttrAccount as String: browser.keychainAccount,
+                    kSecReturnData as String: true,
+                    kSecMatchLimit as String: kSecMatchLimitOne
+                ]
+                var item: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &item)
+                if status == errSecSuccess, let data = item as? Data, let pw = String(data: data, encoding: .utf8), !pw.isEmpty {
+                    password = pw
+                    cacheLock.lock()
+                    browserPasswordCache[browser.keychainService] = pw
+                    cacheLock.unlock()
+                } else {
+                    cacheLock.lock()
+                    browserDeniedUntil[browser.keychainService] = Date().addingTimeInterval(600)
+                    cacheLock.unlock()
+                    return nil
+                }
             }
         }
 
