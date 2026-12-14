@@ -315,7 +315,7 @@ final class SmartFileManager: ObservableObject {
     }
 
     func revealOutput(_ path: String) {
-        Task { _ = await XPCHelperClient.shared.lanTransferOpenPath(path: path, revealInFinder: true) }
+        Task { _ = await XPCHelperClient.shared.lanTransferOpenPath(path, revealInFinder: true) }
     }
 
     private func startPolling(jobId: String) {
@@ -669,7 +669,7 @@ final class PdfToolboxManager: ObservableObject {
     }
 
     func revealOutput(_ path: String) {
-        Task { _ = await XPCHelperClient.shared.lanTransferOpenPath(path: path, revealInFinder: true) }
+        Task { _ = await XPCHelperClient.shared.lanTransferOpenPath(path, revealInFinder: true) }
     }
 
     private func startToolboxJob(

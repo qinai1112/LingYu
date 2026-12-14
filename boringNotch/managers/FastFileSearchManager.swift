@@ -121,11 +121,11 @@ final class FastFileSearchManager: ObservableObject {
     }
 
     func revealInFinder(_ item: FastFileSearchResult) {
-        Task { _ = await XPCHelperClient.shared.lanTransferOpenPath(path: item.path, revealInFinder: true) }
+        Task { _ = await XPCHelperClient.shared.lanTransferOpenPath(item.path, revealInFinder: true) }
     }
 
     func openItem(_ item: FastFileSearchResult) {
-        Task { _ = await XPCHelperClient.shared.lanTransferOpenPath(path: item.path, revealInFinder: false) }
+        Task { _ = await XPCHelperClient.shared.lanTransferOpenPath(item.path, revealInFinder: false) }
     }
 
     func addToShelf(_ item: FastFileSearchResult) {
