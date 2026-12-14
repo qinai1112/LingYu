@@ -53,6 +53,7 @@ final class GitHubCiMonitorManager: ObservableObject {
         }
 
         Defaults.publisher(.githubCiMonitorEnabled)
+            .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] change in
                 guard let self else { return }
@@ -65,6 +66,7 @@ final class GitHubCiMonitorManager: ObservableObject {
             .store(in: &defaultsCancellables)
 
         Defaults.publisher(.githubCiRepos)
+            .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }

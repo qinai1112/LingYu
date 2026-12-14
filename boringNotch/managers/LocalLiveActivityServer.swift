@@ -39,6 +39,7 @@ final class LocalLiveActivityServer: ObservableObject {
 
     private init() {
         defaultsCancellable = Defaults.publisher(.liveActivityApiEnabled)
+            .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] change in
                 guard let self else { return }
@@ -60,7 +61,7 @@ final class LocalLiveActivityServer: ObservableObject {
             stop()
             return
         }
-        guard !isRunning else { return }
+        guard !isRunning, listener == nil else { return }
 
         if authToken.isEmpty {
             authToken = Self.generateSecureToken()
