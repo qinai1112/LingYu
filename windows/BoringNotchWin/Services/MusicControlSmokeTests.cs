@@ -131,6 +131,15 @@ namespace BoringNotchWin.Services
                 if (NetEaseBarDetector.Find(bgra, w, h, stride, scale) != null)
                     throw new InvalidOperationException("Accepted unrelated horizontal line");
             }
+
+            // Verify PrintWindow strip crop math for maximized border-offset windows (-8, -8).
+            var winRect = new Interop.Win32Native.RECT { Left = -8, Top = -8, Right = 1928, Bottom = 1048 };
+            var clientOrigin = new Interop.Win32Native.POINT { X = 0, Y = 0 };
+            var clientRect = new Interop.Win32Native.RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+            if (!NetEaseWindowBar.ComputePrintWindowStripCrop(winRect, clientOrigin, clientRect, 120,
+                    out int cx, out int cy, out int cw, out int ch) ||
+                cx != 8 || cy != 928 || cw != 1920 || ch != 120)
+                throw new InvalidOperationException("PrintWindow strip crop offset mismatch");
         }
 
         private static async Task CheckPlayerWindowAsync()

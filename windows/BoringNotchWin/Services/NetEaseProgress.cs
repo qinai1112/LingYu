@@ -295,7 +295,7 @@ namespace BoringNotchWin.Services
             _last = new Observation(key, sample);
         }
 
-        internal Sample? Poll(string key, string title, bool playing, bool hasSystemPosition)
+        internal Sample? Poll(string key, string title, bool playing, bool hasSystemPosition, double duration = 0)
         {
             long now = Environment.TickCount64;
             if (_pollKey != key)
@@ -303,7 +303,7 @@ namespace BoringNotchWin.Services
                 _pollKey = key;
                 _nextPoll = now + 800;
             }
-            var visible = _visibleBar.Poll(key, title);
+            var visible = _visibleBar.Poll(key, title, playing, duration);
             if (visible.HasValue)
             {
                 Volatile.Write(ref _lastVisibleTick, now);

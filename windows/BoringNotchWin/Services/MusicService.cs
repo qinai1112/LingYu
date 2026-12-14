@@ -168,7 +168,7 @@ namespace BoringNotchWin.Services
                 {
                     // CEF may publish only the title via SMTC. Read its real slider even
                     // when SMTC claims to be seekable but keeps returning an old position.
-                    var ui = _netease.Poll(next.PlaybackKey, next.Title, next.IsPlaying, next.HasExactTimeline);
+                    var ui = _netease.Poll(next.PlaybackKey, next.Title, next.IsPlaying, next.HasExactTimeline, next.DurationSeconds);
                     if (ui is NetEaseProgress.Sample sample)
                     {
                         if (sample.Duration > 1) next.DurationSeconds = sample.Duration;
