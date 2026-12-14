@@ -15,6 +15,8 @@ struct FileConverterView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var manager = FileConverterManager.shared
     @ObservedObject var archiveManager = ArchiveManager.shared
+    @ObservedObject var smartManager = SmartFileManager.shared
+    @ObservedObject var pdfManager = PdfToolboxManager.shared
     @State private var isDropTargeted: Bool = false
 
     var body: some View {
@@ -24,6 +26,20 @@ struct FileConverterView: View {
             if manager.activeSubMode == .archive {
                 ArchiveContentView { providers in
                     let preferred = manager.preferredModeForDrop() ?? .archive
+                    manager.clearDragHoverState()
+                    return manager.handleDroppedProviders(providers, preferredMode: preferred)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if manager.activeSubMode == .smart {
+                SmartFileProcessorView { providers in
+                    let preferred = manager.preferredModeForDrop() ?? .smart
+                    manager.clearDragHoverState()
+                    return manager.handleDroppedProviders(providers, preferredMode: preferred)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if manager.activeSubMode == .pdf {
+                PdfToolboxView { providers in
+                    let preferred = manager.preferredModeForDrop() ?? .pdf
                     manager.clearDragHoverState()
                     return manager.handleDroppedProviders(providers, preferredMode: preferred)
                 }
@@ -75,12 +91,22 @@ struct FileConverterView: View {
 
     private var topBar: some View {
         HStack(spacing: 6) {
-            // Two-segment mode pill: [ 格式转换 | 压缩解压 ]
+            // Four-segment spring-loaded mode pill: [ 格式转换 | 智能处理 | PDF 工具 | 压缩解压 ]
             HStack(spacing: 2) {
                 subModePillButton(
                     mode: .convert,
                     icon: "arrow.triangle.2.circlepath",
                     title: "格式转换"
+                )
+                subModePillButton(
+                    mode: .smart,
+                    icon: "wand.and.stars",
+                    title: "智能处理"
+                )
+                subModePillButton(
+                    mode: .pdf,
+                    icon: "doc.richtext",
+                    title: "PDF 工具"
                 )
                 subModePillButton(
                     mode: .archive,
@@ -133,7 +159,58 @@ struct FileConverterView: View {
 
             Spacer()
 
-            if manager.activeSubMode == .archive {
+            if manager.activeSubMode == .smart {
+                if smartManager.isBusy {
+                    Button {
+                        smartManager.cancelJob()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "stop.fill").font(.system(size: 9))
+                            Text("取消").font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.red.opacity(0.9))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.red.opacity(0.15)))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        smartManager.openPicker()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "folder.badge.plus").font(.system(size: 10, weight: .medium))
+                            Text("选择文件").font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.white.opacity(0.88))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                    }
+                    .buttonStyle(.plain)
+                    if !smartManager.inputURLs.isEmpty {
+                        Button { smartManager.clearFiles() } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(.gray)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            } else if manager.activeSubMode == .pdf {
+                Button {
+                    pdfManager.openPicker()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "folder.badge.plus").font(.system(size: 10, weight: .medium))
+                        Text("选 PDF").font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                }
+                .buttonStyle(.plain)
+                if !pdfManager.inputURLs.isEmpty {
+                    Button { pdfManager.clearFiles() } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(.gray)
+                    }.buttonStyle(.plain)
+                }
+            } else if manager.activeSubMode == .archive {
                 if archiveManager.isBusy {
                     Button {
                         archiveManager.cancelActiveJob()
@@ -243,15 +320,15 @@ struct FileConverterView: View {
                 manager.switchSubMode(to: mode)
             }
         } label: {
-            HStack(spacing: 3.5) {
+            HStack(spacing: 3) {
                 Image(systemName: icon)
-                    .font(.system(size: 9.2, weight: .semibold))
+                    .font(.system(size: 9.0, weight: .semibold))
                     .foregroundStyle((active || dropHot) ? Color.effectiveAccent : .gray)
                 Text(title)
-                    .font(.system(size: 10.4, weight: (active || dropHot) ? .semibold : .medium))
+                    .font(.system(size: 9.8, weight: (active || dropHot) ? .semibold : .medium))
                     .foregroundStyle((active || dropHot) ? .white : .gray)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 7)
             .frame(height: 22)
             .background(
                 Capsule()

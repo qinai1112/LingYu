@@ -1297,6 +1297,26 @@
                         </StackPanel>
                     </Border>
 
+                    <TextBlock Text="长任务完成提醒（PowerShell 包装命令 lyrun · 零参数隐私安全）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="用法：lyrun &quot;打包项目&quot; dotnet build（自动每 30 秒心跳续期）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock x:Name="LongTaskWrapperStatusText" Text="PowerShell 包装命令 lyrun 未安装" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button x:Name="CopyLyrunCmdBtn" Content="复制示例" Style="{StaticResource NotchPillButton}" Height="24" Padding="9,0"
+                                            Click="OnCopyLyrunCmdClick"/>
+                                    <Button x:Name="InstallLongTaskBtn" Content="一键安装 lyrun" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0"
+                                            Margin="6,0,0,0" Click="OnInstallLongTaskWrapperClick"/>
+                                    <Button x:Name="UninstallLongTaskBtn" Content="卸载" Style="{StaticResource NotchPillButton}" Height="24" Padding="9,0"
+                                            Margin="6,0,0,0" Visibility="Collapsed" Click="OnUninstallLongTaskWrapperClick"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
                     <TextBlock Text="异常感知型网速与卡顿救星（平时 0 存在感，仅超阈值时现身）" Style="{StaticResource GroupCaption}"/>
                     <Border Style="{StaticResource SettingsCard}">
                         <StackPanel>

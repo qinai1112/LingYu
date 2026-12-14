@@ -14,17 +14,56 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Top Action Bar -->
+        <!-- Top Action Bar + Unified Hotkey-Free Search Bar -->
         <Grid Grid.Row="0">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="CountText" Text="暂存架 · 拖拽文件至此临时存放"
-                           FontFamily="{StaticResource NotchFont}" FontSize="10.5"
-                           Foreground="{StaticResource NotchTextSecondaryBrush}" VerticalAlignment="Center"/>
-                <TextBlock x:Name="StatusHintText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10"
-                           Foreground="#FF4ADE80" Margin="8,0,0,0" VerticalAlignment="Center"/>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Background="#18FFFFFF" CornerRadius="11" Height="23" Padding="7,0" Margin="0,0,6,0" MinWidth="170">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="🔍" FontSize="9.5" Foreground="#99FFFFFF" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="FastSearchBox" Grid.Column="1" MinWidth="120" Background="Transparent" Foreground="White" CaretBrush="White"
+                                 BorderThickness="0" FontSize="10" VerticalContentAlignment="Center"
+                                 PreviewMouseLeftButtonDown="OnFastSearchBoxMouseDown" TextChanged="OnFastSearchTextChanged"
+                                 ToolTip="无需热键：直接输入关键词极速搜文件，搜完按住卡片拖走"/>
+                        <TextBlock x:Name="FastSearchPlaceholder" Grid.Column="1" Text="搜文件，搜完直接拖走…" FontSize="9.8"
+                                   Foreground="#6EFFFFFF" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <Button x:Name="FastSearchClearBtn" Grid.Column="2" Content="✕" Width="16" Height="16" FontSize="8.5"
+                                Background="Transparent" Foreground="#AAFFFFFF" BorderThickness="0" Visibility="Collapsed" Click="OnFastSearchClearClick"/>
+                    </Grid>
+                </Border>
+
+                <StackPanel x:Name="FastSearchCatPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Button x:Name="CatAllBtn" Content="全部" Style="{StaticResource NotchPillButton}" Height="20" Padding="6,0" FontSize="9" Margin="0,0,2,0" Tag="all" Click="OnFastSearchCatClick"/>
+                    <Button x:Name="CatDocBtn" Content="文档" Style="{StaticResource NotchPillButton}" Height="20" Padding="6,0" FontSize="9" Margin="0,0,2,0" Tag="doc" Click="OnFastSearchCatClick"/>
+                    <Button x:Name="CatImgBtn" Content="图片" Style="{StaticResource NotchPillButton}" Height="20" Padding="6,0" FontSize="9" Margin="0,0,2,0" Tag="image" Click="OnFastSearchCatClick"/>
+                    <Button x:Name="CatVidBtn" Content="视频" Style="{StaticResource NotchPillButton}" Height="20" Padding="6,0" FontSize="9" Margin="0,0,2,0" Tag="video" Click="OnFastSearchCatClick"/>
+                    <Button x:Name="CatArcBtn" Content="压缩包" Style="{StaticResource NotchPillButton}" Height="20" Padding="6,0" FontSize="9" Tag="archive" Click="OnFastSearchCatClick"/>
+                </StackPanel>
+
+                <TextBlock x:Name="CountText" Text="暂存架" FontFamily="{StaticResource NotchFont}" FontSize="10"
+                           Foreground="{StaticResource NotchTextSecondaryBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                <TextBlock x:Name="StatusHintText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="9.8"
+                           Foreground="#FF4ADE80" Margin="6,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
 
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="SmartProcessBtn" Style="{StaticResource NotchPillButton}"
+                        Padding="7,0" Height="22" FontSize="9.8" Margin="0,0,4,0" Visibility="Collapsed"
+                        Background="#38A855F7" BorderBrush="#78A855F7" BorderThickness="0.7"
+                        Foreground="#FFFFFFFF" Click="OnSmartProcessClick"
+                        ToolTip="将暂存架文件送入 Clop 风格智能压缩 / 去 EXIF / 批量重命名打包">
+                    <TextBlock Text="✨ 智能处理" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </Button>
+
                 <Button x:Name="PackArchiveBtn" Style="{StaticResource NotchPillButton}"
                         Padding="8,0" Height="22" FontSize="10" Margin="0,0,4,0" Visibility="Collapsed"
                         Background="#3238BDF8" BorderBrush="#7838BDF8" BorderThickness="0.7"
@@ -90,6 +129,14 @@
                 <ScrollViewer x:Name="ItemsScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
                     <StackPanel x:Name="ItemsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
                 </ScrollViewer>
+
+                <Grid x:Name="SearchResultsHost" Visibility="Collapsed">
+                    <TextBlock x:Name="SearchEmptyText" Text="未找到匹配文件" FontSize="11" Foreground="#8E8E93"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <ScrollViewer x:Name="SearchResultsScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="SearchResultsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    </ScrollViewer>
+                </Grid>
             </Grid>
         </Grid>
     </Grid>

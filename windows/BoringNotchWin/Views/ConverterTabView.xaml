@@ -14,29 +14,43 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Shared Top Bar with Two-Segment Sub-Mode Switch -->
+        <!-- Row 0: Shared Top Bar with Four-Segment Spring-Loaded Sub-Mode Switch -->
         <Grid Grid.Row="0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <Border Background="#17FFFFFF" CornerRadius="12" Padding="2" Height="25">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="ModeConvertBtn" Style="{StaticResource NotchPillButton}" Height="21" Padding="9,0" FontSize="10.2"
+                        <Button x:Name="ModeConvertBtn" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.8"
                                 Background="#28FFFFFF" Foreground="White" Tag="Convert"
                                 AllowDrop="True" PreviewDragEnter="OnModePillDragEnter" PreviewDragOver="OnModePillDragOver" PreviewDragLeave="OnModePillDragLeave" PreviewDrop="OnModePillDrop"
                                 Click="OnSwitchToConvertClick">
                             <StackPanel Orientation="Horizontal">
                                 <Path x:Name="ModeConvertIcon" Data="{StaticResource IconConvert}" Fill="{DynamicResource NotchAccentBrush}"
-                                      Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                      Stretch="Uniform" Width="9" Height="9" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="格式转换" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
 
-                        <Button x:Name="ModeArchiveBtn" Style="{StaticResource NotchPillButton}" Height="21" Padding="9,0" FontSize="10.2"
+                        <Button x:Name="ModeSmartBtn" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.8"
+                                Margin="2,0,0,0" Background="#01FFFFFF" Foreground="#9AFFFFFF" Tag="Smart"
+                                AllowDrop="True" PreviewDragEnter="OnModePillDragEnter" PreviewDragOver="OnModePillDragOver" PreviewDragLeave="OnModePillDragLeave" PreviewDrop="OnModePillDrop"
+                                Click="OnSwitchToSmartClick">
+                            <TextBlock Text="✨ 智能处理" VerticalAlignment="Center"/>
+                        </Button>
+
+                        <Button x:Name="ModePdfBtn" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.8"
+                                Margin="2,0,0,0" Background="#01FFFFFF" Foreground="#9AFFFFFF" Tag="Pdf"
+                                AllowDrop="True" PreviewDragEnter="OnModePillDragEnter" PreviewDragOver="OnModePillDragOver" PreviewDragLeave="OnModePillDragLeave" PreviewDrop="OnModePillDrop"
+                                Click="OnSwitchToPdfClick">
+                            <TextBlock Text="PDF 工具" VerticalAlignment="Center"/>
+                        </Button>
+
+                        <Button x:Name="ModeArchiveBtn" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.8"
                                 Margin="2,0,0,0" Background="#01FFFFFF" Foreground="#9AFFFFFF" Tag="Archive"
                                 AllowDrop="True" PreviewDragEnter="OnModePillDragEnter" PreviewDragOver="OnModePillDragOver" PreviewDragLeave="OnModePillDragLeave" PreviewDrop="OnModePillDrop"
                                 Click="OnSwitchToArchiveClick">
                             <StackPanel Orientation="Horizontal">
                                 <Path x:Name="ModeArchiveIcon" Data="{StaticResource IconArchive}" Stroke="#9AFFFFFF" StrokeThickness="1.8"
-                                      Stretch="Uniform" Width="10" Height="9.5" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                      Stretch="Uniform" Width="9.5" Height="9" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="压缩解压" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
@@ -535,6 +549,226 @@
                                         Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold"
                                         Visibility="Collapsed" Click="OnInstall7ZipClick"/>
                                 <Button Content="返回重选" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10" Click="OnArchReturnReadyClick"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ==================== MODE C: SMART FILE PROCESSOR (CLOP STYLE) ==================== -->
+            <Grid x:Name="SmartModeGrid" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Drop / Presets / Run -->
+                <Grid Grid.Column="0">
+                    <Grid x:Name="SmartEmptyPanel" Cursor="Hand" MouseLeftButtonUp="OnSmartPickClick">
+                        <Rectangle RadiusX="12" RadiusY="12" Fill="#0DFFFFFF" Stroke="#2838BDF8" StrokeThickness="1.2" StrokeDashArray="5 4"/>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8">
+                            <TextBlock Text="✨ 拖入大图片或批量文件" FontSize="11.5" FontWeight="SemiBold" Foreground="#F0FFFFFF" HorizontalAlignment="Center"/>
+                            <TextBlock Text="指定体积压缩 · 保分辨率 · 去EXIF · 批量改名打包" FontSize="9.3" Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="SmartLoadedPanel" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Background="#10FFFFFF" CornerRadius="8" Padding="8,5" Margin="0,0,0,5">
+                            <StackPanel>
+                                <TextBlock x:Name="SmartFilesTitleText" Text="" FontSize="10.8" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="SmartFilesSizeText" Text="" FontSize="9.3" Foreground="#8E8E93"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Target Size Preset Pills -->
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,5">
+                            <Button x:Name="SmartSize1MBBtn" Content="1MB" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5" Margin="0,0,3,0" Tag="1MB" Click="OnSmartSizePresetClick"/>
+                            <Button x:Name="SmartSize2MBBtn" Content="2MB" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5" Margin="0,0,3,0" Tag="2MB" Click="OnSmartSizePresetClick"/>
+                            <Button x:Name="SmartSize5MBBtn" Content="5MB" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5" Margin="0,0,3,0" Tag="5MB" Click="OnSmartSizePresetClick"/>
+                            <Button x:Name="SmartSizeCustomBtn" Content="自定义" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5" Margin="0,0,3,0" Tag="Custom" Click="OnSmartSizePresetClick"/>
+                            <Button x:Name="SmartSizeUnlimBtn" Content="不限" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5" Tag="Unlimited" Click="OnSmartSizePresetClick"/>
+                            <TextBox x:Name="SmartCustomSizeBox" Width="44" Height="20" Padding="4,1" Margin="4,0,0,0" FontSize="9.5" Text="1.5"
+                                     Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0" Visibility="Collapsed" ToolTip="输入 MB 或 500KB"/>
+                        </StackPanel>
+
+                        <!-- Toggles -->
+                        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,5">
+                            <CheckBox x:Name="SmartPreferResCheck" Content="保原分辨率" IsChecked="True" Foreground="#E0FFFFFF" FontSize="9.5" Margin="0,0,8,0"/>
+                            <CheckBox x:Name="SmartStripExifCheck" Content="去EXIF" IsChecked="True" Foreground="#E0FFFFFF" FontSize="9.5" Margin="0,0,8,0"/>
+                            <CheckBox x:Name="SmartOverwriteCheck" Content="覆盖原图" IsChecked="False" Foreground="#FFF59E0B" FontSize="9.5" Click="OnSmartOptionChanged"/>
+                        </StackPanel>
+
+                        <Button x:Name="SmartRunBtn" Grid.Row="4" Content="✨ 开始智能处理" Style="{StaticResource NotchPillButton}"
+                                Height="26" FontSize="10.8" FontWeight="SemiBold" Background="#8838BDF8" Foreground="White" Click="OnSmartRunClick"/>
+                    </Grid>
+                </Grid>
+
+                <!-- Right: Batch Options or Result -->
+                <Border Grid.Column="2" Background="#0DFFFFFF" CornerRadius="12" Padding="8,6">
+                    <Grid>
+                        <ScrollViewer x:Name="SmartOptionsScroll" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                    <TextBlock Text="格式:" FontSize="9.5" Foreground="#8E8E93" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <ComboBox x:Name="SmartFormatCombo" Width="76" Height="22" FontSize="9.5" SelectedIndex="0" SelectionChanged="OnSmartOptionChanged">
+                                        <ComboBoxItem Content="原格式" Tag="keep"/>
+                                        <ComboBoxItem Content="JPG" Tag="jpg"/>
+                                        <ComboBoxItem Content="WebP" Tag="webp"/>
+                                        <ComboBoxItem Content="PNG" Tag="png"/>
+                                    </ComboBox>
+                                    <CheckBox x:Name="SmartZipCheck" Content="打包 ZIP" Foreground="#E0FFFFFF" FontSize="9.5" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                    <TextBlock Text="尺寸:" FontSize="9.5" Foreground="#8E8E93" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <ComboBox x:Name="SmartResizeCombo" Width="100" Height="22" FontSize="9.5" SelectedIndex="0" SelectionChanged="OnSmartResizeComboChanged">
+                                        <ComboBoxItem Content="保持原尺寸" Tag="keep"/>
+                                        <ComboBoxItem Content="限制长边" Tag="maxEdge"/>
+                                        <ComboBoxItem Content="统一宽×高(适应)" Tag="exactFit"/>
+                                        <ComboBoxItem Content="统一宽×高(裁切)" Tag="exactCrop"/>
+                                        <ComboBoxItem Content="百分比缩放" Tag="percent"/>
+                                    </ComboBox>
+                                    <TextBox x:Name="SmartResizeWBox" Width="42" Height="21" Padding="3,1" Margin="4,0,0,0" FontSize="9.5" Text="1920"
+                                             Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0" Visibility="Collapsed"/>
+                                    <TextBox x:Name="SmartResizeHBox" Width="42" Height="21" Padding="3,1" Margin="3,0,0,0" FontSize="9.5" Text="1080"
+                                             Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0" Visibility="Collapsed"/>
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <CheckBox x:Name="SmartRenameCheck" Content="批量重命名" Foreground="#E0FFFFFF" FontSize="9.5" VerticalAlignment="Center" Click="OnSmartOptionChanged"/>
+                                    <TextBox x:Name="SmartRenameTplBox" Width="136" Height="21" Padding="5,1" Margin="6,0,0,0" FontSize="9.5" Text=""
+                                             Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0"
+                                             ToolTip="模板如 论文图_{01} 或 IMG_{date}_{001}（留空则用下方前后缀）" TextChanged="OnSmartTextChanged"/>
+                                </StackPanel>
+
+                                <StackPanel x:Name="SmartRenameAffixRow" Orientation="Horizontal" Margin="0,0,0,4" Visibility="Collapsed">
+                                    <TextBox x:Name="SmartPrefixBox" Width="52" Height="20" Padding="4,1" FontSize="9.2" Text="" Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0" ToolTip="前缀" TextChanged="OnSmartTextChanged"/>
+                                    <TextBox x:Name="SmartSuffixBox" Width="52" Height="20" Padding="4,1" Margin="4,0,0,0" FontSize="9.2" Text="_opt" Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0" ToolTip="后缀" TextChanged="OnSmartTextChanged"/>
+                                    <TextBox x:Name="SmartFindBox" Width="52" Height="20" Padding="4,1" Margin="4,0,0,0" FontSize="9.2" Text="" Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0" ToolTip="查找" TextChanged="OnSmartTextChanged"/>
+                                    <TextBox x:Name="SmartReplaceBox" Width="52" Height="20" Padding="4,1" Margin="4,0,0,0" FontSize="9.2" Text="" Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0" ToolTip="替换" TextChanged="OnSmartTextChanged"/>
+                                </StackPanel>
+
+                                <TextBlock x:Name="SmartPreviewText" Text="" FontSize="9" Foreground="#99FFFFFF" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <StackPanel x:Name="SmartDonePanel" VerticalAlignment="Center" Visibility="Collapsed">
+                            <TextBlock x:Name="SmartDoneTitleText" Text="✓ 处理完成" FontSize="11.5" FontWeight="SemiBold" Foreground="#FF4ADE80"/>
+                            <TextBlock x:Name="SmartDoneSummaryText" Text="" FontSize="10" Foreground="#E8FFFFFF" TextWrapping="Wrap" Margin="0,3,0,8"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="查看目录" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10" Background="#FF22C55E" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnSmartRevealClick"/>
+                                <Border Height="22" CornerRadius="11" Padding="9,0" Margin="5,0,0,0" Background="#24FFFFFF" Cursor="Hand"
+                                        MouseLeftButtonDown="OnSmartDragOutMouseDown" MouseMove="OnSmartDragOutMouseMove" ToolTip="按住直接拖进微信/浏览器/桌面">
+                                    <TextBlock Text="按住拖走" FontSize="10" Foreground="White" VerticalAlignment="Center"/>
+                                </Border>
+                                <Button Content="继续调整" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="10" Margin="5,0,0,0" Click="OnSmartBackToEditClick"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ==================== MODE D: OFFLINE PDF TOOLBOX ==================== -->
+            <Grid x:Name="PdfModeGrid" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: PDF Files & Page Manager Button -->
+                <Grid Grid.Column="0">
+                    <Grid x:Name="PdfEmptyPanel" Cursor="Hand" MouseLeftButtonUp="OnPdfPickClick">
+                        <Rectangle RadiusX="12" RadiusY="12" Fill="#0DFFFFFF" Stroke="#38F97316" StrokeThickness="1.2" StrokeDashArray="5 4"/>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8">
+                            <TextBlock Text="拖入 1 个或多个 PDF 文档" FontSize="11.5" FontWeight="SemiBold" Foreground="#F0FFFFFF" HorizontalAlignment="Center"/>
+                            <TextBlock Text="纯本地离线：合并 · 页序管理 · 瘦身压缩 · 去空白页 · 水印 · 去密码" FontSize="9.2" Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="PdfLoadedPanel" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="PdfFilesStack"/>
+                        </ScrollViewer>
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,5,0,0">
+                            <Button Content="+ 追加 PDF" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="9.8" Click="OnPdfAppendClick"/>
+                            <Button x:Name="PdfOpenPageMgrBtn" Content="可视化页序/拆分弹窗" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" Margin="5,0,0,0"
+                                    FontSize="9.8" FontWeight="SemiBold" Background="#78F97316" Foreground="White" Click="OnPdfOpenPageManagerClick"/>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+
+                <!-- Right: PDF Actions or Result -->
+                <Border Grid.Column="2" Background="#0DFFFFFF" CornerRadius="12" Padding="8,6">
+                    <Grid>
+                        <ScrollViewer x:Name="PdfActionsScroll" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                    <ComboBox x:Name="PdfCompressLevelCombo" Width="106" Height="22" FontSize="9.5" SelectedIndex="1">
+                                        <ComboBoxItem Content="轻度(高清)" Tag="light"/>
+                                        <ComboBoxItem Content="均衡(推荐)" Tag="balanced"/>
+                                        <ComboBoxItem Content="极限(小体积)" Tag="extreme"/>
+                                    </ComboBox>
+                                    <Button Content="离线压缩" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" Margin="5,0,0,0" FontSize="9.8"
+                                            Background="#88F97316" Foreground="White" FontWeight="SemiBold" Click="OnPdfCompressClick"/>
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                    <Button x:Name="PdfMergeBtn" Content="合并 PDF" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="9.8"
+                                            Background="#5538BDF8" Foreground="White" FontWeight="SemiBold" Click="OnPdfMergeClick"/>
+                                    <Button Content="一键去空白页" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" Margin="5,0,0,0" FontSize="9.8"
+                                            Background="#5514B8A6" Foreground="White" FontWeight="SemiBold" Click="OnPdfRemoveBlanksClick"/>
+                                </StackPanel>
+
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="PdfWatermarkBox" Grid.Column="0" Height="22" Padding="5,2" FontSize="9.5" Text="内部资料 · 仅供查阅"
+                                             Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0"/>
+                                    <Button Grid.Column="1" Content="加水印" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" Margin="5,0,0,0" FontSize="9.5"
+                                            Background="#66A855F7" Foreground="White" Click="OnPdfWatermarkClick"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="PdfPwdBox" Grid.Column="0" Height="22" Padding="5,2" FontSize="9.5"
+                                                 Background="#1EFFFFFF" Foreground="White" CaretBrush="White" BorderThickness="0"/>
+                                    <Button Grid.Column="1" Content="去密码" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" Margin="5,0,0,0" FontSize="9.5"
+                                            Background="#6622C55E" Foreground="White" Click="OnPdfDecryptClick"/>
+                                </Grid>
+
+                                <TextBlock x:Name="PdfStatusNoteText" Text="" FontSize="9" Foreground="#FF5EEAD4" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <StackPanel x:Name="PdfDonePanel" VerticalAlignment="Center" Visibility="Collapsed">
+                            <TextBlock x:Name="PdfDoneTitleText" Text="✓ PDF 处理完成" FontSize="11.5" FontWeight="SemiBold" Foreground="#FF4ADE80"/>
+                            <TextBlock x:Name="PdfDoneSummaryText" Text="" FontSize="10" Foreground="#E8FFFFFF" TextWrapping="Wrap" Margin="0,3,0,8"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="查看目录" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" FontSize="10" Background="#FF22C55E" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnPdfRevealClick"/>
+                                <Border Height="22" CornerRadius="11" Padding="9,0" Margin="5,0,0,0" Background="#24FFFFFF" Cursor="Hand"
+                                        MouseLeftButtonDown="OnPdfDragOutMouseDown" MouseMove="OnPdfDragOutMouseMove" ToolTip="按住直接拖进微信/浏览器/桌面">
+                                    <TextBlock Text="按住拖走" FontSize="10" Foreground="White" VerticalAlignment="Center"/>
+                                </Border>
+                                <Button Content="继续操作" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="10" Margin="5,0,0,0" Click="OnPdfBackToEditClick"/>
                             </StackPanel>
                         </StackPanel>
                     </Grid>

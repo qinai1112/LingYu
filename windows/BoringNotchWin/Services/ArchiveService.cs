@@ -17,6 +17,8 @@ namespace BoringNotchWin.Services
     public enum ConvertTabSubMode
     {
         Convert,
+        Smart,
+        Pdf,
         Archive
     }
 
@@ -301,25 +303,41 @@ namespace BoringNotchWin.Services
         public void SwitchSubMode(ConvertTabSubMode newMode, bool carryExistingFiles = true)
         {
             if (ActiveSubMode == newMode) return;
+            var prev = ActiveSubMode;
             ActiveSubMode = newMode;
             if (carryExistingFiles)
             {
-                if (newMode == ConvertTabSubMode.Archive)
+                List<string> existing = prev switch
                 {
-                    if (ConverterService.Shared.InputPaths.Count > 0 && !IsBusy)
+                    ConvertTabSubMode.Convert => ConverterService.Shared.InputPaths.ToList(),
+                    ConvertTabSubMode.Smart => SmartFileProcessorService.Shared.InputPaths.ToList(),
+                    ConvertTabSubMode.Pdf => PdfToolboxService.Shared.InputPaths.ToList(),
+                    ConvertTabSubMode.Archive => InputPaths.ToList(),
+                    _ => new List<string>()
+                };
+                if (existing.Count > 0)
+                {
+                    if (newMode == ConvertTabSubMode.Archive && !IsBusy)
                     {
-                        LoadPaths(ConverterService.Shared.InputPaths);
+                        LoadPaths(existing);
                         return;
                     }
-                }
-                else
-                {
-                    if (InputPaths.Count > 0 && !HasDirectory && !LooksLikeArchive(InputPaths[0]))
+                    else if (newMode == ConvertTabSubMode.Smart && !SmartFileProcessorService.Shared.IsBusy)
                     {
-                        var probePaths = InputPaths.ToList();
-                        if (ConverterService.IsConvertibleExtension(Path.GetExtension(probePaths[0])))
+                        var files = existing.Where(File.Exists).ToList();
+                        if (files.Count > 0) SmartFileProcessorService.Shared.LoadPaths(files);
+                    }
+                    else if (newMode == ConvertTabSubMode.Pdf && !PdfToolboxService.Shared.IsBusy)
+                    {
+                        var pdfs = existing.Where(p => File.Exists(p) && p.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).ToList();
+                        if (pdfs.Count > 0) PdfToolboxService.Shared.LoadPaths(pdfs);
+                    }
+                    else if (newMode == ConvertTabSubMode.Convert)
+                    {
+                        if (!HasDirectory && existing.All(File.Exists) && !LooksLikeArchive(existing[0]) &&
+                            ConverterService.IsConvertibleExtension(Path.GetExtension(existing[0])))
                         {
-                            ConverterService.Shared.LoadFiles(probePaths);
+                            ConverterService.Shared.LoadFiles(existing);
                         }
                     }
                 }
@@ -329,7 +347,7 @@ namespace BoringNotchWin.Services
 
         /// <summary>
         /// Unified drag-and-drop / file-picker smart router for the shared Convert tab.
-        /// Supports explicit preferredMode when dropped on the spring-loaded [ 格式转换 | 压缩解压 ] pills.
+        /// Supports explicit preferredMode across [ 格式转换 | 智能处理 | PDF 工具 | 压缩解压 ].
         /// </summary>
         public void RouteIncomingPaths(IEnumerable<string> rawPaths, ConvertTabSubMode? preferredMode = null)
         {
@@ -339,12 +357,31 @@ namespace BoringNotchWin.Services
                 .ToList();
             if (valid.Count == 0) return;
 
+            var targetMode = preferredMode ?? ActiveSubMode;
             bool hasDir = valid.Any(Directory.Exists);
             bool anyArchive = valid.Any(LooksLikeArchive);
+            bool allPdfs = !hasDir && valid.All(p => p.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase));
             bool allImages = !hasDir && valid.All(p => ConverterService.IsImageExtension(Path.GetExtension(p)));
-            bool isMixedMulti = valid.Count > 1 && !allImages;
+            bool isMixedMulti = valid.Count > 1 && !allImages && !allPdfs;
             bool singleConvertible = !hasDir && valid.Count == 1 && !anyArchive &&
                                      ConverterService.IsConvertibleExtension(Path.GetExtension(valid[0]));
+
+            if (targetMode == ConvertTabSubMode.Smart && !hasDir)
+            {
+                ActiveSubMode = ConvertTabSubMode.Smart;
+                SmartFileProcessorService.Shared.LoadPaths(valid);
+                Notify();
+                return;
+            }
+
+            if ((targetMode == ConvertTabSubMode.Pdf || (allPdfs && valid.Count > 1)) && allPdfs)
+            {
+                ActiveSubMode = ConvertTabSubMode.Pdf;
+                bool append = targetMode == ConvertTabSubMode.Pdf && PdfToolboxService.Shared.InputPaths.Count > 0;
+                PdfToolboxService.Shared.LoadPaths(valid, append: append);
+                Notify();
+                return;
+            }
 
             bool shouldUseArchive;
             if (preferredMode == ConvertTabSubMode.Archive)

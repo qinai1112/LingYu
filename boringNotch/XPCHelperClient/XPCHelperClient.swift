@@ -1351,6 +1351,157 @@ final class XPCHelperClient: NSObject {
             return false
         }
     }
+
+    // MARK: - Long-Task CLI Wrapper
+
+    nonisolated func getLongTaskWrapperStatus() async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.getLongTaskWrapperStatus { installed in
+                    continuation.resume(returning: installed)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func installLongTaskWrapper() async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.installLongTaskWrapper { err in
+                    continuation.resume(returning: err)
+                }
+            }
+        } catch {
+            return "XPC 连接失败"
+        }
+    }
+
+    nonisolated func uninstallLongTaskWrapper() async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.uninstallLongTaskWrapper { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - Smart File Processing (Clop-style)
+
+    nonisolated func startSmartFileProcess(jobId: String, optionsJSON: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.startSmartFileProcess(jobId, optionsJSON: optionsJSON) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func getSmartFileProcessStatus(jobId: String) async -> [String: String]? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.getSmartFileProcessStatus(jobId) { status in
+                    continuation.resume(returning: status)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func cancelSmartFileProcess(jobId: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.cancelSmartFileProcess(jobId) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - Offline PDF Toolbox
+
+    nonisolated func inspectPdfDocument(path: String, password: String) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.inspectPdfDocument(path, password: password) { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func detectBlankPdfPages(path: String, password: String) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.detectBlankPdfPages(path, password: password) { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func startPdfToolboxJob(jobId: String, optionsJSON: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.startPdfToolboxJob(jobId, optionsJSON: optionsJSON) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func getPdfToolboxStatus(jobId: String) async -> [String: String]? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.getPdfToolboxStatus(jobId) { status in
+                    continuation.resume(returning: status)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - Fast Global File Search (Spotlight)
+
+    nonisolated func searchSpotlightFiles(query: String, category: String, limit: Int) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.searchSpotlightFiles(query, category: category, limit: limit) { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension Notification.Name {

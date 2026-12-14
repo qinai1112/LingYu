@@ -25,6 +25,7 @@ namespace BoringNotchWin.Views
         private bool _dragOutArmed;
         private ArchivePreviewWindow? _previewWindow;
         private ConvertTabSubMode? _hoveredModePill;
+        private string _smartSizePreset = "2MB";
 
         public event Action? SwitchToTransferRequested;
         public event Action? RequestKeyboardActivation;
@@ -34,6 +35,8 @@ namespace BoringNotchWin.Views
             InitializeComponent();
             ConverterService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderState);
             ArchiveService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderState);
+            SmartFileProcessorService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderState);
+            PdfToolboxService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderState);
             Loaded += (_, _) =>
             {
                 ConverterService.Shared.RefreshFfmpegAvailability();
@@ -51,38 +54,192 @@ namespace BoringNotchWin.Views
         {
             var arch = ArchiveService.Shared;
             var conv = ConverterService.Shared;
-            bool isArchiveMode = arch.ActiveSubMode == ConvertTabSubMode.Archive;
+            var mode = arch.ActiveSubMode;
 
-            // Mode switcher visual state (use #01FFFFFF instead of Transparent so hit-testing stays 100% solid during drag)
+            // Four-mode switcher visual state
             var accentBrush = (Brush)Application.Current.Resources["NotchAccentBrush"];
             var mutedBrush = new SolidColorBrush(Color.FromArgb(154, 255, 255, 255));
             var hitTransparent = new SolidColorBrush(Color.FromArgb(1, 255, 255, 255));
             var activeBg = new SolidColorBrush(Color.FromArgb(42, 255, 255, 255));
-            bool convHot = _hoveredModePill == ConvertTabSubMode.Convert;
-            bool archHot = _hoveredModePill == ConvertTabSubMode.Archive;
+            var hoverBg = new SolidColorBrush(Color.FromArgb(72, 56, 189, 248));
 
-            ModeConvertBtn.Background = convHot ? new SolidColorBrush(Color.FromArgb(72, 56, 189, 248)) : (isArchiveMode ? hitTransparent : activeBg);
-            ModeConvertBtn.Foreground = (convHot || !isArchiveMode) ? Brushes.White : mutedBrush;
-            ModeConvertIcon.Fill = (convHot || !isArchiveMode) ? accentBrush : mutedBrush;
-            ModeConvertBtn.BorderBrush = convHot ? accentBrush : Brushes.Transparent;
-            ModeConvertBtn.BorderThickness = new Thickness(convHot ? 1 : 0);
-
-            ModeArchiveBtn.Background = archHot ? new SolidColorBrush(Color.FromArgb(72, 56, 189, 248)) : (isArchiveMode ? activeBg : hitTransparent);
-            ModeArchiveBtn.Foreground = (archHot || isArchiveMode) ? Brushes.White : mutedBrush;
-            ModeArchiveIcon.Stroke = (archHot || isArchiveMode) ? accentBrush : mutedBrush;
-            ModeArchiveBtn.BorderBrush = archHot ? accentBrush : Brushes.Transparent;
-            ModeArchiveBtn.BorderThickness = new Thickness(archHot ? 1 : 0);
-
-            ConvertModeGrid.Visibility = isArchiveMode ? Visibility.Collapsed : Visibility.Visible;
-            ArchiveModeGrid.Visibility = isArchiveMode ? Visibility.Visible : Visibility.Collapsed;
-
-            if (isArchiveMode)
+            void StylePill(Button btn, ConvertTabSubMode m, System.Windows.Shapes.Path? icon, bool useFill)
             {
-                RenderArchiveMode(arch);
+                bool active = mode == m;
+                bool hot = _hoveredModePill == m;
+                btn.Background = hot ? hoverBg : (active ? activeBg : hitTransparent);
+                btn.Foreground = (hot || active) ? Brushes.White : mutedBrush;
+                btn.BorderBrush = hot ? accentBrush : Brushes.Transparent;
+                btn.BorderThickness = new Thickness(hot ? 1 : 0);
+                if (icon != null)
+                {
+                    if (useFill) icon.Fill = (hot || active) ? accentBrush : mutedBrush;
+                    else icon.Stroke = (hot || active) ? accentBrush : mutedBrush;
+                }
             }
-            else
+
+            StylePill(ModeConvertBtn, ConvertTabSubMode.Convert, ModeConvertIcon, useFill: true);
+            StylePill(ModeSmartBtn, ConvertTabSubMode.Smart, null, useFill: false);
+            StylePill(ModePdfBtn, ConvertTabSubMode.Pdf, null, useFill: false);
+            StylePill(ModeArchiveBtn, ConvertTabSubMode.Archive, ModeArchiveIcon, useFill: false);
+
+            ConvertModeGrid.Visibility = mode == ConvertTabSubMode.Convert ? Visibility.Visible : Visibility.Collapsed;
+            SmartModeGrid.Visibility = mode == ConvertTabSubMode.Smart ? Visibility.Visible : Visibility.Collapsed;
+            PdfModeGrid.Visibility = mode == ConvertTabSubMode.Pdf ? Visibility.Visible : Visibility.Collapsed;
+            ArchiveModeGrid.Visibility = mode == ConvertTabSubMode.Archive ? Visibility.Visible : Visibility.Collapsed;
+
+            switch (mode)
             {
-                RenderConvertMode(conv);
+                case ConvertTabSubMode.Archive:
+                    RenderArchiveMode(arch);
+                    break;
+                case ConvertTabSubMode.Smart:
+                    RenderSmartMode();
+                    break;
+                case ConvertTabSubMode.Pdf:
+                    RenderPdfMode();
+                    break;
+                default:
+                    RenderConvertMode(conv);
+                    break;
+            }
+        }
+
+        private void RenderSmartMode()
+        {
+            var svc = SmartFileProcessorService.Shared;
+            bool hasFiles = svc.InputPaths.Count > 0;
+            bool busy = svc.IsBusy;
+            CancelBtn.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            PickFolderBtn.Visibility = Visibility.Collapsed;
+            PickFileBtn.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+            ClearFileBtn.Visibility = !busy && hasFiles ? Visibility.Visible : Visibility.Collapsed;
+            TopStatusText.Text = busy ? $"{(int)Math.Round(svc.Progress * 100)}%" : (svc.Phase == SmartFilePhase.Completed ? svc.SummaryText : "");
+
+            SmartEmptyPanel.Visibility = hasFiles ? Visibility.Collapsed : Visibility.Visible;
+            SmartLoadedPanel.Visibility = hasFiles ? Visibility.Visible : Visibility.Collapsed;
+            if (hasFiles)
+            {
+                SmartFilesTitleText.Text = svc.InputPaths.Count == 1
+                    ? IOPath.GetFileName(svc.InputPaths[0])
+                    : $"{svc.InputPaths.Count} 个待处理文件";
+                SmartFilesSizeText.Text = $"原始总大小：{SmartFileProcessorService.FormatBytes(svc.TotalInputBytes)}";
+                SmartRunBtn.IsEnabled = !busy;
+                SmartRunBtn.Content = busy ? $"处理中 {(int)Math.Round(svc.Progress * 100)}%…" : "✨ 开始智能处理";
+            }
+
+            // Preset pill highlights
+            var onBg = new SolidColorBrush(Color.FromArgb(110, 56, 189, 248));
+            var offBg = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
+            foreach (var b in new[] { SmartSize1MBBtn, SmartSize2MBBtn, SmartSize5MBBtn, SmartSizeCustomBtn, SmartSizeUnlimBtn })
+            {
+                bool sel = string.Equals(b.Tag as string, _smartSizePreset, StringComparison.Ordinal);
+                b.Background = sel ? onBg : offBg;
+                b.Foreground = sel ? Brushes.White : new SolidColorBrush(Color.FromArgb(185, 255, 255, 255));
+            }
+            SmartCustomSizeBox.Visibility = _smartSizePreset == "Custom" ? Visibility.Visible : Visibility.Collapsed;
+            SmartRenameAffixRow.Visibility = (SmartRenameCheck.IsChecked == true && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
+                ? Visibility.Visible : Visibility.Collapsed;
+
+            UpdateSmartPreview();
+
+            bool showDone = svc.Phase == SmartFilePhase.Completed || svc.Phase == SmartFilePhase.Failed;
+            SmartOptionsScroll.Visibility = showDone ? Visibility.Collapsed : Visibility.Visible;
+            SmartDonePanel.Visibility = showDone ? Visibility.Visible : Visibility.Collapsed;
+            if (svc.Phase == SmartFilePhase.Completed)
+            {
+                SmartDoneTitleText.Text = "✓ " + IOPath.GetFileName(svc.OutputPath);
+                SmartDoneTitleText.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                SmartDoneSummaryText.Text = svc.SummaryText;
+            }
+            else if (svc.Phase == SmartFilePhase.Failed)
+            {
+                SmartDoneTitleText.Text = "✕ 处理失败";
+                SmartDoneTitleText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                SmartDoneSummaryText.Text = svc.ErrorMessage;
+            }
+        }
+
+        private void RenderPdfMode()
+        {
+            var svc = PdfToolboxService.Shared;
+            bool hasFiles = svc.InputPaths.Count > 0;
+            bool busy = svc.IsBusy;
+            CancelBtn.Visibility = Visibility.Collapsed;
+            PickFolderBtn.Visibility = Visibility.Collapsed;
+            PickFileBtn.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+            ClearFileBtn.Visibility = !busy && hasFiles ? Visibility.Visible : Visibility.Collapsed;
+            TopStatusText.Text = busy ? svc.StageText : (svc.Phase == SmartFilePhase.Completed ? svc.SummaryText : "");
+
+            PdfEmptyPanel.Visibility = hasFiles ? Visibility.Collapsed : Visibility.Visible;
+            PdfLoadedPanel.Visibility = hasFiles ? Visibility.Visible : Visibility.Collapsed;
+            PdfOpenPageMgrBtn.IsEnabled = svc.Pages.Count > 0;
+            PdfMergeBtn.Content = $"合并 PDF ({svc.InputPaths.Count})";
+            PdfMergeBtn.IsEnabled = svc.InputPaths.Count >= 2 && !busy;
+            PdfStatusNoteText.Text = svc.BlankScanMessage;
+
+            PdfFilesStack.Children.Clear();
+            for (int i = 0; i < svc.InputPaths.Count; i++)
+            {
+                int idx = i;
+                string p = svc.InputPaths[i];
+                var row = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(7, 4, 7, 4),
+                    Margin = new Thickness(0, 0, 0, 4)
+                };
+                var grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                string suffix = idx == 0 ? (svc.IsUnlocked ? $" · {svc.Pages.Count}页" : " · 🔒加密") : "";
+                var lbl = new TextBlock
+                {
+                    Text = IOPath.GetFileName(p) + suffix,
+                    FontSize = 10,
+                    Foreground = Brushes.White,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(lbl, 0);
+                grid.Children.Add(lbl);
+
+                var btns = new StackPanel { Orientation = Orientation.Horizontal };
+                if (svc.InputPaths.Count > 1)
+                {
+                    var up = new Button { Content = "↑", Width = 18, Height = 18, FontSize = 9, Background = Brushes.Transparent, Foreground = Brushes.Gray, BorderThickness = new Thickness(0) };
+                    up.Click += (_, _) => svc.MoveFile(idx, -1);
+                    var dn = new Button { Content = "↓", Width = 18, Height = 18, FontSize = 9, Background = Brushes.Transparent, Foreground = Brushes.Gray, BorderThickness = new Thickness(0) };
+                    dn.Click += (_, _) => svc.MoveFile(idx, 1);
+                    btns.Children.Add(up);
+                    btns.Children.Add(dn);
+                }
+                var rm = new Button { Content = "✕", Width = 18, Height = 18, FontSize = 9, Background = Brushes.Transparent, Foreground = Brushes.Gray, BorderThickness = new Thickness(0) };
+                rm.Click += (_, _) => svc.RemoveFile(idx);
+                btns.Children.Add(rm);
+                Grid.SetColumn(btns, 1);
+                grid.Children.Add(btns);
+
+                row.Child = grid;
+                PdfFilesStack.Children.Add(row);
+            }
+
+            bool showDone = svc.Phase == SmartFilePhase.Completed || svc.Phase == SmartFilePhase.Failed;
+            PdfActionsScroll.Visibility = showDone ? Visibility.Collapsed : Visibility.Visible;
+            PdfDonePanel.Visibility = showDone ? Visibility.Visible : Visibility.Collapsed;
+            if (svc.Phase == SmartFilePhase.Completed)
+            {
+                PdfDoneTitleText.Text = "✓ " + IOPath.GetFileName(svc.OutputPath);
+                PdfDoneTitleText.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                PdfDoneSummaryText.Text = svc.SummaryText;
+            }
+            else if (svc.Phase == SmartFilePhase.Failed)
+            {
+                PdfDoneTitleText.Text = "✕ 处理失败";
+                PdfDoneTitleText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                PdfDoneSummaryText.Text = svc.ErrorMessage;
             }
         }
 
@@ -380,6 +537,18 @@ namespace BoringNotchWin.Views
             ArchiveService.Shared.SwitchSubMode(ConvertTabSubMode.Convert);
         }
 
+        private void OnSwitchToSmartClick(object sender, RoutedEventArgs e)
+        {
+            _isEditingCompressPwd = false;
+            ArchiveService.Shared.SwitchSubMode(ConvertTabSubMode.Smart);
+        }
+
+        private void OnSwitchToPdfClick(object sender, RoutedEventArgs e)
+        {
+            _isEditingCompressPwd = false;
+            ArchiveService.Shared.SwitchSubMode(ConvertTabSubMode.Pdf);
+        }
+
         private void OnSwitchToArchiveClick(object sender, RoutedEventArgs e)
         {
             ArchiveService.Shared.SwitchSubMode(ConvertTabSubMode.Archive);
@@ -523,28 +692,267 @@ namespace BoringNotchWin.Views
 
         private void OnClearClick(object sender, RoutedEventArgs e)
         {
-            if (ArchiveService.Shared.ActiveSubMode == ConvertTabSubMode.Archive)
+            switch (ArchiveService.Shared.ActiveSubMode)
             {
-                _isEditingCompressPwd = false;
-                _manualExtractPwdRow = false;
-                ExtractPwdBox.Password = "";
-                ExtractPwdPlainBox.Text = "";
-                CompressPwdBox.Password = "";
-                CompressPwdPlainBox.Text = "";
-                ArchiveService.Shared.ClearFiles();
-            }
-            else
-            {
-                ConverterService.Shared.ClearFiles();
+                case ConvertTabSubMode.Archive:
+                    _isEditingCompressPwd = false;
+                    _manualExtractPwdRow = false;
+                    ExtractPwdBox.Password = "";
+                    ExtractPwdPlainBox.Text = "";
+                    CompressPwdBox.Password = "";
+                    CompressPwdPlainBox.Text = "";
+                    ArchiveService.Shared.ClearFiles();
+                    break;
+                case ConvertTabSubMode.Smart:
+                    SmartFileProcessorService.Shared.Clear();
+                    break;
+                case ConvertTabSubMode.Pdf:
+                    PdfToolboxService.Shared.Clear();
+                    break;
+                default:
+                    ConverterService.Shared.ClearFiles();
+                    break;
             }
         }
 
         private void OnCancelClick(object sender, RoutedEventArgs e)
         {
-            if (ArchiveService.Shared.ActiveSubMode == ConvertTabSubMode.Archive)
-                ArchiveService.Shared.CancelActive();
-            else
-                ConverterService.Shared.CancelActive();
+            switch (ArchiveService.Shared.ActiveSubMode)
+            {
+                case ConvertTabSubMode.Archive:
+                    ArchiveService.Shared.CancelActive();
+                    break;
+                case ConvertTabSubMode.Smart:
+                    SmartFileProcessorService.Shared.Cancel();
+                    break;
+                default:
+                    ConverterService.Shared.CancelActive();
+                    break;
+            }
+        }
+
+        // MARK: - Smart File Processor Handlers
+
+        private void OnSmartPickClick(object sender, MouseButtonEventArgs e) => PickFiles();
+
+        private void OnSmartSizePresetClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string tag)
+            {
+                _smartSizePreset = tag;
+                RenderSmartMode();
+            }
+        }
+
+        private void OnSmartResizeComboChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (SmartResizeCombo?.SelectedItem is not ComboBoxItem item) return;
+            string tag = item.Tag as string ?? "keep";
+            SmartResizeWBox.Visibility = tag == "keep" ? Visibility.Collapsed : Visibility.Visible;
+            SmartResizeHBox.Visibility = (tag == "exactFit" || tag == "exactCrop") ? Visibility.Visible : Visibility.Collapsed;
+            if (tag == "percent") SmartResizeWBox.Text = "75";
+            else if (tag == "maxEdge") SmartResizeWBox.Text = "1920";
+            UpdateSmartPreview();
+        }
+
+        private void OnSmartOptionChanged(object sender, EventArgs e)
+        {
+            if (!IsLoaded) return;
+            SmartRenameAffixRow.Visibility = (SmartRenameCheck.IsChecked == true && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
+                ? Visibility.Visible : Visibility.Collapsed;
+            UpdateSmartPreview();
+        }
+
+        private void OnSmartTextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            SmartRenameAffixRow.Visibility = (SmartRenameCheck.IsChecked == true && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
+                ? Visibility.Visible : Visibility.Collapsed;
+            UpdateSmartPreview();
+        }
+
+        private SmartFileOptions BuildSmartOptions()
+        {
+            long? targetBytes = _smartSizePreset switch
+            {
+                "1MB" => 1L * 1024 * 1024,
+                "2MB" => 2L * 1024 * 1024,
+                "5MB" => 5L * 1024 * 1024,
+                "Custom" => ParseCustomBytes(SmartCustomSizeBox.Text),
+                _ => null
+            };
+            string fmt = (SmartFormatCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "keep";
+            string rMode = (SmartResizeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "keep";
+            int.TryParse(SmartResizeWBox.Text.Trim(), out int wVal);
+            int.TryParse(SmartResizeHBox.Text.Trim(), out int hVal);
+            if (wVal <= 0) wVal = rMode == "percent" ? 75 : 1920;
+            if (hVal <= 0) hVal = 1080;
+
+            return new SmartFileOptions
+            {
+                TargetMaxBytes = targetBytes,
+                PreferOriginalResolution = SmartPreferResCheck.IsChecked == true,
+                StripExif = SmartStripExifCheck.IsChecked == true,
+                ResizeMode = rMode,
+                ResizeMaxEdge = wVal,
+                ResizeWidth = wVal,
+                ResizeHeight = hVal,
+                ResizePercent = wVal,
+                RenameEnabled = SmartRenameCheck.IsChecked == true,
+                RenamePrefix = SmartPrefixBox.Text ?? "",
+                RenameSuffix = SmartSuffixBox.Text ?? "_opt",
+                RenameFind = SmartFindBox.Text ?? "",
+                RenameReplace = SmartReplaceBox.Text ?? "",
+                RenameTemplate = SmartRenameTplBox.Text ?? "",
+                OutputFormat = fmt,
+                PackageAsZip = SmartZipCheck.IsChecked == true,
+                OverwriteOriginal = SmartOverwriteCheck.IsChecked == true
+            };
+        }
+
+        private static long? ParseCustomBytes(string raw)
+        {
+            string s = (raw ?? "").Trim();
+            if (s.EndsWith("kb", StringComparison.OrdinalIgnoreCase) &&
+                double.TryParse(s[..^2].Trim(), out double kb) && kb > 10)
+                return (long)(kb * 1024);
+            string mbStr = s.Replace("MB", "", StringComparison.OrdinalIgnoreCase).Trim();
+            if (double.TryParse(mbStr, out double mb) && mb > 0.05)
+                return (long)(mb * 1024 * 1024);
+            return null;
+        }
+
+        private void UpdateSmartPreview()
+        {
+            if (SmartFileProcessorService.Shared.InputPaths.Count == 0)
+            {
+                SmartPreviewText.Text = "";
+                return;
+            }
+            SmartPreviewText.Text = "预览：" + SmartFileProcessorService.ComputePreviewName(
+                SmartFileProcessorService.Shared.InputPaths[0], BuildSmartOptions());
+        }
+
+        private void OnSmartRunClick(object sender, RoutedEventArgs e)
+        {
+            SmartFileProcessorService.Shared.RunAsync(BuildSmartOptions());
+        }
+
+        private void OnSmartRevealClick(object sender, RoutedEventArgs e)
+        {
+            if (!string.IsNullOrEmpty(SmartFileProcessorService.Shared.OutputPath))
+                ShelfService.RevealInExplorer(SmartFileProcessorService.Shared.OutputPath);
+        }
+
+        private void OnSmartBackToEditClick(object sender, RoutedEventArgs e)
+        {
+            SmartFileProcessorService.Shared.LoadPaths(SmartFileProcessorService.Shared.InputPaths);
+        }
+
+        private void OnSmartDragOutMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            _dragOutStart = e.GetPosition(this);
+            _dragOutArmed = true;
+        }
+
+        private void OnSmartDragOutMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_dragOutArmed || e.LeftButton != MouseButtonState.Pressed) return;
+            var pos = e.GetPosition(this);
+            if ((pos - _dragOutStart).Length < 5) return;
+            _dragOutArmed = false;
+            string path = SmartFileProcessorService.Shared.OutputPath;
+            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+            {
+                DragDrop.DoDragDrop(this, new DataObject(DataFormats.FileDrop, new[] { path }), DragDropEffects.Copy);
+            }
+        }
+
+        // MARK: - Offline PDF Toolbox Handlers
+
+        private void OnPdfPickClick(object sender, MouseButtonEventArgs e) => PickPdfFiles(append: false);
+        private void OnPdfAppendClick(object sender, RoutedEventArgs e) => PickPdfFiles(append: true);
+
+        private void PickPdfFiles(bool append)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "选择 PDF 文档",
+                Filter = "PDF 文档 (*.pdf)|*.pdf",
+                Multiselect = true
+            };
+            if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
+            {
+                PdfToolboxService.Shared.LoadPaths(dlg.FileNames, append: append);
+            }
+        }
+
+        private void OnPdfOpenPageManagerClick(object sender, RoutedEventArgs e)
+        {
+            PdfToolboxService.Shared.Password = PdfPwdBox.Password;
+            var win = new PdfPageManagerWindow();
+            win.Show();
+        }
+
+        private void OnPdfCompressClick(object sender, RoutedEventArgs e)
+        {
+            PdfToolboxService.Shared.Password = PdfPwdBox.Password;
+            string lvl = (PdfCompressLevelCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "balanced";
+            PdfToolboxService.Shared.RunCompress(lvl);
+        }
+
+        private void OnPdfMergeClick(object sender, RoutedEventArgs e)
+        {
+            PdfToolboxService.Shared.Password = PdfPwdBox.Password;
+            PdfToolboxService.Shared.RunMerge();
+        }
+
+        private async void OnPdfRemoveBlanksClick(object sender, RoutedEventArgs e)
+        {
+            PdfToolboxService.Shared.Password = PdfPwdBox.Password;
+            await PdfToolboxService.Shared.ScanBlankPagesAsync(autoRemove: true);
+        }
+
+        private void OnPdfWatermarkClick(object sender, RoutedEventArgs e)
+        {
+            PdfToolboxService.Shared.Password = PdfPwdBox.Password;
+            PdfToolboxService.Shared.RunWatermark(PdfWatermarkBox.Text);
+        }
+
+        private void OnPdfDecryptClick(object sender, RoutedEventArgs e)
+        {
+            PdfToolboxService.Shared.Password = PdfPwdBox.Password;
+            PdfToolboxService.Shared.RunDecrypt();
+        }
+
+        private void OnPdfRevealClick(object sender, RoutedEventArgs e)
+        {
+            if (!string.IsNullOrEmpty(PdfToolboxService.Shared.OutputPath))
+                ShelfService.RevealInExplorer(PdfToolboxService.Shared.OutputPath);
+        }
+
+        private void OnPdfBackToEditClick(object sender, RoutedEventArgs e)
+        {
+            PdfToolboxService.Shared.LoadPaths(PdfToolboxService.Shared.InputPaths);
+        }
+
+        private void OnPdfDragOutMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            _dragOutStart = e.GetPosition(this);
+            _dragOutArmed = true;
+        }
+
+        private void OnPdfDragOutMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_dragOutArmed || e.LeftButton != MouseButtonState.Pressed) return;
+            var pos = e.GetPosition(this);
+            if ((pos - _dragOutStart).Length < 5) return;
+            _dragOutArmed = false;
+            string path = PdfToolboxService.Shared.OutputPath;
+            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+            {
+                DragDrop.DoDragDrop(this, new DataObject(DataFormats.FileDrop, new[] { path }), DragDropEffects.Copy);
+            }
         }
 
         // MARK: - Format Convert Actions
@@ -870,9 +1278,9 @@ namespace BoringNotchWin.Views
             if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
                 e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
             {
-                ConvertTabSubMode? preferred = ArchiveService.Shared.ActiveSubMode == ConvertTabSubMode.Archive
-                    ? ConvertTabSubMode.Archive
-                    : null;
+                ConvertTabSubMode? preferred = ArchiveService.Shared.ActiveSubMode == ConvertTabSubMode.Convert
+                    ? null
+                    : ArchiveService.Shared.ActiveSubMode;
                 ArchiveService.Shared.RouteIncomingPaths(files, preferredMode: preferred);
             }
             e.Handled = true;

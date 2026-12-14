@@ -360,6 +360,27 @@ namespace BoringNotchWin.Services
                 return (200, "OK", "{\"ok\":true}");
             }
 
+            if (method == "POST" && path.StartsWith("/v1/activities/", StringComparison.Ordinal) && path.EndsWith("/renew", StringComparison.Ordinal))
+            {
+                string inner = path["/v1/activities/".Length..^"/renew".Length];
+                string id = Uri.UnescapeDataString(inner);
+                if (string.IsNullOrWhiteSpace(id)) return (400, "Bad Request", "{\"error\":\"missing_id\"}");
+                double ttl = 90.0;
+                if (!string.IsNullOrWhiteSpace(bodyText))
+                {
+                    try
+                    {
+                        var rdto = JsonSerializer.Deserialize<RenewActivityDto>(bodyText, JsonOptions);
+                        if (rdto?.TtlSeconds is double t && t >= 1.0) ttl = t;
+                    }
+                    catch { }
+                }
+                bool ok = LiveActivityHub.Shared.RenewExternal(id, ttl);
+                return ok
+                    ? (200, "OK", JsonSerializer.Serialize(new { ok = true, id }))
+                    : (404, "Not Found", JsonSerializer.Serialize(new { ok = false, id }));
+            }
+
             if (method == "DELETE" && path.StartsWith("/v1/activities/", StringComparison.Ordinal))
             {
                 string id = Uri.UnescapeDataString(path["/v1/activities/".Length..]);
@@ -483,6 +504,16 @@ namespace BoringNotchWin.Services
                 Dismissible = dto.Dismissible ?? true
             });
 
+            if (dto.PlaySound == true)
+            {
+                try
+                {
+                    if (status == LiveActivityStatus.Error) System.Media.SystemSounds.Hand.Play();
+                    else System.Media.SystemSounds.Asterisk.Play();
+                }
+                catch { }
+            }
+
             return (200, "OK", JsonSerializer.Serialize(new { ok = true, id }));
         }
 
@@ -525,6 +556,16 @@ namespace BoringNotchWin.Services
                 ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(dur),
                 Dismissible = true
             });
+
+            if (dto?.PlaySound == true)
+            {
+                try
+                {
+                    if (status == LiveActivityStatus.Error) System.Media.SystemSounds.Hand.Play();
+                    else System.Media.SystemSounds.Asterisk.Play();
+                }
+                catch { }
+            }
 
             return (200, "OK", JsonSerializer.Serialize(new { ok = true, id }));
         }
@@ -724,7 +765,13 @@ namespace BoringNotchWin.Services
             public double? TtlSeconds { get; set; }
             public double? StartedAt { get; set; }
             public bool? Dismissible { get; set; }
+            public bool? PlaySound { get; set; }
             public List<UpsertActionDto>? Actions { get; set; }
+        }
+
+        private sealed class RenewActivityDto
+        {
+            public double? TtlSeconds { get; set; }
         }
 
         private sealed class NotifyDto
@@ -735,6 +782,7 @@ namespace BoringNotchWin.Services
             public string? Icon { get; set; }
             public string? AccentHex { get; set; }
             public double? DurationSeconds { get; set; }
+            public bool? PlaySound { get; set; }
         }
 
         private sealed class ApprovalDto

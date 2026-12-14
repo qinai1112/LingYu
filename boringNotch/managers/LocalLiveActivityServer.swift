@@ -10,6 +10,7 @@
 //  - Max request body 16 KB; whitelisted actions only (zero arbitrary shell execution)
 //
 
+import AppKit
 import Combine
 import Defaults
 import Foundation
@@ -357,7 +358,22 @@ final class LocalLiveActivityServer: ObservableObject {
             sendJSON(on: conn, status: 200, reason: "OK", body: ["ok": true])
 
         default:
-            if req.method == "DELETE", cleanPath.hasPrefix("/v1/activities/") {
+            if req.method == "POST", cleanPath.hasPrefix("/v1/activities/"), cleanPath.hasSuffix("/renew") {
+                let prefixLen = "/v1/activities/".count
+                let suffixLen = "/renew".count
+                let startIdx = cleanPath.index(cleanPath.startIndex, offsetBy: prefixLen)
+                let endIdx = cleanPath.index(cleanPath.endIndex, offsetBy: -suffixLen)
+                let rawId = String(cleanPath[startIdx..<endIdx])
+                let decodedId = rawId.removingPercentEncoding ?? rawId
+                guard !decodedId.isEmpty else {
+                    sendJSON(on: conn, status: 400, reason: "Bad Request", body: ["error": "missing_id"])
+                    return
+                }
+                let dto = try? JSONDecoder().decode(RenewActivityDTO.self, from: req.body)
+                let ttl = min(LiveActivityHub.maxExternalTtlSeconds, max(1.0, dto?.ttlSeconds ?? 90.0))
+                let renewed = LiveActivityHub.shared.renewExternal(id: decodedId, ttlSeconds: ttl)
+                sendJSON(on: conn, status: renewed ? 200 : 404, reason: renewed ? "OK" : "Not Found", body: ["ok": renewed, "id": decodedId])
+            } else if req.method == "DELETE", cleanPath.hasPrefix("/v1/activities/") {
                 let rawId = String(cleanPath.dropFirst("/v1/activities/".count))
                 let decodedId = rawId.removingPercentEncoding ?? rawId
                 guard !decodedId.isEmpty else {
@@ -450,6 +466,10 @@ final class LocalLiveActivityServer: ObservableObject {
         )
 
         LiveActivityHub.shared.upsertExternal(item)
+        if dto.playSound == true {
+            let soundName = (status == .error) ? "Basso" : "Glass"
+            NSSound(named: NSSound.Name(soundName))?.play()
+        }
         sendJSON(on: conn, status: 200, reason: "OK", body: ["ok": true, "id": trimmedId])
     }
 
@@ -671,7 +691,12 @@ private struct UpsertActivityDTO: Decodable {
     let ttlSeconds: Double?
     let startedAt: Double?
     let dismissible: Bool?
+    let playSound: Bool?
     let actions: [UpsertActionDTO]?
+}
+
+private struct RenewActivityDTO: Decodable {
+    let ttlSeconds: Double?
 }
 
 private struct NotifyDTO: Decodable {

@@ -240,6 +240,45 @@ namespace BoringNotchWin.Services
             StateChanged?.Invoke();
         }
 
+        public bool RenewExternal(string id, double ttlSeconds)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return false;
+            var now = DateTimeOffset.UtcNow;
+            double clampedTtl = Math.Clamp(ttlSeconds, 1.0, MaxExternalTtlSeconds);
+            bool found = false;
+            lock (_lock)
+            {
+                int idx = _externalActivities.FindIndex(a => string.Equals(a.Id, id, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    var prev = _externalActivities[idx];
+                    _externalActivities[idx] = new LiveActivityItem
+                    {
+                        Id = prev.Id,
+                        Source = prev.Source,
+                        BuiltinKind = prev.BuiltinKind,
+                        Priority = prev.Priority,
+                        Status = prev.Status,
+                        Progress = prev.Progress,
+                        IsIndeterminate = prev.IsIndeterminate,
+                        Title = prev.Title,
+                        CompactText = prev.CompactText,
+                        Icon = prev.Icon,
+                        AccentHex = prev.AccentHex,
+                        Actions = prev.Actions,
+                        StartedAt = prev.StartedAt,
+                        UpdatedAt = now,
+                        ExpiresAt = now.AddSeconds(clampedTtl),
+                        Dismissible = prev.Dismissible
+                    };
+                    RescheduleExpiryLocked();
+                    found = true;
+                }
+            }
+            if (found) StateChanged?.Invoke();
+            return found;
+        }
+
         public void RemoveExternal(string id)
         {
             bool changed;

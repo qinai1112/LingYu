@@ -122,6 +122,26 @@ struct BoringHeader: View {
                             TimerManager.shared.releaseKeyboardFocus()
                             QuickTransferManager.shared.releaseKeyboardFocus()
                             ArchiveManager.shared.releaseKeyboardFocus()
+                            FastFileSearchManager.shared.activateFromHeader()
+                        }) {
+                            Capsule()
+                                .fill(coordinator.currentView == .shelf && FastFileSearchManager.shared.isSearchActive ? Color.white.opacity(0.20) : .black)
+                                .frame(width: 28, height: 28)
+                                .overlay {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(coordinator.currentView == .shelf && FastFileSearchManager.shared.isSearchActive ? .cyan : .white.opacity(0.92))
+                                }
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .help("极速全盘文件搜索（无需热键，搜完直接拖走）")
+
+                        Button(action: {
+                            TranslationManager.shared.releaseKeyboardFocus()
+                            CalculatorManager.shared.releaseKeyboardFocus()
+                            TimerManager.shared.releaseKeyboardFocus()
+                            QuickTransferManager.shared.releaseKeyboardFocus()
+                            ArchiveManager.shared.releaseKeyboardFocus()
                             withAnimation(.spring(response: 0.35, dampingFraction: 1.0, blendDuration: 0)) {
                                 vm.close()
                             }

@@ -75,6 +75,8 @@ final class FileConverterManager: ObservableObject {
     @Published private(set) var ffmpegAvailable: Bool = true
 
     private weak var convertPillView: NSView?
+    private weak var smartPillView: NSView?
+    private weak var pdfPillView: NSView?
     private weak var archivePillView: NSView?
     private var activeJobId: String?
     private var pollTask: Task<Void, Never>?
@@ -141,6 +143,8 @@ final class FileConverterManager: ObservableObject {
     func registerPillView(_ view: NSView, for mode: ConvertTabSubMode) {
         switch mode {
         case .convert: convertPillView = view
+        case .smart: smartPillView = view
+        case .pdf: pdfPillView = view
         case .archive: archivePillView = view
         }
     }
@@ -153,52 +157,53 @@ final class FileConverterManager: ObservableObject {
         return win.convertToScreen(rectInWin)
     }
 
-    /// Drives bidirectional spring-loaded hover switching between [ 格式转换 | 压缩解压 ]
-    /// using live AppKit screen coordinates (`NSEvent.mouseLocation`) — completely immune
-    /// to macOS SwiftUI nested `_PlatformDraggingDestinationView` z-order / animation glitches!
+    /// Drives four-way spring-loaded hover switching across [ 格式转换 | 智能处理 | PDF 工具 | 压缩解压 ]
+    /// using live AppKit screen coordinates (`NSEvent.mouseLocation`).
     func handleDragScreenLocation(_ screenPoint: CGPoint) {
         guard BoringViewCoordinator.shared.currentView == .converter else {
             if dragHoveredSubMode != nil { dragHoveredSubMode = nil }
             return
         }
 
-        let convertRect = liveScreenFrame(for: convertPillView)
-        let archiveRect = liveScreenFrame(for: archivePillView)
+        let pills: [(ConvertTabSubMode, NSView?)] = [
+            (.convert, convertPillView),
+            (.smart, smartPillView),
+            (.pdf, pdfPillView),
+            (.archive, archivePillView)
+        ]
 
-        let archiveHit = !archiveRect.isEmpty && archiveRect.insetBy(dx: -1.5, dy: -4).contains(screenPoint)
-        let convertHit = !convertRect.isEmpty && convertRect.insetBy(dx: -1.5, dy: -4).contains(screenPoint)
+        for (mode, view) in pills {
+            let rect = liveScreenFrame(for: view)
+            if !rect.isEmpty && rect.insetBy(dx: -1.5, dy: -4).contains(screenPoint) {
+                if dragHoveredSubMode != mode {
+                    dragHoveredSubMode = mode
+                }
+                if activeSubMode != mode {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        switchSubMode(to: mode, carryExistingFiles: false)
+                    }
+                }
+                return
+            }
+        }
 
-        if archiveHit {
-            if dragHoveredSubMode != .archive {
-                dragHoveredSubMode = .archive
-            }
-            if activeSubMode != .archive {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    switchSubMode(to: .archive, carryExistingFiles: false)
-                }
-            }
-        } else if convertHit {
-            if dragHoveredSubMode != .convert {
-                dragHoveredSubMode = .convert
-            }
-            if activeSubMode != .convert {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    switchSubMode(to: .convert, carryExistingFiles: false)
-                }
-            }
-        } else if dragHoveredSubMode != nil {
+        if dragHoveredSubMode != nil {
             dragHoveredSubMode = nil
         }
     }
 
     func preferredModeForDrop(at screenPoint: CGPoint = NSEvent.mouseLocation) -> ConvertTabSubMode? {
-        let archiveRect = liveScreenFrame(for: archivePillView)
-        if !archiveRect.isEmpty && archiveRect.insetBy(dx: -1.5, dy: -4).contains(screenPoint) {
-            return .archive
-        }
-        let convertRect = liveScreenFrame(for: convertPillView)
-        if !convertRect.isEmpty && convertRect.insetBy(dx: -1.5, dy: -4).contains(screenPoint) {
-            return .convert
+        let pills: [(ConvertTabSubMode, NSView?)] = [
+            (.archive, archivePillView),
+            (.pdf, pdfPillView),
+            (.smart, smartPillView),
+            (.convert, convertPillView)
+        ]
+        for (mode, view) in pills {
+            let rect = liveScreenFrame(for: view)
+            if !rect.isEmpty && rect.insetBy(dx: -1.5, dy: -4).contains(screenPoint) {
+                return mode
+            }
         }
         return dragHoveredSubMode
     }
@@ -211,23 +216,43 @@ final class FileConverterManager: ObservableObject {
 
     func switchSubMode(to newMode: ConvertTabSubMode, carryExistingFiles: Bool = true) {
         guard activeSubMode != newMode else { return }
-        if newMode == .archive {
-            activeSubMode = .archive
-            if carryExistingFiles && !inputURLs.isEmpty && !ArchiveManager.shared.isBusy {
-                ArchiveManager.shared.loadPaths(inputURLs.map(\.path))
-            }
-        } else {
+        if activeSubMode == .archive {
             ArchiveManager.shared.releaseKeyboardFocus()
-            activeSubMode = .convert
-            if carryExistingFiles {
-                let archivePaths = ArchiveManager.shared.inputPaths
-                if !archivePaths.isEmpty && !ArchiveManager.shared.hasDirectory {
-                    let urls = archivePaths.map { URL(fileURLWithPath: $0) }
-                    let firstExt = urls[0].pathExtension.lowercased()
-                    if classify(ext: firstExt) != .unsupported {
-                        setInputFiles(urls)
-                    }
-                }
+        }
+        let prevMode = activeSubMode
+        activeSubMode = newMode
+
+        guard carryExistingFiles else { return }
+        let existingURLs: [URL] = {
+            switch prevMode {
+            case .convert: return inputURLs
+            case .smart: return SmartFileManager.shared.inputURLs
+            case .pdf: return PdfToolboxManager.shared.inputURLs
+            case .archive: return ArchiveManager.shared.inputPaths.map { URL(fileURLWithPath: $0) }
+            }
+        }()
+        guard !existingURLs.isEmpty else { return }
+
+        switch newMode {
+        case .archive:
+            if !ArchiveManager.shared.isBusy {
+                ArchiveManager.shared.loadPaths(existingURLs.map(\.path))
+            }
+        case .smart:
+            let nonDirs = existingURLs.filter { !isDirectory($0) }
+            if !nonDirs.isEmpty && !SmartFileManager.shared.isBusy {
+                SmartFileManager.shared.loadURLs(nonDirs)
+            }
+        case .pdf:
+            let pdfs = existingURLs.filter { $0.pathExtension.lowercased() == "pdf" }
+            if !pdfs.isEmpty && !PdfToolboxManager.shared.isBusy {
+                PdfToolboxManager.shared.loadURLs(pdfs)
+            }
+        case .convert:
+            if !ArchiveManager.shared.hasDirectory,
+               let first = existingURLs.first,
+               classify(ext: first.pathExtension.lowercased()) != .unsupported {
+                setInputFiles(existingURLs)
             }
         }
     }
@@ -236,11 +261,25 @@ final class FileConverterManager: ObservableObject {
         let localURLs = urls.filter { $0.isFileURL }.map(\.normalizedFilePathURL)
         guard !localURLs.isEmpty else { return }
 
+        let targetMode = preferredMode ?? activeSubMode
         let hasDir = localURLs.contains { isDirectory($0) }
         let anyArchive = localURLs.contains { ArchiveManager.looksLikeArchive(url: $0) }
+        let allPdfs = !hasDir && localURLs.allSatisfy { $0.pathExtension.lowercased() == "pdf" }
         let allImages = !hasDir && localURLs.allSatisfy { Self.imageExts.contains($0.pathExtension.lowercased()) }
-        let isMixedMulti = localURLs.count > 1 && !allImages
+        let isMixedMulti = localURLs.count > 1 && !allImages && !allPdfs
         let singleConvertible = !hasDir && localURLs.count == 1 && !anyArchive && classify(ext: localURLs[0].pathExtension.lowercased()) != .unsupported
+
+        if targetMode == .smart && !hasDir {
+            activeSubMode = .smart
+            SmartFileManager.shared.loadURLs(localURLs)
+            return
+        }
+
+        if (targetMode == .pdf || (allPdfs && localURLs.count > 1)) && allPdfs {
+            activeSubMode = .pdf
+            PdfToolboxManager.shared.loadURLs(localURLs, append: targetMode == .pdf && !PdfToolboxManager.shared.inputURLs.isEmpty)
+            return
+        }
 
         let shouldUseArchive: Bool
         if preferredMode == .archive {

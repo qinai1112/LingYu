@@ -1,0 +1,44 @@
+<Window x:Class="BoringNotchWin.Views.PdfPageManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="灵屿离线 PDF 页面管理（排序 · 旋转 · 删页 · 范围拆分）"
+        Width="720" Height="520" MinWidth="600" MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        Background="#FF14161B" Foreground="White">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="TitleText" Text="PDF 页面管理" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+                <TextBlock x:Name="CountText" Text="共 0 页" FontSize="11.5" Foreground="#FFF97316" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <TextBox x:Name="RangeBox" Width="136" Height="26" Padding="7,3" FontSize="11.5"
+                         Background="#24FFFFFF" Foreground="White" CaretBrush="White" BorderBrush="#38FFFFFF"
+                         ToolTip="输入页码范围，如 1-3, 5, 8-12"/>
+                <Button Content="按范围提取" Height="26" Padding="10,0" Margin="6,0,0,0" FontSize="11"
+                        Background="#30FFFFFF" Foreground="White" BorderThickness="0" Click="OnExtractRangeClick"/>
+                <Button Content="检测空白页" Height="26" Padding="10,0" Margin="6,0,0,0" FontSize="11"
+                        Background="#3014B8A6" Foreground="#FF5EEAD4" BorderThickness="0" Click="OnScanBlanksClick"/>
+                <Button Content="导出整理后 PDF" Height="26" Padding="12,0" Margin="6,0,0,0" FontSize="11" FontWeight="SemiBold"
+                        Background="#FFF97316" Foreground="#FF14161B" BorderThickness="0" Click="OnExportClick"/>
+            </StackPanel>
+        </Grid>
+
+        <StackPanel x:Name="BlankBar" Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8" Visibility="Collapsed">
+            <TextBlock x:Name="BlankStatusText" Text="" FontSize="11" Foreground="#FF5EEAD4" VerticalAlignment="Center"/>
+            <Button x:Name="RemoveBlanksBtn" Content="一键移除空白页" Height="22" Padding="8,0" Margin="10,0,0,0" FontSize="10.5"
+                    Background="#44EF4444" Foreground="White" BorderThickness="0" Click="OnRemoveBlanksClick"/>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <WrapPanel x:Name="PagesWrap" Orientation="Horizontal"/>
+        </ScrollViewer>
+    </Grid>
+</Window>

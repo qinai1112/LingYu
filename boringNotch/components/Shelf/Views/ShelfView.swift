@@ -13,7 +13,9 @@ struct ShelfView: View {
     @StateObject var tvm = ShelfStateViewModel.shared
     @StateObject var selection = ShelfSelectionModel.shared
     @ObservedObject var transferManager = QuickTransferManager.shared
+    @ObservedObject var fileSearch = FastFileSearchManager.shared
     @StateObject private var quickLookService = QuickLookService()
+    @FocusState private var searchFocused: Bool
     private let spacing: CGFloat = 8
 
     var body: some View {
@@ -63,59 +65,96 @@ struct ShelfView: View {
     }
 
     var panel: some View {
-        RoundedRectangle(cornerRadius: 16)
-            .fill(Color.black.opacity(0.001))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(
-                        vm.dragDetectorTargeting
-                            ? Color.accentColor.opacity(0.9)
-                            : Color.white.opacity(0.1),
-                        style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [10])
-                    )
-            }
-            .overlay {
-                content
-                    .padding()
-            }
-            .overlay(alignment: .topTrailing) {
-                if !tvm.isEmpty {
-                    let shelfURLs = tvm.items.compactMap(\.fileURL)
-                    if !shelfURLs.isEmpty {
-                        HStack(spacing: 5) {
+        VStack(spacing: 5) {
+            // Unified Hotkey-Free Global File Search Bar (auto-focused when clicking top bar 🔍)
+            HStack(spacing: 5) {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.62))
+                    TextField("搜全盘文件，搜完直接拖走…", text: $fileSearch.query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white)
+                        .focused($searchFocused)
+                        .onTapGesture {
+                            fileSearch.activateNotchKeyboardFocus()
+                            searchFocused = true
+                        }
+                    if fileSearch.isSearching {
+                        ProgressView().controlSize(.mini).scaleEffect(0.65)
+                    } else if !fileSearch.query.isEmpty {
+                        Button {
+                            fileSearch.clearSearch()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.09))
+                        .overlay(Capsule().strokeBorder(searchFocused ? Color.cyan.opacity(0.65) : Color.white.opacity(0.12), lineWidth: 0.8))
+                )
+
+                if !fileSearch.query.isEmpty {
+                    HStack(spacing: 2.5) {
+                        ForEach(FileSearchCategory.allCases) { cat in
+                            let active = fileSearch.category == cat
                             Button {
-                                ArchiveManager.shared.loadFromShelf(shelfURLs)
+                                fileSearch.category = cat
                             } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "archivebox.fill")
-                                        .font(.system(size: 8.5, weight: .bold))
-                                    Text("打包")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    Capsule()
-                                        .fill(Color.effectiveAccent.opacity(0.32))
-                                        .overlay(Capsule().strokeBorder(Color.effectiveAccent.opacity(0.6), lineWidth: 0.7))
-                                )
+                                Text(cat.label)
+                                    .font(.system(size: 9, weight: active ? .bold : .medium))
+                                    .foregroundStyle(active ? .white : .white.opacity(0.65))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(active ? Color.cyan.opacity(0.45) : Color.white.opacity(0.07)))
                             }
                             .buttonStyle(.plain)
-                            .help("把暂存架里的全部文件/文件夹一键打包为 ZIP / 7Z")
+                        }
+                    }
+                }
+            }
 
-                            if let peer = transferManager.peers.first {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.black.opacity(0.001))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(
+                            vm.dragDetectorTargeting
+                                ? Color.accentColor.opacity(0.9)
+                                : Color.white.opacity(0.1),
+                            style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [10])
+                        )
+                }
+                .overlay {
+                    if !fileSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        searchResultsContent
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                    } else {
+                        content
+                            .padding()
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if fileSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !tvm.isEmpty {
+                        let shelfURLs = tvm.items.compactMap(\.fileURL)
+                        if !shelfURLs.isEmpty {
+                            HStack(spacing: 5) {
                                 Button {
-                                    transferManager.sendFiles(shelfURLs, to: peer)
-                                    withAnimation(.smooth) {
-                                        BoringViewCoordinator.shared.currentView = .transfer
-                                    }
+                                    SmartFileManager.shared.loadFromShelf(shelfURLs)
                                 } label: {
                                     HStack(spacing: 3) {
-                                        Image(systemName: "bolt.fill")
+                                        Image(systemName: "wand.and.stars")
                                             .font(.system(size: 8.5, weight: .bold))
-                                        Text("直传 \(peer.deviceName)")
+                                        Text("智能处理")
                                             .font(.system(size: 9.5, weight: .semibold))
                                             .lineLimit(1)
                                     }
@@ -124,23 +163,169 @@ struct ShelfView: View {
                                     .padding(.vertical, 3.5)
                                     .background(
                                         Capsule()
-                                            .fill(Color.cyan.opacity(0.32))
-                                            .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.6), lineWidth: 0.7))
+                                            .fill(Color.purple.opacity(0.32))
+                                            .overlay(Capsule().strokeBorder(Color.purple.opacity(0.6), lineWidth: 0.7))
                                     )
                                 }
                                 .buttonStyle(.plain)
-                                .help("免扫码直传暂存架文件到 \(peer.deviceName)")
+                                .help("将暂存架文件送入 Clop 风格智能压缩 / 去 EXIF / 批量重命名打包")
+
+                                Button {
+                                    ArchiveManager.shared.loadFromShelf(shelfURLs)
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "archivebox.fill")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                        Text("打包")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        Capsule()
+                                            .fill(Color.effectiveAccent.opacity(0.32))
+                                            .overlay(Capsule().strokeBorder(Color.effectiveAccent.opacity(0.6), lineWidth: 0.7))
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help("把暂存架里的全部文件/文件夹一键打包为 ZIP / 7Z")
+
+                                if let peer = transferManager.peers.first {
+                                    Button {
+                                        transferManager.sendFiles(shelfURLs, to: peer)
+                                        withAnimation(.smooth) {
+                                            BoringViewCoordinator.shared.currentView = .transfer
+                                        }
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "bolt.fill")
+                                                .font(.system(size: 8.5, weight: .bold))
+                                            Text("直传 \(peer.deviceName)")
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                                .lineLimit(1)
+                                        }
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            Capsule()
+                                                .fill(Color.cyan.opacity(0.32))
+                                                .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.6), lineWidth: 0.7))
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("免扫码直传暂存架文件到 \(peer.deviceName)")
+                                }
+                            }
+                            .padding(7)
+                        }
+                    }
+                }
+                .transaction { transaction in
+                    transaction.animation = vm.animation
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { selection.clear() }
+        }
+        .onChange(of: fileSearch.focusTrigger) { _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                fileSearch.activateNotchKeyboardFocus()
+                searchFocused = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var searchResultsContent: some View {
+        if fileSearch.isSearching && fileSearch.results.isEmpty {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("正在极速检索 Spotlight…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.gray)
+            }
+        } else if fileSearch.results.isEmpty {
+            VStack(spacing: 4) {
+                Text("未找到匹配文件")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.gray)
+                Text("支持按文件名关键词或上方分类筛选")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.gray.opacity(0.75))
+            }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(fileSearch.results) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
+                                    .resizable()
+                                    .frame(width: 22, height: 22)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.name)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text("\(item.formattedSize) · \(item.directory)")
+                                        .font(.system(size: 8.5))
+                                        .foregroundStyle(.gray)
+                                        .lineLimit(1)
+                                }
+                            }
+
+                            HStack(spacing: 4) {
+                                Text("拖走")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(.cyan)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Capsule().fill(Color.cyan.opacity(0.18)))
+                                Spacer(minLength: 0)
+                                Button { fileSearch.addToShelf(item) } label: {
+                                    Image(systemName: "plus.circle")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.white.opacity(0.8))
+                                }
+                                .buttonStyle(.plain)
+                                .help("收入暂存架")
+
+                                Button { fileSearch.revealInFinder(item) } label: {
+                                    Image(systemName: "folder")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.white.opacity(0.8))
+                                }
+                                .buttonStyle(.plain)
+                                .help("在访达中显示")
+
+                                Button { fileSearch.openItem(item) } label: {
+                                    Image(systemName: "eye")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.white.opacity(0.8))
+                                }
+                                .buttonStyle(.plain)
+                                .help("打开文件")
                             }
                         }
                         .padding(7)
+                        .frame(width: 158)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.white.opacity(0.08))
+                                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
+                        )
+                        .onHover { hovering in
+                            if hovering { fileSearch.prestageForDrag(item) }
+                        }
+                        .onDrag {
+                            NSItemProvider(object: fileSearch.dragURL(for: item) as NSURL)
+                        }
                     }
                 }
             }
-            .transaction { transaction in
-                transaction.animation = vm.animation
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { selection.clear() }
+        }
     }
 
     var content: some View {

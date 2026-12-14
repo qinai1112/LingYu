@@ -1175,28 +1175,33 @@ final class AiQuotaManager: ObservableObject {
 
         guard let data = try? JSONEncoder().encode(payload) else { return }
 
-        // 1. Primary zero-TCC shared path outside Containers/Group Containers
-        //    (works identically under Ad-hoc signing on macOS 14/15/26 without TCC prompts).
-        if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
-            let realHome = String(cString: homePtr)
-            let dirURL = URL(fileURLWithPath: realHome, isDirectory: true)
-                .appendingPathComponent("Library/Application Support/LingYuWidget", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-            let fileURL = dirURL.appendingPathComponent("ai_widget_snapshot.json")
-            try? data.write(to: fileURL, options: .atomic)
-        }
+        // Dispatch disk I/O off the main thread so startup never blocks on macOS 26 TCC/container prompts.
+        Self.widgetSnapshotQueue.async {
+            // 1. Primary zero-TCC shared path outside Containers/Group Containers
+            //    (works identically under Ad-hoc signing on macOS 14/15/26 without TCC prompts).
+            if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
+                let realHome = String(cString: homePtr)
+                let dirURL = URL(fileURLWithPath: realHome, isDirectory: true)
+                    .appendingPathComponent("Library/Application Support/LingYuWidget", isDirectory: true)
+                try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                let fileURL = dirURL.appendingPathComponent("ai_widget_snapshot.json")
+                try? data.write(to: fileURL, options: .atomic)
+            }
 
-        // 2. Also mirror to App Group container & suite defaults
-        let appGroupId = "group.theboringteam.boringnotch"
-        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
-            let fileURL = container.appendingPathComponent("ai_widget_snapshot.json")
-            try? data.write(to: fileURL, options: .atomic)
+            // 2. Also mirror to App Group container & suite defaults
+            let appGroupId = "group.theboringteam.boringnotch"
+            if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
+                let fileURL = container.appendingPathComponent("ai_widget_snapshot.json")
+                try? data.write(to: fileURL, options: .atomic)
+            }
+            if let defaults = UserDefaults(suiteName: appGroupId) {
+                defaults.set(data, forKey: "ai_widget_snapshot_v1")
+            }
+            WidgetCenter.shared.reloadAllTimelines()
         }
-        if let defaults = UserDefaults(suiteName: appGroupId) {
-            defaults.set(data, forKey: "ai_widget_snapshot_v1")
-        }
-        WidgetCenter.shared.reloadAllTimelines()
     }
+
+    private static let widgetSnapshotQueue = DispatchQueue(label: "com.lingyu.aiquota.widget.snapshot", qos: .utility)
 
     // MARK: - Keychain Secret Storage (Zero Plaintext on Disk)
 

@@ -103,6 +103,9 @@
 		A1B2C3D42F00005800AA0001 /* QuickNotesManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00005700AA0001 /* QuickNotesManager.swift */; };
 		A1B2C3D42F00006000AA0001 /* QuickNotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00005900AA0001 /* QuickNotesView.swift */; };
 		A1B2C3D42F00006200AA0001 /* SystemAnomalyMonitorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00006100AA0001 /* SystemAnomalyMonitorManager.swift */; };
+		A1B2C3D42F00006400AA0001 /* SmartPdfToolsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00006300AA0001 /* SmartPdfToolsManager.swift */; };
+		A1B2C3D42F00006600AA0001 /* SmartPdfToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00006500AA0001 /* SmartPdfToolsView.swift */; };
+		A1B2C3D42F00006800AA0001 /* FastFileSearchManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00006700AA0001 /* FastFileSearchManager.swift */; };
 		A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */; };
 		A1B2C3D42F00001600AA0001 /* FileConverterManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */; };
 		A1B2C3D42F00001800AA0001 /* FileConverterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001700AA0001 /* FileConverterView.swift */; };
@@ -333,6 +336,9 @@
 		A1B2C3D42F00005700AA0001 /* QuickNotesManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickNotesManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00005900AA0001 /* QuickNotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickNotesView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00006100AA0001 /* SystemAnomalyMonitorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemAnomalyMonitorManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00006300AA0001 /* SmartPdfToolsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartPdfToolsManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00006500AA0001 /* SmartPdfToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartPdfToolsView.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00006700AA0001 /* FastFileSearchManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastFileSearchManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageToolsManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileConverterManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001700AA0001 /* FileConverterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileConverterView.swift; sourceTree = "<group>"; };
@@ -649,6 +655,8 @@
 				A1B2C3D42F00005500AA0001 /* CodingAgentMonitorManager.swift */,
 				A1B2C3D42F00005700AA0001 /* QuickNotesManager.swift */,
 				A1B2C3D42F00006100AA0001 /* SystemAnomalyMonitorManager.swift */,
+				A1B2C3D42F00006300AA0001 /* SmartPdfToolsManager.swift */,
+				A1B2C3D42F00006700AA0001 /* FastFileSearchManager.swift */,
 				A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */,
 				A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */,
 				A1B2C3D42F00001900AA0001 /* QuickTransferManager.swift */,
@@ -866,6 +874,7 @@
 				A1B2C3D42F00004D00AA0001 /* LiveActivityViews.swift */,
 				A1B2C3D42F00005300AA0001 /* LiveActivitySettingsView.swift */,
 				A1B2C3D42F00005900AA0001 /* QuickNotesView.swift */,
+				A1B2C3D42F00006500AA0001 /* SmartPdfToolsView.swift */,
 				A1B2C3D42F00001700AA0001 /* FileConverterView.swift */,
 				A1B2C3D42F00003900AA0001 /* ArchiveView.swift */,
 				A1B2C3D42F00003F00AA0001 /* InputSourceHudWindow.swift */,
@@ -1174,6 +1183,9 @@
 				A1B2C3D42F00005800AA0001 /* QuickNotesManager.swift in Sources */,
 				A1B2C3D42F00006000AA0001 /* QuickNotesView.swift in Sources */,
 				A1B2C3D42F00006200AA0001 /* SystemAnomalyMonitorManager.swift in Sources */,
+				A1B2C3D42F00006400AA0001 /* SmartPdfToolsManager.swift in Sources */,
+				A1B2C3D42F00006600AA0001 /* SmartPdfToolsView.swift in Sources */,
+				A1B2C3D42F00006800AA0001 /* FastFileSearchManager.swift in Sources */,
 				A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */,
 				A1B2C3D42F00001600AA0001 /* FileConverterManager.swift in Sources */,
 				A1B2C3D42F00001800AA0001 /* FileConverterView.swift in Sources */,

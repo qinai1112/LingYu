@@ -16,6 +16,8 @@ import UniformTypeIdentifiers
 
 enum ConvertTabSubMode: String, Equatable {
     case convert
+    case smart
+    case pdf
     case archive
 }
 

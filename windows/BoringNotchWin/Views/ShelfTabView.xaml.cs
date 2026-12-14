@@ -1,10 +1,16 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using BoringNotchWin.Interop;
 using BoringNotchWin.Models;
 using BoringNotchWin.Services;
 using Microsoft.Win32;
@@ -15,9 +21,13 @@ namespace BoringNotchWin.Views
     {
         private Point _dragStartPoint;
         private string? _dragCandidatePath;
+        private CancellationTokenSource? _searchCts;
+        private string _searchCategory = "all";
 
         public event Action? SwitchToTransferRequested;
         public event Action? SwitchToArchiveRequested;
+        public event Action? SwitchToSmartRequested;
+        public event Action? RequestKeyboardActivation;
 
         public ShelfTabView()
         {
@@ -34,12 +44,23 @@ namespace BoringNotchWin.Views
         private void RenderItems()
         {
             var items = ShelfService.Shared.Items;
-            ClearBtn.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            PackArchiveBtn.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            CountText.Text = items.Count > 0
-                ? $"暂存架 · {items.Count} 项（按住卡片可拖出到其他软件）"
-                : "暂存架 · 拖拽文件至此临时存放";
+            bool inSearch = !string.IsNullOrWhiteSpace(FastSearchBox?.Text);
+            ClearBtn.Visibility = !inSearch && items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            PackArchiveBtn.Visibility = !inSearch && items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SmartProcessBtn.Visibility = !inSearch && items.Any(i => !i.IsDirectory) ? Visibility.Visible : Visibility.Collapsed;
+            CountText.Visibility = inSearch ? Visibility.Collapsed : Visibility.Visible;
+            CountText.Text = items.Count > 0 ? $"暂存 {items.Count} 项" : "暂存架";
 
+            if (inSearch)
+            {
+                EmptyPlaceholder.Visibility = Visibility.Collapsed;
+                ItemsScroll.Visibility = Visibility.Collapsed;
+                SearchResultsHost.Visibility = Visibility.Visible;
+                UpdatePeerButton();
+                return;
+            }
+
+            SearchResultsHost.Visibility = Visibility.Collapsed;
             if (items.Count == 0)
             {
                 EmptyPlaceholder.Visibility = Visibility.Visible;
@@ -57,6 +78,17 @@ namespace BoringNotchWin.Views
                 ItemsPanel.Children.Add(BuildFileCard(item));
             }
             UpdatePeerButton();
+        }
+
+        public void ActivateSearchFocus()
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                RequestKeyboardActivation?.Invoke();
+                FastSearchBox.Focus();
+                Keyboard.Focus(FastSearchBox);
+                FastSearchBox.SelectAll();
+            });
         }
 
         private void UpdatePeerButton()
@@ -293,6 +325,200 @@ namespace BoringNotchWin.Views
             ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Archive;
             ArchiveService.Shared.LoadPaths(paths);
             SwitchToArchiveRequested?.Invoke();
+        }
+
+        private void OnSmartProcessClick(object sender, RoutedEventArgs e)
+        {
+            var files = ShelfService.Shared.Items.Where(i => !i.IsDirectory).Select(i => i.FilePath).ToList();
+            if (files.Count == 0) return;
+            ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Smart;
+            SmartFileProcessorService.Shared.LoadPaths(files);
+            SwitchToSmartRequested?.Invoke();
+        }
+
+        // MARK: - Hotkey-Free Fast Global File Search + Direct Drag-Out
+
+        private void OnFastSearchBoxMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            RequestKeyboardActivation?.Invoke();
+        }
+
+        private void OnFastSearchClearClick(object sender, RoutedEventArgs e)
+        {
+            FastSearchBox.Text = "";
+        }
+
+        private void OnFastSearchCatClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string cat)
+            {
+                _searchCategory = cat;
+                HighlightCategoryPills();
+                TriggerDebouncedSearch(immediate: true);
+            }
+        }
+
+        private void OnFastSearchTextChanged(object sender, TextChangedEventArgs e)
+        {
+            string q = (FastSearchBox.Text ?? "").Trim();
+            bool hasQuery = !string.IsNullOrEmpty(q);
+            FastSearchPlaceholder.Visibility = hasQuery ? Visibility.Collapsed : Visibility.Visible;
+            FastSearchClearBtn.Visibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
+            FastSearchCatPanel.Visibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
+            HighlightCategoryPills();
+            RenderItems();
+
+            if (!hasQuery)
+            {
+                _searchCts?.Cancel();
+                SearchResultsPanel.Children.Clear();
+                StatusHintText.Text = "";
+                return;
+            }
+            TriggerDebouncedSearch(immediate: false);
+        }
+
+        private void HighlightCategoryPills()
+        {
+            var onBg = new SolidColorBrush(Color.FromArgb(115, 56, 189, 248));
+            var offBg = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255));
+            foreach (var btn in new[] { CatAllBtn, CatDocBtn, CatImgBtn, CatVidBtn, CatArcBtn })
+            {
+                bool active = string.Equals(btn.Tag as string, _searchCategory, StringComparison.OrdinalIgnoreCase);
+                btn.Background = active ? onBg : offBg;
+                btn.Foreground = active ? Brushes.White : new SolidColorBrush(Color.FromArgb(175, 255, 255, 255));
+            }
+        }
+
+        private void TriggerDebouncedSearch(bool immediate)
+        {
+            _searchCts?.Cancel();
+            var cts = new CancellationTokenSource();
+            _searchCts = cts;
+            string query = (FastSearchBox.Text ?? "").Trim();
+            string cat = _searchCategory;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (!immediate) await Task.Delay(140, cts.Token).ConfigureAwait(false);
+                    var (items, engine) = await FastFileSearchService.SearchAsync(query, cat, 28, cts.Token).ConfigureAwait(false);
+                    if (cts.Token.IsCancellationRequested) return;
+                    _ = Dispatcher.BeginInvoke(() => RenderSearchResults(items, engine));
+                }
+                catch (OperationCanceledException) { }
+            }, cts.Token);
+        }
+
+        private void RenderSearchResults(List<FastFileSearchResult> items, string engineLabel)
+        {
+            StatusHintText.Text = items.Count > 0 ? $"{engineLabel} · {items.Count} 条" : "";
+            SearchResultsPanel.Children.Clear();
+            SearchEmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            foreach (var item in items)
+            {
+                var card = new Border
+                {
+                    Width = 158,
+                    Height = 82,
+                    Margin = new Thickness(0, 0, 8, 0),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    CornerRadius = new CornerRadius(10),
+                    Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)),
+                    BorderThickness = new Thickness(0.8),
+                    Cursor = Cursors.Hand,
+                    ToolTip = $"{item.FullPath}\n按住卡片可直接拖进微信 / 浏览器 / 桌面"
+                };
+
+                var grid = new Grid();
+                grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                var topRow = new Grid();
+                topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+                topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var iconSrc = Win32Native.ExtractLargeIcon(item.FullPath);
+                if (iconSrc != null)
+                {
+                    var img = new Image { Source = iconSrc, Width = 22, Height = 22, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center };
+                    Grid.SetColumn(img, 0);
+                    topRow.Children.Add(img);
+                }
+
+                var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+                meta.Children.Add(new TextBlock
+                {
+                    Text = item.Name,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                meta.Children.Add(new TextBlock
+                {
+                    Text = $"{item.SizeLabel} · {item.DirectoryLabel}",
+                    FontSize = 8.5,
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                Grid.SetColumn(meta, 1);
+                topRow.Children.Add(meta);
+                Grid.SetRow(topRow, 0);
+                grid.Children.Add(topRow);
+
+                var bottomRow = new Grid { Margin = new Thickness(0, 4, 0, 0) };
+                bottomRow.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(46, 56, 189, 248)),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Child = new TextBlock { Text = "拖走", FontSize = 8.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)) }
+                });
+
+                var acts = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                string pathCopy = item.FullPath;
+
+                var addBtn = new Button { Content = "+", Width = 18, Height = 18, FontSize = 10, Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0), ToolTip = "收入暂存架" };
+                addBtn.Click += (_, ev) => { ev.Handled = true; ShelfService.Shared.AddPaths(new[] { pathCopy }); StatusHintText.Text = "已加入暂存架 ✓"; };
+                var revBtn = new Button { Content = "📂", Width = 20, Height = 18, FontSize = 9.5, Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0), ToolTip = "打开所在文件夹" };
+                revBtn.Click += (_, ev) => { ev.Handled = true; ShelfService.RevealInExplorer(pathCopy); };
+                var openBtn = new Button { Content = "↗", Width = 18, Height = 18, FontSize = 10, Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0), ToolTip = "打开文件" };
+                openBtn.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    try { Process.Start(new ProcessStartInfo(pathCopy) { UseShellExecute = true }); } catch { }
+                };
+                acts.Children.Add(addBtn);
+                acts.Children.Add(revBtn);
+                acts.Children.Add(openBtn);
+                bottomRow.Children.Add(acts);
+                Grid.SetRow(bottomRow, 1);
+                grid.Children.Add(bottomRow);
+
+                card.Child = grid;
+                card.MouseLeftButtonDown += (_, ev) =>
+                {
+                    _dragStartPoint = ev.GetPosition(this);
+                    _dragCandidatePath = pathCopy;
+                };
+                card.MouseMove += (_, ev) =>
+                {
+                    if (ev.LeftButton != MouseButtonState.Pressed || string.IsNullOrEmpty(_dragCandidatePath)) return;
+                    if ((ev.GetPosition(this) - _dragStartPoint).Length < 5) return;
+                    string dragPath = _dragCandidatePath;
+                    _dragCandidatePath = null;
+                    if (File.Exists(dragPath) || Directory.Exists(dragPath))
+                    {
+                        DragDrop.DoDragDrop(card, new DataObject(DataFormats.FileDrop, new[] { dragPath }), DragDropEffects.Copy);
+                    }
+                };
+                SearchResultsPanel.Children.Add(card);
+            }
         }
 
         private async void OnSendToPeerClick(object sender, RoutedEventArgs e)

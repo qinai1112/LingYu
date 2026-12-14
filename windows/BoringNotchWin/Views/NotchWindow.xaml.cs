@@ -114,6 +114,12 @@ namespace BoringNotchWin.Views
                 ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Archive;
                 SelectTab(NotchTab.Convert);
             };
+            ShelfView.SwitchToSmartRequested += () =>
+            {
+                ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Smart;
+                SelectTab(NotchTab.Convert);
+            };
+            ShelfView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
             ConvertView.SwitchToTransferRequested += () => SelectTab(NotchTab.Transfer);
             ConvertView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
             ClipboardView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
@@ -2779,6 +2785,13 @@ namespace BoringNotchWin.Views
         private void OnMediaDeckToggleClick(object sender, RoutedEventArgs e)
         {
             SelectTab(_currentTab == NotchTab.MediaDeck ? _lastNonDeckTab : NotchTab.MediaDeck);
+        }
+
+        private void OnFastSearchHeaderClick(object sender, RoutedEventArgs e)
+        {
+            SelectTab(NotchTab.Shelf);
+            EnableKeyboardActivationForCurrentSession();
+            ShelfView.ActivateSearchFocus();
         }
 
         private void OnCenterWindowClick(object sender, RoutedEventArgs e)

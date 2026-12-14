@@ -359,6 +359,33 @@ final class LiveActivityHub: ObservableObject {
         rescheduleExpirySweep()
     }
 
+    func renewExternal(id: String, ttlSeconds: TimeInterval) -> Bool {
+        guard let idx = externalActivities.firstIndex(where: { $0.id == id }) else { return false }
+        let now = Date()
+        let clampedTtl = min(Self.maxExternalTtlSeconds, max(1.0, ttlSeconds))
+        let prev = externalActivities[idx]
+        externalActivities[idx] = LiveActivityItem(
+            id: prev.id,
+            source: prev.source,
+            builtinKind: prev.builtinKind,
+            priority: prev.priority,
+            status: prev.status,
+            progress: prev.progress,
+            isIndeterminate: prev.isIndeterminate,
+            title: prev.title,
+            compactText: prev.compactText,
+            icon: prev.icon,
+            accentHex: prev.accentHex,
+            actions: prev.actions,
+            startedAt: prev.startedAt,
+            updatedAt: now,
+            expiresAt: now.addingTimeInterval(clampedTtl),
+            dismissible: prev.dismissible
+        )
+        rescheduleExpirySweep()
+        return true
+    }
+
     func removeExternal(id: String) {
         let before = externalActivities.count
         externalActivities.removeAll { $0.id == id }

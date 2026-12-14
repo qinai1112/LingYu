@@ -141,9 +141,35 @@ struct MusicControlsView: View {
 
     private func songInfo(width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            MarqueeText(
-                $musicManager.songTitle, font: .headline, nsFont: .headline, textColor: .white,
-                frameWidth: width)
+            HStack(alignment: .center, spacing: 6) {
+                MarqueeText(
+                    $musicManager.songTitle, font: .headline, nsFont: .headline, textColor: .white,
+                    frameWidth: max(60, width - 58))
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                        QuickNotesManager.shared.requestQuickEntry()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("速记")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule()
+                            .fill(Color.white.opacity(0.11))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("一键直达速记便签并开始记录（快捷键 ⌥N）")
+            }
             MarqueeText(
                 $musicManager.artistName,
                 font: .headline,
@@ -464,54 +490,26 @@ struct NotchHomeView: View {
     }
 
     private var mainContent: some View {
-        ZStack(alignment: .topTrailing) {
-            HStack(alignment: .top, spacing: (shouldShowCamera && Defaults[.showCalendar]) ? 10 : 15) {
-                MusicPlayerView(albumArtNamespace: albumArtNamespace)
+        HStack(alignment: .top, spacing: (shouldShowCamera && Defaults[.showCalendar]) ? 10 : 15) {
+            MusicPlayerView(albumArtNamespace: albumArtNamespace)
 
-                if Defaults[.showCalendar] {
-                    CalendarView()
-                        .frame(width: shouldShowCamera ? 170 : 215)
-                        .onHover { isHovering in
-                            vm.isHoveringCalendar = isHovering
-                        }
-                        .environmentObject(vm)
-                        .transition(.opacity)
-                }
-
-                if shouldShowCamera {
-                    CameraPreviewView(webcamManager: webcamManager)
-                        .scaledToFit()
-                        .opacity(vm.notchState == .closed ? 0 : 1)
-                        .blur(radius: vm.notchState == .closed ? 20 : 0)
-                        .animation(.interactiveSpring(response: 0.32, dampingFraction: 0.76, blendDuration: 0), value: shouldShowCamera)
-                }
+            if Defaults[.showCalendar] {
+                CalendarView()
+                    .frame(width: shouldShowCamera ? 170 : 215)
+                    .onHover { isHovering in
+                        vm.isHoveringCalendar = isHovering
+                    }
+                    .environmentObject(vm)
+                    .transition(.opacity)
             }
 
-            // Phase 4: One-click Home shortcut straight into Quick Notes input
-            Button {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                    QuickNotesManager.shared.requestQuickEntry()
-                }
-            } label: {
-                HStack(spacing: 3.5) {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 9.5, weight: .semibold))
-                    Text("速记")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .foregroundStyle(.white.opacity(0.88))
-                .padding(.horizontal, 7.5)
-                .padding(.vertical, 3)
-                .background(
-                    Capsule()
-                        .fill(Color.white.opacity(0.11))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
-                )
+            if shouldShowCamera {
+                CameraPreviewView(webcamManager: webcamManager)
+                    .scaledToFit()
+                    .opacity(vm.notchState == .closed ? 0 : 1)
+                    .blur(radius: vm.notchState == .closed ? 20 : 0)
+                    .animation(.interactiveSpring(response: 0.32, dampingFraction: 0.76, blendDuration: 0), value: shouldShowCamera)
             }
-            .buttonStyle(.plain)
-            .padding(.top, 2)
-            .padding(.trailing, 2)
-            .help("一键直达速记便签并开始记录（快捷键 ⌥N）")
         }
         .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
         .blur(radius: vm.notchState == .closed ? 30 : 0)

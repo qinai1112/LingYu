@@ -27,6 +27,9 @@ struct LiveActivitySettingsView: View {
     @State private var newRepoInput: String = ""
     @State private var patInput: String = ""
     @State private var copiedCurlToast: Bool = false
+    @State private var longTaskInstalled: Bool = false
+    @State private var longTaskMessage: String = ""
+    @State private var copiedLyrun: Bool = false
     @State private var connectionResult: String = ""
     @State private var isTestingConnection: Bool = false
 
@@ -221,6 +224,49 @@ struct LiveActivitySettingsView: View {
             }
 
             Section {
+                HStack {
+                    Circle()
+                        .fill(longTaskInstalled ? Color.green : Color.secondary.opacity(0.5))
+                        .frame(width: 8, height: 8)
+                    Text(longTaskInstalled ? "zsh 包装命令 lyrun 已安装" : "zsh 包装命令 lyrun 未安装")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                    Button(copiedLyrun ? "已复制 ✓" : "复制示例") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("lyrun \"编译项目\" make -j8", forType: .string)
+                        copiedLyrun = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedLyrun = false }
+                    }
+                    Button(longTaskInstalled ? "更新 lyrun" : "一键安装 lyrun") {
+                        Task {
+                            let err = await XPCHelperClient.shared.installLongTaskWrapper()
+                            longTaskInstalled = await XPCHelperClient.shared.getLongTaskWrapperStatus()
+                            longTaskMessage = err ?? "已写入 ~/.zshrc（新开终端或执行 source ~/.zshrc 生效）"
+                        }
+                    }
+                    if longTaskInstalled {
+                        Button("卸载", role: .destructive) {
+                            Task {
+                                let ok = await XPCHelperClient.shared.uninstallLongTaskWrapper()
+                                longTaskInstalled = await XPCHelperClient.shared.getLongTaskWrapperStatus()
+                                longTaskMessage = ok ? "已从 ~/.zshrc 干净移除 lyrun" : "卸载失败"
+                            }
+                        }
+                    }
+                }
+
+                if !longTaskMessage.isEmpty {
+                    Text(longTaskMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("长任务完成提醒（zsh 包装命令）")
+            } footer: {
+                Text("用法：lyrun \"训练模型\" python train.py。运行期间每 30 秒自动续期不超时，结束按退出码变绿/变红并支持一键切回终端；隐私严格仅上报自定义名称、起止时间与退出码，绝不采集任何命令参数。")
+            }
+
+            Section {
                 Toggle("大流量实时网速感知（平时完全隐藏，满速时露头）", isOn: $anomalyNetEnabled)
 
                 if anomalyNetEnabled {
@@ -258,6 +304,9 @@ struct LiveActivitySettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("实时动态")
         .onAppear {
+            Task {
+                longTaskInstalled = await XPCHelperClient.shared.getLongTaskWrapperStatus()
+            }
             Task { await agentMonitor.refreshClaudeHooksStatus() }
         }
     }

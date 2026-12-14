@@ -1788,6 +1788,33 @@ namespace BoringNotchWin.Views
             ClaudeHooksStatusText.Text = msg;
         }
 
+        private void OnCopyLyrunCmdClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Clipboard.SetText(LongTaskWrapperService.SampleUsageCommand);
+                CopyLyrunCmdBtn.Content = "已复制 ✓";
+                var reset = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.8) };
+                reset.Tick += (_, _) => { reset.Stop(); CopyLyrunCmdBtn.Content = "复制示例"; };
+                reset.Start();
+            }
+            catch { }
+        }
+
+        private void OnInstallLongTaskWrapperClick(object sender, RoutedEventArgs e)
+        {
+            string msg = LongTaskWrapperService.Install();
+            RefreshLiveActivitySection();
+            LongTaskWrapperStatusText.Text = msg;
+        }
+
+        private void OnUninstallLongTaskWrapperClick(object sender, RoutedEventArgs e)
+        {
+            string msg = LongTaskWrapperService.Uninstall();
+            RefreshLiveActivitySection();
+            LongTaskWrapperStatusText.Text = msg;
+        }
+
         private void RefreshLiveActivitySection()
         {
             var s = SettingsService.Shared.Current;
@@ -1857,6 +1884,13 @@ namespace BoringNotchWin.Views
                 : CodingAgentMonitorService.Shared.LastHookMessage;
             InstallClaudeHooksBtn.Content = hooksInstalled ? "更新 Hooks" : "一键安装 Hooks";
             UninstallClaudeHooksBtn.Visibility = hooksInstalled ? Visibility.Visible : Visibility.Collapsed;
+
+            bool lyrunInstalled = LongTaskWrapperService.IsInstalled();
+            LongTaskWrapperStatusText.Text = lyrunInstalled
+                ? "PowerShell 包装命令 lyrun 已安装（仅上报自定义名称、起止与退出码，绝不采集参数）"
+                : "PowerShell 包装命令 lyrun 未安装（需同时启用上方本地 Live Activity API）";
+            InstallLongTaskBtn.Content = lyrunInstalled ? "更新 lyrun" : "一键安装 lyrun";
+            UninstallLongTaskBtn.Visibility = lyrunInstalled ? Visibility.Visible : Visibility.Collapsed;
 
             bool prevLoading = _isLoading;
             _isLoading = true;
