@@ -21,6 +21,8 @@ struct ClipboardView: View {
     @ObservedObject var manager = ClipboardManager.shared
     @ObservedObject var quickNotes = QuickNotesManager.shared
     @State private var filter: ClipboardFilter = .all
+    @Namespace private var subTabNamespace
+    @Namespace private var filterNamespace
 
     private var filteredItems: [ClipboardItem] {
         switch filter {
@@ -71,12 +73,12 @@ struct ClipboardView: View {
 
     private var topBar: some View {
         HStack(spacing: 6) {
-            // Phase 4: 2-segment sub-tab switcher (剪贴板 | 便签)
+            // Phase 4: 2-segment sub-tab switcher (剪贴板 | 便签) with smooth sliding pill
             HStack(spacing: 2) {
                 ForEach(ClipboardPanelSubTab.allCases, id: \.self) { tab in
                     let isSelected = quickNotes.activeClipboardSubTab == tab
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                             quickNotes.activeClipboardSubTab = tab
                         }
                     } label: {
@@ -88,42 +90,53 @@ struct ClipboardView: View {
                             if tab == .notes && quickNotes.activeCount > 0 {
                                 Text("\(quickNotes.activeCount)")
                                     .font(.system(size: 9, weight: .bold, design: .rounded))
-                                    .foregroundStyle(isSelected ? .black : .cyan)
+                                    .monospacedDigit()
+                                    .foregroundStyle(isSelected ? .black : Color.effectiveAccent)
                                     .padding(.horizontal, 4)
-                                    .background(Capsule().fill(isSelected ? Color.cyan : Color.cyan.opacity(0.2)))
+                                    .background(Capsule().fill(isSelected ? Color.effectiveAccent : Color.effectiveAccent.opacity(0.2)))
                             }
                         }
                         .foregroundStyle(isSelected ? .white : .gray)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(isSelected ? Color.white.opacity(0.18) : Color.clear))
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.18))
+                                    .matchedGeometryEffect(id: "clipSubTab", in: subTabNamespace)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
                 }
             }
             .padding(1)
             .background(Capsule().fill(Color.white.opacity(0.08)))
 
             if quickNotes.activeClipboardSubTab == .history {
-                // Filter pills
+                // Filter pills with smooth sliding capsule
                 HStack(spacing: 2) {
                     ForEach(ClipboardFilter.allCases, id: \.self) { option in
+                        let active = filter == option
                         Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                                 filter = option
                             }
                         } label: {
                             Text(option.rawValue)
-                                .font(.system(size: 10.5, weight: filter == option ? .semibold : .regular))
-                                .foregroundStyle(filter == option ? .white : .gray)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                                .foregroundStyle(active ? .white : .gray)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
-                                .background(
-                                    Capsule()
-                                        .fill(filter == option ? Color.white.opacity(0.16) : Color.clear)
-                                )
+                                .background {
+                                    if active {
+                                        Capsule()
+                                            .fill(Color.white.opacity(0.16))
+                                            .matchedGeometryEffect(id: "clipFilter", in: filterNamespace)
+                                    }
+                                }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
                     }
                 }
                 .padding(1)

@@ -36,6 +36,7 @@ struct ContentView: View {
     @ObservedObject var inputSourceManager = InputSourceManager.shared
     @ObservedObject var liveActivityHub = LiveActivityHub.shared
     @ObservedObject var quickNotesManager = QuickNotesManager.shared
+    @ObservedObject var fileSearchManager = FastFileSearchManager.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var isHoveringClosedActionButton: Bool = false
@@ -93,6 +94,7 @@ struct ContentView: View {
             || transferManager.wantsKeyboardFocus
             || archiveManager.wantsKeyboardFocus
             || quickNotesManager.wantsKeyboardFocus
+            || fileSearchManager.wantsKeyboardFocus
     }
 
     private var isMusicLiveActivityShowing: Bool {
@@ -479,6 +481,23 @@ struct ContentView: View {
                         .overlay {
                             albumAmbientGlowOverlay
                         }
+                        .overlay {
+                            if !shouldShowAlbumAmbientGlow {
+                                currentNotchShape
+                                    .stroke(
+                                        LinearGradient(
+                                            colors: [
+                                                Color.white.opacity(0.03),
+                                                Color.white.opacity(vm.notchState == .open ? 0.10 : 0.08),
+                                                Color.white.opacity(vm.notchState == .open ? 0.13 : 0.10)
+                                            ],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        ),
+                                        lineWidth: 0.6
+                                    )
+                            }
+                        }
                         .clipShape(currentNotchShape)
                         .overlay(alignment: .top) {
                             Rectangle()
@@ -574,7 +593,7 @@ struct ContentView: View {
                         }
                         .sensoryFeedback(.alignment, trigger: haptics)
                         .contextMenu {
-                            Button("Settings") {
+                            Button("设置") {
                                 DispatchQueue.main.async {
                                     SettingsWindowController.shared.showWindow()
                                 }
@@ -626,7 +645,6 @@ struct ContentView: View {
             y: gestureScale,
             anchor: .top
         )
-        .animation(.smooth, value: gestureProgress)
         .background(dragDetector)
         .preferredColorScheme(.dark)
         .environmentObject(vm)
@@ -992,6 +1010,9 @@ struct ContentView: View {
                         MediaDeckView()
                     }
                 }
+                .id(coordinator.currentView)
+                .transition(.opacity)
+                .animation(.easeOut(duration: 0.16), value: coordinator.currentView)
                 .transition(
                     .scale(scale: 0.95, anchor: .top)
                     .combined(with: .opacity)

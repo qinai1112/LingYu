@@ -204,58 +204,85 @@ struct SmartFileProcessorView: View {
                             compactToggleChip(title: "打包ZIP", isOn: $smart.packageAsZip)
                         }
 
-                        // Batch uniform resize row
-                        HStack(spacing: 4) {
-                            Text("尺寸:")
+                        // Batch uniform resize row (dark macOS capsule pills replacing raw Aqua Picker)
+                        HStack(spacing: 3) {
+                            Text("尺寸")
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(.gray)
-                            Picker("", selection: $smart.resizeMode) {
-                                ForEach(SmartResizeMode.allCases) { m in
-                                    Text(m.label).tag(m)
+                            ForEach(SmartResizeMode.allCases) { m in
+                                let active = smart.resizeMode == m
+                                let shortLabel: String = {
+                                    switch m {
+                                    case .keep: return "原尺寸"
+                                    case .maxEdge: return "限长边"
+                                    case .exactFit: return "适应"
+                                    case .exactCrop: return "裁切"
+                                    case .percent: return "比例"
+                                    }
+                                }()
+                                Button {
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                        smart.resizeMode = m
+                                    }
+                                } label: {
+                                    Text(shortLabel)
+                                        .font(.system(size: 8.8, weight: active ? .bold : .medium))
+                                        .foregroundStyle(active ? .white : .white.opacity(0.7))
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 2.5)
+                                        .background(Capsule().fill(active ? Color.effectiveAccent.opacity(0.45) : Color.white.opacity(0.08)))
                                 }
+                                .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.94))
                             }
-                            .labelsHidden()
-                            .controlSize(.mini)
-                            .frame(maxWidth: 112)
+                            Spacer(minLength: 0)
+                        }
 
-                            if smart.resizeMode == .maxEdge {
-                                TextField("1920", value: $smart.resizeMaxEdge, format: .number)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 9.5, design: .monospaced))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 44)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 2)
-                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.1)))
-                                Text("px").font(.system(size: 9)).foregroundStyle(.gray)
-                            } else if smart.resizeMode == .exactFit || smart.resizeMode == .exactCrop {
-                                TextField("W", value: $smart.resizeWidth, format: .number)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 9.5, design: .monospaced))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 38)
-                                    .padding(.horizontal, 3)
-                                    .padding(.vertical, 2)
-                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.1)))
-                                Text("×").font(.system(size: 9)).foregroundStyle(.gray)
-                                TextField("H", value: $smart.resizeHeight, format: .number)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 9.5, design: .monospaced))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 38)
-                                    .padding(.horizontal, 3)
-                                    .padding(.vertical, 2)
-                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.1)))
-                            } else if smart.resizeMode == .percent {
-                                TextField("75", value: $smart.resizePercent, format: .number)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 9.5, design: .monospaced))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 34)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 2)
-                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.1)))
-                                Text("%").font(.system(size: 9)).foregroundStyle(.gray)
+                        if smart.resizeMode != .keep {
+                            HStack(spacing: 4) {
+                                if smart.resizeMode == .maxEdge {
+                                    Text("长边:").font(.system(size: 9)).foregroundStyle(.gray)
+                                    TextField("1920", value: $smart.resizeMaxEdge, format: .number)
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 44)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.1)))
+                                    Text("px").font(.system(size: 9)).foregroundStyle(.gray)
+                                } else if smart.resizeMode == .exactFit || smart.resizeMode == .exactCrop {
+                                    Text("目标:").font(.system(size: 9)).foregroundStyle(.gray)
+                                    TextField("W", value: $smart.resizeWidth, format: .number)
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 42)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 2)
+                                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.1)))
+                                    Text("×").font(.system(size: 9)).foregroundStyle(.gray)
+                                    TextField("H", value: $smart.resizeHeight, format: .number)
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 42)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 2)
+                                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.1)))
+                                    Text("px").font(.system(size: 9)).foregroundStyle(.gray)
+                                } else if smart.resizeMode == .percent {
+                                    Text("比例:").font(.system(size: 9)).foregroundStyle(.gray)
+                                    TextField("75", value: $smart.resizePercent, format: .number)
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 38)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.1)))
+                                    Text("%").font(.system(size: 9)).foregroundStyle(.gray)
+                                }
+                                Spacer(minLength: 0)
                             }
                         }
 
@@ -697,7 +724,13 @@ final class PdfPageManagerWindowController {
 private struct PdfPageManagerWindowContent: View {
     @ObservedObject var pdf = PdfToolboxManager.shared
     @State private var rangeSpec: String = ""
+    @State private var thumbCache: [String: NSImage] = [:]
     let onClose: () -> Void
+
+    private func cachedThumbnail(for path: String) -> NSImage? {
+        guard !path.isEmpty else { return nil }
+        return thumbCache[path]
+    }
 
     private let columns = [GridItem(.adaptive(minimum: 112, maximum: 140), spacing: 12)]
 
@@ -758,15 +791,26 @@ private struct PdfPageManagerWindowContent: View {
                         VStack(spacing: 5) {
                             ZStack(alignment: .topTrailing) {
                                 Group {
-                                    if !entry.thumbPath.isEmpty, let nsImg = NSImage(contentsOfFile: entry.thumbPath) {
+                                    if let nsImg = cachedThumbnail(for: entry.thumbPath) {
                                         Image(nsImage: nsImg)
                                             .resizable()
                                             .aspectRatio(contentMode: .fit)
                                             .rotationEffect(.degrees(Double(entry.rotation)))
+                                            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: entry.rotation)
                                     } else {
-                                        RoundedRectangle(cornerRadius: 6)
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                                             .fill(Color.white.opacity(0.08))
                                             .overlay(Text("P\(entry.originalIndex + 1)").foregroundStyle(.gray))
+                                            .task(id: entry.thumbPath) {
+                                                let path = entry.thumbPath
+                                                guard !path.isEmpty, thumbCache[path] == nil else { return }
+                                                let loaded = await Task.detached(priority: .userInitiated) {
+                                                    NSImage(contentsOfFile: path)
+                                                }.value
+                                                if let loaded {
+                                                    thumbCache[path] = loaded
+                                                }
+                                            }
                                     }
                                 }
                                 .frame(width: 96, height: 124)

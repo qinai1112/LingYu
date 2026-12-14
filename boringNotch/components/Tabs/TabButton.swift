@@ -16,6 +16,7 @@ struct TabButton: View {
     var isLiveIndicator: Bool = false
     var liveIndicatorColor: Color = .green
     let onClick: () -> Void
+    @State private var isHovered = false
     
     var body: some View {
         Button(action: onClick) {
@@ -36,14 +37,25 @@ struct TabButton: View {
                 if badgeCount > 0 {
                     Text("\(badgeCount)")
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
                         .foregroundStyle(selected ? .white.opacity(0.9) : .gray)
                 }
             }
             .padding(.horizontal, showLabel ? 5.5 : 10)
             .frame(height: 26)
+            .background {
+                if isHovered && !selected {
+                    Capsule().fill(Color.white.opacity(0.08))
+                }
+            }
             .contentShape(Capsule())
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
         .help(label)
     }
 }

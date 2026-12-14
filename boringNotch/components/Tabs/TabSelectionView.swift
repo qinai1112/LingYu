@@ -61,7 +61,10 @@ struct TabSelectionView: View {
                         if tab.view != .calculator {
                             TimerManager.shared.releaseKeyboardFocus()
                         }
-                        withAnimation(.smooth) {
+                        if tab.view != .clipboard {
+                            QuickNotesManager.shared.releaseKeyboardFocus()
+                        }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                             coordinator.currentView = tab.view
                         }
                     }
@@ -70,13 +73,8 @@ struct TabSelectionView: View {
                     .background {
                         if tab.view == coordinator.currentView {
                             Capsule()
-                                .fill(coordinator.currentView == tab.view ? Color(nsColor: .secondarySystemFill) : Color.clear)
+                                .fill(Color(nsColor: .secondarySystemFill))
                                 .matchedGeometryEffect(id: "capsule", in: animation)
-                        } else {
-                            Capsule()
-                                .fill(coordinator.currentView == tab.view ? Color(nsColor: .secondarySystemFill) : Color.clear)
-                                .matchedGeometryEffect(id: "capsule", in: animation)
-                                .hidden()
                         }
                     }
                     .conditionalModifier(tab.view == .shelf || tab.view == .converter || tab.view == .transfer) { view in
@@ -103,7 +101,7 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
         Task { @MainActor in
             vm.dropZoneTargeting = true
             if BoringViewCoordinator.shared.currentView != targetView {
-                withAnimation(.smooth) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                     BoringViewCoordinator.shared.currentView = targetView
                 }
             }

@@ -44,17 +44,17 @@ struct FileShareView: View {
 
     private var dropArea: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(
                     LinearGradient(colors: [Color.black.opacity(0.35), Color.black.opacity(0.20)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(
                             vm.dropZoneTargeting
-                                ? Color.accentColor.opacity(0.9)
+                                ? Color.effectiveAccent.opacity(0.9)
                                 : Color.white.opacity(0.1),
-                            style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [10])
+                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [10])
                         )
                 )
                 .shadow(color: Color.black.opacity(0.6), radius: 6, x: 0, y: 2)
@@ -64,10 +64,9 @@ struct FileShareView: View {
                 ZStack {
                     Circle()
                         .fill(Color.white.opacity(
-                            vm.dropZoneTargeting ? 0.11 : 0.09
+                            vm.dropZoneTargeting ? 0.14 : 0.09
                         ))
                         .frame(width: 55, height: 55)
-                    Image(systemName: "square.and.arrow.up")
                     Group {
                         if let imgData = selectedProvider.imageData, let nsImg = NSImage(data: imgData) {
                             Image(nsImage: nsImg)
@@ -75,16 +74,17 @@ struct FileShareView: View {
                                 .aspectRatio(contentMode: .fit)
                         } else {
                             Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 20, weight: .semibold))
                         }
                     }
                     .frame(width: 34, height: 34)
-                        .foregroundStyle(
-                            vm.dropZoneTargeting ? Color.accentColor : Color.gray
-                        )
-                        .scaleEffect(
-                            vm.dropZoneTargeting ? 1.06 : 1.0
-                        )
-                        .animation(.spring(response: 0.36, dampingFraction: 0.7), value: vm.dropZoneTargeting)
+                    .foregroundStyle(
+                        vm.dropZoneTargeting ? Color.effectiveAccent : Color.gray
+                    )
+                    .scaleEffect(
+                        vm.dropZoneTargeting ? 1.06 : 1.0
+                    )
+                    .animation(.spring(response: 0.34, dampingFraction: 0.78), value: vm.dropZoneTargeting)
                 }
 
                 Text(selectedProvider.id == "AirDrop" ? "隔空投送" : selectedProvider.id)

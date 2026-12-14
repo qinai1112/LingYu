@@ -32,7 +32,6 @@ struct BoringHeader: View {
             }
             .frame(maxWidth: hasHardwareNotch ? .infinity : nil, alignment: .leading)
             .opacity(vm.notchState == .closed ? 0 : 1)
-            .blur(radius: vm.notchState == .closed ? 20 : 0)
             .zIndex(2)
 
             if vm.notchState == .open {
@@ -55,20 +54,14 @@ struct BoringHeader: View {
                             .transition(.scale(scale: 0.8).combined(with: .opacity))
                     } else {
                         if Defaults[.showMirror] {
-                            Button(action: {
+                            NotchHeaderCircleButton(action: {
                                 vm.toggleCameraPreview()
                             }) {
-                                Capsule()
-                                    .fill(.black)
-                                    .frame(width: 30, height: 30)
-                                    .overlay {
-                                        Image(systemName: "web.camera")
-                                            .foregroundColor(.white)
-                                            .padding()
-                                            .imageScale(.medium)
-                                    }
+                                Image(systemName: "web.camera")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.white)
                             }
-                            .buttonStyle(PlainButtonStyle())
+                            .help("镜像自拍预览")
                         }
                         if kvmEnabled && (kvm.isActiveSession || kvm.primaryTargetPeer != nil || !kvm.discoveredPeers.isEmpty) {
                             if kvm.isActiveSession {
@@ -77,7 +70,7 @@ struct BoringHeader: View {
                                 }) {
                                     HStack(spacing: 4) {
                                         Circle()
-                                            .fill(kvm.isControllingRemote ? Color.green : Color.cyan)
+                                            .fill(kvm.isControllingRemote ? Color.green : Color.effectiveAccent)
                                             .frame(width: 6, height: 6)
                                         Text(kvm.isControllingRemote ? "正控对方 · 归还" : "被控中 · 释放")
                                             .font(.system(size: 10, weight: .semibold))
@@ -86,126 +79,100 @@ struct BoringHeader: View {
                                     .padding(.horizontal, 8)
                                     .frame(height: 26)
                                     .background(
-                                        Capsule().fill(kvm.isControllingRemote ? Color.green.opacity(0.32) : Color.cyan.opacity(0.28))
+                                        Capsule().fill(kvm.isControllingRemote ? Color.green.opacity(0.32) : Color.effectiveAccent.opacity(0.28))
                                     )
                                     .overlay(
                                         Capsule().strokeBorder(
-                                            kvm.isControllingRemote ? Color.green.opacity(0.65) : Color.cyan.opacity(0.6),
+                                            kvm.isControllingRemote ? Color.green.opacity(0.65) : Color.effectiveAccent.opacity(0.6),
                                             lineWidth: 0.7
                                         )
                                     )
                                 }
-                                .buttonStyle(PlainButtonStyle())
+                                .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
                                 .help(kvm.isControllingRemote ? "点击立即归还本机键鼠控制（也可连按 3 次 Esc）" : "当前正被对方键鼠控制 · 点击立即释放")
                             } else {
-                                Button(action: {
+                                let peerOnline = kvm.primaryTargetPeer.map { kvm.isPeerOnline($0.peerId) } ?? false
+                                NotchHeaderCircleButton(action: {
                                     kvm.startPrimaryControl()
                                 }) {
-                                    let peerOnline = kvm.primaryTargetPeer.map { kvm.isPeerOnline($0.peerId) } ?? false
-                                    Capsule()
-                                        .fill(.black)
-                                        .frame(width: 28, height: 28)
-                                        .overlay {
-                                            Image(systemName: "keyboard")
-                                                .font(.system(size: 11.5, weight: .semibold))
-                                                .foregroundColor(peerOnline ? .green : .white.opacity(0.85))
-                                        }
+                                    Image(systemName: "keyboard")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(peerOnline ? .green : .white.opacity(0.85))
                                 }
-                                .buttonStyle(PlainButtonStyle())
                                 .help("一键接管局域网配对设备键鼠（联动开启时同步切显示器信号源）")
                             }
                         }
 
-                        Button(action: {
+                        NotchHeaderCircleButton(action: {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()
                             TimerManager.shared.releaseKeyboardFocus()
+                            QuickNotesManager.shared.releaseKeyboardFocus()
                             QuickTransferManager.shared.releaseKeyboardFocus()
                             ArchiveManager.shared.releaseKeyboardFocus()
-                            withAnimation(.spring(response: 0.35, dampingFraction: 1.0, blendDuration: 0)) {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.98, blendDuration: 0)) {
                                 vm.close()
                             }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                                 WindowCenterManager.shared.startWindowSelection()
                             }
                         }) {
-                            Capsule()
-                                .fill(.black)
-                                .frame(width: 28, height: 28)
-                                .overlay {
-                                    Image(systemName: "rectangle.center.inset.filled")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundColor(.white.opacity(0.92))
-                                }
+                            Image(systemName: "rectangle.center.inset.filled")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.92))
                         }
-                        .buttonStyle(PlainButtonStyle())
                         .help("点选窗口居中（左键居中 · Shift+左键居中并适配尺寸）")
 
-                        Button(action: {
+                        NotchHeaderCircleButton(isActive: coordinator.currentView == .mediaDeck, action: {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()
                             TimerManager.shared.releaseKeyboardFocus()
+                            QuickNotesManager.shared.releaseKeyboardFocus()
                             QuickTransferManager.shared.releaseKeyboardFocus()
                             ArchiveManager.shared.releaseKeyboardFocus()
-                            coordinator.toggleMediaDeck()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                coordinator.toggleMediaDeck()
+                            }
                         }) {
-                            Capsule()
-                                .fill(coordinator.currentView == .mediaDeck ? Color.white.opacity(0.20) : .black)
-                                .frame(width: 28, height: 28)
-                                .overlay {
-                                    Image(systemName: "slider.horizontal.3")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(coordinator.currentView == .mediaDeck ? .cyan : .white)
-                                }
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(coordinator.currentView == .mediaDeck ? Color.effectiveAccent : .white)
                         }
-                        .buttonStyle(PlainButtonStyle())
                         .help("外接屏与音频控制台")
 
-                        Button(action: {
+                        NotchHeaderCircleButton(action: {
                             TranslationManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             CalculatorManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             TimerManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
+                            QuickNotesManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             QuickTransferManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             ArchiveManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
-                            withAnimation(.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)) {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.98, blendDuration: 0)) {
                                 vm.close()
                             }
                         }) {
-                            Capsule()
-                                .fill(.black)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    Image(systemName: "chevron.up")
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                        .foregroundColor(.white)
-                                        .padding()
-                                }
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white)
                         }
-                        .buttonStyle(PlainButtonStyle())
                         .help("收起灵动岛")
 
                         if Defaults[.settingsIconInNotch] {
-                            Button(action: {
+                            NotchHeaderCircleButton(action: {
                                 TranslationManager.shared.releaseKeyboardFocus()
                                 CalculatorManager.shared.releaseKeyboardFocus()
+                                TimerManager.shared.releaseKeyboardFocus()
+                                QuickNotesManager.shared.releaseKeyboardFocus()
                                 QuickTransferManager.shared.releaseKeyboardFocus()
                                 ArchiveManager.shared.releaseKeyboardFocus()
                                 DispatchQueue.main.async {
                                     SettingsWindowController.shared.showWindow()
                                 }
-                                
                             }) {
-                                Capsule()
-                                    .fill(.black)
-                                    .frame(width: 30, height: 30)
-                                    .overlay {
-                                        Image(systemName: "gear")
-                                            .foregroundColor(.white)
-                                            .padding()
-                                            .imageScale(.medium)
-                                    }
+                                Image(systemName: "gear")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(.white)
                             }
-                            .buttonStyle(PlainButtonStyle())
                             .help("设置")
                         }
                     }
@@ -214,7 +181,6 @@ struct BoringHeader: View {
             .font(.system(.headline, design: .rounded))
             .frame(maxWidth: hasHardwareNotch ? .infinity : nil, alignment: .trailing)
             .opacity(vm.notchState == .closed ? 0 : 1)
-            .blur(radius: vm.notchState == .closed ? 20 : 0)
             .zIndex(2)
         }
         .foregroundColor(.gray)

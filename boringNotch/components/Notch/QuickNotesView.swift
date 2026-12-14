@@ -105,7 +105,7 @@ struct QuickNotesPanelView: View {
             HStack(spacing: 5) {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.cyan.opacity(0.9))
+                    .foregroundStyle(Color.effectiveAccent.opacity(0.9))
 
                 TextField("随手记一点想法或待办… 回车立即保存", text: $draftText)
                     .textFieldStyle(.plain)
@@ -208,10 +208,21 @@ private struct QuickNoteCardView: View {
     @State private var isHovering = false
     @State private var copied = false
 
+    private static let todayTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm"
+        return df
+    }()
+
+    private static let fullDateTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "M/d HH:mm"
+        return df
+    }()
+
     private var reminderBadgeText: String? {
         guard !note.isCompleted, let due = note.reminderAt else { return nil }
-        let df = DateFormatter()
-        df.dateFormat = Calendar.current.isDateInToday(due) ? "HH:mm" : "M/d HH:mm"
+        let df = Calendar.current.isDateInToday(due) ? Self.todayTimeFormatter : Self.fullDateTimeFormatter
         return df.string(from: due)
     }
 
@@ -324,7 +335,9 @@ private struct QuickNoteCardView: View {
                 )
         )
         .onHover { hovering in
-            isHovering = hovering
+            withAnimation(.easeOut(duration: 0.14)) {
+                isHovering = hovering
+            }
         }
         .onTapGesture {
             manager.copyNote(id: note.id)

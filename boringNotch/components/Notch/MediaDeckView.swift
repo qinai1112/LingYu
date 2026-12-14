@@ -834,7 +834,7 @@ private struct DeckSlimSlider: View {
 
                 Capsule()
                     .fill(tint)
-                    .frame(width: max(4, fillW), height: isDragging ? 6 : 4.5)
+                    .frame(width: clamped > 0.001 ? max(4, fillW) : 0, height: isDragging ? 6 : 4.5)
 
                 Circle()
                     .fill(Color.white)

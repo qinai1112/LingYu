@@ -18,6 +18,7 @@ struct FileConverterView: View {
     @ObservedObject var smartManager = SmartFileManager.shared
     @ObservedObject var pdfManager = PdfToolboxManager.shared
     @State private var isDropTargeted: Bool = false
+    @Namespace private var convertModeNamespace
 
     var body: some View {
         VStack(spacing: 6) {
@@ -316,7 +317,7 @@ struct FileConverterView: View {
         let active = manager.activeSubMode == mode
         let dropHot = manager.dragHoveredSubMode == mode
         return Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                 manager.switchSubMode(to: mode)
             }
         } label: {
@@ -330,15 +331,25 @@ struct FileConverterView: View {
             }
             .padding(.horizontal, 7)
             .frame(height: 22)
-            .background(
-                Capsule()
+            .background {
+                ZStack {
                     // Never use Color.clear on an interactive macOS drop target — 0.001 opacity keeps full capsule hit-testing!
-                    .fill(dropHot ? Color.effectiveAccent.opacity(0.28) : (active ? Color.white.opacity(0.16) : Color.white.opacity(0.001)))
-                    .overlay(
+                    Capsule().fill(Color.white.opacity(0.001))
+                    if active && !dropHot {
                         Capsule()
-                            .strokeBorder(dropHot ? Color.effectiveAccent.opacity(0.9) : Color.clear, lineWidth: 1)
-                    )
-            )
+                            .fill(Color.white.opacity(0.16))
+                            .matchedGeometryEffect(id: "convertModePill", in: convertModeNamespace)
+                    }
+                    if dropHot {
+                        Capsule()
+                            .fill(Color.effectiveAccent.opacity(0.28))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(Color.effectiveAccent.opacity(0.9), lineWidth: 1)
+                            )
+                    }
+                }
+            }
             .background(
                 ScreenAnchorView { view in
                     manager.registerPillView(view, for: mode)
@@ -346,7 +357,7 @@ struct FileConverterView: View {
             )
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
         .contentShape(Capsule())
         .onDrop(
             of: DropInfo.lingyuAcceptedDropTypes,
@@ -542,6 +553,7 @@ struct FileConverterView: View {
                         Text("\(Int(round(manager.progress * 100)))%")
                             .font(.system(size: 18, weight: .bold, design: .rounded))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(Color.effectiveAccent)
                     }
 
@@ -559,6 +571,7 @@ struct FileConverterView: View {
                                     )
                                 )
                                 .frame(width: max(8, geo.size.width * CGFloat(manager.progress)))
+                                .animation(.easeOut(duration: 0.18), value: manager.progress)
                         }
                     }
                     .frame(height: 8)

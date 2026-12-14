@@ -66,9 +66,23 @@ final class FastFileSearchManager: ObservableObject {
     @Published private(set) var isSearching: Bool = false
     @Published var focusTrigger: UUID = UUID()
     @Published var isSearchActive: Bool = false
+    @Published var wantsKeyboardFocus: Bool = false
 
     private var searchTask: Task<Void, Never>?
     private var stagedDragMap: [String: URL] = [:]
+    private var iconCache: [String: NSImage] = [:]
+
+    func icon(forPath path: String) -> NSImage {
+        if let cached = iconCache[path] {
+            return cached
+        }
+        let img = NSWorkspace.shared.icon(forFile: path)
+        if iconCache.count > 160 {
+            iconCache.removeAll(keepingCapacity: true)
+        }
+        iconCache[path] = img
+        return img
+    }
 
     private init() {}
 
@@ -96,6 +110,7 @@ final class FastFileSearchManager: ObservableObject {
         results = []
         isSearching = false
         isSearchActive = false
+        wantsKeyboardFocus = false
     }
 
     func dragURL(for item: FastFileSearchResult) -> URL {

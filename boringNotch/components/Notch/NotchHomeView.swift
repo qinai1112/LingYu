@@ -19,7 +19,7 @@ struct MusicPlayerView: View {
     var body: some View {
         HStack {
             AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace).padding(.all, 5)
-            MusicControlsView().drawingGroup().compositingGroup()
+            MusicControlsView()
         }
     }
 }
@@ -66,18 +66,25 @@ struct AlbumArtView: View {
                 }
             }
             .buttonStyle(PlainButtonStyle())
-            .scaleEffect(musicManager.isPlaying ? 1 : 0.85)
+            .scaleEffect(musicManager.isPlaying ? 1 : 0.88)
+            .animation(.spring(response: 0.34, dampingFraction: 0.78), value: musicManager.isPlaying)
             
             albumArtDarkOverlay
         }
     }
 
     private var albumArtDarkOverlay: some View {
-        Rectangle()
-            .aspectRatio(1, contentMode: .fit)
-            .foregroundColor(Color.black)
-            .opacity(musicManager.isPlaying ? 0 : 0.8)
-            .blur(radius: 50)
+        RoundedRectangle(
+            cornerRadius: Defaults[.cornerRadiusScaling]
+                ? MusicPlayerImageSizes.cornerRadiusInset.opened
+                : MusicPlayerImageSizes.cornerRadiusInset.closed,
+            style: .continuous
+        )
+        .aspectRatio(1, contentMode: .fit)
+        .fill(Color.black.opacity(musicManager.isPlaying ? 0 : 0.42))
+        .scaleEffect(musicManager.isPlaying ? 1 : 0.88)
+        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: musicManager.isPlaying)
+        .allowsHitTesting(false)
     }
                 
 
@@ -91,7 +98,8 @@ struct AlbumArtView: View {
                 RoundedRectangle(
                     cornerRadius: Defaults[.cornerRadiusScaling]
                         ? MusicPlayerImageSizes.cornerRadiusInset.opened
-                        : MusicPlayerImageSizes.cornerRadiusInset.closed)
+                        : MusicPlayerImageSizes.cornerRadiusInset.closed,
+                    style: .continuous)
             )
     }
 
@@ -507,12 +515,10 @@ struct NotchHomeView: View {
                 CameraPreviewView(webcamManager: webcamManager)
                     .scaledToFit()
                     .opacity(vm.notchState == .closed ? 0 : 1)
-                    .blur(radius: vm.notchState == .closed ? 20 : 0)
                     .animation(.interactiveSpring(response: 0.32, dampingFraction: 0.76, blendDuration: 0), value: shouldShowCamera)
             }
         }
         .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
-        .blur(radius: vm.notchState == .closed ? 30 : 0)
     }
 }
 
@@ -546,8 +552,11 @@ struct MusicSliderView: View {
 
             HStack {
                 Text(timeString(from: sliderValue))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
                 Spacer()
                 Text(timeString(from: duration))
+                    .monospacedDigit()
             }
             .fontWeight(.medium)
             .foregroundColor(

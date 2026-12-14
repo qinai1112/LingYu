@@ -35,6 +35,12 @@ struct ShelfView: View {
         .onChange(of: selection.selectedIDs) {
             updateQuickLookSelection()
         }
+        .onChange(of: searchFocused) { _, focused in
+            fileSearch.wantsKeyboardFocus = focused
+        }
+        .onDisappear {
+            fileSearch.wantsKeyboardFocus = false
+        }
         .quickLookPresenter(using: quickLookService)
     }
     
@@ -102,7 +108,7 @@ struct ShelfView: View {
                 .background(
                     Capsule()
                         .fill(Color.white.opacity(0.09))
-                        .overlay(Capsule().strokeBorder(searchFocused ? Color.cyan.opacity(0.65) : Color.white.opacity(0.12), lineWidth: 0.8))
+                        .overlay(Capsule().strokeBorder(searchFocused ? Color.effectiveAccent.opacity(0.75) : Color.white.opacity(0.12), lineWidth: 0.8))
                 )
 
                 if isSearchingQuery {
@@ -110,14 +116,16 @@ struct ShelfView: View {
                         ForEach(FileSearchCategory.allCases) { cat in
                             let active = fileSearch.category == cat
                             Button {
-                                fileSearch.category = cat
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                    fileSearch.category = cat
+                                }
                             } label: {
                                 Text(cat.label)
                                     .font(.system(size: 9, weight: active ? .bold : .medium))
                                     .foregroundStyle(active ? .white : .white.opacity(0.65))
                                     .padding(.horizontal, 5.5)
                                     .padding(.vertical, 3)
-                                    .background(Capsule().fill(active ? Color.cyan.opacity(0.45) : Color.white.opacity(0.07)))
+                                    .background(Capsule().fill(active ? Color.effectiveAccent.opacity(0.45) : Color.white.opacity(0.07)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -261,7 +269,7 @@ struct ShelfView: View {
                     ForEach(fileSearch.results) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
+                                Image(nsImage: fileSearch.icon(forPath: item.path))
                                     .resizable()
                                     .frame(width: 22, height: 22)
                                 VStack(alignment: .leading, spacing: 1) {
@@ -279,10 +287,10 @@ struct ShelfView: View {
                             HStack(spacing: 4) {
                                 Text("拖走")
                                     .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(.cyan)
+                                    .foregroundStyle(Color.effectiveAccent)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1.5)
-                                    .background(Capsule().fill(Color.cyan.opacity(0.18)))
+                                    .background(Capsule().fill(Color.effectiveAccent.opacity(0.18)))
                                 Spacer(minLength: 0)
                                 Button { fileSearch.addToShelf(item) } label: {
                                     Image(systemName: "plus.circle")
@@ -338,7 +346,7 @@ struct ShelfView: View {
                         .foregroundStyle(.white, .gray)
                         .imageScale(.large)
                     
-                    Text("Drop files here")
+                    Text("拖拽文件到这里暂存")
                         .foregroundStyle(.gray)
                         .font(.system(.title3, design: .rounded))
                         .fontWeight(.medium)
