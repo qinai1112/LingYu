@@ -359,6 +359,7 @@ namespace BoringNotchWin.Views
 
         private void OnFastSearchTextChanged(object sender, TextChangedEventArgs e)
         {
+            if (!IsLoaded || FastSearchPlaceholder == null || FastSearchClearBtn == null || FastSearchCatPanel == null) return;
             string q = (FastSearchBox.Text ?? "").Trim();
             bool hasQuery = !string.IsNullOrEmpty(q);
             FastSearchPlaceholder.Visibility = hasQuery ? Visibility.Collapsed : Visibility.Visible;

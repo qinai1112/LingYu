@@ -746,6 +746,7 @@ namespace BoringNotchWin.Views
 
         private void OnSmartResizeComboChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!IsLoaded || SmartResizeWBox == null || SmartResizeHBox == null) return;
             if (SmartResizeCombo?.SelectedItem is not ComboBoxItem item) return;
             string tag = item.Tag as string ?? "keep";
             SmartResizeWBox.Visibility = tag == "keep" ? Visibility.Collapsed : Visibility.Visible;
@@ -755,9 +756,9 @@ namespace BoringNotchWin.Views
             UpdateSmartPreview();
         }
 
-        private void OnSmartOptionChanged(object sender, EventArgs e)
+        private void OnSmartOptionChanged(object sender, RoutedEventArgs e)
         {
-            if (!IsLoaded) return;
+            if (!IsLoaded || SmartRenameCheck == null || SmartRenameTplBox == null || SmartRenameAffixRow == null) return;
             SmartRenameAffixRow.Visibility = (SmartRenameCheck.IsChecked == true && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
                 ? Visibility.Visible : Visibility.Collapsed;
             UpdateSmartPreview();
@@ -765,7 +766,7 @@ namespace BoringNotchWin.Views
 
         private void OnSmartTextChanged(object sender, TextChangedEventArgs e)
         {
-            if (!IsLoaded) return;
+            if (!IsLoaded || SmartRenameCheck == null || SmartRenameTplBox == null || SmartRenameAffixRow == null) return;
             SmartRenameAffixRow.Visibility = (SmartRenameCheck.IsChecked == true && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
                 ? Visibility.Visible : Visibility.Collapsed;
             UpdateSmartPreview();
