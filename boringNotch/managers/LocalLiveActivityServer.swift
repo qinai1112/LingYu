@@ -425,6 +425,11 @@ final class LocalLiveActivityServer: ObservableObject {
             }
         }
 
+        let explicitStartedAt: Date? = {
+            guard let ts = dto.startedAt, ts > 1_000_000_000 else { return nil }
+            return Date(timeIntervalSince1970: ts)
+        }()
+
         let item = LiveActivityItem(
             id: trimmedId,
             source: source,
@@ -438,6 +443,7 @@ final class LocalLiveActivityServer: ObservableObject {
             icon: dto.icon ?? "bolt",
             accentHex: dto.accentHex ?? "#38BDF8",
             actions: safeActions,
+            startedAt: explicitStartedAt,
             updatedAt: Date(),
             expiresAt: Date().addingTimeInterval(ttl),
             dismissible: dto.dismissible ?? true
@@ -663,6 +669,7 @@ private struct UpsertActivityDTO: Decodable {
     let icon: String?
     let accentHex: String?
     let ttlSeconds: Double?
+    let startedAt: Double?
     let dismissible: Bool?
     let actions: [UpsertActionDTO]?
 }

@@ -460,6 +460,10 @@ namespace BoringNotchWin.Services
                 }
             }
 
+            DateTimeOffset? explicitStart = (dto.StartedAt.HasValue && dto.StartedAt.Value > 1_000_000_000)
+                ? DateTimeOffset.FromUnixTimeSeconds((long)dto.StartedAt.Value)
+                : null;
+
             LiveActivityHub.Shared.UpsertExternal(new LiveActivityItem
             {
                 Id = id,
@@ -473,6 +477,7 @@ namespace BoringNotchWin.Services
                 Icon = dto.Icon ?? "bolt",
                 AccentHex = dto.AccentHex ?? "#38BDF8",
                 Actions = safeActions,
+                StartedAt = explicitStart,
                 UpdatedAt = DateTimeOffset.UtcNow,
                 ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(ttl),
                 Dismissible = dto.Dismissible ?? true
@@ -717,6 +722,7 @@ namespace BoringNotchWin.Services
             public string? Icon { get; set; }
             public string? AccentHex { get; set; }
             public double? TtlSeconds { get; set; }
+            public double? StartedAt { get; set; }
             public bool? Dismissible { get; set; }
             public List<UpsertActionDto>? Actions { get; set; }
         }

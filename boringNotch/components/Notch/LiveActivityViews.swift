@@ -132,8 +132,8 @@ struct LiveActivitySideBubbleView: View {
         .scaleEffect(appeared ? (isHovered ? 1.07 : 1.0) : 0.62)
         .offset(x: appeared ? 0 : -14)
         .opacity(appeared ? 1.0 : 0.0)
-        .animation(.spring(response: 0.36, dampingFraction: 0.78), value: appeared)
-        .animation(.spring(response: 0.25, dampingFraction: 0.78), value: isHovered)
+        .animation(.spring(response: 0.34, dampingFraction: 0.80), value: appeared)
+        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isHovered)
         .onAppear {
             appeared = true
             pulsePhase = shouldPulse
@@ -206,6 +206,7 @@ struct LiveActivitySideBubbleView: View {
 struct ExternalLiveActivityPillView: View {
     let item: LiveActivityItem
     let pillHeight: CGFloat
+    var onButtonHoverChanged: (Bool) -> Void = { _ in }
     let onAction: (LiveActivityAction) -> Void
 
     @State private var pulse: Bool = false
@@ -253,8 +254,19 @@ struct ExternalLiveActivityPillView: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: 220, alignment: .leading)
 
-            // Optional compact progress badge
-            if !item.compactText.isEmpty {
+            // Optional compact progress badge (live 1s tick when running with startedAt, zero extra disk I/O)
+            if item.status == .running, let startedAt = item.startedAt {
+                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                    Text(formatLiveElapsed(since: startedAt, at: timeline.date))
+                        .font(.system(size: 10.0, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(accentColor)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(accentColor.opacity(0.16)))
+                        .lineLimit(1)
+                }
+            } else if !item.compactText.isEmpty {
                 Text(item.compactText)
                     .font(.system(size: 10.0, weight: .bold, design: .monospaced))
                     .foregroundStyle(accentColor)
@@ -264,20 +276,30 @@ struct ExternalLiveActivityPillView: View {
                     .lineLimit(1)
             }
 
-            // Up to 2 whitelisted quick action pills
-            ForEach(item.actions.prefix(2)) { action in
-                let btnColor = action.accentHex.map { liveActivityColor(hex: $0) } ?? accentColor
-                Button {
-                    onAction(action)
-                } label: {
-                    Text(action.label)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(btnColor.opacity(0.82)))
+            // Up to 2 whitelisted quick action pills (with 4pt hover suppression buffer)
+            if !item.actions.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(item.actions.prefix(2)) { action in
+                        let btnColor = action.accentHex.map { liveActivityColor(hex: $0) } ?? accentColor
+                        Button {
+                            onAction(action)
+                        } label: {
+                            Text(action.label)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(btnColor.opacity(0.84)))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    onButtonHoverChanged(hovering)
+                }
             }
         }
         .padding(.horizontal, 10)
@@ -446,7 +468,14 @@ struct LiveActivityDeckPanelView: View {
                     .padding(.vertical, 1.5)
                     .background(Capsule().fill(accent.opacity(0.16)))
                 Spacer(minLength: 4)
-                if !item.compactText.isEmpty {
+                if item.status == .running, let startedAt = item.startedAt {
+                    TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                        Text(formatLiveElapsed(since: startedAt, at: timeline.date))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.84))
+                    }
+                } else if !item.compactText.isEmpty {
                     Text(item.compactText)
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.84))

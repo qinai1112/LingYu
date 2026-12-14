@@ -66,9 +66,21 @@ namespace BoringNotchWin.Models
         public string Icon { get; init; } = "bolt";
         public string AccentHex { get; init; } = "#38BDF8";
         public IReadOnlyList<LiveActivityAction> Actions { get; init; } = Array.Empty<LiveActivityAction>();
+        public DateTimeOffset? StartedAt { get; init; }
         public DateTimeOffset UpdatedAt { get; init; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? ExpiresAt { get; init; }
         public bool Dismissible { get; init; }
+
+        public static string FormatLiveElapsed(DateTimeOffset startedAt, DateTimeOffset nowUtc)
+        {
+            int total = Math.Max(0, (int)(nowUtc - startedAt).TotalSeconds);
+            int hours = total / 3600;
+            int mins = (total % 3600) / 60;
+            int secs = total % 60;
+            return hours > 0
+                ? $"{hours}:{mins:00}:{secs:00}"
+                : $"{mins:00}:{secs:00}";
+        }
     }
 
     public sealed class LiveActivitySlotState

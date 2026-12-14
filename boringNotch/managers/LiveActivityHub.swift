@@ -92,6 +92,7 @@ struct LiveActivityItem: Identifiable, Codable, Equatable {
     let icon: String
     let accentHex: String
     let actions: [LiveActivityAction]
+    let startedAt: Date?
     let updatedAt: Date
     let expiresAt: Date?
     let dismissible: Bool
@@ -109,6 +110,7 @@ struct LiveActivityItem: Identifiable, Codable, Equatable {
         icon: String,
         accentHex: String = "#38BDF8",
         actions: [LiveActivityAction] = [],
+        startedAt: Date? = nil,
         updatedAt: Date = Date(),
         expiresAt: Date? = nil,
         dismissible: Bool = false
@@ -125,10 +127,22 @@ struct LiveActivityItem: Identifiable, Codable, Equatable {
         self.icon = icon
         self.accentHex = accentHex
         self.actions = Array(actions.prefix(2))
+        self.startedAt = startedAt
         self.updatedAt = updatedAt
         self.expiresAt = expiresAt
         self.dismissible = dismissible
     }
+}
+
+func formatLiveElapsed(since start: Date, at now: Date = Date()) -> String {
+    let total = max(0, Int(now.timeIntervalSince(start)))
+    let hours = total / 3600
+    let mins = (total % 3600) / 60
+    let secs = total % 60
+    if hours > 0 {
+        return String(format: "%d:%02d:%02d", hours, mins, secs)
+    }
+    return String(format: "%02d:%02d", mins, secs)
 }
 
 struct LiveActivitySlotState: Equatable {
@@ -291,6 +305,19 @@ final class LiveActivityHub: ObservableObject {
             clampedExpiry = now.addingTimeInterval(Self.defaultExternalTtlSeconds)
         }
 
+        let existing = externalActivities.first(where: { $0.id == item.id })
+        let resolvedStartedAt: Date? = {
+            if item.status != .running { return nil }
+            if let explicit = item.startedAt { return explicit }
+            if let prev = existing, prev.status == .running, let prevStart = prev.startedAt {
+                return prevStart
+            }
+            if item.source == .aiAgent {
+                return now
+            }
+            return nil
+        }()
+
         let sanitized = LiveActivityItem(
             id: item.id,
             source: item.source,
@@ -304,6 +331,7 @@ final class LiveActivityHub: ObservableObject {
             icon: item.icon,
             accentHex: item.accentHex,
             actions: item.actions,
+            startedAt: resolvedStartedAt,
             updatedAt: now,
             expiresAt: clampedExpiry,
             dismissible: item.dismissible

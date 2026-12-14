@@ -26,18 +26,24 @@ namespace BoringNotchWin.Views
 
         private readonly FullscreenMonitorService _fullscreenMonitor = new();
         private readonly GlobalHotkeyService _hotkeys = new();
+        private readonly SpringAnimator _spring = new();
+        private readonly RectangleGeometry _contentClipGeometry = new();
         private readonly DispatcherTimer _hoverOpenTimer;
         private readonly DispatcherTimer _hoverCloseTimer;
         private readonly DispatcherTimer _fullscreenTimer;
         private readonly DispatcherTimer _toastTimer;
         private readonly DispatcherTimer _imeFlashTimer;
         private readonly DispatcherTimer _closedTimerTick;
+        private readonly DispatcherTimer _liveElapsedTick;
         private readonly DispatcherTimer _aiAlertTimer;
 
         private IntPtr _hwnd;
         private HwndSource? _hwndSource;
         private bool _isExpanded;
         private bool _isIslandHovered;
+        private bool _isHoveringClosedActionButton;
+        private DateTimeOffset _suppressHoverOpenUntilUtc = DateTimeOffset.MinValue;
+        private double _configuredHoverOpenDelayMs = 140;
         private bool _allowKeyboardActivation;
         private bool _isDragOverNotch;
         private bool _isHiddenForFullscreen;
@@ -115,7 +121,11 @@ namespace BoringNotchWin.Views
             _hoverOpenTimer.Tick += (_, _) =>
             {
                 _hoverOpenTimer.Stop();
-                if (!_isExpanded && IslandShell.IsMouseOver && SettingsService.Shared.Current.HoverToOpen)
+                if (!_isExpanded &&
+                    IslandShell.IsMouseOver &&
+                    !_isHoveringClosedActionButton &&
+                    DateTimeOffset.UtcNow >= _suppressHoverOpenUntilUtc &&
+                    SettingsService.Shared.Current.HoverToOpen)
                 {
                     SetExpanded(true);
                 }
@@ -160,6 +170,21 @@ namespace BoringNotchWin.Views
                 }
                 UpdateClosedBanner();
             };
+
+            _liveElapsedTick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _liveElapsedTick.Tick += (_, _) =>
+            {
+                var p = _currentLiveSlots.Primary;
+                if (_isExpanded || p == null || p.Source == LiveActivitySource.Builtin || p.Status != LiveActivityStatus.Running || !p.StartedAt.HasValue)
+                {
+                    _liveElapsedTick.Stop();
+                    return;
+                }
+                string liveElapsed = LiveActivityItem.FormatLiveElapsed(p.StartedAt.Value, DateTimeOffset.UtcNow);
+                ClosedBannerText.Text = $"{p.Title} · {liveElapsed}";
+            };
+
+            _spring.AfterFrameCallback = UpdateContentCornerClip;
 
             _aiAlertTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4.2) };
             _aiAlertTimer.Tick += (_, _) =>
@@ -304,7 +329,9 @@ namespace BoringNotchWin.Views
             _toastTimer.Stop();
             _imeFlashTimer.Stop();
             _closedTimerTick.Stop();
+            _liveElapsedTick.Stop();
             _aiAlertTimer.Stop();
+            _spring.Dispose();
 
             if (_ddcBridgeChangedHandler != null)
             {
@@ -468,7 +495,8 @@ namespace BoringNotchWin.Views
             SettingsBtn.Visibility = s.ShowSettingsIconInNotch ? Visibility.Visible : Visibility.Collapsed;
             UpdateIslandShadow();
 
-            _hoverOpenTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(s.HoverDelaySeconds * 1000.0, 0, 1000));
+            _configuredHoverOpenDelayMs = Math.Clamp(s.HoverDelaySeconds * 1000.0, 0, 1000);
+            _hoverOpenTimer.Interval = TimeSpan.FromMilliseconds(_configuredHoverOpenDelayMs);
 
             ApplyWindowDisplayAffinity();
             _hotkeys.ReloadFromSettings();
@@ -673,6 +701,7 @@ namespace BoringNotchWin.Views
         private async void OnClosedStopRecClick(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
+            SuppressHoverOpenAfterActionClick();
             var item = await ScreenRecorderService.Shared.StopRecordingAsync();
             if (item != null)
             {
@@ -804,32 +833,76 @@ namespace BoringNotchWin.Views
             {
                 if (_closedTimerTick.IsEnabled) _closedTimerTick.Stop();
             }
+
+            var p = _currentLiveSlots.Primary;
+            bool shouldTickLiveElapsed = !_isExpanded
+                && p != null
+                && p.Source != LiveActivitySource.Builtin
+                && p.Status == LiveActivityStatus.Running
+                && p.StartedAt.HasValue;
+            if (shouldTickLiveElapsed)
+            {
+                if (!_liveElapsedTick.IsEnabled) _liveElapsedTick.Start();
+            }
+            else
+            {
+                if (_liveElapsedTick.IsEnabled) _liveElapsedTick.Stop();
+            }
         }
 
         public void SetExpanded(bool expand)
         {
             if (_isExpanded == expand) return;
             _isExpanded = expand;
+            _isHoveringClosedActionButton = false;
             _hoverOpenTimer.Stop();
             _hoverCloseTimer.Stop();
 
             if (expand)
             {
                 _closedTimerTick.Stop();
+                _liveElapsedTick.Stop();
                 HideSideBubbleImmediate();
-                CollapsedHost.Visibility = Visibility.Collapsed;
+
                 ExpandedHost.Visibility = Visibility.Visible;
+                ExpandedHost.IsHitTestVisible = true;
                 UpdateIndicators();
-                AnimateIslandSize(ExpandedWidth, ExpandedHeight, 22);
+
+                // Synchronized physical spring expansion + content crossfade & micro-scale (0.96 -> 1.0)
+                AnimateIslandSize(ExpandedWidth, ExpandedHeight, 22, SpringSpec.Open);
+                _spring.AnimateTo("expanded.opacity", ExpandedHost.Opacity, 1.0, SpringSpec.Content,
+                    v => ExpandedHost.Opacity = Math.Clamp(v, 0.0, 1.0), posEpsilon: 0.004, velEpsilon: 0.02);
+                _spring.AnimateTo("expanded.scale", ExpandedScale.ScaleX, 1.0, SpringSpec.Open,
+                    v => { double s = Math.Clamp(v, 0.85, 1.04); ExpandedScale.ScaleX = s; ExpandedScale.ScaleY = s; },
+                    posEpsilon: 0.002, velEpsilon: 0.01);
+                _spring.AnimateTo("collapsed.opacity", CollapsedHost.Opacity, 0.0, SpringSpec.Content,
+                    v => CollapsedHost.Opacity = Math.Clamp(v, 0.0, 1.0), posEpsilon: 0.008, velEpsilon: 0.04,
+                    onSettled: () => { if (_isExpanded) CollapsedHost.Visibility = Visibility.Collapsed; });
+                _spring.AnimateTo("collapsed.scale", CollapsedScale.ScaleX, 0.96, SpringSpec.Content,
+                    v => { double s = Math.Clamp(v, 0.90, 1.04); CollapsedScale.ScaleX = s; CollapsedScale.ScaleY = s; },
+                    posEpsilon: 0.003, velEpsilon: 0.02);
             }
             else
             {
                 DisableKeyboardActivation();
                 _isDragOverNotch = false;
-                ExpandedHost.Visibility = Visibility.Collapsed;
+
+                ExpandedHost.IsHitTestVisible = false;
                 CollapsedHost.Visibility = Visibility.Visible;
                 UpdateClosedBanner();
                 ApplyCollapsedAppearance();
+
+                _spring.AnimateTo("collapsed.opacity", CollapsedHost.Opacity, 1.0, SpringSpec.Content,
+                    v => CollapsedHost.Opacity = Math.Clamp(v, 0.0, 1.0), posEpsilon: 0.004, velEpsilon: 0.02);
+                _spring.AnimateTo("collapsed.scale", CollapsedScale.ScaleX, 1.0, SpringSpec.Close,
+                    v => { double s = Math.Clamp(v, 0.90, 1.04); CollapsedScale.ScaleX = s; CollapsedScale.ScaleY = s; },
+                    posEpsilon: 0.002, velEpsilon: 0.01);
+                _spring.AnimateTo("expanded.opacity", ExpandedHost.Opacity, 0.0, SpringSpec.Content,
+                    v => ExpandedHost.Opacity = Math.Clamp(v, 0.0, 1.0), posEpsilon: 0.008, velEpsilon: 0.04,
+                    onSettled: () => { if (!_isExpanded) ExpandedHost.Visibility = Visibility.Collapsed; });
+                _spring.AnimateTo("expanded.scale", ExpandedScale.ScaleX, 0.96, SpringSpec.Close,
+                    v => { double s = Math.Clamp(v, 0.85, 1.04); ExpandedScale.ScaleX = s; ExpandedScale.ScaleY = s; },
+                    posEpsilon: 0.003, velEpsilon: 0.02);
             }
             UpdateIslandShadow();
         }
@@ -859,7 +932,7 @@ namespace BoringNotchWin.Views
             }
         }
 
-        private void AnimateIslandSize(double targetWidth, double targetHeight, double bottomCornerRadius)
+        private void AnimateIslandSize(double targetWidth, double targetHeight, double bottomCornerRadius, SpringSpec? specOverride = null)
         {
             if (Math.Abs(targetWidth - _lastAnimTargetW) < 0.5 &&
                 Math.Abs(targetHeight - _lastAnimTargetH) < 0.5 &&
@@ -871,32 +944,56 @@ namespace BoringNotchWin.Views
             _lastAnimTargetH = targetHeight;
             _lastAnimTargetRadius = bottomCornerRadius;
 
-            if (double.IsNaN(IslandShell.Width)) IslandShell.Width = CollapsedPillWidth;
-            if (double.IsNaN(IslandShell.Height)) IslandShell.Height = GetCollapsedPillHeight();
+            // Ensure no legacy WPF Storyboard/Animation holds lock over these properties
+            IslandShell.BeginAnimation(WidthProperty, null);
+            IslandShell.BeginAnimation(HeightProperty, null);
 
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var duration = TimeSpan.FromMilliseconds(210);
+            double curW = double.IsNaN(IslandShell.Width) || IslandShell.Width <= 0 ? CollapsedPillWidth : IslandShell.Width;
+            double curH = double.IsNaN(IslandShell.Height) || IslandShell.Height <= 0 ? GetCollapsedPillHeight() : IslandShell.Height;
+            double curR = IslandShell.CornerRadius.BottomLeft;
 
-            IslandShell.BeginAnimation(WidthProperty, new DoubleAnimation(targetWidth, duration) { EasingFunction = ease });
-            IslandShell.BeginAnimation(HeightProperty, new DoubleAnimation(targetHeight, duration) { EasingFunction = ease });
-            IslandShell.CornerRadius = new CornerRadius(0, 0, bottomCornerRadius, bottomCornerRadius);
-            UpdateContentCornerClip();
+            SpringSpec spec = specOverride ?? ((_isExpanded || targetWidth > curW + 10) ? SpringSpec.Open : SpringSpec.Close);
+
+            _spring.AnimateTo("island.w", curW, targetWidth, spec,
+                v => IslandShell.Width = Math.Max(24.0, v), posEpsilon: 0.15, velEpsilon: 0.5);
+            _spring.AnimateTo("island.h", curH, targetHeight, spec,
+                v => IslandShell.Height = Math.Max(4.0, v), posEpsilon: 0.15, velEpsilon: 0.5);
+            _spring.AnimateTo("island.r", curR, bottomCornerRadius, spec,
+                v =>
+                {
+                    double r = Math.Max(0.0, v);
+                    IslandShell.CornerRadius = new CornerRadius(0, 0, r, r);
+                },
+                posEpsilon: 0.12, velEpsilon: 0.4);
         }
 
         private void UpdateContentCornerClip()
         {
             double w = IslandContentHost.ActualWidth;
             double h = IslandContentHost.ActualHeight;
-            if (w <= 0 || h <= 0) return;
+            if (w <= 0 || h <= 0)
+            {
+                w = double.IsNaN(IslandShell.Width) ? 0 : IslandShell.Width;
+                h = double.IsNaN(IslandShell.Height) ? 0 : IslandShell.Height;
+                if (w <= 0 || h <= 0) return;
+            }
             double r = Math.Min(IslandShell.CornerRadius.BottomLeft, Math.Min(w / 2.0, h));
             if (r <= 0.5)
             {
-                IslandContentHost.Clip = new RectangleGeometry(new Rect(0, 0, w, h));
+                _contentClipGeometry.Rect = new Rect(0, 0, w, h);
+                _contentClipGeometry.RadiusX = 0;
+                _contentClipGeometry.RadiusY = 0;
             }
             else
             {
                 // Shift top edge up by r so top corners remain square while bottom corners clip cleanly to exact radius r
-                IslandContentHost.Clip = new RectangleGeometry(new Rect(0, -r, w, h + r), r, r);
+                _contentClipGeometry.Rect = new Rect(0, -r, w, h + r);
+                _contentClipGeometry.RadiusX = r;
+                _contentClipGeometry.RadiusY = r;
+            }
+            if (!ReferenceEquals(IslandContentHost.Clip, _contentClipGeometry))
+            {
+                IslandContentHost.Clip = _contentClipGeometry;
             }
         }
 
@@ -1057,7 +1154,7 @@ namespace BoringNotchWin.Views
             ClosedStopRecBtn.Visibility = Visibility.Collapsed;
             ClosedKvmBtn.Visibility = Visibility.Collapsed;
             ClosedExternalActionsPanel.Children.Clear();
-            ClosedExternalActionsPanel.Visibility = Visibility.Collapsed;
+            ClosedExternalActionsHost.Visibility = Visibility.Collapsed;
             ClosedBannerText.Visibility = Visibility.Visible;
         }
 
@@ -1263,6 +1360,9 @@ namespace BoringNotchWin.Views
         {
             _isSideBubbleVisible = false;
             _lastSideBubbleX = double.NaN;
+            _spring.Stop("bubble.x");
+            _spring.Stop("bubble.scale");
+            _spring.Stop("bubble.opacity");
             SideBubbleHost.Visibility = Visibility.Collapsed;
         }
 
@@ -1393,28 +1493,31 @@ namespace BoringNotchWin.Views
             double targetY = Math.Max(0, (pillH - d) / 2.0);
             SideBubbleTranslate.Y = targetY;
 
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var dur = TimeSpan.FromMilliseconds(210);
+            // Ensure no legacy WPF BeginAnimation blocks spring-driven properties
+            SideBubbleTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            SideBubbleHost.BeginAnimation(OpacityProperty, null);
 
             if (!_isSideBubbleVisible || SideBubbleHost.Visibility != Visibility.Visible)
             {
                 _isSideBubbleVisible = true;
                 _lastSideBubbleX = targetX;
                 SideBubbleHost.Visibility = Visibility.Visible;
-                SideBubbleTranslate.BeginAnimation(TranslateTransform.XProperty,
-                    new DoubleAnimation(targetX - 14.0, targetX, dur) { EasingFunction = ease });
-                SideBubbleScale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                    new DoubleAnimation(0.65, 1.0, dur) { EasingFunction = ease });
-                SideBubbleScale.BeginAnimation(ScaleTransform.ScaleYProperty,
-                    new DoubleAnimation(0.65, 1.0, dur) { EasingFunction = ease });
-                SideBubbleHost.BeginAnimation(OpacityProperty,
-                    new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+                _spring.AnimateTo("bubble.x", targetX - 14.0, targetX, SpringSpec.Bubble,
+                    v => SideBubbleTranslate.X = v, posEpsilon: 0.12, velEpsilon: 0.4, forceStartValue: targetX - 14.0);
+                _spring.AnimateTo("bubble.scale", 0.65, 1.0, SpringSpec.Bubble,
+                    v => { double s = Math.Clamp(v, 0.4, 1.25); SideBubbleScale.ScaleX = s; SideBubbleScale.ScaleY = s; },
+                    posEpsilon: 0.002, velEpsilon: 0.01, forceStartValue: 0.65);
+                _spring.AnimateTo("bubble.opacity", 0.0, 1.0, SpringSpec.Content,
+                    v => SideBubbleHost.Opacity = Math.Clamp(v, 0.0, 1.0),
+                    posEpsilon: 0.004, velEpsilon: 0.02, forceStartValue: 0.0);
             }
             else if (double.IsNaN(_lastSideBubbleX) || Math.Abs(_lastSideBubbleX - targetX) > 0.5)
             {
                 _lastSideBubbleX = targetX;
-                SideBubbleTranslate.BeginAnimation(TranslateTransform.XProperty,
-                    new DoubleAnimation(targetX, dur) { EasingFunction = ease });
+                _spring.AnimateTo("bubble.x", SideBubbleTranslate.X, targetX, SpringSpec.Bubble,
+                    v => SideBubbleTranslate.X = v, posEpsilon: 0.12, velEpsilon: 0.4);
             }
         }
 
@@ -1424,9 +1527,12 @@ namespace BoringNotchWin.Views
             ClosedArtHost.Visibility = Visibility.Collapsed;
             ClosedStatusDot.Visibility = Visibility.Visible;
             ClosedStatusDot.Fill = new SolidColorBrush(accent);
-            ClosedBannerText.Text = string.IsNullOrWhiteSpace(item.CompactText) || item.Title.Contains(item.CompactText)
+            string badgeText = (item.Status == LiveActivityStatus.Running && item.StartedAt.HasValue)
+                ? LiveActivityItem.FormatLiveElapsed(item.StartedAt.Value, DateTimeOffset.UtcNow)
+                : item.CompactText;
+            ClosedBannerText.Text = string.IsNullOrWhiteSpace(badgeText) || item.Title.Contains(badgeText)
                 ? item.Title
-                : $"{item.Title} · {item.CompactText}";
+                : $"{item.Title} · {badgeText}";
             if (item.Status == LiveActivityStatus.Error)
             {
                 ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
@@ -1464,11 +1570,12 @@ namespace BoringNotchWin.Views
                     btn.Click += (_, ev) =>
                     {
                         ev.Handled = true;
+                        SuppressHoverOpenAfterActionClick();
                         LiveActivityHub.Shared.PerformAction(captured, capturedId);
                     };
                     ClosedExternalActionsPanel.Children.Add(btn);
                 }
-                ClosedExternalActionsPanel.Visibility = Visibility.Visible;
+                ClosedExternalActionsHost.Visibility = Visibility.Visible;
             }
         }
 
@@ -1526,16 +1633,16 @@ namespace BoringNotchWin.Views
         private void OnSideBubbleMouseEnter(object sender, MouseEventArgs e)
         {
             // Strictly isolated from IslandShell hover: hovering side bubble NEVER triggers HoverToOpen!
-            var dur = TimeSpan.FromMilliseconds(140);
-            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.07, dur));
-            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.07, dur));
+            _spring.AnimateTo("bubble.scale", SideBubbleScale.ScaleX, 1.07, SpringSpec.Hover,
+                v => { double s = Math.Clamp(v, 0.4, 1.25); SideBubbleScale.ScaleX = s; SideBubbleScale.ScaleY = s; },
+                posEpsilon: 0.002, velEpsilon: 0.01);
         }
 
         private void OnSideBubbleMouseLeave(object sender, MouseEventArgs e)
         {
-            var dur = TimeSpan.FromMilliseconds(140);
-            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, dur));
-            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, dur));
+            _spring.AnimateTo("bubble.scale", SideBubbleScale.ScaleX, 1.0, SpringSpec.Hover,
+                v => { double s = Math.Clamp(v, 0.4, 1.25); SideBubbleScale.ScaleX = s; SideBubbleScale.ScaleY = s; },
+                posEpsilon: 0.002, velEpsilon: 0.01);
         }
 
         private void OnSideBubbleLeftClick(object sender, MouseButtonEventArgs e)
@@ -1966,27 +2073,68 @@ namespace BoringNotchWin.Views
 
         // MARK: - Hover & Spring-Loaded Drag-and-Drop (ONLY Shelf / Convert / Transfer, 1:1 macOS)
 
+        private bool HasClosedInteractiveButtons()
+        {
+            return ClosedStopRecBtn.Visibility == Visibility.Visible
+                || ClosedKvmBtn.Visibility == Visibility.Visible
+                || ClosedTimerCoexistChip.Visibility == Visibility.Visible
+                || ClosedTimerExtendBtn.Visibility == Visibility.Visible
+                || ClosedTimerDismissBtn.Visibility == Visibility.Visible
+                || ClosedExternalActionsHost.Visibility == Visibility.Visible;
+        }
+
+        private void SuppressHoverOpenAfterActionClick()
+        {
+            _hoverOpenTimer.Stop();
+            _suppressHoverOpenUntilUtc = DateTimeOffset.UtcNow.AddMilliseconds(600);
+        }
+
+        private void ScheduleHoverOpenIfEligible()
+        {
+            _hoverOpenTimer.Stop();
+            if (_isExpanded || !_isIslandHovered || _isHoveringClosedActionButton) return;
+            if (DateTimeOffset.UtcNow < _suppressHoverOpenUntilUtc) return;
+            if (!SettingsService.Shared.Current.HoverToOpen) return;
+
+            // Plan A: relax hover-open delay to >= 480ms when closed pill has interactive buttons
+            double delayMs = HasClosedInteractiveButtons()
+                ? Math.Max(_configuredHoverOpenDelayMs, 480.0)
+                : _configuredHoverOpenDelayMs;
+            if (delayMs <= 0)
+            {
+                SetExpanded(true);
+            }
+            else
+            {
+                _hoverOpenTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
+                _hoverOpenTimer.Start();
+            }
+        }
+
+        private void OnClosedActionAreaMouseEnter(object sender, MouseEventArgs e)
+        {
+            _isHoveringClosedActionButton = true;
+            _hoverOpenTimer.Stop();
+        }
+
+        private void OnClosedActionAreaMouseLeave(object sender, MouseEventArgs e)
+        {
+            _isHoveringClosedActionButton = false;
+            ScheduleHoverOpenIfEligible();
+        }
+
         private void OnIslandMouseEnter(object sender, MouseEventArgs e)
         {
             _isIslandHovered = true;
             UpdateIslandShadow();
             _hoverCloseTimer.Stop();
-            if (!_isExpanded && SettingsService.Shared.Current.HoverToOpen)
-            {
-                if (_hoverOpenTimer.Interval <= TimeSpan.Zero)
-                {
-                    SetExpanded(true);
-                }
-                else
-                {
-                    _hoverOpenTimer.Start();
-                }
-            }
+            ScheduleHoverOpenIfEligible();
         }
 
         private void OnIslandMouseLeave(object sender, MouseEventArgs e)
         {
             _isIslandHovered = false;
+            _isHoveringClosedActionButton = false;
             UpdateIslandShadow();
             _hoverOpenTimer.Stop();
             if (_isExpanded && !ShouldKeepOpen())
@@ -2243,12 +2391,14 @@ namespace BoringNotchWin.Views
         private void OnClosedKvmBtnClick(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
+            SuppressHoverOpenAfterActionClick();
             KvmService.Shared.ReleaseControlOnly();
         }
 
         private void OnClosedTimerCoexistClick(object sender, MouseButtonEventArgs e)
         {
             e.Handled = true;
+            SuppressHoverOpenAfterActionClick();
             SelectTab(NotchTab.Calculator);
             CalculatorView.SwitchToTimerSubMode();
             SetExpanded(true);
@@ -2257,12 +2407,14 @@ namespace BoringNotchWin.Views
         private void OnClosedTimerExtendClick(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
+            SuppressHoverOpenAfterActionClick();
             TimerService.Shared.ExtendCountdown(60);
         }
 
         private void OnClosedTimerDismissClick(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
+            SuppressHoverOpenAfterActionClick();
             TimerService.Shared.DismissCompletedCountdown();
         }
 

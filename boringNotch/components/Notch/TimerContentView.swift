@@ -769,6 +769,8 @@ struct TimerClosedBanner: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var manager = TimerManager.shared
     let hasHardwareNotch: Bool
+    var onButtonHoverChanged: (Bool) -> Void = { _ in }
+    var onButtonClicked: () -> Void = {}
 
     var body: some View {
         TimelineView(.animation(minimumInterval: manager.hasRunningTimer ? (1.0 / 20.0) : nil)) { timeline in
@@ -803,33 +805,43 @@ struct TimerClosedBanner: View {
                         Spacer(minLength: max(12, vm.closedNotchSize.width - 28))
                     }
 
-                    Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            manager.extendCountdown(by: 60)
+                    HStack(spacing: 5) {
+                        Button {
+                            onButtonClicked()
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
+                                manager.extendCountdown(by: 60)
+                            }
+                        } label: {
+                            Text("+1分")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(Color.white.opacity(0.18)))
                         }
-                    } label: {
-                        Text("+1分")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Capsule().fill(Color.white.opacity(0.18)))
-                    }
-                    .buttonStyle(.plain)
+                        .buttonStyle(.plain)
 
-                    Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            manager.dismissCompletedCountdown()
+                        Button {
+                            onButtonClicked()
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
+                                manager.dismissCompletedCountdown()
+                            }
+                        } label: {
+                            Text("关闭")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7.5)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(Color.green.opacity(0.82)))
                         }
-                    } label: {
-                        Text("关闭")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 2.5)
-                            .background(Capsule().fill(Color.green.opacity(0.82)))
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        onButtonHoverChanged(hovering)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .frame(height: vm.effectiveClosedNotchHeight, alignment: .center)

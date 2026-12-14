@@ -681,6 +681,8 @@ private struct RecordingDragInteractionView: NSViewRepresentable {
 struct RecordingLiveBanner: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var recorder = ScreenRecorderManager.shared
+    var onButtonHoverChanged: (Bool) -> Void = { _ in }
+    var onButtonClicked: () -> Void = {}
     @State private var pulse = false
 
     private var hasHardwareNotch: Bool {
@@ -719,6 +721,7 @@ struct RecordingLiveBanner: View {
             HStack(spacing: 5) {
                 if recorder.phase == .recording || recorder.phase == .paused {
                     Button {
+                        onButtonClicked()
                         recorder.togglePauseResume()
                     } label: {
                         Image(systemName: recorder.phase == .paused ? "play.fill" : "pause.fill")
@@ -731,6 +734,7 @@ struct RecordingLiveBanner: View {
                     .help(recorder.phase == .paused ? "继续录制" : "暂停录制")
 
                     Button {
+                        onButtonClicked()
                         recorder.stopRecording()
                     } label: {
                         HStack(spacing: 3) {
@@ -748,6 +752,7 @@ struct RecordingLiveBanner: View {
                     .help("停止录制并静默收录")
                 } else if case .countdown = recorder.phase {
                     Button("取消") {
+                        onButtonClicked()
                         recorder.cancelCountdown()
                     }
                     .font(.system(size: 10.5, weight: .semibold))
@@ -762,6 +767,12 @@ struct RecordingLiveBanner: View {
                 }
             }
             .frame(minWidth: 76, alignment: .trailing)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                onButtonHoverChanged(hovering)
+            }
         }
         .padding(.horizontal, 6)
         .frame(height: pillHeight, alignment: .center)

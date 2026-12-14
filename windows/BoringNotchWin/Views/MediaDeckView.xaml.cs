@@ -1375,11 +1375,14 @@ namespace BoringNotchWin.Views
                 hdr.Children.Add(tagBorder);
 
                 var rightHdr = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-                if (!string.IsNullOrEmpty(item.CompactText))
+                string badge = (item.Status == LiveActivityStatus.Running && item.StartedAt.HasValue)
+                    ? LiveActivityItem.FormatLiveElapsed(item.StartedAt.Value, DateTimeOffset.UtcNow)
+                    : item.CompactText;
+                if (!string.IsNullOrEmpty(badge))
                 {
                     rightHdr.Children.Add(new TextBlock
                     {
-                        Text = item.CompactText,
+                        Text = badge,
                         FontFamily = new FontFamily("Cascadia Mono, Consolas"),
                         FontSize = 9.5,
                         FontWeight = FontWeights.Bold,

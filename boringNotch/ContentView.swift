@@ -37,6 +37,8 @@ struct ContentView: View {
     @ObservedObject var liveActivityHub = LiveActivityHub.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
+    @State private var isHoveringClosedActionButton: Bool = false
+    @State private var suppressHoverOpenUntil: Date = .distantPast
     @State private var anyDropDebounceTask: Task<Void, Never>?
 
     @State private var gestureProgress: CGFloat = .zero
@@ -53,8 +55,26 @@ struct ContentView: View {
     @Default(.closedNotchLyricsWidth) var closedNotchLyricsWidth
     @Default(.lyricsTimeOffset) var lyricsTimeOffset
 
-    // Shared interactive spring for movement/resizing to avoid conflicting animations
-    private let animationSpring = Animation.interactiveSpring(response: 0.38, dampingFraction: 0.8, blendDuration: 0)
+    // Unified Phase 1 interactive spring parameters: snappy micro-bounce on open, crisp zero-overshoot on close
+    private let openSpring = Animation.spring(response: 0.34, dampingFraction: 0.80, blendDuration: 0)
+    private let closeSpring = Animation.spring(response: 0.34, dampingFraction: 0.98, blendDuration: 0)
+    private let animationSpring = Animation.interactiveSpring(response: 0.34, dampingFraction: 0.82, blendDuration: 0)
+
+    private var closedPillHasInteractiveButtons: Bool {
+        guard vm.notchState == .closed else { return false }
+        if let primary = resolvedLiveSlots.primary {
+            if primary.source != .builtin && !primary.actions.isEmpty {
+                return true
+            }
+            if primary.builtinKind == .kvm && kvmManager.isActiveSession {
+                return true
+            }
+            if primary.builtinKind == .recording || primary.builtinKind == .timerCompleted {
+                return true
+            }
+        }
+        return shouldCoexistTimerWithMusic
+    }
 
     private let extendedHoverPadding: CGFloat = 30
     private let zeroHeightHoverPadding: CGFloat = 10
@@ -418,14 +438,8 @@ struct ContentView: View {
                     
                     mainLayout
                         .frame(height: vm.notchState == .open ? vm.notchSize.height : nil)
-                        .conditionalModifier(true) { view in
-                            let openAnimation = Animation.spring(response: 0.42, dampingFraction: 0.8, blendDuration: 0)
-                            let closeAnimation = Animation.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)
-                            
-                            return view
-                                .animation(vm.notchState == .open ? openAnimation : closeAnimation, value: vm.notchState)
-                                .animation(.smooth, value: gestureProgress)
-                        }
+                        .animation(vm.notchState == .open ? openSpring : closeSpring, value: vm.notchState)
+                        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: gestureProgress)
                         .contentShape(Rectangle())
                         .onHover { hovering in
                             handleHover(hovering)
@@ -475,11 +489,14 @@ struct ContentView: View {
                             if newState == .closed {
                                 hoverTask?.cancel()
                                 hoverTask = nil
+                                isHoveringClosedActionButton = false
                                 if isHovering {
-                                    withAnimation {
+                                    withAnimation(closeSpring) {
                                         isHovering = false
                                     }
                                 }
+                            } else {
+                                isHoveringClosedActionButton = false
                             }
                         }
                         .onChange(of: vm.isBatteryPopoverActive) {
@@ -765,16 +782,27 @@ struct ContentView: View {
                         if primary.source != .builtin {
                             ExternalLiveActivityPillView(
                                 item: primary,
-                                pillHeight: vm.effectiveClosedNotchHeight
+                                pillHeight: vm.effectiveClosedNotchHeight,
+                                onButtonHoverChanged: { hovering in
+                                    handleClosedActionButtonHover(hovering)
+                                }
                             ) { action in
+                                handleClosedActionButtonClicked()
                                 liveActivityHub.performAction(action, activityId: primary.id)
                             }
                             .transition(.opacity)
                         } else {
                             switch primary.builtinKind {
                             case .recording:
-                                RecordingLiveBanner()
-                                    .transition(.opacity)
+                                RecordingLiveBanner(
+                                    onButtonHoverChanged: { hovering in
+                                        handleClosedActionButtonHover(hovering)
+                                    },
+                                    onButtonClicked: {
+                                        handleClosedActionButtonClicked()
+                                    }
+                                )
+                                .transition(.opacity)
                             case .kvm:
                                 KvmLiveBanner()
                                     .transition(.opacity)
@@ -794,8 +822,16 @@ struct ContentView: View {
                                 QuickTransferProgressBanner()
                                     .transition(.opacity)
                             case .timerCompleted:
-                                TimerClosedBanner(hasHardwareNotch: hasHardwareNotch)
-                                    .transition(.opacity)
+                                TimerClosedBanner(
+                                    hasHardwareNotch: hasHardwareNotch,
+                                    onButtonHoverChanged: { hovering in
+                                        handleClosedActionButtonHover(hovering)
+                                    },
+                                    onButtonClicked: {
+                                        handleClosedActionButtonClicked()
+                                    }
+                                )
+                                .transition(.opacity)
                             case .aiLowQuota:
                                 if let quotaAlert = aiQuotaManager.lowQuotaBanner {
                                     AiQuotaClosedAlertBanner(alert: quotaAlert)
@@ -893,9 +929,9 @@ struct ContentView: View {
                     }
                 }
                 .transition(
-                    .scale(scale: 0.8, anchor: .top)
+                    .scale(scale: 0.95, anchor: .top)
                     .combined(with: .opacity)
-                    .animation(.smooth(duration: 0.35))
+                    .animation(.spring(response: 0.32, dampingFraction: 0.86))
                 )
                 .zIndex(1)
                 .allowsHitTesting(vm.notchState == .open)
@@ -955,6 +991,7 @@ struct ContentView: View {
 
             if kvmManager.isActiveSession {
                 Button {
+                    handleClosedActionButtonClicked()
                     kvmManager.releaseControlOnly()
                 } label: {
                     Text(kvmManager.isControllingRemote ? "归还" : "释放")
@@ -965,6 +1002,12 @@ struct ContentView: View {
                         .background(Capsule().fill(Color.green.opacity(0.75)))
                 }
                 .buttonStyle(.plain)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    handleClosedActionButtonHover(hovering)
+                }
             }
         }
         .padding(.horizontal, 10)
@@ -1093,16 +1136,23 @@ struct ContentView: View {
                             ? effectiveClosedLyricsWidth
                             : vm.closedNotchSize.width + -cornerRadiusInsets.closed.top)
                 )
-                .animation(.spring(response: 0.38, dampingFraction: 0.85), value: shouldShowClosedNotchLyrics)
-                .animation(.spring(response: 0.38, dampingFraction: 0.85), value: effectiveClosedLyricsWidth)
+                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: shouldShowClosedNotchLyrics)
+                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: effectiveClosedLyricsWidth)
 
             if shouldCoexistTimerWithMusic {
                 TimerCoexistenceChip {
+                    handleClosedActionButtonClicked()
                     calculatorManager.activeSubTab = .timer
                     coordinator.currentView = .calculator
                     doOpen()
                 }
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                .padding(.horizontal, 2)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    handleClosedActionButtonHover(hovering)
+                }
+                .transition(.scale(scale: 0.88).combined(with: .opacity))
             } else {
                 HStack {
                     if useMusicVisualizer {
@@ -1182,12 +1232,50 @@ struct ContentView: View {
             screenshotManager.dismissIngestionImmediately()
             coordinator.currentView = .screenshots
         }
-        withAnimation(animationSpring) {
+        withAnimation(openSpring) {
             vm.open()
         }
     }
 
-    // MARK: - Hover Management
+    // MARK: - Hover Management (Plan A: Button Hover Suppression + Relaxed Delay + Post-Click Debounce)
+
+    private func handleClosedActionButtonHover(_ hovering: Bool) {
+        isHoveringClosedActionButton = hovering
+        if hovering {
+            // Immediately cancel pending hover-open so the user can click quick buttons calmly
+            hoverTask?.cancel()
+            hoverTask = nil
+        } else if isHovering && vm.notchState == .closed && Defaults[.openNotchOnHover] && Date() >= suppressHoverOpenUntil {
+            scheduleHoverOpen(delay: max(Defaults[.minimumHoverDuration], 0.48))
+        }
+    }
+
+    private func handleClosedActionButtonClicked() {
+        hoverTask?.cancel()
+        hoverTask = nil
+        suppressHoverOpenUntil = Date().addingTimeInterval(0.60)
+    }
+
+    private func scheduleHoverOpen(delay: TimeInterval) {
+        hoverTask?.cancel()
+        hoverTask = Task {
+            let ns = max(0, delay)
+            if ns > 0 {
+                try? await Task.sleep(for: .seconds(ns))
+            }
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run {
+                guard self.vm.notchState == .closed,
+                      self.isHovering,
+                      !self.isHoveringClosedActionButton,
+                      Date() >= self.suppressHoverOpenUntil,
+                      !self.coordinator.sneakPeek.show else { return }
+
+                self.doOpen()
+            }
+        }
+    }
 
     private func handleHover(_ hovering: Bool) {
         if coordinator.firstLaunch { return }
@@ -1205,27 +1293,24 @@ struct ContentView: View {
             guard vm.notchState == .closed,
                   !coordinator.sneakPeek.show,
                   !recorderManager.isActiveRecording,
+                  !isHoveringClosedActionButton,
+                  Date() >= suppressHoverOpenUntil,
                   Defaults[.openNotchOnHover] else { return }
-            
-            hoverTask = Task {
-                try? await Task.sleep(for: .seconds(Defaults[.minimumHoverDuration]))
-                guard !Task.isCancelled else { return }
-                
-                await MainActor.run {
-                    guard self.vm.notchState == .closed,
-                          self.isHovering,
-                          !self.coordinator.sneakPeek.show else { return }
-                    
-                    self.doOpen()
-                }
-            }
+
+            // When collapsed pill contains interactive buttons, relax hover-open delay to ~480ms
+            // so moving across the text to reach the right-side button never pops the island prematurely.
+            let delay = closedPillHasInteractiveButtons
+                ? max(Defaults[.minimumHoverDuration], 0.48)
+                : Defaults[.minimumHoverDuration]
+            scheduleHoverOpen(delay: delay)
         } else {
+            isHoveringClosedActionButton = false
             hoverTask = Task {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { return }
                 
                 await MainActor.run {
-                    withAnimation(animationSpring) {
+                    withAnimation(closeSpring) {
                         self.isHovering = false
                     }
                     
@@ -1233,7 +1318,9 @@ struct ContentView: View {
                         return
                     }
                     if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
-                        self.vm.close()
+                        withAnimation(self.closeSpring) {
+                            self.vm.close()
+                        }
                     }
                 }
             }

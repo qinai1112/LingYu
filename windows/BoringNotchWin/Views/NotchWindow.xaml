@@ -36,7 +36,10 @@
                 Drop="OnIslandDrop">
             <Grid x:Name="IslandContentHost" ClipToBounds="True">
                 <!-- COLLAPSED STATE (1:1 Mac closed-notch album art + pure-white lyrics pill) -->
-                <Grid x:Name="CollapsedHost" Visibility="Visible">
+                <Grid x:Name="CollapsedHost" Visibility="Visible" RenderTransformOrigin="0.5,0">
+                    <Grid.RenderTransform>
+                        <ScaleTransform x:Name="CollapsedScale" ScaleX="1" ScaleY="1"/>
+                    </Grid.RenderTransform>
                     <!-- Peek Trigger Micro-Bar -->
                     <Border x:Name="PeekBar" Width="90" Height="4" CornerRadius="2" Background="#88FFFFFF"
                             VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"/>
@@ -78,7 +81,9 @@
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button x:Name="ClosedStopRecBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5"
                                     Margin="6,0,0,0" Background="#FFEF4444" Foreground="White" FontWeight="SemiBold"
-                                    Visibility="Collapsed" Click="OnClosedStopRecClick" ToolTip="立即停止录屏并保存">
+                                    Visibility="Collapsed" Click="OnClosedStopRecClick"
+                                    MouseEnter="OnClosedActionAreaMouseEnter" MouseLeave="OnClosedActionAreaMouseLeave"
+                                    ToolTip="立即停止录屏并保存">
                                 <StackPanel Orientation="Horizontal">
                                     <Path Data="{StaticResource IconStop}" Fill="White" Stretch="Uniform" Width="7" Height="7" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="停止" VerticalAlignment="Center"/>
@@ -87,14 +92,18 @@
 
                             <Button x:Name="ClosedKvmBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7.5,0" FontSize="9.5"
                                     Margin="6,0,0,0" Background="#C022C55E" Foreground="White" FontWeight="SemiBold"
-                                    Visibility="Collapsed" Click="OnClosedKvmBtnClick" ToolTip="点击归还或释放跨机键鼠控制（也可连按 3 次 Esc）">
+                                    Visibility="Collapsed" Click="OnClosedKvmBtnClick"
+                                    MouseEnter="OnClosedActionAreaMouseEnter" MouseLeave="OnClosedActionAreaMouseLeave"
+                                    ToolTip="点击归还或释放跨机键鼠控制（也可连按 3 次 Esc）">
                                 <TextBlock x:Name="ClosedKvmBtnText" Text="归还" VerticalAlignment="Center"/>
                             </Button>
 
                             <!-- Music + Timer Dual Coexistence Right Capsule -->
                             <Border x:Name="ClosedTimerCoexistChip" CornerRadius="10" Height="21" Padding="6,0" Margin="8,0,0,0"
                                     Background="#18FFFFFF" Cursor="Hand" Visibility="Collapsed"
-                                    MouseLeftButtonUp="OnClosedTimerCoexistClick" ToolTip="点击直达计时器">
+                                    MouseLeftButtonUp="OnClosedTimerCoexistClick"
+                                    MouseEnter="OnClosedActionAreaMouseEnter" MouseLeave="OnClosedActionAreaMouseLeave"
+                                    ToolTip="点击直达计时器">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Grid Width="15" Height="15" Margin="0,0,4,0" VerticalAlignment="Center">
                                         <Ellipse x:Name="ClosedTimerMiniHalo" Width="15" Height="15" Fill="#35EF4444" Opacity="0"/>
@@ -113,13 +122,20 @@
                             <!-- Countdown Completed Quick Actions -->
                             <Button x:Name="ClosedTimerExtendBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" FontSize="9.5"
                                     Margin="6,0,0,0" Background="#2CFFFFFF" Foreground="White" FontWeight="SemiBold"
-                                    Visibility="Collapsed" Click="OnClosedTimerExtendClick" Content="+1分" ToolTip="倒计时延长 1 分钟"/>
+                                    Visibility="Collapsed" Click="OnClosedTimerExtendClick"
+                                    MouseEnter="OnClosedActionAreaMouseEnter" MouseLeave="OnClosedActionAreaMouseLeave"
+                                    Content="+1分" ToolTip="倒计时延长 1 分钟"/>
 
                             <Button x:Name="ClosedTimerDismissBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="7.5,0" FontSize="9.5"
                                     Margin="4,0,0,0" Background="#D422C55E" Foreground="White" FontWeight="SemiBold"
-                                    Visibility="Collapsed" Click="OnClosedTimerDismissClick" Content="关闭" ToolTip="关闭倒计时提醒"/>
+                                    Visibility="Collapsed" Click="OnClosedTimerDismissClick"
+                                    MouseEnter="OnClosedActionAreaMouseEnter" MouseLeave="OnClosedActionAreaMouseLeave"
+                                    Content="关闭" ToolTip="关闭倒计时提醒"/>
 
-                            <StackPanel x:Name="ClosedExternalActionsPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed"/>
+                            <Border x:Name="ClosedExternalActionsHost" Background="Transparent" Padding="3,3" Visibility="Collapsed"
+                                    MouseEnter="OnClosedActionAreaMouseEnter" MouseLeave="OnClosedActionAreaMouseLeave">
+                                <StackPanel x:Name="ClosedExternalActionsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                            </Border>
 
                             <Path x:Name="ClosedRightBadge"
                                   Data="{StaticResource IconMusicNote}"
@@ -131,7 +147,10 @@
                 </Grid>
 
                 <!-- EXPANDED STATE (1:1 Mac BoringHeader + 8 Vector Icon Tabs + Auto/Spacer Layout) -->
-                <Grid x:Name="ExpandedHost" Visibility="Collapsed" Margin="12,8,12,9">
+                <Grid x:Name="ExpandedHost" Visibility="Collapsed" Opacity="0" RenderTransformOrigin="0.5,0" Margin="12,8,12,9">
+                    <Grid.RenderTransform>
+                        <ScaleTransform x:Name="ExpandedScale" ScaleX="0.96" ScaleY="0.96"/>
+                    </Grid.RenderTransform>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="6"/>

@@ -18,8 +18,15 @@ namespace BoringNotchWin.Services
         // Singleton Shared MUST be declared after all static readonly fields.
         public static readonly CodingAgentMonitorService Shared = new();
 
+        private sealed class TrackedTurn
+        {
+            public string SessionKey { get; set; } = "";
+            public DateTimeOffset StartedAt { get; set; }
+            public DateTimeOffset LastSeenAt { get; set; }
+        }
+
         private readonly object _lock = new();
-        private readonly Dictionary<string, DateTimeOffset> _sessionStartById = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, TrackedTurn> _activeTurnsById = new(StringComparer.Ordinal);
         private readonly HashSet<string> _managedIds = new(StringComparer.Ordinal);
         private CancellationTokenSource? _cts;
         private bool _isSuspended;
@@ -59,7 +66,7 @@ namespace BoringNotchWin.Services
                 _cts = null;
                 toRemove = _managedIds.ToList();
                 _managedIds.Clear();
-                _sessionStartById.Clear();
+                _activeTurnsById.Clear();
             }
             foreach (string id in toRemove)
             {
@@ -274,23 +281,57 @@ if ($EventName -eq 'PermissionRequest') {
             var now = DateTimeOffset.UtcNow;
             var currentIds = new HashSet<string>(StringComparer.Ordinal);
 
-            // 1. Antigravity tail check
+            // 1. Antigravity tail check (anchor overall task start from latest USER_INPUT)
             string agRoot = Path.Combine(home, ".gemini", "antigravity", "brain");
             var agFile = FindNewestFile(agRoot, "transcript.jsonl", null);
             if (agFile != null)
             {
                 double age = (now - agFile.LastWriteTimeUtc).TotalSeconds;
-                if (age <= 24)
+                if (age <= 34)
                 {
-                    string? last = ReadLastNonEmptyLine(agFile.FullName);
+                    var lines = ReadTailLines(agFile.FullName, 131_072);
                     string status = "running";
                     string action = "思考处理中";
                     string summary = "";
-                    if (!string.IsNullOrEmpty(last))
+                    DateTimeOffset? turnStartedAt = null;
+                    string? lastToolAction = null;
+
+                    for (int i = lines.Count - 1; i >= 0; i--)
                     {
                         try
                         {
-                            using var doc = JsonDocument.Parse(last);
+                            using var doc = JsonDocument.Parse(lines[i]);
+                            var r = doc.RootElement;
+                            string t = r.TryGetProperty("type", out var tp) ? (tp.GetString() ?? "") : "";
+                            string src = r.TryGetProperty("source", out var sp) ? (sp.GetString() ?? "") : "";
+                            if (lastToolAction == null &&
+                                r.TryGetProperty("tool_calls", out var tcArr) &&
+                                tcArr.ValueKind == JsonValueKind.Array &&
+                                tcArr.GetArrayLength() > 0)
+                            {
+                                var first = tcArr[0];
+                                if (first.TryGetProperty("name", out var fn) && fn.ValueKind == JsonValueKind.String)
+                                    lastToolAction = MapToolAction(fn.GetString() ?? "");
+                            }
+                            if (t == "USER_INPUT" || src == "USER_EXPLICIT")
+                            {
+                                if (r.TryGetProperty("created_at", out var ca) &&
+                                    ca.ValueKind == JsonValueKind.String &&
+                                    DateTimeOffset.TryParse(ca.GetString(), out var parsed))
+                                {
+                                    turnStartedAt = parsed.ToUniversalTime();
+                                }
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if (lines.Count > 0)
+                    {
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(lines[^1]);
                             var r = doc.RootElement;
                             string typeStr = r.TryGetProperty("type", out var tp) ? (tp.GetString() ?? "") : "";
                             string stStr = r.TryGetProperty("status", out var st) ? (st.GetString() ?? "") : "";
@@ -300,7 +341,7 @@ if ($EventName -eq 'PermissionRequest') {
                             if (hasTools)
                             {
                                 status = "running";
-                                action = "调用工具中";
+                                action = lastToolAction ?? "调用工具中";
                             }
                             else if (typeStr == "PLANNER_RESPONSE" && !stStr.Equals("RUNNING", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(content))
                             {
@@ -309,10 +350,10 @@ if ($EventName -eq 'PermissionRequest') {
                                 string cleaned = content.Replace('\r', ' ').Replace('\n', ' ');
                                 summary = cleaned.Length > 18 ? cleaned[..18] : cleaned;
                             }
-                            else if (stStr.Equals("RUNNING", StringComparison.OrdinalIgnoreCase) || age <= 10)
+                            else if (stStr.Equals("RUNNING", StringComparison.OrdinalIgnoreCase) || age <= 28)
                             {
                                 status = "running";
-                                action = MapToolAction(typeStr);
+                                action = lastToolAction ?? MapToolAction(typeStr);
                             }
                             else
                             {
@@ -322,51 +363,93 @@ if ($EventName -eq 'PermissionRequest') {
                         catch { }
                     }
 
+                    string sessionKey = agFile.Directory?.Parent?.Parent?.Name ?? agFile.FullName;
                     if (status == "running" || (status == "success" && age <= 12))
                     {
-                        PublishAgentSession("agent.antigravity", "antigravity", "Antigravity", status, action, summary, "#38BDF8", "Antigravity", now);
+                        PublishAgentSession("agent.antigravity", "antigravity", "Antigravity", status, action, summary, "#38BDF8", "Antigravity", sessionKey, turnStartedAt, now);
                         currentIds.Add("agent.antigravity");
                     }
                 }
             }
 
-            // 2. Codex CLI tail check
+            // 2. Codex CLI tail check (anchor overall task_started; NEVER treat item_completed/agent_message as task end!)
             string codexRoot = Path.Combine(home, ".codex", "sessions");
             var cxFile = FindNewestFile(codexRoot, null, ".jsonl");
             if (cxFile != null)
             {
                 double age = (now - cxFile.LastWriteTimeUtc).TotalSeconds;
-                if (age <= 24)
+                if (age <= 34)
                 {
-                    string? last = ReadLastNonEmptyLine(cxFile.FullName);
+                    var lines = ReadTailLines(cxFile.FullName, 131_072);
                     string status = "running";
                     string action = "执行任务中";
                     string summary = "";
-                    if (!string.IsNullOrEmpty(last))
+                    DateTimeOffset? turnStartedAt = null;
+                    string? latestActionHint = null;
+
+                    for (int i = lines.Count - 1; i >= 0; i--)
                     {
                         try
                         {
-                            using var doc = JsonDocument.Parse(last);
+                            using var doc = JsonDocument.Parse(lines[i]);
+                            var r = doc.RootElement;
+                            string topType = (r.TryGetProperty("type", out var tp) ? (tp.GetString() ?? "") : "").ToLowerInvariant();
+                            string pType = topType;
+                            string fnName = "";
+                            if (r.TryGetProperty("payload", out var pl) && pl.ValueKind == JsonValueKind.Object)
+                            {
+                                if (pl.TryGetProperty("type", out var ptp)) pType = (ptp.GetString() ?? topType).ToLowerInvariant();
+                                if (pl.TryGetProperty("name", out var nm) && nm.ValueKind == JsonValueKind.String) fnName = nm.GetString() ?? "";
+                            }
+
+                            if (latestActionHint == null)
+                            {
+                                if (!string.IsNullOrEmpty(fnName))
+                                    latestActionHint = MapToolAction(fnName);
+                                else if (pType.Contains("exec") || pType.Contains("shell") || pType.Contains("command") || pType.Contains("patch") || pType.Contains("edit"))
+                                    latestActionHint = MapToolAction(pType);
+                            }
+
+                            if (pType == "task_started" || pType == "user_message" || topType == "turn_context")
+                            {
+                                if (r.TryGetProperty("timestamp", out var tsEl) &&
+                                    tsEl.ValueKind == JsonValueKind.String &&
+                                    DateTimeOffset.TryParse(tsEl.GetString(), out var parsed))
+                                {
+                                    turnStartedAt = parsed.ToUniversalTime();
+                                }
+                                if (pType == "task_started" || pType == "user_message") break;
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if (lines.Count > 0)
+                    {
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(lines[^1]);
                             var r = doc.RootElement;
                             string pType = r.TryGetProperty("type", out var tp) ? (tp.GetString() ?? "") : "";
                             string msg = "";
                             if (r.TryGetProperty("payload", out var pl) && pl.ValueKind == JsonValueKind.Object)
                             {
                                 if (pl.TryGetProperty("type", out var ptp)) pType = ptp.GetString() ?? pType;
-                                if (pl.TryGetProperty("message", out var pm) && pm.ValueKind == JsonValueKind.String) msg = pm.GetString() ?? "";
+                                if (pl.TryGetProperty("last_agent_message", out var lam) && lam.ValueKind == JsonValueKind.String) msg = lam.GetString() ?? "";
+                                else if (pl.TryGetProperty("message", out var pm) && pm.ValueKind == JsonValueKind.String) msg = pm.GetString() ?? "";
                             }
                             string lower = pType.ToLowerInvariant();
-                            if (lower.Contains("complete") || lower.Contains("aborted") || lower == "agent_message")
+                            if (lower == "task_complete" || lower == "turn_complete" || lower == "turn_aborted")
                             {
                                 status = "success";
                                 action = "任务已完成";
                                 string cleaned = msg.Trim().Replace('\r', ' ').Replace('\n', ' ');
                                 summary = cleaned.Length > 18 ? cleaned[..18] : cleaned;
                             }
-                            else if (age <= 14)
+                            else if (age <= 28)
                             {
                                 status = "running";
-                                action = MapToolAction(lower);
+                                action = latestActionHint ?? MapToolAction(lower);
                             }
                             else
                             {
@@ -378,7 +461,7 @@ if ($EventName -eq 'PermissionRequest') {
 
                     if (status == "running" || (status == "success" && age <= 12))
                     {
-                        PublishAgentSession("agent.codex", "codex", "Codex", status, action, summary, "#A855F7", "WindowsTerminal", now);
+                        PublishAgentSession("agent.codex", "codex", "Codex", status, action, summary, "#A855F7", "WindowsTerminal", cxFile.Name, turnStartedAt, now);
                         currentIds.Add("agent.codex");
                     }
                 }
@@ -391,27 +474,60 @@ if ($EventName -eq 'PermissionRequest') {
                 foreach (string id in stale)
                 {
                     _managedIds.Remove(id);
-                    _sessionStartById.Remove(id);
+                    if (_activeTurnsById.TryGetValue(id, out var prev) && (now - prev.LastSeenAt).TotalSeconds > 25)
+                    {
+                        _activeTurnsById.Remove(id);
+                    }
                 }
                 foreach (string id in currentIds) _managedIds.Add(id);
             }
             foreach (string id in stale) LiveActivityHub.Shared.RemoveExternal(id);
         }
 
-        private void PublishAgentSession(string id, string icon, string label, string status, string action, string summary, string defaultHex, string focusApp, DateTimeOffset now)
+        private void PublishAgentSession(
+            string id,
+            string icon,
+            string label,
+            string status,
+            string action,
+            string summary,
+            string defaultHex,
+            string focusApp,
+            string sessionKey,
+            DateTimeOffset? turnStartedAt,
+            DateTimeOffset now)
         {
+            bool isSuccess = status == "success";
             DateTimeOffset start;
             lock (_lock)
             {
-                if (!_sessionStartById.TryGetValue(id, out start))
+                if (turnStartedAt.HasValue && turnStartedAt.Value <= now && (now - turnStartedAt.Value).TotalHours < 24)
+                {
+                    start = turnStartedAt.Value;
+                }
+                else if (_activeTurnsById.TryGetValue(id, out var prev) &&
+                         string.Equals(prev.SessionKey, sessionKey, StringComparison.Ordinal) &&
+                         (now - prev.LastSeenAt).TotalSeconds <= 25)
+                {
+                    start = prev.StartedAt;
+                }
+                else
                 {
                     start = now;
-                    _sessionStartById[id] = start;
+                }
+
+                if (!isSuccess)
+                {
+                    _activeTurnsById[id] = new TrackedTurn
+                    {
+                        SessionKey = sessionKey,
+                        StartedAt = start,
+                        LastSeenAt = now
+                    };
                 }
             }
-            bool isSuccess = status == "success";
-            int elapsedSec = Math.Max(0, (int)(now - start).TotalSeconds);
-            string elapsed = $"{elapsedSec / 60:00}:{elapsedSec % 60:00}";
+
+            string elapsed = LiveActivityItem.FormatLiveElapsed(start, now);
             string title = isSuccess && !string.IsNullOrEmpty(summary)
                 ? $"{label} 完成 · {summary}"
                 : $"{label} · {action}";
@@ -432,14 +548,15 @@ if ($EventName -eq 'PermissionRequest') {
                 {
                     new LiveActivityAction { Label = "切回", Type = LiveActivityActionType.FocusApp, AppIdentifier = focusApp, AccentHex = isSuccess ? "#22C55E" : defaultHex }
                 },
+                StartedAt = isSuccess ? null : start,
                 UpdatedAt = now,
-                ExpiresAt = now.AddSeconds(isSuccess ? 8 : 30),
+                ExpiresAt = now.AddSeconds(isSuccess ? 8 : 34),
                 Dismissible = true
             });
 
             if (isSuccess)
             {
-                lock (_lock) { _sessionStartById.Remove(id); }
+                lock (_lock) { _activeTurnsById.Remove(id); }
             }
         }
 
@@ -460,21 +577,26 @@ if ($EventName -eq 'PermissionRequest') {
             }
         }
 
-        private static string? ReadLastNonEmptyLine(string path)
+        private static List<string> ReadTailLines(string path, int maxBytes = 6144)
         {
+            var result = new List<string>();
             try
             {
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                long start = Math.Max(0, fs.Length - 6144);
+                long start = Math.Max(0, fs.Length - maxBytes);
                 fs.Seek(start, SeekOrigin.Begin);
                 using var sr = new StreamReader(fs, Encoding.UTF8);
                 string text = sr.ReadToEnd();
-                return text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+                var parts = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                int firstIdx = (start > 0 && parts.Length > 1) ? 1 : 0;
+                for (int i = firstIdx; i < parts.Length; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(parts[i]))
+                        result.Add(parts[i]);
+                }
             }
-            catch
-            {
-                return null;
-            }
+            catch { }
+            return result;
         }
 
         private static string MapToolAction(string raw)

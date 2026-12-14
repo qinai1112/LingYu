@@ -168,9 +168,34 @@ namespace BoringNotchWin.Services
                 ? (item.ExpiresAt.Value > maxExpiry ? maxExpiry : item.ExpiresAt.Value)
                 : now.AddSeconds(DefaultExternalTtlSeconds);
 
+            string trimmedId = item.Id.Trim();
+            DateTimeOffset? resolvedStartedAt = null;
+            lock (_lock)
+            {
+                if (item.Status == LiveActivityStatus.Running)
+                {
+                    if (item.StartedAt.HasValue)
+                    {
+                        resolvedStartedAt = item.StartedAt.Value;
+                    }
+                    else
+                    {
+                        var existing = _externalActivities.FirstOrDefault(a => string.Equals(a.Id, trimmedId, StringComparison.Ordinal));
+                        if (existing != null && existing.Status == LiveActivityStatus.Running && existing.StartedAt.HasValue)
+                        {
+                            resolvedStartedAt = existing.StartedAt.Value;
+                        }
+                        else if (item.Source == LiveActivitySource.AiAgent)
+                        {
+                            resolvedStartedAt = now;
+                        }
+                    }
+                }
+            }
+
             var sanitized = new LiveActivityItem
             {
-                Id = item.Id.Trim(),
+                Id = trimmedId,
                 Source = item.Source,
                 BuiltinKind = null,
                 Priority = Math.Clamp(item.Priority, 1, 100),
@@ -182,6 +207,7 @@ namespace BoringNotchWin.Services
                 Icon = string.IsNullOrWhiteSpace(item.Icon) ? "bolt" : item.Icon,
                 AccentHex = string.IsNullOrWhiteSpace(item.AccentHex) ? "#38BDF8" : item.AccentHex,
                 Actions = item.Actions.Take(2).ToList(),
+                StartedAt = resolvedStartedAt,
                 UpdatedAt = now,
                 ExpiresAt = clampedExpiry,
                 Dismissible = item.Dismissible

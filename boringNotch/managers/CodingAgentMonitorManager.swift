@@ -21,9 +21,15 @@ final class CodingAgentMonitorManager: ObservableObject {
     @Published private(set) var lastHookMessage: String = ""
     @Published private(set) var activeAgentSummaries: [String] = []
 
+    private struct TrackedAgentTurn {
+        var sessionKey: String
+        var startedAt: Date
+        var lastSeenAt: Date
+    }
+
     private var pollTask: Task<Void, Never>?
     private var isScreenAsleep: Bool = false
-    private var sessionStartById: [String: Date] = [:]
+    private var activeTurnsById: [String: TrackedAgentTurn] = [:]
     private var managedAgentIds: Set<String> = []
     private var cancellables: Set<AnyCancellable> = []
     private var sleepObservers: [NSObjectProtocol] = []
@@ -80,7 +86,7 @@ final class CodingAgentMonitorManager: ObservableObject {
         pollTask?.cancel()
         pollTask = nil
         activeAgentSummaries = []
-        sessionStartById.removeAll()
+        activeTurnsById.removeAll()
         for id in managedAgentIds {
             LiveActivityHub.shared.removeExternal(id: id)
         }
@@ -121,15 +127,36 @@ final class CodingAgentMonitorManager: ObservableObject {
 
         for s in sessions {
             currentIds.insert(s.id)
-            if sessionStartById[s.id] == nil {
-                sessionStartById[s.id] = now
-            }
-            let elapsed = max(0, Int(now.timeIntervalSince(sessionStartById[s.id] ?? now)))
-            let mm = elapsed / 60
-            let ss = elapsed % 60
-            let elapsedStr = String(format: "%02d:%02d", mm, ss)
-
             let isSuccess = s.status == "success"
+            let sessionKey = s.sessionKey ?? s.id
+
+            // Anchor overall task start time from transcript turn start (never reset on sub-commands!)
+            let anchoredStart: Date = {
+                if let ts = s.taskStartedAt, ts > 1_000_000_000 {
+                    let parsed = Date(timeIntervalSince1970: ts)
+                    // Sanity bound: ignore stale timestamps > 24h in the past or in the future
+                    if parsed <= now && now.timeIntervalSince(parsed) < 86_400 {
+                        return parsed
+                    }
+                }
+                if let prev = activeTurnsById[s.id],
+                   prev.sessionKey == sessionKey,
+                   now.timeIntervalSince(prev.lastSeenAt) <= 25 {
+                    return prev.startedAt
+                }
+                return now
+            }()
+
+            if !isSuccess {
+                activeTurnsById[s.id] = TrackedAgentTurn(
+                    sessionKey: sessionKey,
+                    startedAt: anchoredStart,
+                    lastSeenAt: now
+                )
+            }
+
+            let elapsedStr = formatLiveElapsed(since: anchoredStart, at: now)
+
             let title: String
             if isSuccess && !s.summary.isEmpty {
                 title = "\(s.label) 完成 · \(s.summary)"
@@ -159,13 +186,14 @@ final class CodingAgentMonitorManager: ObservableObject {
                 icon: s.agent,
                 accentHex: accentHex,
                 actions: actions,
+                startedAt: isSuccess ? nil : anchoredStart,
                 updatedAt: now,
-                expiresAt: now.addingTimeInterval(isSuccess ? 8 : 30),
+                expiresAt: now.addingTimeInterval(isSuccess ? 8 : 34),
                 dismissible: true
             ))
 
             if isSuccess {
-                sessionStartById.removeValue(forKey: s.id)
+                activeTurnsById.removeValue(forKey: s.id)
             }
         }
 
@@ -173,7 +201,9 @@ final class CodingAgentMonitorManager: ObservableObject {
         let stale = managedAgentIds.subtracting(currentIds)
         for id in stale {
             LiveActivityHub.shared.removeExternal(id: id)
-            sessionStartById.removeValue(forKey: id)
+            if let prev = activeTurnsById[id], now.timeIntervalSince(prev.lastSeenAt) > 25 {
+                activeTurnsById.removeValue(forKey: id)
+            }
         }
         managedAgentIds = currentIds
         activeAgentSummaries = summaries
@@ -187,6 +217,8 @@ private struct ProbedAgentSession: Decodable {
     let status: String
     let action: String
     let summary: String
+    let sessionKey: String?
+    let taskStartedAt: Double?
     let updatedAt: Double
     let appIdentifier: String
 }

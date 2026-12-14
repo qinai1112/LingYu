@@ -1440,8 +1440,13 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         let start = fileSize > UInt64(maxBytes) ? fileSize - UInt64(maxBytes) : 0
         try? fh.seek(toOffset: start)
         let data = fh.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8) else { return [] }
-        return text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let text = String(decoding: data, as: UTF8.self)
+        var lines = text.components(separatedBy: .newlines)
+        // If we sought into the middle of the file, drop the potentially truncated first line
+        if start > 0 && !lines.isEmpty {
+            lines.removeFirst()
+        }
+        return lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     private func mapCodingToolAction(_ rawName: String) -> String {
@@ -1493,6 +1498,16 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         return newest
     }
 
+    private func parseISO8601Date(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let frac = ISO8601DateFormatter()
+        frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = frac.date(from: raw) { return d }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: raw)
+    }
+
     @objc func probeCodingAgentSessions(with reply: @escaping (String?) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             let realHome = self.realUserHomeDirectoryURL()
@@ -1503,11 +1518,36 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             let agRoot = realHome.appendingPathComponent(".gemini/antigravity/brain", isDirectory: true)
             if let agFile = self.findNewestFile(under: agRoot, matchingFileName: "transcript.jsonl", pathExtension: nil, maxDepth: 4) {
                 let age = now.timeIntervalSince(agFile.mtime)
-                if age <= 24 {
-                    let lines = self.readTailLines(at: agFile.url.path)
+                if age <= 34 {
+                    let lines = self.readTailLines(at: agFile.url.path, maxBytes: 131_072)
                     var status = "running"
                     var action = "思考处理中"
                     var summary = ""
+                    var taskStartedAt: Double = 0
+                    var lastToolAction: String? = nil
+
+                    // Walk backwards to anchor the overall turn start (most recent USER_INPUT) and latest tool call
+                    for rawLine in lines.reversed() {
+                        guard let data = rawLine.data(using: .utf8),
+                              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                        else { continue }
+
+                        let t = (obj["type"] as? String) ?? ""
+                        let src = (obj["source"] as? String) ?? ""
+                        if lastToolAction == nil,
+                           let tc = obj["tool_calls"] as? [[String: Any]],
+                           let first = tc.first,
+                           let name = first["name"] as? String {
+                            lastToolAction = self.mapCodingToolAction(name)
+                        }
+                        if t == "USER_INPUT" || src == "USER_EXPLICIT" {
+                            if let ts = self.parseISO8601Date(obj["created_at"] as? String) {
+                                taskStartedAt = ts.timeIntervalSince1970
+                            }
+                            break
+                        }
+                    }
+
                     if let last = lines.last,
                        let data = last.data(using: .utf8),
                        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -1528,13 +1568,19 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                             action = "已完成回复"
                             let cleaned = content.replacingOccurrences(of: "\n", with: " ")
                             summary = String(cleaned.prefix(18))
-                        } else if stepStatus.uppercased() == "RUNNING" || age <= 10 {
+                        } else if stepStatus.uppercased() == "RUNNING" || age <= 28 {
                             status = "running"
-                            action = typeStr.isEmpty ? "处理任务中" : self.mapCodingToolAction(typeStr)
+                            action = lastToolAction ?? (typeStr.isEmpty ? "处理任务中" : self.mapCodingToolAction(typeStr))
                         } else {
                             status = "idle"
                         }
                     }
+
+                    let sessionKey = agFile.url
+                        .deletingLastPathComponent()
+                        .deletingLastPathComponent()
+                        .deletingLastPathComponent()
+                        .lastPathComponent
 
                     if status == "running" || (status == "success" && age <= 12) {
                         detected.append([
@@ -1544,6 +1590,8 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                             "status": status,
                             "action": action,
                             "summary": summary,
+                            "sessionKey": sessionKey,
+                            "taskStartedAt": taskStartedAt,
                             "updatedAt": agFile.mtime.timeIntervalSince1970,
                             "appIdentifier": "Antigravity"
                         ])
@@ -1555,26 +1603,57 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             let codexRoot = realHome.appendingPathComponent(".codex/sessions", isDirectory: true)
             if let cxFile = self.findNewestFile(under: codexRoot, matchingFileName: nil, pathExtension: "jsonl", maxDepth: 5) {
                 let age = now.timeIntervalSince(cxFile.mtime)
-                if age <= 24 {
-                    let lines = self.readTailLines(at: cxFile.url.path)
+                if age <= 34 {
+                    let lines = self.readTailLines(at: cxFile.url.path, maxBytes: 131_072)
                     var status = "running"
                     var action = "执行任务中"
                     var summary = ""
+                    var taskStartedAt: Double = 0
+                    var latestActionHint: String? = nil
+
+                    // Walk backwards to anchor overall Codex task_started timestamp (never reset on intermediate sub-commands!)
+                    for rawLine in lines.reversed() {
+                        guard let data = rawLine.data(using: .utf8),
+                              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                        else { continue }
+                        let payload = obj["payload"] as? [String: Any]
+                        let topType = (obj["type"] as? String ?? "").lowercased()
+                        let pType = ((payload?["type"] as? String) ?? topType).lowercased()
+
+                        if latestActionHint == nil {
+                            if let fnName = payload?["name"] as? String, !fnName.isEmpty {
+                                latestActionHint = self.mapCodingToolAction(fnName)
+                            } else if pType.contains("exec") || pType.contains("shell") || pType.contains("command") || pType.contains("patch") || pType.contains("edit") {
+                                latestActionHint = self.mapCodingToolAction(pType)
+                            }
+                        }
+
+                        if pType == "task_started" || pType == "user_message" || topType == "turn_context" {
+                            if let ts = self.parseISO8601Date(obj["timestamp"] as? String) {
+                                taskStartedAt = ts.timeIntervalSince1970
+                            }
+                            if pType == "task_started" || pType == "user_message" {
+                                break
+                            }
+                        }
+                    }
+
                     if let last = lines.last,
                        let data = last.data(using: .utf8),
                        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                         let payload = obj["payload"] as? [String: Any]
                         let pType = ((payload?["type"] as? String) ?? (obj["type"] as? String) ?? "").lowercased()
-                        let msg = (payload?["message"] as? String) ?? (payload?["last_agent_message"] as? String) ?? ""
+                        let msg = (payload?["last_agent_message"] as? String) ?? (payload?["message"] as? String) ?? ""
 
-                        if pType.contains("complete") || pType.contains("turn_aborted") || pType == "agent_message" {
+                        // Only true task_complete / turn_aborted ends a Codex run (NEVER item_completed or intermediate agent_message!)
+                        if pType == "task_complete" || pType == "turn_complete" || pType == "turn_aborted" {
                             status = "success"
                             action = "任务已完成"
                             let cleaned = msg.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
                             summary = String(cleaned.prefix(18))
-                        } else if age <= 14 {
+                        } else if age <= 28 {
                             status = "running"
-                            action = self.mapCodingToolAction(pType)
+                            action = latestActionHint ?? self.mapCodingToolAction(pType)
                         } else {
                             status = "idle"
                         }
@@ -1588,6 +1667,8 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                             "status": status,
                             "action": action,
                             "summary": summary,
+                            "sessionKey": cxFile.url.lastPathComponent,
+                            "taskStartedAt": taskStartedAt,
                             "updatedAt": cxFile.mtime.timeIntervalSince1970,
                             "appIdentifier": "com.apple.Terminal"
                         ])
