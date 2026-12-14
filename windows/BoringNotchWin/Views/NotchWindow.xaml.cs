@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,6 +30,25 @@ namespace BoringNotchWin.Views
         private readonly GlobalHotkeyService _hotkeys = new();
         private readonly SpringAnimator _spring = new();
         private readonly RectangleGeometry _contentClipGeometry = new();
+        private readonly LinearGradientBrush _ambientGlowBrush;
+        private readonly GradientStop _ambientGlowTopStop;
+        private readonly GradientStop _ambientGlowMidStop;
+        private readonly GradientStop _ambientGlowBottomStop;
+        private readonly SolidColorBrush _ambientBorderBrush = new(Color.FromArgb(22, 255, 255, 255));
+        private double _ambientR = 92;
+        private double _ambientG = 184;
+        private double _ambientB = 245;
+        private double _ambientOpacity;
+        private static readonly SpringSpec AmbientGlowSpec = new(0.45, 1.0);
+
+        // Phase 2 zero-idle-overhead closed lyrics marquee state
+        private readonly Stopwatch _marqueeClock = new();
+        private bool _marqueeRenderingAttached;
+        private string _marqueeActiveKey = "";
+        private double _marqueeStartPad = 12.0;
+        private double _marqueeOverflow;
+        private double _marqueeDurationSec = 2.0;
+        private const double MarqueeHoldSec = 0.60;
         private readonly DispatcherTimer _hoverOpenTimer;
         private readonly DispatcherTimer _hoverCloseTimer;
         private readonly DispatcherTimer _fullscreenTimer;
@@ -69,6 +90,16 @@ namespace BoringNotchWin.Views
         public NotchWindow()
         {
             InitializeComponent();
+
+            _ambientGlowTopStop = new GradientStop(Color.FromArgb(0, 92, 184, 245), 0.0);
+            _ambientGlowMidStop = new GradientStop(Color.FromArgb(32, 92, 184, 245), 0.52);
+            _ambientGlowBottomStop = new GradientStop(Color.FromArgb(62, 92, 184, 245), 1.0);
+            _ambientGlowBrush = new LinearGradientBrush(
+                new GradientStopCollection { _ambientGlowTopStop, _ambientGlowMidStop, _ambientGlowBottomStop },
+                new Point(0.5, 0),
+                new Point(0.5, 1));
+            AlbumAmbientGlowOverlay.Background = _ambientGlowBrush;
+            IslandShell.BorderBrush = _ambientBorderBrush;
 
             // Child view hooks
             ShelfView.SwitchToTransferRequested += () => SelectTab(NotchTab.Transfer);
@@ -331,6 +362,7 @@ namespace BoringNotchWin.Views
             _closedTimerTick.Stop();
             _liveElapsedTick.Stop();
             _aiAlertTimer.Stop();
+            StopLyricsMarquee();
             _spring.Dispose();
 
             if (_ddcBridgeChangedHandler != null)
@@ -504,6 +536,7 @@ namespace BoringNotchWin.Views
             ApplyCollapsedAppearance();
             HomeView.ApplySettings();
             UpdateClosedBanner();
+            UpdateAlbumAmbientGlow();
 
             if (_currentTab == NotchTab.MediaDeck)
             {
@@ -862,6 +895,7 @@ namespace BoringNotchWin.Views
             {
                 _closedTimerTick.Stop();
                 _liveElapsedTick.Stop();
+                StopLyricsMarquee();
                 HideSideBubbleImmediate();
 
                 ExpandedHost.Visibility = Visibility.Visible;
@@ -905,6 +939,177 @@ namespace BoringNotchWin.Views
                     posEpsilon: 0.003, velEpsilon: 0.02);
             }
             UpdateIslandShadow();
+            UpdateAlbumAmbientGlow();
+        }
+
+        // MARK: - Phase 2: Album Ambient Glow (450ms smooth color transition + zero idle overhead)
+
+        private void ApplyAmbientGlowBrushes()
+        {
+            byte r = (byte)Math.Clamp(Math.Round(_ambientR), 0, 255);
+            byte g = (byte)Math.Clamp(Math.Round(_ambientG), 0, 255);
+            byte b = (byte)Math.Clamp(Math.Round(_ambientB), 0, 255);
+            double op = Math.Clamp(_ambientOpacity, 0.0, 1.0);
+
+            AlbumAmbientGlowOverlay.Opacity = op;
+            double washScale = _isExpanded ? 0.72 : 1.0;
+            _ambientGlowTopStop.Color = Color.FromArgb(0, r, g, b);
+            _ambientGlowMidStop.Color = Color.FromArgb((byte)Math.Round(34 * washScale), r, g, b);
+            _ambientGlowBottomStop.Color = Color.FromArgb((byte)Math.Round(66 * washScale), r, g, b);
+
+            // Blend default #16FFFFFF rim smoothly with album accent rim
+            byte br = (byte)Math.Clamp(Math.Round(255 * (1 - op) + r * op), 0, 255);
+            byte bg = (byte)Math.Clamp(Math.Round(255 * (1 - op) + g * op), 0, 255);
+            byte bb = (byte)Math.Clamp(Math.Round(255 * (1 - op) + b * op), 0, 255);
+            byte ba = (byte)Math.Clamp(Math.Round(22 + 98 * op), 22, 130);
+            _ambientBorderBrush.Color = Color.FromArgb(ba, br, bg, bb);
+        }
+
+        private void UpdateAlbumAmbientGlow()
+        {
+            var s = SettingsService.Shared.Current;
+            var track = MusicService.Shared.CurrentTrack;
+            bool shouldShow = s.EnableAlbumAmbientGlow
+                && track.HasTrack
+                && track.IsPlaying
+                && (_isExpanded || _currentLiveSlots.Primary?.BuiltinKind == LiveActivityBuiltinKind.Music);
+
+            var targetColor = track.AccentColor;
+            double targetOpacity = shouldShow ? 1.0 : 0.0;
+
+            _spring.AnimateTo("glow.r", _ambientR, targetColor.R, AmbientGlowSpec,
+                v => { _ambientR = v; ApplyAmbientGlowBrushes(); }, posEpsilon: 0.4, velEpsilon: 1.5);
+            _spring.AnimateTo("glow.g", _ambientG, targetColor.G, AmbientGlowSpec,
+                v => { _ambientG = v; ApplyAmbientGlowBrushes(); }, posEpsilon: 0.4, velEpsilon: 1.5);
+            _spring.AnimateTo("glow.b", _ambientB, targetColor.B, AmbientGlowSpec,
+                v => { _ambientB = v; ApplyAmbientGlowBrushes(); }, posEpsilon: 0.4, velEpsilon: 1.5);
+            _spring.AnimateTo("glow.opacity", _ambientOpacity, targetOpacity, AmbientGlowSpec,
+                v => { _ambientOpacity = v; ApplyAmbientGlowBrushes(); }, posEpsilon: 0.004, velEpsilon: 0.02);
+        }
+
+        // MARK: - Phase 2: Smooth Fade-Edge Marquee for Overflowing Closed Lyrics
+
+        private void StopLyricsMarquee(bool clearKey = true)
+        {
+            if (_marqueeRenderingAttached)
+            {
+                _marqueeRenderingAttached = false;
+                CompositionTarget.Rendering -= OnLyricsMarqueeRendering;
+            }
+            _marqueeClock.Stop();
+            ClosedLyricsMarqueeTranslate.X = 0;
+            if (clearKey) _marqueeActiveKey = "";
+        }
+
+        private void OnLyricsMarqueeRendering(object? sender, EventArgs e)
+        {
+            if (_isExpanded || ClosedLyricsMarqueeHost.Visibility != Visibility.Visible)
+            {
+                StopLyricsMarquee(clearKey: false);
+                return;
+            }
+
+            double elapsed = _marqueeClock.Elapsed.TotalSeconds;
+            if (elapsed <= MarqueeHoldSec)
+            {
+                ClosedLyricsMarqueeTranslate.X = _marqueeStartPad;
+                return;
+            }
+
+            double t = (elapsed - MarqueeHoldSec) / Math.Max(0.1, _marqueeDurationSec);
+            if (t >= 1.0)
+            {
+                ClosedLyricsMarqueeTranslate.X = _marqueeStartPad - _marqueeOverflow;
+                // Reached end of line: rest calmly and detach Rendering for 0% idle overhead
+                _marqueeRenderingAttached = false;
+                CompositionTarget.Rendering -= OnLyricsMarqueeRendering;
+                _marqueeClock.Stop();
+                return;
+            }
+
+            ClosedLyricsMarqueeTranslate.X = _marqueeStartPad - (_marqueeOverflow * t);
+        }
+
+        private double MeasureBannerTextWidth(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                var typeface = new Typeface(
+                    ClosedBannerText.FontFamily,
+                    ClosedBannerText.FontStyle,
+                    ClosedBannerText.FontWeight,
+                    ClosedBannerText.FontStretch);
+                var ft = new FormattedText(
+                    text,
+                    CultureInfo.CurrentUICulture,
+                    FlowDirection.LeftToRight,
+                    typeface,
+                    ClosedBannerText.FontSize,
+                    Brushes.White,
+                    dpi.PixelsPerDip);
+                return Math.Ceiling(ft.WidthIncludingTrailingWhitespace);
+            }
+            catch
+            {
+                return text.Length * 11.0;
+            }
+        }
+
+        private bool UpdateClosedLyricsDisplay(string text, bool enableMarquee, double lineDurationSec, bool timerCoexist)
+        {
+            if (!enableMarquee || string.IsNullOrWhiteSpace(text))
+            {
+                StopLyricsMarquee();
+                ClosedLyricsMarqueeHost.Visibility = Visibility.Collapsed;
+                ClosedBannerText.Visibility = Visibility.Visible;
+                ClosedBannerText.Text = text;
+                return false;
+            }
+
+            double pillWidth = ComputeCollapsedPillWidth();
+            if (ShouldShowSideBubble()) pillWidth = Math.Min(pillWidth, 600);
+            double rightAllowance = timerCoexist ? 94.0 : 24.0;
+            double containerWidth = Math.Max(100.0, pillWidth - 22.0 - 27.0 - rightAllowance);
+            double textWidth = MeasureBannerTextWidth(text);
+
+            if (textWidth <= containerWidth - 6.0)
+            {
+                StopLyricsMarquee();
+                ClosedLyricsMarqueeHost.Visibility = Visibility.Collapsed;
+                ClosedBannerText.Visibility = Visibility.Visible;
+                ClosedBannerText.Text = text;
+                return false;
+            }
+
+            ClosedBannerText.Visibility = Visibility.Collapsed;
+            ClosedLyricsMarqueeHost.Visibility = Visibility.Visible;
+            ClosedLyricsMarqueeText.Text = text;
+
+            const double pad = 12.0;
+            double overflow = Math.Max(2.0, textWidth - Math.Max(20.0, containerWidth - pad * 2.0));
+            string key = $"{text}|{(int)Math.Round(containerWidth)}";
+            if (string.Equals(_marqueeActiveKey, key, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            _marqueeActiveKey = key;
+            _marqueeStartPad = pad;
+            _marqueeOverflow = overflow;
+            double available = Math.Max(1.2, lineDurationSec - 1.1);
+            double speed = Math.Clamp(overflow / available, 28.0, 55.0);
+            _marqueeDurationSec = Math.Max(0.9, overflow / speed);
+
+            ClosedLyricsMarqueeTranslate.X = pad;
+            _marqueeClock.Restart();
+            if (!_marqueeRenderingAttached)
+            {
+                _marqueeRenderingAttached = true;
+                CompositionTarget.Rendering += OnLyricsMarqueeRendering;
+            }
+            return true;
         }
 
         private void UpdateIslandShadow()
@@ -1745,6 +1950,16 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private void ClearLyricsMarqueeIfUnused(bool keepMarquee)
+        {
+            if (keepMarquee) return;
+            if (_marqueeRenderingAttached || ClosedLyricsMarqueeHost.Visibility == Visibility.Visible || !string.IsNullOrEmpty(_marqueeActiveKey))
+            {
+                StopLyricsMarquee();
+                ClosedLyricsMarqueeHost.Visibility = Visibility.Collapsed;
+            }
+        }
+
         private void UpdateClosedBanner()
         {
             double pillH = GetCollapsedPillHeight();
@@ -1752,6 +1967,7 @@ namespace BoringNotchWin.Views
             var nowUtc = DateTimeOffset.UtcNow;
             HideClosedTimerElements();
             ClosedBannerText.Foreground = Brushes.White;
+            bool keepingLyricsMarquee = false;
 
             // Resolve unified LiveActivityHub slots (preserving Music + Timer embedded coexistence)
             _currentLiveSlots = LiveActivityHub.Shared.ResolveSlots(
@@ -1761,6 +1977,7 @@ namespace BoringNotchWin.Views
             // Ephemeral high-priority toasts & IME flash stay immediately visible without altering activity queue
             if (!string.IsNullOrEmpty(_activeToastMessage))
             {
+                ClearLyricsMarqueeIfUnused(false);
                 ClosedArtHost.Visibility = Visibility.Collapsed;
                 ClosedStatusDot.Visibility = Visibility.Visible;
                 ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94));
@@ -1772,6 +1989,7 @@ namespace BoringNotchWin.Views
 
             if (_activeImeBadge.HasValue)
             {
+                ClearLyricsMarqueeIfUnused(false);
                 bool isZh = _activeImeBadge.Value == InputTargetLanguage.Chinese;
                 ClosedArtHost.Visibility = Visibility.Collapsed;
                 ClosedStatusDot.Visibility = Visibility.Visible;
@@ -1897,20 +2115,28 @@ namespace BoringNotchWin.Views
                                 }
 
                                 string bannerText;
-                                if (s.EnableLyrics && s.ShowClosedLyrics)
+                                bool showingLyricsLine = s.EnableLyrics && s.ShowClosedLyrics;
+                                double lineDur = 4.5;
+                                if (showingLyricsLine)
                                 {
                                     string line = LyricsService.Shared.GetActiveLine(track.PositionSeconds);
                                     bannerText = string.IsNullOrWhiteSpace(line) ? track.Title : line;
+                                    lineDur = LyricsService.Shared.GetActiveLineDurationSeconds(track.PositionSeconds);
                                 }
                                 else
                                 {
                                     bannerText = string.IsNullOrWhiteSpace(track.Artist) ? track.Title : $"{track.Title} · {track.Artist}";
                                 }
 
-                                ClosedBannerText.Text = bannerText;
+                                bool timerCoexist = timer.HasActiveTimer && !timer.IsCountdownCompleted;
+                                keepingLyricsMarquee = UpdateClosedLyricsDisplay(
+                                    bannerText,
+                                    enableMarquee: showingLyricsLine && s.EnableLyricsMarquee && track.IsPlaying,
+                                    lineDurationSec: lineDur,
+                                    timerCoexist: timerCoexist);
 
                                 // Preserve Music + Timer embedded coexistence chip on the right side
-                                if (timer.HasActiveTimer && !timer.IsCountdownCompleted)
+                                if (timerCoexist)
                                 {
                                     var mode = timer.GetPrimaryClosedMode(nowUtc);
                                     ClosedRightBadge.Visibility = Visibility.Collapsed;
@@ -1945,13 +2171,17 @@ namespace BoringNotchWin.Views
                     }
                 }
 
+                ClearLyricsMarqueeIfUnused(keepingLyricsMarquee);
                 UpdateSideBubbleVisuals(nowUtc, accent);
                 if (!_isExpanded) ApplyCollapsedAppearance();
                 UpdateClosedTimerLoop();
+                UpdateAlbumAmbientGlow();
                 return;
             }
 
+            ClearLyricsMarqueeIfUnused(false);
             HideSideBubbleImmediate();
+            UpdateAlbumAmbientGlow();
 
             var idleAiItems = AiQuotaService.Shared.GetIdleMiniRingSnapshots();
             if (idleAiItems.Count > 0)

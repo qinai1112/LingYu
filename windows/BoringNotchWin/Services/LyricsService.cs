@@ -230,6 +230,22 @@ namespace BoringNotchWin.Services
 
         public string GetActiveLine(double positionSeconds) => GetLyricState(positionSeconds).Current;
 
+        public double GetActiveLineDurationSeconds(double positionSeconds)
+        {
+            var lines = _currentLines;
+            if (lines.Count == 0) return 4.5;
+            double adjusted = positionSeconds + SettingsService.Shared.Current.LyricsOffsetSeconds;
+            int idx = -1;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (lines[i].TimeSeconds <= adjusted + 0.15) idx = i;
+                else break;
+            }
+            if (idx < 0) return Math.Clamp(lines[0].TimeSeconds - adjusted, 2.2, 8.0);
+            if (idx + 1 < lines.Count) return Math.Clamp(lines[idx + 1].TimeSeconds - lines[idx].TimeSeconds, 2.0, 10.0);
+            return 4.5;
+        }
+
         public List<LyricLine> CurrentLines => _currentLines;
 
         private async Task FetchAsync(

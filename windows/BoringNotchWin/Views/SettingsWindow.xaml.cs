@@ -204,6 +204,8 @@ namespace BoringNotchWin.Views
                 // Media & Lyrics
                 EnableLyricsToggle.IsChecked = s.EnableLyrics;
                 ShowClosedLyricsToggle.IsChecked = s.ShowClosedLyrics;
+                EnableAlbumAmbientGlowToggle.IsChecked = s.EnableAlbumAmbientGlow;
+                EnableLyricsMarqueeToggle.IsChecked = s.EnableLyricsMarquee;
                 SelectComboByTag(ClosedLyricsWidthCombo, s.ClosedLyricsWidth.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
                 UpdateLyricsOffsetText();
 
@@ -446,6 +448,8 @@ namespace BoringNotchWin.Views
             // Media
             s.EnableLyrics = EnableLyricsToggle.IsChecked == true;
             s.ShowClosedLyrics = ShowClosedLyricsToggle.IsChecked == true;
+            s.EnableAlbumAmbientGlow = EnableAlbumAmbientGlowToggle.IsChecked == true;
+            s.EnableLyricsMarquee = EnableLyricsMarqueeToggle.IsChecked == true;
             s.ClosedLyricsWidth = ReadIntTag(ClosedLyricsWidthCombo, 360);
 
             // Calendar

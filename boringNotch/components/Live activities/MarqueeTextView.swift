@@ -91,3 +91,89 @@ struct MarqueeText: View {
         
     }
 }
+
+/// Phase 2 smooth closed-notch lyrics marquee with horizontal fade-edge mask.
+/// - Short lines stay centered with zero animation/mask overhead.
+/// - Long lines hold 0.6s at start, then sweep smoothly at adaptive speed (28-55 pt/s) to the end and rest.
+/// - Instantly falls back to standard single-line ellipsis when `marqueeEnabled` is false.
+struct ClosedLyricsMarqueeView: View {
+    let text: String
+    let fontSize: CGFloat
+    let fontWeight: Font.Weight
+    let textColor: Color
+    let containerWidth: CGFloat
+    let lineDuration: Double
+    let marqueeEnabled: Bool
+
+    @State private var scrollOffset: CGFloat = 0
+
+    private var nsFontWeight: NSFont.Weight {
+        switch fontWeight {
+        case .bold: return .bold
+        case .semibold: return .semibold
+        case .medium: return .medium
+        default: return .regular
+        }
+    }
+
+    private var measuredWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: fontSize, weight: nsFontWeight)
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    private var shouldScroll: Bool {
+        marqueeEnabled && containerWidth > 40 && measuredWidth > (containerWidth - 8)
+    }
+
+    var body: some View {
+        let fadePad: CGFloat = 12
+        let overflow = max(0, measuredWidth - max(20, containerWidth - fadePad * 2))
+
+        Group {
+            if shouldScroll && overflow > 2 {
+                ZStack(alignment: .leading) {
+                    Text(text)
+                        .font(.system(size: fontSize, weight: fontWeight))
+                        .foregroundStyle(textColor)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .offset(x: fadePad - scrollOffset)
+                }
+                .frame(width: containerWidth, alignment: .leading)
+                .clipped()
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .black, location: min(0.16, fadePad / max(1, containerWidth))),
+                            .init(color: .black, location: max(0.84, 1.0 - fadePad / max(1, containerWidth))),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .task(id: "\(text)|\(Int(containerWidth))|\(marqueeEnabled)") {
+                    scrollOffset = 0
+                    try? await Task.sleep(for: .milliseconds(600))
+                    guard !Task.isCancelled else { return }
+
+                    let available = max(1.2, lineDuration - 1.1)
+                    let speed = min(55.0, max(28.0, Double(overflow) / available))
+                    let duration = max(0.9, Double(overflow) / speed)
+                    withAnimation(.linear(duration: duration)) {
+                        scrollOffset = overflow
+                    }
+                }
+            } else {
+                Text(text)
+                    .font(.system(size: fontSize, weight: fontWeight))
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+                    .truncationMode(.tail)
+                    .frame(width: containerWidth, alignment: .center)
+            }
+        }
+    }
+}

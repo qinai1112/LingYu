@@ -296,6 +296,8 @@ extension Defaults.Keys {
     static let enableLyrics = Key<Bool>("enableLyrics", default: true)
     static let showClosedNotchLyrics = Key<Bool>("showClosedNotchLyrics", default: true)
     static let closedNotchLyricsWidth = Key<CGFloat>("closedNotchLyricsWidth", default: 340)
+    static let enableAlbumAmbientGlow = Key<Bool>("enableAlbumAmbientGlow", default: true)
+    static let enableLyricsMarquee = Key<Bool>("enableLyricsMarquee", default: true)
     static let lyricsTimeOffset = Key<Double>("lyricsTimeOffset", default: 0.0)
     static let musicControlSlots = Key<[MusicControlButton]>(
         "musicControlSlots",

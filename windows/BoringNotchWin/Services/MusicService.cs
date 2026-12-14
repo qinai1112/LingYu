@@ -483,48 +483,122 @@ namespace BoringNotchWin.Services
 
         private static Color ExtractAccentColor(ImageSource img)
         {
+            var fallback = Color.FromRgb(92, 184, 245);
             try
             {
-                if (img is not BitmapSource bmp) return Color.FromRgb(56, 189, 248);
-                var converted = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
-                int w = converted.PixelWidth;
-                int h = converted.PixelHeight;
-                if (w <= 0 || h <= 0) return Color.FromRgb(56, 189, 248);
+                if (img is not BitmapSource bmp) return fallback;
+                int w = bmp.PixelWidth;
+                int h = bmp.PixelHeight;
+                if (w <= 0 || h <= 0) return fallback;
 
-                int stride = w * 4;
-                byte[] pixels = new byte[stride * h];
-                converted.CopyPixels(pixels, stride, 0);
-
-                long rSum = 0, gSum = 0, bSum = 0, count = 0;
-                int stepX = Math.Max(1, w / 16);
-                int stepY = Math.Max(1, h / 16);
-                for (int y = 0; y < h; y += stepY)
+                // Downsample to 16x16 on the worker thread for minimal memory/CPU cost
+                BitmapSource sampled = bmp;
+                if (w > 24 || h > 24)
                 {
-                    for (int x = 0; x < w; x += stepX)
+                    var scaled = new TransformedBitmap(bmp, new ScaleTransform(16.0 / w, 16.0 / h));
+                    sampled = new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0);
+                }
+                else
+                {
+                    sampled = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
+                }
+
+                int sw = sampled.PixelWidth;
+                int sh = sampled.PixelHeight;
+                if (sw <= 0 || sh <= 0) return fallback;
+
+                int stride = sw * 4;
+                byte[] pixels = new byte[stride * sh];
+                sampled.CopyPixels(pixels, stride, 0);
+
+                const int binCount = 24;
+                double[] binWeight = new double[binCount];
+                double[] binCos = new double[binCount];
+                double[] binSin = new double[binCount];
+                double[] binSat = new double[binCount];
+                double[] binVal = new double[binCount];
+
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    double a = pixels[i + 3] / 255.0;
+                    if (a < 0.25) continue;
+                    double b = pixels[i] / 255.0;
+                    double g = pixels[i + 1] / 255.0;
+                    double r = pixels[i + 2] / 255.0;
+
+                    double maxC = Math.Max(r, Math.Max(g, b));
+                    double minC = Math.Min(r, Math.Min(g, b));
+                    double delta = maxC - minC;
+                    double v = maxC;
+                    double s = maxC > 0.001 ? (delta / maxC) : 0.0;
+
+                    // Filter dark, muddy-gray, and blinding near-white pixels
+                    if (v < 0.18 || s < 0.16 || (v > 0.94 && s < 0.22)) continue;
+
+                    double hue = 0;
+                    if (delta > 0.0001)
                     {
-                        int idx = y * stride + x * 4;
-                        byte b = pixels[idx];
-                        byte g = pixels[idx + 1];
-                        byte r = pixels[idx + 2];
-                        int max = Math.Max(r, Math.Max(g, b));
-                        if (max < 35) continue;
-                        rSum += r;
-                        gSum += g;
-                        bSum += b;
-                        count++;
+                        if (maxC == r) hue = ((g - b) / delta) % 6.0;
+                        else if (maxC == g) hue = ((b - r) / delta) + 2.0;
+                        else hue = ((r - g) / delta) + 4.0;
+                        hue /= 6.0;
+                        if (hue < 0) hue += 1.0;
+                    }
+
+                    double weight = s * s * (0.4 + 0.6 * v);
+                    int idx = Math.Min(binCount - 1, (int)(hue * binCount));
+                    double angle = hue * Math.PI * 2.0;
+                    binWeight[idx] += weight;
+                    binCos[idx] += Math.Cos(angle) * weight;
+                    binSin[idx] += Math.Sin(angle) * weight;
+                    binSat[idx] += s * weight;
+                    binVal[idx] += v * weight;
+                }
+
+                int bestIdx = -1;
+                double bestW = 0;
+                for (int i = 0; i < binCount; i++)
+                {
+                    if (binWeight[i] > bestW)
+                    {
+                        bestW = binWeight[i];
+                        bestIdx = i;
                     }
                 }
-                if (count == 0) return Color.FromRgb(56, 189, 248);
+                if (bestIdx < 0 || bestW <= 0.01) return fallback;
 
-                byte avgR = (byte)Math.Clamp(rSum / count + 28, 70, 245);
-                byte avgG = (byte)Math.Clamp(gSum / count + 28, 70, 245);
-                byte avgB = (byte)Math.Clamp(bSum / count + 28, 70, 245);
-                return Color.FromRgb(avgR, avgG, avgB);
+                double avgAngle = Math.Atan2(binSin[bestIdx], binCos[bestIdx]);
+                if (avgAngle < 0) avgAngle += Math.PI * 2.0;
+                double finalH = avgAngle / (Math.PI * 2.0);
+                double finalS = Math.Clamp(binSat[bestIdx] / bestW, 0.48, 0.88);
+                double finalV = Math.Clamp(binVal[bestIdx] / bestW, 0.62, 0.92);
+                return HsvToColor(finalH, finalS, finalV);
             }
             catch
             {
-                return Color.FromRgb(56, 189, 248);
+                return fallback;
             }
+        }
+
+        private static Color HsvToColor(double h, double s, double v)
+        {
+            double c = v * s;
+            double hPrime = (h * 6.0) % 6.0;
+            double x = c * (1.0 - Math.Abs((hPrime % 2.0) - 1.0));
+            double m = v - c;
+            (double r1, double g1, double b1) = hPrime switch
+            {
+                < 1 => (c, x, 0.0),
+                < 2 => (x, c, 0.0),
+                < 3 => (0.0, c, x),
+                < 4 => (0.0, x, c),
+                < 5 => (x, 0.0, c),
+                _ => (c, 0.0, x)
+            };
+            return Color.FromRgb(
+                (byte)Math.Clamp(Math.Round((r1 + m) * 255.0), 0, 255),
+                (byte)Math.Clamp(Math.Round((g1 + m) * 255.0), 0, 255),
+                (byte)Math.Clamp(Math.Round((b1 + m) * 255.0), 0, 255));
         }
 
         private static bool IsGenericPlayerWindowTitle(string title)

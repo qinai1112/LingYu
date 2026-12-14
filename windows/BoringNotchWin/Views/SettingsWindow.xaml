@@ -379,6 +379,15 @@
                         <StackPanel>
                             <Grid>
                                 <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="专辑封面动态环境流光" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="播放时按专辑封面主色调在胶囊内缘呈现柔和流光，切歌平滑过渡、暂停自动淡出" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="EnableAlbumAmbientGlowToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
                                     <TextBlock Text="开启实时同步歌词" Style="{StaticResource RowTitle}"/>
                                     <TextBlock Text="中文歌词自动转简体，日文 / 韩文 / 英文原样保留，不强行翻译" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
@@ -392,6 +401,15 @@
                                     <TextBlock Text="播放歌曲时收起态自动拉宽，单行滚动显示当前句歌词" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <CheckBox x:Name="ShowClosedLyricsToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="收起态长歌词平滑跑马灯" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="歌词超宽时柔边渐隐并自动平滑左移滚动，关闭后恢复单行省略显示" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="EnableLyricsMarqueeToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
                                           Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
                             </Grid>
                             <Border Style="{StaticResource RowDivider}"/>

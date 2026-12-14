@@ -37,6 +37,7 @@ class MusicManager: ObservableObject {
     @Published var isPlayerIdle: Bool = true
     @Published var animations: BoringAnimations = .init()
     @Published var avgColor: NSColor = .white
+    @Published var ambientGlowColor: NSColor = NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 1.0)
     @Published var bundleIdentifier: String? = nil
     @Published var songDuration: TimeInterval = 0
     @Published var elapsedTime: TimeInterval = 0
@@ -881,6 +882,31 @@ class MusicManager: ObservableObject {
         return (current: syncedLyrics[idx].text, next: nextLine)
     }
 
+    func lyricLineDuration(at elapsed: Double) -> Double {
+        guard !syncedLyrics.isEmpty else { return 4.5 }
+        let adjusted = elapsed + Defaults[.lyricsTimeOffset]
+        if adjusted < syncedLyrics[0].time {
+            return max(2.2, min(8.0, syncedLyrics[0].time - adjusted))
+        }
+        var low = 0
+        var high = syncedLyrics.count - 1
+        var idx = 0
+        while low <= high {
+            let mid = (low + high) / 2
+            if syncedLyrics[mid].time <= adjusted {
+                idx = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        if idx + 1 < syncedLyrics.count {
+            let span = syncedLyrics[idx + 1].time - syncedLyrics[idx].time
+            return max(2.0, min(10.0, span))
+        }
+        return 4.5
+    }
+
     func lyricLine(at elapsed: Double) -> String {
         let state = lyricState(at: elapsed)
         if !state.current.isEmpty {
@@ -943,6 +969,9 @@ class MusicManager: ObservableObject {
             if Defaults[.coloredSpectrogram] {
                 self.calculateAverageColor()
             }
+            if Defaults[.enableAlbumAmbientGlow] {
+                self.extractAmbientGlowColor(from: newAlbumArt)
+            }
         }
     }
 
@@ -963,6 +992,109 @@ class MusicManager: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Background 16x16 downsampled HSV saturation-weighted dominant color extraction
+    /// (filters dark/muddy-gray/blinding-white so dark-mode capsule glow always looks refined).
+    func extractAmbientGlowColor(from image: NSImage? = nil) {
+        let targetImage = image ?? albumArt
+        var proposedRect = CGRect(origin: .zero, size: targetImage.size)
+        guard let cgImage = targetImage.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil) else {
+            return
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let color = Self.computePurifiedDominantColor(cgImage: cgImage)
+            DispatchQueue.main.async {
+                withAnimation(.easeInOut(duration: 0.45)) {
+                    self?.ambientGlowColor = color
+                }
+            }
+        }
+    }
+
+    private static func computePurifiedDominantColor(cgImage: CGImage) -> NSColor {
+        let fallback = NSColor(srgbRed: 0.36, green: 0.72, blue: 0.96, alpha: 1.0)
+        let dim = 16
+        let bytesPerRow = dim * 4
+        var buffer = [UInt8](repeating: 0, count: dim * bytesPerRow)
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: &buffer,
+                width: dim,
+                height: dim,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else {
+            return fallback
+        }
+
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dim, height: dim))
+
+        let binCount = 24
+        var binWeight = [Double](repeating: 0, count: binCount)
+        var binCos = [Double](repeating: 0, count: binCount)
+        var binSin = [Double](repeating: 0, count: binCount)
+        var binSat = [Double](repeating: 0, count: binCount)
+        var binVal = [Double](repeating: 0, count: binCount)
+
+        for i in stride(from: 0, to: buffer.count, by: 4) {
+            let a = Double(buffer[i + 3]) / 255.0
+            if a < 0.25 { continue }
+            let r = min(1.0, Double(buffer[i]) / 255.0 / a)
+            let g = min(1.0, Double(buffer[i + 1]) / 255.0 / a)
+            let b = min(1.0, Double(buffer[i + 2]) / 255.0 / a)
+
+            let maxC = max(r, max(g, b))
+            let minC = min(r, min(g, b))
+            let delta = maxC - minC
+            let v = maxC
+            let s = maxC > 0.001 ? (delta / maxC) : 0.0
+
+            // Reject too-dark, muddy-gray, or blinding near-white pixels
+            if v < 0.18 || s < 0.16 || (v > 0.94 && s < 0.22) { continue }
+
+            var h: Double = 0
+            if delta > 0.0001 {
+                if maxC == r {
+                    h = ((g - b) / delta).truncatingRemainder(dividingBy: 6.0)
+                } else if maxC == g {
+                    h = ((b - r) / delta) + 2.0
+                } else {
+                    h = ((r - g) / delta) + 4.0
+                }
+                h /= 6.0
+                if h < 0 { h += 1.0 }
+            }
+
+            let weight = s * s * (0.4 + 0.6 * v)
+            let idx = min(binCount - 1, Int(h * Double(binCount)))
+            let angle = h * Double.pi * 2.0
+            binWeight[idx] += weight
+            binCos[idx] += cos(angle) * weight
+            binSin[idx] += sin(angle) * weight
+            binSat[idx] += s * weight
+            binVal[idx] += v * weight
+        }
+
+        var bestIdx = -1
+        var bestW = 0.0
+        for i in 0..<binCount where binWeight[i] > bestW {
+            bestW = binWeight[i]
+            bestIdx = i
+        }
+        guard bestIdx >= 0, bestW > 0.01 else { return fallback }
+
+        var avgAngle = atan2(binSin[bestIdx], binCos[bestIdx])
+        if avgAngle < 0 { avgAngle += Double.pi * 2.0 }
+        let finalH = avgAngle / (Double.pi * 2.0)
+        let finalS = min(0.88, max(0.48, binSat[bestIdx] / bestW))
+        let finalV = min(0.92, max(0.62, binVal[bestIdx] / bestW))
+        return NSColor(calibratedHue: finalH, saturation: finalS, brightness: finalV, alpha: 1.0)
     }
 
     private func updateSneakPeek() {

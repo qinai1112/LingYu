@@ -159,6 +159,8 @@ namespace BoringNotchWin.Models
         // Media & Lyrics (1:1 macOS Media)
         public bool EnableLyrics { get; set; } = true;
         public bool ShowClosedLyrics { get; set; } = true;
+        public bool EnableAlbumAmbientGlow { get; set; } = true;
+        public bool EnableLyricsMarquee { get; set; } = true;
         public int ClosedLyricsWidth { get; set; } = 360; // 280 compact, 360 standard, 440 wide
         public double LyricsOffsetSeconds { get; set; } = 0.0;
 

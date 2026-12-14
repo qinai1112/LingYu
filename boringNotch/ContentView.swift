@@ -54,6 +54,8 @@ struct ContentView: View {
     @Default(.showClosedNotchLyrics) var showClosedNotchLyrics
     @Default(.closedNotchLyricsWidth) var closedNotchLyricsWidth
     @Default(.lyricsTimeOffset) var lyricsTimeOffset
+    @Default(.enableAlbumAmbientGlow) var enableAlbumAmbientGlow
+    @Default(.enableLyricsMarquee) var enableLyricsMarquee
 
     // Unified Phase 1 interactive spring parameters: snappy micro-bounce on open, crisp zero-overshoot on close
     private let openSpring = Animation.spring(response: 0.34, dampingFraction: 0.80, blendDuration: 0)
@@ -307,6 +309,58 @@ struct ContentView: View {
         return isSideBubbleVisible ? min(372, max(220, base - 56)) : base
     }
 
+    private var shouldShowAlbumAmbientGlow: Bool {
+        enableAlbumAmbientGlow
+            && musicManager.isPlaying
+            && !vm.hideOnClosed
+            && (vm.notchState == .open || resolvedLiveSlots.primary?.builtinKind == .music)
+    }
+
+    @ViewBuilder
+    private var albumAmbientGlowOverlay: some View {
+        let glowColor = Color(nsColor: musicManager.ambientGlowColor)
+        let isOpen = vm.notchState == .open
+        ZStack {
+            // Subtle inner ambient wash strictly clipped inside the island capsule
+            LinearGradient(
+                colors: [
+                    glowColor.opacity(0.0),
+                    glowColor.opacity(isOpen ? 0.08 : 0.14),
+                    glowColor.opacity(isOpen ? 0.16 : 0.24)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            RadialGradient(
+                colors: [
+                    glowColor.opacity(isOpen ? 0.14 : 0.22),
+                    glowColor.opacity(0.0)
+                ],
+                center: .leading,
+                startRadius: 2,
+                endRadius: isOpen ? 220 : 120
+            )
+            // Hairline inner rim stroke along bottom & sides
+            currentNotchShape
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            glowColor.opacity(0.06),
+                            glowColor.opacity(isOpen ? 0.34 : 0.44),
+                            glowColor.opacity(isOpen ? 0.46 : 0.56)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1.0
+                )
+        }
+        .opacity(shouldShowAlbumAmbientGlow ? 1.0 : 0.0)
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.45), value: shouldShowAlbumAmbientGlow)
+        .animation(.easeInOut(duration: 0.45), value: musicManager.ambientGlowColor)
+    }
+
     private var shouldShowClosedNotchLyrics: Bool {
         !hasHardwareNotch
         && vm.notchState == .closed
@@ -420,6 +474,9 @@ struct ContentView: View {
                         )
                         .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
                         .background(.black)
+                        .overlay {
+                            albumAmbientGlowOverlay
+                        }
                         .clipShape(currentNotchShape)
                         .overlay(alignment: .top) {
                             Rectangle()
@@ -640,6 +697,11 @@ struct ContentView: View {
                         }
                     }
                 }
+            }
+        }
+        .onChange(of: enableAlbumAmbientGlow) { _, enabled in
+            if enabled {
+                musicManager.extractAmbientGlowColor()
             }
         }
         .onChange(of: screenshotManager.latestIngestedItem) { _, newItem in
@@ -1112,17 +1174,20 @@ struct ContentView: View {
                                 let state = musicManager.lyricState(at: elapsed)
                                 let isIntro = state.current.isEmpty
                                 let displayLine = isIntro ? "♪ \(musicManager.songTitle)" : state.current
+                                let lineDur = musicManager.lyricLineDuration(at: elapsed)
 
-                                Text(displayLine)
-                                    .font(.system(size: isIntro ? 11.5 : 12.5, weight: isIntro ? .regular : .medium))
-                                    .foregroundStyle(isIntro ? Color.white.opacity(0.75) : Color.white)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.84)
-                                    .truncationMode(.tail)
-                                    .frame(width: max(120, effectiveClosedLyricsWidth - 16), alignment: .center)
-                                    .id(displayLine)
-                                    .transition(.opacity)
-                                    .animation(.easeInOut(duration: 0.2), value: displayLine)
+                                ClosedLyricsMarqueeView(
+                                    text: displayLine,
+                                    fontSize: isIntro ? 11.5 : 12.5,
+                                    fontWeight: isIntro ? .regular : .medium,
+                                    textColor: isIntro ? Color.white.opacity(0.75) : Color.white,
+                                    containerWidth: max(120, effectiveClosedLyricsWidth - 16),
+                                    lineDuration: lineDur,
+                                    marqueeEnabled: enableLyricsMarquee
+                                )
+                                .id(displayLine)
+                                .transition(.opacity)
+                                .animation(.easeInOut(duration: 0.2), value: displayLine)
                             }
                         }
                     }

@@ -35,6 +35,9 @@
                 DragLeave="OnIslandDragLeave"
                 Drop="OnIslandDrop">
             <Grid x:Name="IslandContentHost" ClipToBounds="True">
+                <!-- Phase 2: Album Ambient Glow Overlay (strictly clipped inside capsule, IsHitTestVisible=False) -->
+                <Border x:Name="AlbumAmbientGlowOverlay" IsHitTestVisible="False" Opacity="0"/>
+
                 <!-- COLLAPSED STATE (1:1 Mac closed-notch album art + pure-white lyrics pill) -->
                 <Grid x:Name="CollapsedHost" Visibility="Visible" RenderTransformOrigin="0.5,0">
                     <Grid.RenderTransform>
@@ -74,6 +77,27 @@
                                    FontSize="11.5" FontWeight="Medium"
                                    VerticalAlignment="Center" HorizontalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"/>
+
+                        <!-- Phase 2: Smooth Fade-Edge Marquee for overflowing closed lyrics (zero overhead when short/off) -->
+                        <Grid x:Name="ClosedLyricsMarqueeHost" Grid.Column="1" ClipToBounds="True" Visibility="Collapsed" VerticalAlignment="Center">
+                            <Grid.OpacityMask>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Color="#00FFFFFF" Offset="0.0"/>
+                                    <GradientStop Color="#FFFFFFFF" Offset="0.07"/>
+                                    <GradientStop Color="#FFFFFFFF" Offset="0.93"/>
+                                    <GradientStop Color="#00FFFFFF" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Grid.OpacityMask>
+                            <TextBlock x:Name="ClosedLyricsMarqueeText" Text=""
+                                       Foreground="#FFFFFFFF" FontFamily="{StaticResource NotchFont}"
+                                       FontSize="11.5" FontWeight="Medium"
+                                       VerticalAlignment="Center" HorizontalAlignment="Left"
+                                       TextWrapping="NoWrap">
+                                <TextBlock.RenderTransform>
+                                    <TranslateTransform x:Name="ClosedLyricsMarqueeTranslate" X="0"/>
+                                </TextBlock.RenderTransform>
+                            </TextBlock>
+                        </Grid>
 
                         <StackPanel x:Name="ClosedAiIdleRingsPanel" Grid.Column="1" Orientation="Horizontal"
                                     VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"/>

@@ -626,6 +626,8 @@ struct Media: View {
     @Default(.enableLyrics) var enableLyrics
     @Default(.showClosedNotchLyrics) var showClosedNotchLyrics
     @Default(.closedNotchLyricsWidth) var closedNotchLyricsWidth
+    @Default(.enableAlbumAmbientGlow) var enableAlbumAmbientGlow
+    @Default(.enableLyricsMarquee) var enableLyricsMarquee
     @Default(.lyricsTimeOffset) var lyricsTimeOffset
 
     var body: some View {
@@ -715,6 +717,10 @@ struct Media: View {
             }
 
             Section {
+                Defaults.Toggle(key: .enableAlbumAmbientGlow) {
+                    Text("专辑封面动态环境流光（切歌柔和色调过渡）")
+                }
+
                 Defaults.Toggle(key: .enableLyrics) {
                     Text("开启同步歌词（支持 Folia / 网易云等播放器）")
                 }
@@ -725,6 +731,10 @@ struct Media: View {
                     }
 
                     if showClosedNotchLyrics {
+                        Defaults.Toggle(key: .enableLyricsMarquee) {
+                            Text("长歌词平滑跑马灯（柔边渐隐，不再截断为 …）")
+                        }
+
                         Picker("收起态歌词条宽度", selection: $closedNotchLyricsWidth) {
                             Text("紧凑").tag(CGFloat(260))
                             Text("标准（推荐）").tag(CGFloat(340))
