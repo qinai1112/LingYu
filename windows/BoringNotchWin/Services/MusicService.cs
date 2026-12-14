@@ -693,21 +693,37 @@ namespace BoringNotchWin.Services
             return new[] { "cloudmusic", "QQMusic", "KuGou", "kugou" };
         }
 
-        private void DispatchFallbackMediaCommand(int appCommand, byte vk)
+        private async Task DispatchReliableMediaFallbackAsync(
+            int appCommand,
+            byte vk,
+            Func<Task<bool>> verifyEffectAsync)
         {
-            // Prefer targeted WM_APPCOMMAND to the active music player window, then global SendInput media key
-            if (!Win32Native.SendAppCommandToProcess(GetFallbackProcessNames(), appCommand))
-            {
-                Win32Native.SendMediaKey(vk);
-            }
+            // Step 1: Hardware global media key (works even when NetEase Cloud Music 3.x / Electron is in tray)
+            Win32Native.SendMediaKey(vk);
+            await Task.Delay(220).ConfigureAwait(false);
+            if (await verifyEffectAsync().ConfigureAwait(false)) return;
+
+            // Step 2: Targeted WM_APPCOMMAND to real player main window (e.g. OrpheusBrowserHost, skipping lyrics overlay)
+            Win32Native.SendAppCommandToProcess(GetFallbackProcessNames(), appCommand);
         }
 
         public async Task TogglePlayPauseAsync()
         {
             bool wasPlaying = CurrentTrack.IsPlaying;
+            var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
+
+            async Task<bool> HasPlayStateChangedAsync()
+            {
+                if (session == null || _usingFallbackWindowPlayer) return true;
+                try
+                {
+                    return (session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) != wasPlaying;
+                }
+                catch { return false; }
+            }
+
             try
             {
-                var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
                 if (session != null && !_usingFallbackWindowPlayer)
                 {
                     bool ok = wasPlaying
@@ -720,16 +736,21 @@ namespace BoringNotchWin.Services
 
                     if (!ok)
                     {
-                        DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE, Win32Native.VK_MEDIA_PLAY_PAUSE);
+                        await DispatchReliableMediaFallbackAsync(
+                            Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE,
+                            Win32Native.VK_MEDIA_PLAY_PAUSE,
+                            HasPlayStateChangedAsync);
                     }
-                    else if (IsDomesticOrElectronPlayer(session.SourceAppUserModelId, CurrentTrack.SourceApp))
+                    else
                     {
-                        // Some Electron players (e.g. NetEase Cloud Music 3.x) return true from SMTC without toggling
-                        await Task.Delay(200);
-                        bool stillSame = (session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) == wasPlaying;
-                        if (stillSame)
+                        // Verify SMTC actually toggled (NetEase 3.x / Electron players often return true without toggling)
+                        await Task.Delay(220);
+                        if (!await HasPlayStateChangedAsync())
                         {
-                            DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE, Win32Native.VK_MEDIA_PLAY_PAUSE);
+                            await DispatchReliableMediaFallbackAsync(
+                                Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE,
+                                Win32Native.VK_MEDIA_PLAY_PAUSE,
+                                HasPlayStateChangedAsync);
                         }
                     }
 
@@ -738,36 +759,53 @@ namespace BoringNotchWin.Services
                 }
             }
             catch { }
-            DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE, Win32Native.VK_MEDIA_PLAY_PAUSE);
+
+            await DispatchReliableMediaFallbackAsync(
+                Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE,
+                Win32Native.VK_MEDIA_PLAY_PAUSE,
+                () => Task.FromResult(false));
             _ = Task.Run(async () => { await Task.Delay(180); await RefreshOnceAsync(); });
         }
 
         public async Task NextTrackAsync()
         {
             string prevTitle = CurrentTrack.Title;
+            var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
+
+            async Task<bool> HasTrackChangedAsync()
+            {
+                if (session == null || _usingFallbackWindowPlayer) return true;
+                try
+                {
+                    var props = await session.TryGetMediaPropertiesAsync();
+                    string nowTitle = (props?.Title ?? "").Trim();
+                    return !string.Equals(nowTitle, prevTitle, StringComparison.OrdinalIgnoreCase);
+                }
+                catch { return false; }
+            }
+
             try
             {
-                var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
                 if (session != null && !_usingFallbackWindowPlayer)
                 {
                     bool ok = await session.TrySkipNextAsync();
                     if (!ok)
                     {
-                        DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_NEXTTRACK, Win32Native.VK_MEDIA_NEXT_TRACK);
+                        await DispatchReliableMediaFallbackAsync(
+                            Win32Native.APPCOMMAND_MEDIA_NEXTTRACK,
+                            Win32Native.VK_MEDIA_NEXT_TRACK,
+                            HasTrackChangedAsync);
                     }
-                    else if (IsDomesticOrElectronPlayer(session.SourceAppUserModelId, CurrentTrack.SourceApp))
+                    else
                     {
-                        await Task.Delay(240);
-                        try
+                        await Task.Delay(250);
+                        if (!await HasTrackChangedAsync())
                         {
-                            var props = await session.TryGetMediaPropertiesAsync();
-                            string nowTitle = (props?.Title ?? "").Trim();
-                            if (string.Equals(nowTitle, prevTitle, StringComparison.OrdinalIgnoreCase))
-                            {
-                                DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_NEXTTRACK, Win32Native.VK_MEDIA_NEXT_TRACK);
-                            }
+                            await DispatchReliableMediaFallbackAsync(
+                                Win32Native.APPCOMMAND_MEDIA_NEXTTRACK,
+                                Win32Native.VK_MEDIA_NEXT_TRACK,
+                                HasTrackChangedAsync);
                         }
-                        catch { }
                     }
 
                     _ = Task.Run(async () => { await Task.Delay(150); await RefreshOnceAsync(); });
@@ -775,7 +813,11 @@ namespace BoringNotchWin.Services
                 }
             }
             catch { }
-            DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_NEXTTRACK, Win32Native.VK_MEDIA_NEXT_TRACK);
+
+            await DispatchReliableMediaFallbackAsync(
+                Win32Native.APPCOMMAND_MEDIA_NEXTTRACK,
+                Win32Native.VK_MEDIA_NEXT_TRACK,
+                () => Task.FromResult(false));
             _ = Task.Run(async () => { await Task.Delay(220); await RefreshOnceAsync(); });
         }
 
@@ -783,33 +825,46 @@ namespace BoringNotchWin.Services
         {
             string prevTitle = CurrentTrack.Title;
             double prevPos = CurrentTrack.PositionSeconds;
+            var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
+
+            async Task<bool> HasPrevEffectAsync()
+            {
+                if (session == null || _usingFallbackWindowPlayer) return true;
+                try
+                {
+                    var props = await session.TryGetMediaPropertiesAsync();
+                    string nowTitle = (props?.Title ?? "").Trim();
+                    var tl = session.GetTimelineProperties();
+                    double nowPos = tl != null ? Math.Max(0, (tl.Position - tl.StartTime).TotalSeconds) : prevPos;
+                    bool trackChanged = !string.Equals(nowTitle, prevTitle, StringComparison.OrdinalIgnoreCase);
+                    bool restartedTrack = prevPos > 4.0 && nowPos < 3.0;
+                    return trackChanged || restartedTrack;
+                }
+                catch { return false; }
+            }
+
             try
             {
-                var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
                 if (session != null && !_usingFallbackWindowPlayer)
                 {
                     bool ok = await session.TrySkipPreviousAsync();
                     if (!ok)
                     {
-                        DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK, Win32Native.VK_MEDIA_PREV_TRACK);
+                        await DispatchReliableMediaFallbackAsync(
+                            Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK,
+                            Win32Native.VK_MEDIA_PREV_TRACK,
+                            HasPrevEffectAsync);
                     }
-                    else if (IsDomesticOrElectronPlayer(session.SourceAppUserModelId, CurrentTrack.SourceApp))
+                    else
                     {
-                        await Task.Delay(240);
-                        try
+                        await Task.Delay(250);
+                        if (!await HasPrevEffectAsync())
                         {
-                            var props = await session.TryGetMediaPropertiesAsync();
-                            string nowTitle = (props?.Title ?? "").Trim();
-                            var tl = session.GetTimelineProperties();
-                            double nowPos = tl != null ? Math.Max(0, (tl.Position - tl.StartTime).TotalSeconds) : prevPos;
-                            bool trackChanged = !string.Equals(nowTitle, prevTitle, StringComparison.OrdinalIgnoreCase);
-                            bool restartedTrack = prevPos > 4.0 && nowPos < 3.0;
-                            if (!trackChanged && !restartedTrack)
-                            {
-                                DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK, Win32Native.VK_MEDIA_PREV_TRACK);
-                            }
+                            await DispatchReliableMediaFallbackAsync(
+                                Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK,
+                                Win32Native.VK_MEDIA_PREV_TRACK,
+                                HasPrevEffectAsync);
                         }
-                        catch { }
                     }
 
                     _ = Task.Run(async () => { await Task.Delay(150); await RefreshOnceAsync(); });
@@ -817,7 +872,11 @@ namespace BoringNotchWin.Services
                 }
             }
             catch { }
-            DispatchFallbackMediaCommand(Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK, Win32Native.VK_MEDIA_PREV_TRACK);
+
+            await DispatchReliableMediaFallbackAsync(
+                Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK,
+                Win32Native.VK_MEDIA_PREV_TRACK,
+                () => Task.FromResult(false));
             _ = Task.Run(async () => { await Task.Delay(220); await RefreshOnceAsync(); });
         }
 

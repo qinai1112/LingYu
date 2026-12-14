@@ -636,8 +636,12 @@ namespace BoringNotchWin.Interop
         public const int APPCOMMAND_MEDIA_PLAY_PAUSE = 14;
         private const uint INPUT_KEYBOARD = 1;
 
+        [DllImport("user32.dll")]
+        private static extern uint MapVirtualKey(uint uCode, uint uMapType);
+
         public static void SendMediaKey(byte vk)
         {
+            ushort scan = (ushort)MapVirtualKey(vk, 0);
             var inputs = new SCROLL_INPUT[2];
             inputs[0] = new SCROLL_INPUT
             {
@@ -647,6 +651,7 @@ namespace BoringNotchWin.Interop
                     ki = new SCROLL_KEYBDINPUT
                     {
                         wVk = vk,
+                        wScan = scan,
                         dwFlags = KEYEVENTF_EXTENDEDKEY
                     }
                 }
@@ -659,6 +664,7 @@ namespace BoringNotchWin.Interop
                     ki = new SCROLL_KEYBDINPUT
                     {
                         wVk = vk,
+                        wScan = scan,
                         dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
                     }
                 }
@@ -666,18 +672,46 @@ namespace BoringNotchWin.Interop
             uint sent = SendInput(2, inputs, Marshal.SizeOf<SCROLL_INPUT>());
             if (sent == 0)
             {
-                keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, UIntPtr.Zero);
-                keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
+                keybd_event(vk, (byte)scan, KEYEVENTF_EXTENDEDKEY, UIntPtr.Zero);
+                keybd_event(vk, (byte)scan, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
             }
         }
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowW(string? lpClassName, string? lpWindowName);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassNameW(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessageTimeoutW(
+            IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam,
+            uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
         /// <summary>
-        /// Dispatches WM_APPCOMMAND directly to the target media player's top-level window (e.g. cloudmusic.exe),
-        /// bypassing broken Electron SMTC transport handlers and without requiring global hotkeys.
+        /// Dispatches WM_APPCOMMAND directly to the target media player's REAL main window (e.g. OrpheusBrowserHost
+        /// for NetEase Cloud Music, skipping DesktopLyrics/hidden Chromium utility windows).
         /// </summary>
         public static bool SendAppCommandToProcess(string[] processNames, int appCommand)
         {
             if (processNames == null || processNames.Length == 0) return false;
+
+            IntPtr lParam = new IntPtr(appCommand << 16);
+
+            // Fast exact match for known main window classes (works even when minimized to tray)
+            foreach (string name in processNames)
+            {
+                if (name.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase))
+                {
+                    IntPtr orpheus = FindWindowW("OrpheusBrowserHost", null);
+                    if (orpheus != IntPtr.Zero)
+                    {
+                        SendMessageTimeoutW(orpheus, WM_APPCOMMAND, orpheus, lParam, 0x0002, 250, out _);
+                        return true;
+                    }
+                }
+            }
+
             var pids = new HashSet<uint>();
             foreach (string name in processNames)
             {
@@ -703,6 +737,7 @@ namespace BoringNotchWin.Interop
 
             IntPtr targetHwnd = IntPtr.Zero;
             IntPtr fallbackHwnd = IntPtr.Zero;
+            var clsBuf = new System.Text.StringBuilder(128);
             try
             {
                 EnumWindows((hwnd, _) =>
@@ -711,6 +746,18 @@ namespace BoringNotchWin.Interop
                     {
                         GetWindowThreadProcessId(hwnd, out uint pid);
                         if (!pids.Contains(pid)) return true;
+
+                        clsBuf.Clear();
+                        GetClassNameW(hwnd, clsBuf, clsBuf.Capacity);
+                        string cls = clsBuf.ToString();
+                        // Never target desktop lyrics overlays or invisible Chromium message-only helper windows
+                        if (cls.Contains("Lyric", StringComparison.OrdinalIgnoreCase) ||
+                            cls.Contains("Tooltip", StringComparison.OrdinalIgnoreCase) ||
+                            cls.StartsWith("Chrome_WidgetWin_0", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+
                         if (fallbackHwnd == IntPtr.Zero) fallbackHwnd = hwnd;
                         if (IsWindowVisible(hwnd) && GetWindowTextLength(hwnd) > 0)
                         {
@@ -727,8 +774,8 @@ namespace BoringNotchWin.Interop
             IntPtr dest = targetHwnd != IntPtr.Zero ? targetHwnd : fallbackHwnd;
             if (dest == IntPtr.Zero) return false;
 
-            IntPtr lParam = new IntPtr(appCommand << 16);
-            return PostMessage(dest, WM_APPCOMMAND, dest, lParam);
+            SendMessageTimeoutW(dest, WM_APPCOMMAND, dest, lParam, 0x0002, 250, out _);
+            return true;
         }
 
         /// <summary>

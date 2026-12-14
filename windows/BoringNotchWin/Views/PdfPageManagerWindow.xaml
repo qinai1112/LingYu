@@ -19,22 +19,21 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <TextBox x:Name="RangeBox" Width="136" Height="26" Padding="7,3" FontSize="11.5"
-                         Background="#24FFFFFF" Foreground="White" CaretBrush="White" BorderBrush="#38FFFFFF"
+                <TextBox x:Name="RangeBox" Style="{StaticResource NotchTextBox}" Width="140" Height="26" Padding="8,3" FontSize="11"
                          ToolTip="输入页码范围，如 1-3, 5, 8-12"/>
-                <Button Content="按范围提取" Height="26" Padding="10,0" Margin="6,0,0,0" FontSize="11"
-                        Background="#30FFFFFF" Foreground="White" BorderThickness="0" Click="OnExtractRangeClick"/>
-                <Button Content="检测空白页" Height="26" Padding="10,0" Margin="6,0,0,0" FontSize="11"
-                        Background="#3014B8A6" Foreground="#FF5EEAD4" BorderThickness="0" Click="OnScanBlanksClick"/>
-                <Button Content="导出整理后 PDF" Height="26" Padding="12,0" Margin="6,0,0,0" FontSize="11" FontWeight="SemiBold"
-                        Background="#FFF97316" Foreground="#FF14161B" BorderThickness="0" Click="OnExportClick"/>
+                <Button Content="按范围提取" Style="{StaticResource NotchPillButton}" Height="26" Padding="10,0" Margin="6,0,0,0" FontSize="10.8"
+                        Click="OnExtractRangeClick"/>
+                <Button Content="检测空白页" Style="{StaticResource NotchPillButton}" Height="26" Padding="10,0" Margin="6,0,0,0" FontSize="10.8"
+                        Background="#3814B8A6" Foreground="#FF5EEAD4" Click="OnScanBlanksClick"/>
+                <Button Content="导出整理后 PDF" Style="{StaticResource NotchPillButton}" Height="26" Padding="12,0" Margin="6,0,0,0" FontSize="10.8" FontWeight="SemiBold"
+                        Background="#FFF97316" Foreground="#FF14161B" Click="OnExportClick"/>
             </StackPanel>
         </Grid>
 
         <StackPanel x:Name="BlankBar" Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8" Visibility="Collapsed">
-            <TextBlock x:Name="BlankStatusText" Text="" FontSize="11" Foreground="#FF5EEAD4" VerticalAlignment="Center"/>
-            <Button x:Name="RemoveBlanksBtn" Content="一键移除空白页" Height="22" Padding="8,0" Margin="10,0,0,0" FontSize="10.5"
-                    Background="#44EF4444" Foreground="White" BorderThickness="0" Click="OnRemoveBlanksClick"/>
+            <TextBlock x:Name="BlankStatusText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#FF5EEAD4" VerticalAlignment="Center"/>
+            <Button x:Name="RemoveBlanksBtn" Content="一键移除空白页" Style="{StaticResource NotchPillButton}" Height="22" Padding="9,0" Margin="10,0,0,0" FontSize="10"
+                    Background="#44EF4444" Foreground="White" Click="OnRemoveBlanksClick"/>
         </StackPanel>
 
         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">

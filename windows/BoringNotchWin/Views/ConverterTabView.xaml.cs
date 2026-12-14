@@ -26,6 +26,14 @@ namespace BoringNotchWin.Views
         private ArchivePreviewWindow? _previewWindow;
         private ConvertTabSubMode? _hoveredModePill;
         private string _smartSizePreset = "2MB";
+        private string _smartOutputFormat = "keep";
+        private string _smartResizeMode = "keep";
+        private bool _smartPreferRes = true;
+        private bool _smartStripExif = true;
+        private bool _smartOverwrite = false;
+        private bool _smartZip = false;
+        private bool _smartRename = false;
+        private string _pdfCompressLevel = "balanced";
 
         public event Action? SwitchToTransferRequested;
         public event Action? RequestKeyboardActivation;
@@ -128,17 +136,54 @@ namespace BoringNotchWin.Views
                 SmartRunBtn.Content = busy ? $"处理中 {(int)Math.Round(svc.Progress * 100)}%…" : "✨ 开始智能处理";
             }
 
-            // Preset pill highlights
-            var onBg = new SolidColorBrush(Color.FromArgb(110, 56, 189, 248));
-            var offBg = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
-            foreach (var b in new[] { SmartSize1MBBtn, SmartSize2MBBtn, SmartSize5MBBtn, SmartSizeCustomBtn, SmartSizeUnlimBtn })
+            // Preset & macOS-style dark toggle chip highlights
+            var cyanOnBg = new SolidColorBrush(Color.FromArgb(104, 56, 189, 248));
+            var cyanBorder = new SolidColorBrush(Color.FromArgb(145, 56, 189, 248));
+            var warnOnBg = new SolidColorBrush(Color.FromArgb(100, 245, 158, 11));
+            var warnBorder = new SolidColorBrush(Color.FromArgb(150, 245, 158, 11));
+            var offBg = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255));
+            var offFg = new SolidColorBrush(Color.FromArgb(178, 255, 255, 255));
+
+            void StylePill(Button b, bool active, bool warn = false)
             {
-                bool sel = string.Equals(b.Tag as string, _smartSizePreset, StringComparison.Ordinal);
-                b.Background = sel ? onBg : offBg;
-                b.Foreground = sel ? Brushes.White : new SolidColorBrush(Color.FromArgb(185, 255, 255, 255));
+                b.Background = active ? (warn ? warnOnBg : cyanOnBg) : offBg;
+                b.Foreground = active ? Brushes.White : offFg;
+                b.BorderBrush = active ? (warn ? warnBorder : cyanBorder) : Brushes.Transparent;
+                b.BorderThickness = new Thickness(active ? 0.8 : 0);
             }
+
+            foreach (var b in new[] { SmartSize1MBBtn, SmartSize2MBBtn, SmartSize5MBBtn, SmartSizeCustomBtn, SmartSizeUnlimBtn })
+                StylePill(b, string.Equals(b.Tag as string, _smartSizePreset, StringComparison.Ordinal));
             SmartCustomSizeBox.Visibility = _smartSizePreset == "Custom" ? Visibility.Visible : Visibility.Collapsed;
-            SmartRenameAffixRow.Visibility = (SmartRenameCheck.IsChecked == true && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
+
+            SmartPreferResChip.Content = _smartPreferRes ? "✓ 保原分辨率" : "○ 保原分辨率";
+            StylePill(SmartPreferResChip, _smartPreferRes);
+            SmartStripExifChip.Content = _smartStripExif ? "✓ 去EXIF隐私" : "○ 去EXIF隐私";
+            StylePill(SmartStripExifChip, _smartStripExif);
+            SmartOverwriteChip.Content = _smartOverwrite ? "✓ 覆盖原图" : "○ 覆盖原图";
+            StylePill(SmartOverwriteChip, _smartOverwrite, warn: true);
+
+            foreach (var b in new[] { SmartFmtKeepBtn, SmartFmtJpgBtn, SmartFmtWebpBtn, SmartFmtPngBtn })
+                StylePill(b, string.Equals(b.Tag as string, _smartOutputFormat, StringComparison.Ordinal));
+
+            SmartZipChip.Content = _smartZip ? "✓ 打包ZIP" : "○ 打包ZIP";
+            StylePill(SmartZipChip, _smartZip);
+
+            foreach (var b in new[] { SmartResKeepBtn, SmartResEdgeBtn, SmartResFitBtn, SmartResCropBtn, SmartResPctBtn })
+                StylePill(b, string.Equals(b.Tag as string, _smartResizeMode, StringComparison.Ordinal));
+
+            bool showResizeParams = _smartResizeMode != "keep";
+            bool showWH = _smartResizeMode == "exactFit" || _smartResizeMode == "exactCrop";
+            SmartResizeParamsRow.Visibility = showResizeParams ? Visibility.Visible : Visibility.Collapsed;
+            SmartResizeCrossLabel.Visibility = showWH ? Visibility.Visible : Visibility.Collapsed;
+            SmartResizeHBox.Visibility = showWH ? Visibility.Visible : Visibility.Collapsed;
+            SmartResizeParamLabel.Text = _smartResizeMode == "percent" ? "缩放:" : (showWH ? "宽高:" : "长边:");
+            SmartResizeUnitLabel.Text = _smartResizeMode == "percent" ? "%" : "px";
+
+            SmartRenameChip.Content = _smartRename ? "✓ 批量重命名" : "○ 批量重命名";
+            StylePill(SmartRenameChip, _smartRename);
+            SmartRenameTplBox.Visibility = _smartRename ? Visibility.Visible : Visibility.Collapsed;
+            SmartRenameAffixRow.Visibility = (_smartRename && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
                 ? Visibility.Visible : Visibility.Collapsed;
 
             UpdateSmartPreview();
@@ -177,6 +222,19 @@ namespace BoringNotchWin.Views
             PdfMergeBtn.Content = $"合并 PDF ({svc.InputPaths.Count})";
             PdfMergeBtn.IsEnabled = svc.InputPaths.Count >= 2 && !busy;
             PdfStatusNoteText.Text = svc.BlankScanMessage;
+
+            var orangeOn = new SolidColorBrush(Color.FromArgb(115, 249, 115, 22));
+            var orangeBorder = new SolidColorBrush(Color.FromArgb(165, 249, 115, 22));
+            var pdfOff = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255));
+            var pdfOffFg = new SolidColorBrush(Color.FromArgb(178, 255, 255, 255));
+            foreach (var b in new[] { PdfLvlLightBtn, PdfLvlBalancedBtn, PdfLvlExtremeBtn })
+            {
+                bool active = string.Equals(b.Tag as string, _pdfCompressLevel, StringComparison.Ordinal);
+                b.Background = active ? orangeOn : pdfOff;
+                b.Foreground = active ? Brushes.White : pdfOffFg;
+                b.BorderBrush = active ? orangeBorder : Brushes.Transparent;
+                b.BorderThickness = new Thickness(active ? 0.8 : 0);
+            }
 
             PdfFilesStack.Children.Clear();
             for (int i = 0; i < svc.InputPaths.Count; i++)
@@ -744,30 +802,60 @@ namespace BoringNotchWin.Views
             }
         }
 
-        private void OnSmartResizeComboChanged(object sender, SelectionChangedEventArgs e)
+        private void OnSmartPreferResToggleClick(object sender, RoutedEventArgs e)
         {
-            if (!IsLoaded || SmartResizeWBox == null || SmartResizeHBox == null) return;
-            if (SmartResizeCombo?.SelectedItem is not ComboBoxItem item) return;
-            string tag = item.Tag as string ?? "keep";
-            SmartResizeWBox.Visibility = tag == "keep" ? Visibility.Collapsed : Visibility.Visible;
-            SmartResizeHBox.Visibility = (tag == "exactFit" || tag == "exactCrop") ? Visibility.Visible : Visibility.Collapsed;
-            if (tag == "percent") SmartResizeWBox.Text = "75";
-            else if (tag == "maxEdge") SmartResizeWBox.Text = "1920";
-            UpdateSmartPreview();
+            _smartPreferRes = !_smartPreferRes;
+            RenderSmartMode();
         }
 
-        private void OnSmartOptionChanged(object sender, RoutedEventArgs e)
+        private void OnSmartStripExifToggleClick(object sender, RoutedEventArgs e)
         {
-            if (!IsLoaded || SmartRenameCheck == null || SmartRenameTplBox == null || SmartRenameAffixRow == null) return;
-            SmartRenameAffixRow.Visibility = (SmartRenameCheck.IsChecked == true && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
-                ? Visibility.Visible : Visibility.Collapsed;
-            UpdateSmartPreview();
+            _smartStripExif = !_smartStripExif;
+            RenderSmartMode();
+        }
+
+        private void OnSmartOverwriteToggleClick(object sender, RoutedEventArgs e)
+        {
+            _smartOverwrite = !_smartOverwrite;
+            RenderSmartMode();
+        }
+
+        private void OnSmartZipToggleClick(object sender, RoutedEventArgs e)
+        {
+            _smartZip = !_smartZip;
+            RenderSmartMode();
+        }
+
+        private void OnSmartRenameToggleClick(object sender, RoutedEventArgs e)
+        {
+            _smartRename = !_smartRename;
+            RenderSmartMode();
+        }
+
+        private void OnSmartFormatPillClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string tag)
+            {
+                _smartOutputFormat = tag;
+                RenderSmartMode();
+            }
+        }
+
+        private void OnSmartResizePillClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string tag)
+            {
+                _smartResizeMode = tag;
+                if (tag == "percent") SmartResizeWBox.Text = "75";
+                else if (tag == "maxEdge") SmartResizeWBox.Text = "1920";
+                RenderSmartMode();
+            }
         }
 
         private void OnSmartTextChanged(object sender, TextChangedEventArgs e)
         {
-            if (!IsLoaded || SmartRenameCheck == null || SmartRenameTplBox == null || SmartRenameAffixRow == null) return;
-            SmartRenameAffixRow.Visibility = (SmartRenameCheck.IsChecked == true && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
+            if (!IsLoaded || SmartRenameTplBox == null || SmartRenameAffixRow == null) return;
+            SmartRenameAffixRow.Visibility = (_smartRename && string.IsNullOrWhiteSpace(SmartRenameTplBox.Text))
                 ? Visibility.Visible : Visibility.Collapsed;
             UpdateSmartPreview();
         }
@@ -782,8 +870,8 @@ namespace BoringNotchWin.Views
                 "Custom" => ParseCustomBytes(SmartCustomSizeBox.Text),
                 _ => null
             };
-            string fmt = (SmartFormatCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "keep";
-            string rMode = (SmartResizeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "keep";
+            string fmt = _smartOutputFormat;
+            string rMode = _smartResizeMode;
             int.TryParse(SmartResizeWBox.Text.Trim(), out int wVal);
             int.TryParse(SmartResizeHBox.Text.Trim(), out int hVal);
             if (wVal <= 0) wVal = rMode == "percent" ? 75 : 1920;
@@ -792,22 +880,22 @@ namespace BoringNotchWin.Views
             return new SmartFileOptions
             {
                 TargetMaxBytes = targetBytes,
-                PreferOriginalResolution = SmartPreferResCheck.IsChecked == true,
-                StripExif = SmartStripExifCheck.IsChecked == true,
+                PreferOriginalResolution = _smartPreferRes,
+                StripExif = _smartStripExif,
                 ResizeMode = rMode,
                 ResizeMaxEdge = wVal,
                 ResizeWidth = wVal,
                 ResizeHeight = hVal,
                 ResizePercent = wVal,
-                RenameEnabled = SmartRenameCheck.IsChecked == true,
+                RenameEnabled = _smartRename,
                 RenamePrefix = SmartPrefixBox.Text ?? "",
                 RenameSuffix = SmartSuffixBox.Text ?? "_opt",
                 RenameFind = SmartFindBox.Text ?? "",
                 RenameReplace = SmartReplaceBox.Text ?? "",
                 RenameTemplate = SmartRenameTplBox.Text ?? "",
                 OutputFormat = fmt,
-                PackageAsZip = SmartZipCheck.IsChecked == true,
-                OverwriteOriginal = SmartOverwriteCheck.IsChecked == true
+                PackageAsZip = _smartZip,
+                OverwriteOriginal = _smartOverwrite
             };
         }
 
@@ -895,11 +983,19 @@ namespace BoringNotchWin.Views
             win.Show();
         }
 
+        private void OnPdfCompressLevelPillClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string tag)
+            {
+                _pdfCompressLevel = tag;
+                RenderPdfMode();
+            }
+        }
+
         private void OnPdfCompressClick(object sender, RoutedEventArgs e)
         {
             PdfToolboxService.Shared.Password = PdfPwdBox.Password;
-            string lvl = (PdfCompressLevelCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "balanced";
-            PdfToolboxService.Shared.RunCompress(lvl);
+            PdfToolboxService.Shared.RunCompress(_pdfCompressLevel);
         }
 
         private void OnPdfMergeClick(object sender, RoutedEventArgs e)

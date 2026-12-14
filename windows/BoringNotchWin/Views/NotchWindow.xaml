@@ -285,11 +285,6 @@
                                 </Button>
                             </Grid>
 
-                            <Button x:Name="FastSearchHeaderBtn" Style="{StaticResource NotchCircleButton}" Width="28" Height="28" Margin="0,0,2,0"
-                                    Background="Transparent" Click="OnFastSearchHeaderClick" ToolTip="极速文件搜索（无需热键，搜完直接拖走）">
-                                <TextBlock Text="🔍" FontSize="11.5" Foreground="#F5FFFFFF" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                            </Button>
-
                             <Button x:Name="CenterWindowBtn" Style="{StaticResource NotchCircleButton}" Width="28" Height="28" Margin="0,0,2,0"
                                     Background="Transparent" Click="OnCenterWindowClick" ToolTip="点选窗口居中 / 置顶（Alt+Shift+C 选窗 · Alt+Shift+T 一键置顶当前窗口）">
                                 <Path Data="{StaticResource IconCenterWindow}"

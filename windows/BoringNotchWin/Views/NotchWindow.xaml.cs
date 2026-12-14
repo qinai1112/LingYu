@@ -2787,13 +2787,6 @@ namespace BoringNotchWin.Views
             SelectTab(_currentTab == NotchTab.MediaDeck ? _lastNonDeckTab : NotchTab.MediaDeck);
         }
 
-        private void OnFastSearchHeaderClick(object sender, RoutedEventArgs e)
-        {
-            SelectTab(NotchTab.Shelf);
-            EnableKeyboardActivationForCurrentSession();
-            ShelfView.ActivateSearchFocus();
-        }
-
         private void OnCenterWindowClick(object sender, RoutedEventArgs e)
         {
             StartWindowCenterPicker();
