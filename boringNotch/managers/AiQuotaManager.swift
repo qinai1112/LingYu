@@ -530,6 +530,8 @@ final class AiQuotaManager: ObservableObject {
     private let keychainService = "com.lingyu.aiquota.apikeys"
     private let codexBarAutoImportKey = "aiQuotaCodexBarAutoImportedV1"
     private var pollTimer: Timer?
+    private var pollingSuspended = false
+    private var startupRefreshPending = false
     private var bannerDismissTask: Task<Void, Never>?
     private var lastAlertTimestamps: [String: Date] = [:]
     private var defaultsCancellables: Set<AnyCancellable> = []
@@ -567,12 +569,10 @@ final class AiQuotaManager: ObservableObject {
         publishWidgetSnapshot()
         if Defaults[.aiQuotaEnabled] {
             schedulePolling()
+            startupRefreshPending = true
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1.8))
-                guard let self else { return }
-                await self.autoImportCodexBarAccountsIfNeeded()
-                await self.refreshNow(force: true)
-                await self.refreshBilling(forceRescan: false)
+                await self?.runStartupRefresh()
             }
         }
     }
@@ -680,16 +680,36 @@ final class AiQuotaManager: ObservableObject {
 
     // MARK: - Settings & Polling Lifecycle (True Zero Overhead When Disabled)
 
+    private func runStartupRefresh() async {
+        guard startupRefreshPending, !pollingSuspended, Defaults[.aiQuotaEnabled] else { return }
+        startupRefreshPending = false
+        await autoImportCodexBarAccountsIfNeeded()
+        guard !pollingSuspended, Defaults[.aiQuotaEnabled] else { return }
+        await refreshNow(force: true)
+        guard !pollingSuspended, Defaults[.aiQuotaEnabled] else { return }
+        await refreshBilling(forceRescan: false)
+    }
+
+    func setPollingSuspended(_ suspended: Bool) {
+        guard pollingSuspended != suspended else { return }
+        pollingSuspended = suspended
+        schedulePolling()
+        if !suspended && startupRefreshPending {
+            Task { await runStartupRefresh() }
+        }
+    }
+
     private func observeSettings() {
-        Defaults.publisher(.aiQuotaEnabled)
+        Defaults.publisher(.aiQuotaEnabled).dropFirst()
             .sink { [weak self] change in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if change.newValue {
                         self.schedulePolling()
-                        await self.autoImportCodexBarAccountsIfNeeded()
-                        await self.refreshNow(force: true)
+                        self.startupRefreshPending = true
+                        await self.runStartupRefresh()
                     } else {
+                        self.startupRefreshPending = false
                         self.stopPolling()
                         self.activeDeckSubMode = .controls
                         self.lowQuotaBanner = nil
@@ -700,7 +720,7 @@ final class AiQuotaManager: ObservableObject {
             }
             .store(in: &defaultsCancellables)
 
-        Defaults.publisher(.aiQuotaRefreshIntervalMinutes)
+        Defaults.publisher(.aiQuotaRefreshIntervalMinutes).dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.schedulePolling()
@@ -716,15 +736,20 @@ final class AiQuotaManager: ObservableObject {
 
     private func schedulePolling() {
         stopPolling()
-        guard Defaults[.aiQuotaEnabled] else { return }
+        guard Defaults[.aiQuotaEnabled], !pollingSuspended else { return }
         let mins = Defaults[.aiQuotaRefreshIntervalMinutes]
         guard mins > 0 else { return }
         let interval = TimeInterval(max(2, mins) * 60)
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                await self?.refreshNow(force: false)
+                guard let self, !self.pollingSuspended else { return }
+                await self.refreshNow(force: false)
             }
         }
+        if let lastUpdated, !startupRefreshPending {
+            timer.fireDate = max(Date(), lastUpdated.addingTimeInterval(interval))
+        }
+        timer.tolerance = min(15, interval * 0.05)
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
     }

@@ -1326,11 +1326,11 @@ final class XPCHelperClient: NSObject {
 
     // MARK: - Phase 5: Anomaly-Aware Network & High-Load Rescue
 
-    nonisolated func sampleSystemAnomalyMetrics() async -> String? {
+    nonisolated func sampleSystemAnomalyMetrics(includeProcesses: Bool = false) async -> String? {
         do {
             let service = await MainActor.run { ensureRemoteService() }
             return try await service.withContinuation { service, continuation in
-                service.sampleSystemAnomalyMetrics { payload in
+                service.sampleSystemAnomalyMetrics(includeProcesses: includeProcesses) { payload in
                     continuation.resume(returning: payload)
                 }
             }

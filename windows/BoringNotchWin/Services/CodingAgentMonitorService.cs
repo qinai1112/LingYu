@@ -279,23 +279,25 @@ if ($EventName -eq 'PermissionRequest') {
 
         private async Task PollLoopAsync(CancellationToken ct)
         {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            using var ag = new SessionIndex(Path.Combine(home, ".gemini", "antigravity", "brain"), "transcript.jsonl");
+            using var codex = new SessionIndex(Path.Combine(home, ".codex", "sessions"), "*.jsonl");
             while (!ct.IsCancellationRequested && SettingsService.Shared.Current.CodingAgentMonitorEnabled && !_isSuspended)
             {
-                try { PollOnce(); } catch { }
+                try { PollOnce(ag, codex, ct); } catch { }
                 try { await Task.Delay(TimeSpan.FromSeconds(PollSeconds), ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
         }
 
-        private void PollOnce()
+        private void PollOnce(SessionIndex ag, SessionIndex codex, CancellationToken ct)
         {
-            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var now = DateTimeOffset.UtcNow;
             var currentIds = new HashSet<string>(StringComparer.Ordinal);
 
             // 1. Antigravity tail check (anchor overall task start from latest USER_INPUT)
-            string agRoot = Path.Combine(home, ".gemini", "antigravity", "brain");
-            var agFile = FindNewestFile(agRoot, "transcript.jsonl", null);
+            var agFile = ag.Newest();
+            ct.ThrowIfCancellationRequested();
             if (agFile != null)
             {
                 double age = (now - agFile.LastWriteTimeUtc).TotalSeconds;
@@ -390,8 +392,8 @@ if ($EventName -eq 'PermissionRequest') {
             }
 
             // 2. Codex CLI tail check (anchor overall task_started; NEVER treat item_completed/agent_message as task end!)
-            string codexRoot = Path.Combine(home, ".codex", "sessions");
-            var cxFile = FindNewestFile(codexRoot, null, ".jsonl");
+            var cxFile = codex.Newest();
+            ct.ThrowIfCancellationRequested();
             if (cxFile != null)
             {
                 double age = (now - cxFile.LastWriteTimeUtc).TotalSeconds;
@@ -574,20 +576,100 @@ if ($EventName -eq 'PermissionRequest') {
             }
         }
 
-        private static FileInfo? FindNewestFile(string root, string? exactName, string? ext)
+        // One watcher per root for the lifetime of the poll loop. File callbacks never read logs.
+        private sealed class SessionIndex : IDisposable
         {
-            try
+            private readonly string _root;
+            private readonly string _pattern;
+            private readonly HashSet<string> _changed = new(StringComparer.OrdinalIgnoreCase);
+            private FileSystemWatcher? _watcher;
+            private FileInfo? _newest;
+            private long _nextScan;
+            private bool _reset;
+
+            public SessionIndex(string root, string pattern)
             {
-                if (!Directory.Exists(root)) return null;
-                var dir = new DirectoryInfo(root);
-                IEnumerable<FileInfo> files = exactName != null
-                    ? dir.EnumerateFiles(exactName, SearchOption.AllDirectories)
-                    : dir.EnumerateFiles("*" + (ext ?? ""), SearchOption.AllDirectories);
-                return files.OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+                _root = root;
+                _pattern = pattern;
             }
-            catch
+
+            private void Changed(object sender, FileSystemEventArgs e)
             {
-                return null;
+                lock (_changed)
+                {
+                    if (_changed.Count >= 256 || e.ChangeType == WatcherChangeTypes.Renamed)
+                        _reset = true;
+                    else
+                        _changed.Add(e.FullPath);
+                }
+            }
+
+            public FileInfo? Newest()
+            {
+                if (!Directory.Exists(_root))
+                {
+                    Dispose();
+                    return _newest = null;
+                }
+                string[] updates;
+                bool reset;
+                lock (_changed)
+                {
+                    updates = _changed.ToArray();
+                    _changed.Clear();
+                    reset = _reset;
+                    _reset = false;
+                }
+                if (reset) Dispose();
+                bool scan = _watcher == null || Environment.TickCount64 >= _nextScan;
+                if (_watcher == null)
+                {
+                    try
+                    {
+                        _watcher = new FileSystemWatcher(_root, _pattern);
+                        _watcher.IncludeSubdirectories = true;
+                        _watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName;
+                        _watcher.Created += Changed;
+                        _watcher.Changed += Changed;
+                        _watcher.Renamed += Changed;
+                        _watcher.Error += (_, _) => { lock (_changed) _reset = true; };
+                        _watcher.EnableRaisingEvents = true;
+                    }
+                    catch { Dispose(); } // Fall back to scanning on unsupported volumes.
+                }
+                if (_newest != null)
+                {
+                    var previous = _newest.LastWriteTimeUtc;
+                    _newest.Refresh();
+                    scan |= !_newest.Exists || _newest.LastWriteTimeUtc < previous;
+                }
+                if (scan)
+                {
+                    var options = new EnumerationOptions {
+                        RecurseSubdirectories = true, IgnoreInaccessible = true,
+                        AttributesToSkip = FileAttributes.ReparsePoint
+                    };
+                    _newest = new DirectoryInfo(_root).EnumerateFiles(_pattern, options)
+                        .MaxBy(f => f.LastWriteTimeUtc);
+                    _nextScan = Environment.TickCount64 + 300_000;
+                }
+                else
+                {
+                    foreach (string path in updates)
+                    {
+                        var file = new FileInfo(path);
+                        if (file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                            (_newest == null || file.LastWriteTimeUtc > _newest.LastWriteTimeUtc))
+                            _newest = file;
+                    }
+                }
+                return _newest;
+            }
+
+            public void Dispose()
+            {
+                _watcher?.Dispose();
+                _watcher = null;
             }
         }
 

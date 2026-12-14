@@ -325,6 +325,8 @@ namespace BoringNotchWin
             {
                 try { KvmService.Shared.RefreshAfterWake(); } catch { }
                 try { InputSourceService.Shared.SetScreenLocked(false); } catch { }
+                try { GitHubCiMonitorService.Shared.SetSuspended(false); } catch { }
+                try { CodingAgentMonitorService.Shared.SetSuspended(false); } catch { }
                 try { SystemAnomalyMonitorService.Shared.SetSuspended(false); } catch { }
                 try { DisplayControlService.Shared.RefreshInBackground(1200); } catch { }
             }

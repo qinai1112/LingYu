@@ -404,14 +404,10 @@ final class LiveActivityHub: ObservableObject {
     }
 
     func removeExternal(id: String) {
-        let before = externalActivities.count
-        externalActivities.removeAll { $0.id == id }
-        if pinnedPrimaryId == id {
-            pinnedPrimaryId = nil
-        }
-        if externalActivities.count != before {
-            rescheduleExpirySweep()
-        }
+        if pinnedPrimaryId == id { pinnedPrimaryId = nil }
+        guard let index = externalActivities.firstIndex(where: { $0.id == id }) else { return }
+        externalActivities.remove(at: index)
+        rescheduleExpirySweep()
     }
 
     func removeAllExternal(for source: LiveActivitySource) {

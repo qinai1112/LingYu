@@ -227,7 +227,7 @@ struct CalculatorView: View {
                 // If the OTHER timer mode is also active in background, show a live jump badge
                 if timerManager.hasBothActive {
                     let otherMode: LingYuTimerMode = (timerManager.activeMode == .countdown) ? .stopwatch : .countdown
-                    TimelineView(.animation(minimumInterval: timerManager.hasRunningTimer ? 0.5 : nil)) { timeline in
+                    TimelineView(.animation(minimumInterval: 0.5, paused: !timerManager.hasRunningTimer)) { timeline in
                         let otherText = otherMode == .countdown
                             ? (timerManager.isCountdownCompleted ? "时间到" : TimerManager.formatCountdown(timerManager.countdownRemaining(at: timeline.date)))
                             : TimerManager.formatStopwatch(timerManager.stopwatchElapsed(at: timeline.date), includeCentiseconds: false)

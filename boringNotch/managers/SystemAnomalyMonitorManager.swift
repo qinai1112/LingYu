@@ -39,6 +39,7 @@ final class SystemAnomalyMonitorManager: ObservableObject {
     private var prevCpuTotal: UInt64?
     private var highCpuSince: Date?
     private var highMemSince: Date?
+    private var lastProcessLookup: Date?
     private var cooldownUntilByProcess: [String: Date] = [:]
 
     private init() {
@@ -92,6 +93,7 @@ final class SystemAnomalyMonitorManager: ObservableObject {
             LiveActivityHub.shared.removeExternal(id: "anomaly.load")
             highCpuSince = nil
             highMemSince = nil
+            lastProcessLookup = nil
         }
 
         guard (needNet || needLoad), !isScreenAsleep else {
@@ -125,6 +127,7 @@ final class SystemAnomalyMonitorManager: ObservableObject {
         prevCpuTotal = nil
         highCpuSince = nil
         highMemSince = nil
+        lastProcessLookup = nil
     }
 
     private func clearActivities() {
@@ -153,7 +156,7 @@ final class SystemAnomalyMonitorManager: ObservableObject {
     private func sampleOnce() async {
         guard let raw = await XPCHelperClient.shared.sampleSystemAnomalyMetrics(),
               let data = raw.data(using: .utf8),
-              let m = try? JSONDecoder().decode(AnomalySampleDTO.self, from: data)
+              let m = try? JSONDecoder().decode(AnomalySampleDTO.self, from: data), !Task.isCancelled
         else { return }
 
         let now = Date()
@@ -248,8 +251,16 @@ final class SystemAnomalyMonitorManager: ObservableObject {
             let triggerCpu = (highCpuSince != nil && now.timeIntervalSince(highCpuSince!) >= 30.0)
             let triggerMem = (highMemSince != nil && now.timeIntervalSince(highMemSince!) >= 10.0)
 
-            if (triggerCpu || triggerMem), m.topPid > 1, !m.topName.isEmpty, !isWhitelisted(m.topName) {
-                let procKey = m.topName.lowercased()
+            guard triggerCpu || triggerMem else { return }
+            // Avoid repeated process scans when the top consumer is excluded or in cooldown.
+            if let lastProcessLookup, now.timeIntervalSince(lastProcessLookup) < 10 { return }
+            lastProcessLookup = now
+            guard let json = await XPCHelperClient.shared.sampleSystemAnomalyMetrics(includeProcesses: true),
+                  !Task.isCancelled, Defaults[.anomalyHighLoadEnabled],
+                  let detail = try? JSONDecoder().decode(AnomalySampleDTO.self, from: Data(json.utf8))
+            else { return }
+            if detail.topPid > 1, !detail.topName.isEmpty, !isWhitelisted(detail.topName) {
+                let procKey = detail.topName.lowercased()
                 let inCooldown = cooldownUntilByProcess[procKey].map { $0 > now } ?? false
                 if !inCooldown {
                     cooldownUntilByProcess[procKey] = now.addingTimeInterval(600) // 10 min cooldown
@@ -259,13 +270,13 @@ final class SystemAnomalyMonitorManager: ObservableObject {
                     let title: String
                     let compact: String
                     if triggerCpu {
-                        let normProcCpu = min(100, Int(round(m.topCpuRaw / Double(max(1, m.cpuCores)))))
+                        let normProcCpu = min(100, Int(round(detail.topCpuRaw / Double(max(1, m.cpuCores)))))
                         let shown = max(normProcCpu, Int(round(sysCpuPct)))
-                        title = "\(m.topName) 负载过高 (\(shown)% CPU)"
+                        title = "\(detail.topName) 负载过高 (\(shown)% CPU)"
                         compact = "\(shown)%"
                     } else {
                         let memInt = Int(round(m.memPercent))
-                        title = "内存吃紧 \(memInt)% · \(m.topName)"
+                        title = "内存吃紧 \(memInt)% · \(detail.topName)"
                         compact = "\(memInt)%"
                     }
 
@@ -289,7 +300,7 @@ final class SystemAnomalyMonitorManager: ObservableObject {
                             LiveActivityAction(
                                 label: "结束进程",
                                 type: .callback,
-                                callbackId: "anomaly_kill:\(m.topPid):\(m.topName)",
+                                callbackId: "anomaly_kill:\(detail.topPid):\(detail.topName)",
                                 decision: "kill",
                                 accentHex: "#EF4444"
                             )

@@ -2681,7 +2681,7 @@ final class KvmManager: ObservableObject {
 
     private let engine: KvmNetworkAndInputEngine
     private var bannerClearTask: Task<Void, Never>?
-    private var clipboardMonitorTask: Task<Void, Never>?
+    private var observingClipboard = false
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private var lastRemoteClipboardHash: String = ""
     private var pairCompletionHandler: ((Bool) -> Void)?
@@ -2798,6 +2798,11 @@ final class KvmManager: ObservableObject {
     }
 
     func syncConfigToEngine() {
+        if isActiveSession && Defaults[.kvmEnabled] && Defaults[.kvmSyncClipboard] {
+            startClipboardSyncLoop()
+        } else {
+            stopClipboardSyncLoop()
+        }
         let map = Dictionary(uniqueKeysWithValues: trustedPeers.map { ($0.peerId, $0) })
         engine.updateConfig(
             trusted: map,
@@ -2947,41 +2952,26 @@ final class KvmManager: ObservableObject {
     ]
 
     private func startClipboardSyncLoop() {
-        guard clipboardMonitorTask == nil else { return }
+        guard !observingClipboard, Defaults[.kvmEnabled], Defaults[.kvmSyncClipboard], isActiveSession else { return }
+        observingClipboard = true
         lastPasteboardChangeCount = NSPasteboard.general.changeCount
-        clipboardMonitorTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled, let self else { break }
-                guard Defaults[.kvmEnabled], Defaults[.kvmSyncClipboard], self.isActiveSession else {
-                    break
-                }
-                let pb = NSPasteboard.general
-                if pb.changeCount != self.lastPasteboardChangeCount {
-                    self.lastPasteboardChangeCount = pb.changeCount
-                    let types = Set(pb.types ?? [])
-                    if !types.isDisjoint(with: Self.concealedPasteboardTypes) {
-                        continue // Skip password manager concealed items
-                    }
-                    if let text = pb.string(forType: .string), !text.isEmpty {
-                        let hash = KvmWire.sha256Hex(text)
-                        if hash != self.lastRemoteClipboardHash {
-                            self.lastRemoteClipboardHash = ""
-                            self.engine.sendClipboardTextIfConnected(text)
-                        } else {
-                            // Clear echo-suppression once observed so re-copying the same text later works
-                            self.lastRemoteClipboardHash = ""
-                        }
-                    }
-                }
+        PasteboardChanges.shared.observe(.kvm) { [weak self] count in
+            guard let self, self.isActiveSession, Defaults[.kvmEnabled], Defaults[.kvmSyncClipboard],
+                  count != self.lastPasteboardChangeCount else { return }
+            self.lastPasteboardChangeCount = count
+            let pb = NSPasteboard.general
+            guard Set(pb.types ?? []).isDisjoint(with: Self.concealedPasteboardTypes),
+                  let text = pb.string(forType: .string), !text.isEmpty else { return }
+            if KvmWire.sha256Hex(text) != self.lastRemoteClipboardHash {
+                self.engine.sendClipboardTextIfConnected(text)
             }
-            self?.clipboardMonitorTask = nil
+            self.lastRemoteClipboardHash = ""
         }
     }
 
     private func stopClipboardSyncLoop() {
-        clipboardMonitorTask?.cancel()
-        clipboardMonitorTask = nil
+        PasteboardChanges.shared.remove(.kvm)
+        observingClipboard = false
     }
 
     // MARK: - Persistence & Engine Callbacks

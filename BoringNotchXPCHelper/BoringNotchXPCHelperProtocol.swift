@@ -117,7 +117,7 @@ import Foundation
     func installClaudeCodeHooks(_ includePermissionHook: Bool, with reply: @escaping (String?) -> Void)
     func uninstallClaudeCodeHooks(with reply: @escaping (Bool) -> Void)
     // Phase 5: Anomaly-aware network throughput & high-load rescue (unsandboxed)
-    func sampleSystemAnomalyMetrics(with reply: @escaping (String?) -> Void)
+    func sampleSystemAnomalyMetrics(includeProcesses: Bool, with reply: @escaping (String?) -> Void)
     func terminateUserProcess(_ pid: Int32, expectedName: String, with reply: @escaping (Bool) -> Void)
     // Long-Task CLI Wrapper (zsh ~/.zshrc installer, strict zero-argument privacy)
     func getLongTaskWrapperStatus(with reply: @escaping (Bool) -> Void)

@@ -178,7 +178,7 @@ struct TimerContentView: View {
     @State private var ringBounceScale: CGFloat = 1.0
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: manager.hasRunningTimer ? (1.0 / 30.0) : nil)) { timeline in
+        TimelineView(.animation(minimumInterval: (1.0 / 30.0), paused: !manager.hasRunningTimer)) { timeline in
             let now = timeline.date
             HStack(spacing: 8) {
                 leftDialPane(at: now)
@@ -773,7 +773,7 @@ struct TimerClosedBanner: View {
     var onButtonClicked: () -> Void = {}
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: manager.hasRunningTimer ? (1.0 / 20.0) : nil)) { timeline in
+        TimelineView(.animation(minimumInterval: (1.0 / 20.0), paused: !manager.hasRunningTimer)) { timeline in
             let now = timeline.date
             let mode = manager.primaryClosedMode(at: now)
             let isStopwatch = (mode == .stopwatch)
@@ -911,7 +911,7 @@ struct TimerCoexistenceChip: View {
     let onTapTimer: () -> Void
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: manager.hasRunningTimer ? (1.0 / 20.0) : nil)) { timeline in
+        TimelineView(.animation(minimumInterval: (1.0 / 20.0), paused: !manager.hasRunningTimer)) { timeline in
             let now = timeline.date
             let mode = manager.primaryClosedMode(at: now)
             let isStopwatch = (mode == .stopwatch)

@@ -147,6 +147,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         isScreenLocked = true
         stopCursorScreenFollowTimer()
         ClipboardManager.shared.setScreenLocked(true)
+        AiQuotaManager.shared.setPollingSuspended(true)
         InputSourceManager.shared.setScreenLocked(true)
         KvmManager.shared.releaseControlForSystemSleepOrLock()
         WindowCenterManager.shared.cancelSelection()
@@ -162,6 +163,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func onScreenUnlocked(_ notification: Notification) {
         isScreenLocked = false
         ClipboardManager.shared.setScreenLocked(false)
+        AiQuotaManager.shared.setPollingSuspended(false)
         InputSourceManager.shared.setScreenLocked(false)
         KvmManager.shared.handleSystemWake()
         updateCursorScreenFollowTimer()
@@ -690,6 +692,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { _ in
             Task { @MainActor in
+                AiQuotaManager.shared.setPollingSuspended(true)
                 KvmManager.shared.releaseControlForSystemSleepOrLock()
                 WindowCenterManager.shared.cancelSelection()
                 if ScreenRecorderManager.shared.isActiveRecording {
@@ -707,6 +710,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.window?.orderFrontRegardless()
                 self?.windows.values.forEach { $0.orderFrontRegardless() }
                 self?.setupDragDetectors()
+                if self?.isScreenLocked == false { AiQuotaManager.shared.setPollingSuspended(false) }
                 KvmManager.shared.handleSystemWake()
                 QuickTransferManager.shared.refreshNetworkStateIfRunning()
             }

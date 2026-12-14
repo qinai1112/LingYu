@@ -51,6 +51,7 @@ namespace BoringNotchWin.Services
         private ulong? _prevTotalTicks;
         private DateTimeOffset? _highCpuSinceUtc;
         private DateTimeOffset? _highMemSinceUtc;
+        private DateTimeOffset _nextProcessLookup;
         private readonly Dictionary<string, DateTimeOffset> _cooldownUntilByProcess = new(StringComparer.OrdinalIgnoreCase);
 
         public string LastStatusSummary { get; private set; } = "静默守护中（异常时自动露头）";
@@ -257,8 +258,9 @@ namespace BoringNotchWin.Services
                 bool triggerCpu = _highCpuSinceUtc.HasValue && (now - _highCpuSinceUtc.Value).TotalSeconds >= 30.0;
                 bool triggerMem = _highMemSinceUtc.HasValue && (now - _highMemSinceUtc.Value).TotalSeconds >= 10.0;
 
-                if (triggerCpu || triggerMem)
+                if ((triggerCpu || triggerMem) && now >= _nextProcessLookup)
                 {
+                    _nextProcessLookup = now.AddSeconds(10);
                     var whitelist = ParseWhitelist(s.AnomalyWhitelistProcesses);
                     var culprit = FindTopNonSystemProcess(prioritizeMemory: triggerMem && !triggerCpu, whitelist);
                     if (culprit.HasValue)

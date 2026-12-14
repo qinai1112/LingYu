@@ -9,6 +9,78 @@
 import AppKit
 import SwiftUI
 
+// Animate only the ring's backing layer. SwiftUI still owns layout, hover and transitions.
+private struct ActivityPulse: NSViewRepresentable {
+    let color: Color
+    let width: CGFloat
+    let low: Float
+    let high: Float
+    let duration: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    final class Ring: NSView {
+        let circle = CALayer()
+        var pulseAnimation: CABasicAnimation?
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            circle.frame = bounds
+            circle.cornerRadius = min(bounds.width, bounds.height) / 2
+            CATransaction.commit()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateAnimation()
+        }
+
+        func updateAnimation() {
+            guard window != nil, let animation = pulseAnimation else {
+                circle.removeAnimation(forKey: "pulse")
+                return
+            }
+            if circle.animation(forKey: "pulse") == nil {
+                circle.add(animation, forKey: "pulse")
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Ring {
+        let view = Ring(frame: .zero)
+        view.wantsLayer = true
+        view.layer?.addSublayer(view.circle)
+        return view
+    }
+
+    func updateNSView(_ view: Ring, context: Context) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let tint = NSColor(color).cgColor
+        view.circle.borderWidth = width
+        view.circle.borderColor = tint
+        view.circle.backgroundColor = width == 0 ? tint : nil
+        view.circle.opacity = (high + low) / 2
+        CATransaction.commit()
+        if reduceMotion {
+            view.pulseAnimation = nil
+        } else if view.pulseAnimation == nil {
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = low
+            pulse.toValue = high
+            pulse.duration = duration
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            view.pulseAnimation = pulse
+        }
+        view.updateAnimation()
+    }
+}
+
 // MARK: - Right Side Detached Circular Bubble
 
 struct LiveActivitySideBubbleView: View {
@@ -24,7 +96,6 @@ struct LiveActivitySideBubbleView: View {
     @ObservedObject private var timerManager = TimerManager.shared
     @State private var isHovered: Bool = false
     @State private var appeared: Bool = false
-    @State private var pulsePhase: Bool = false
 
     private var accentColor: Color {
         switch item.status {
@@ -42,7 +113,7 @@ struct LiveActivitySideBubbleView: View {
     private var borderStrokeColor: Color {
         switch item.status {
         case .waiting:
-            return accentColor.opacity(pulsePhase ? 0.92 : 0.35)
+            return .clear
         case .error:
             return accentColor.opacity(0.85)
         case .success:
@@ -72,16 +143,18 @@ struct LiveActivitySideBubbleView: View {
             // Pure black detached circular island shell
             Circle()
                 .fill(Color.black)
-                .overlay(
-                    Circle()
-                        .strokeBorder(borderStrokeColor, lineWidth: item.status == .waiting ? 1.5 : 1.0)
-                        .animation(shouldPulse ? .easeInOut(duration: 0.95).repeatForever(autoreverses: true) : .default, value: pulsePhase)
-                )
+                .overlay {
+                    if item.status == .waiting {
+                        ActivityPulse(color: accentColor, width: 1.5, low: 0.35, high: 0.92, duration: 0.95)
+                    } else {
+                        Circle().strokeBorder(borderStrokeColor, lineWidth: 1.0)
+                    }
+                }
                 .shadow(color: isHovered ? Color.black.opacity(0.55) : .clear, radius: 4, y: 1)
 
             // Outer ultra-thin progress ring
             if item.builtinKind == .timer {
-                TimelineView(.animation(minimumInterval: 0.25)) { timeline in
+                TimelineView(.animation(minimumInterval: 0.25, paused: !timerManager.hasRunningTimer)) { timeline in
                     let now = timeline.date
                     let mode = timerManager.primaryClosedMode(at: now)
                     let progress = mode == .stopwatch
@@ -93,10 +166,8 @@ struct LiveActivitySideBubbleView: View {
             } else if let progress = item.progress {
                 sideProgressRing(progress: progress, color: accentColor, isStopwatch: false)
             } else if shouldPulse {
-                Circle()
-                    .strokeBorder(accentColor.opacity(pulsePhase ? 0.55 : 0.16), lineWidth: 2.0)
+                ActivityPulse(color: accentColor, width: 2, low: 0.16, high: 0.55, duration: 0.95)
                     .padding(2.4)
-                    .animation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true), value: pulsePhase)
             }
 
             // Center icon or mini circular album art
@@ -136,15 +207,6 @@ struct LiveActivitySideBubbleView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isHovered)
         .onAppear {
             appeared = true
-            pulsePhase = shouldPulse
-        }
-        .onChange(of: item.id) { _, _ in
-            pulsePhase = false
-            if shouldPulse {
-                DispatchQueue.main.async {
-                    pulsePhase = true
-                }
-            }
         }
         .onHover { hovering in
             isHovered = hovering
@@ -209,7 +271,6 @@ struct ExternalLiveActivityPillView: View {
     var onButtonHoverChanged: (Bool) -> Void = { _ in }
     let onAction: (LiveActivityAction) -> Void
 
-    @State private var pulse: Bool = false
 
     private var accentColor: Color {
         switch item.status {
@@ -235,9 +296,10 @@ struct ExternalLiveActivityPillView: View {
                         .trim(from: 0, to: min(1.0, max(0.03, progress)))
                         .stroke(accentColor, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
+                } else if item.status == .waiting || item.isIndeterminate {
+                    ActivityPulse(color: accentColor, width: 0, low: 0.10, high: 0.28, duration: 0.9)
                 } else {
-                    Circle()
-                        .fill(accentColor.opacity(pulse ? 0.28 : 0.10))
+                    Circle().fill(accentColor.opacity(0.10))
                 }
 
                 Image(systemName: liveActivitySystemSymbol(for: item.icon))
@@ -304,13 +366,7 @@ struct ExternalLiveActivityPillView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: pillHeight, alignment: .center)
-        .onAppear {
-            if item.status == .waiting || item.isIndeterminate {
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                    pulse = true
-                }
-            }
-        }
+
     }
 }
 

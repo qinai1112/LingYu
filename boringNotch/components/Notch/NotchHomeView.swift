@@ -189,7 +189,7 @@ struct MusicControlsView: View {
             )
             .fontWeight(.medium)
             if enableLyrics {
-                TimelineView(.animation(minimumInterval: 0.2)) { timeline in
+                TimelineView(.animation(minimumInterval: 0.2, paused: !musicManager.isPlaying || musicManager.syncedLyrics.isEmpty)) { timeline in
                     let currentElapsed = musicManager.estimatedPlaybackPosition(at: timeline.date)
                     let state = musicManager.lyricState(at: currentElapsed)
                     let currentLine: String = {
@@ -231,7 +231,7 @@ struct MusicControlsView: View {
     }
 
     private var musicSlider: some View {
-        TimelineView(.animation(minimumInterval: musicManager.playbackRate > 0 ? 0.1 : nil)) { timeline in
+        TimelineView(.animation(minimumInterval: 0.1, paused: !musicManager.isPlaying || musicManager.playbackRate <= 0)) { timeline in
             MusicSliderView(
                 sliderValue: $sliderValue,
                 duration: $musicManager.songDuration,
@@ -564,6 +564,12 @@ struct MusicSliderView: View {
                     ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.6) : .gray
             )
             .font(.caption)
+        }
+        .onChange(of: elapsedTime, initial: true) {
+            // A seek or track change can arrive while the timeline is paused.
+            guard !dragging, !isPlaying || playbackRate <= 0,
+                  timestampDate > lastDragged || Date().timeIntervalSince(lastDragged) >= 0.85 else { return }
+            sliderValue = MusicManager.shared.estimatedPlaybackPosition(at: Date())
         }
         .onChange(of: currentDate) {
             guard !dragging else { return }

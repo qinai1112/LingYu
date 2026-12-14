@@ -116,7 +116,7 @@ final class CodingAgentMonitorManager: ObservableObject {
     }
 
     private func pollOnce() async {
-        guard let raw = await XPCHelperClient.shared.probeCodingAgentSessions(),
+        guard let raw = await XPCHelperClient.shared.probeCodingAgentSessions(), !Task.isCancelled,
               let data = raw.data(using: .utf8),
               let sessions = try? JSONDecoder().decode([ProbedAgentSession].self, from: data)
         else { return }
@@ -156,8 +156,6 @@ final class CodingAgentMonitorManager: ObservableObject {
                 )
             }
 
-            let elapsedStr = formatLiveElapsed(since: anchoredStart, at: now)
-
             let title: String
             if isSuccess && !s.summary.isEmpty {
                 title = "\(s.label) 完成 · \(s.summary)"
@@ -165,6 +163,14 @@ final class CodingAgentMonitorManager: ObservableObject {
                 title = "\(s.label) · \(s.action)"
             }
             summaries.append(title)
+
+            // The visible elapsed timer ticks independently. Renew before expiry or on a change.
+            if !isSuccess, let current = LiveActivityHub.shared.externalActivities.first(where: { $0.id == s.id }),
+               current.source == .aiAgent, current.status == .running, current.title == title,
+               current.startedAt == anchoredStart, (current.expiresAt?.timeIntervalSince(now) ?? 0) > 12 {
+                continue
+            }
+            let elapsedStr = formatLiveElapsed(since: anchoredStart, at: now)
 
             let accentHex: String = {
                 if isSuccess { return "#22C55E" }
@@ -204,7 +210,7 @@ final class CodingAgentMonitorManager: ObservableObject {
             LiveActivityHub.shared.removeExternal(id: id)
         }
         managedAgentIds = currentIds
-        activeAgentSummaries = summaries
+        if activeAgentSummaries != summaries { activeAgentSummaries = summaries }
     }
 }
 

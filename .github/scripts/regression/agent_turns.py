@@ -9,7 +9,7 @@ import subprocess,tempfile
 s=Path('boringNotch/managers/LiveActivityHub.swift').read_text()
 p=Path('BoringNotchXPCHelper/BoringNotchXPCHelper.swift').read_text()
 probe=p[p.index('    private func readTailLines(at path:'):p.index('    @objc func getClaudeCodeHooksStatus')].replace('@objc func probe','func probe')
-src='import Foundation\n'+s[s.index('enum LiveActivitySource'):s.index('// MARK: - LiveActivityHub')]
+src='import Foundation\nimport CoreServices\n'+s[s.index('enum LiveActivitySource'):s.index('// MARK: - LiveActivityHub')]
 src+='\nfinal class TestHub {\n'+s[s.index('    private var claudeStarts'):s.index('    private func rescheduleExpirySweep')].split('    func renewExternal')[0].replace('@Published ','').replace('private init()','init()')+'\n func rescheduleExpirySweep() {} \n}\n'
 src+=r'''
 let hub=TestHub()

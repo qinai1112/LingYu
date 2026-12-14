@@ -327,6 +327,7 @@ namespace BoringNotchWin.Services
         private AiBillingSummary? _billingSummary;
         private int _isRefreshingBillingFlag;
         private Timer? _pollTimer;
+        private int _scheduledMinutes;
         private DateTimeOffset? _lastUpdatedUtc;
         private int _isRefreshingFlag;
         private bool _disposed;
@@ -348,6 +349,7 @@ namespace BoringNotchWin.Services
                 _ = Task.Run(async () =>
                 {
                     await Task.Delay(2500);
+                    if (!IsEnabled || _disposed) return;
                     await RefreshNowAsync(force: false);
                     await RefreshBillingAsync(forceRescan: false);
                 });
@@ -601,13 +603,18 @@ namespace BoringNotchWin.Services
 
         private void SchedulePolling()
         {
-            StopPolling();
-            if (!IsEnabled || _disposed) return;
             int mins = SettingsService.Shared.Current.AiQuotaRefreshIntervalMinutes;
-            if (mins <= 0) return;
-            int ms = Math.Max(2, mins) * 60 * 1000;
             lock (StateLock)
             {
+                if (!IsEnabled || _disposed || mins <= 0)
+                {
+                    StopPolling();
+                    return;
+                }
+                if (_pollTimer != null && _scheduledMinutes == mins) return;
+                StopPolling();
+                _scheduledMinutes = mins;
+                int ms = Math.Max(2, mins) * 60 * 1000;
                 _pollTimer = new Timer(_ => _ = RefreshNowAsync(force: false), null, ms, ms);
             }
         }

@@ -50,6 +50,43 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
     }
 }
 
+// Both consumers keep independent baselines and privacy filters. Never retain pasteboard contents here.
+@MainActor
+final class PasteboardChanges {
+    static let shared = PasteboardChanges()
+    enum Consumer { case history, kvm }
+    private var handlers: [Consumer: (Int) -> Void] = [:]
+    private var timer: Timer?
+    private var lastCount = 0
+
+    func observe(_ consumer: Consumer, handler: @escaping (Int) -> Void) {
+        handlers[consumer] = handler
+        guard timer == nil else { return }
+        lastCount = NSPasteboard.general.changeCount
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func remove(_ consumer: Consumer) {
+        handlers[consumer] = nil
+        if handlers.isEmpty {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
+    private func tick() {
+        let count = NSPasteboard.general.changeCount
+        guard count != lastCount else { return }
+        lastCount = count
+        for handler in handlers.values { handler(count) }
+    }
+}
+
 @MainActor
 final class ClipboardManager: ObservableObject {
     static let shared = ClipboardManager()
@@ -57,7 +94,7 @@ final class ClipboardManager: ObservableObject {
     @Published private(set) var items: [ClipboardItem] = []
     @Published private(set) var isMonitoring: Bool = false
 
-    private var pollTask: Task<Void, Never>?
+    private var isScreenLocked = false
     private var lastObservedChangeCount: Int = NSPasteboard.general.changeCount
     private var ignoredChangeCount: Int?
     private var defaultsObserver: AnyCancellable?
@@ -74,6 +111,7 @@ final class ClipboardManager: ObservableObject {
 
     private init() {
         thumbnailCache.countLimit = 80
+        thumbnailCache.totalCostLimit = 12 * 1024 * 1024
         ensureStorageDirectories()
         loadFromDisk()
 
@@ -133,31 +171,26 @@ final class ClipboardManager: ObservableObject {
             stopMonitoring()
             return
         }
-        guard pollTask == nil else { return }
+        guard !isScreenLocked, !isMonitoring else { return }
 
         isMonitoring = true
         lastObservedChangeCount = NSPasteboard.general.changeCount
 
-        pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled, let self else { break }
-                self.checkPasteboard()
-            }
+        PasteboardChanges.shared.observe(.history) { [weak self] count in
+            self?.checkPasteboard(currentCount: count)
         }
     }
 
     func stopMonitoring() {
-        pollTask?.cancel()
-        pollTask = nil
+        PasteboardChanges.shared.remove(.history)
         isMonitoring = false
     }
 
     func setScreenLocked(_ locked: Bool) {
+        isScreenLocked = locked
         if locked {
-            pollTask?.cancel()
-            pollTask = nil
-            isMonitoring = false
+            stopMonitoring()
+            thumbnailCache.removeAllObjects()
         } else if Defaults[.enableClipboardHistory] {
             startMonitoring()
         }
@@ -174,9 +207,8 @@ final class ClipboardManager: ObservableObject {
 
     // MARK: - Pasteboard Capture
 
-    private func checkPasteboard() {
+    private func checkPasteboard(currentCount: Int) {
         let pb = NSPasteboard.general
-        let currentCount = pb.changeCount
         guard currentCount != lastObservedChangeCount else { return }
         lastObservedChangeCount = currentCount
 
@@ -400,7 +432,10 @@ final class ClipboardManager: ObservableObject {
         }.value
 
         if let image {
-            thumbnailCache.setObject(image, forKey: name as NSString)
+            let pixels = image.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0
+            if pixels > 0 && pixels <= 320 * 320 {
+                thumbnailCache.setObject(image, forKey: name as NSString, cost: pixels * 4)
+            }
         }
         return image
     }
