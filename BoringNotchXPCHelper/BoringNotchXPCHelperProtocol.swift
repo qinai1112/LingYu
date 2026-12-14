@@ -107,6 +107,10 @@ import Foundation
     func startAntigravityOAuthLogin(with reply: @escaping (String?) -> Void)
     func importCodexBarAntigravityAccounts(with reply: @escaping (String?) -> Void)
     func fetchAiBillingSummary(_ forceRescan: Bool, with reply: @escaping (String?) -> Void)
+    // Live Activity Phase 2 helpers (unsandboxed ~/.lingyu/api.json & gh CLI token)
+    func writeLiveActivityDiscoveryFile(_ jsonContent: String, with reply: @escaping (Bool) -> Void)
+    func removeLiveActivityDiscoveryFile(with reply: @escaping (Bool) -> Void)
+    func readGitHubCliToken(with reply: @escaping (String?) -> Void)
 }
 
 /*

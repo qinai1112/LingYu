@@ -61,6 +61,9 @@ struct SettingsView: View {
                 NavigationLink(value: "AiQuota") {
                     Label("AI 额度", systemImage: "gauge.with.dots.needle.67percent")
                 }
+                NavigationLink(value: "LiveActivity") {
+                    Label("实时动态", systemImage: "bolt.horizontal.circle")
+                }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
@@ -105,6 +108,8 @@ struct SettingsView: View {
                     InputSourceSettings()
                 case "AiQuota":
                     AiQuotaSettingsView()
+                case "LiveActivity":
+                    LiveActivitySettingsView()
                 case "Shortcuts":
                     Shortcuts()
                 case "Extensions":

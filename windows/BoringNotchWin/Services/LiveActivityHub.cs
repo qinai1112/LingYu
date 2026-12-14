@@ -20,12 +20,20 @@ namespace BoringNotchWin.Services
 
         private readonly object _lock = new();
         private readonly List<LiveActivityItem> _externalActivities = new();
+        private readonly Dictionary<string, Action<string, string>> _callbackHandlers = new(StringComparer.Ordinal);
         private Timer? _expiryTimer;
         private string? _pinnedPrimaryId;
         private int _secondaryCycleIndex;
 
         public event Action? StateChanged;
-        public Action<string, string>? OnApprovalCallback { get; set; }
+
+        public void RegisterCallbackHandler(string prefix, Action<string, string> handler)
+        {
+            lock (_lock)
+            {
+                _callbackHandlers[prefix] = handler;
+            }
+        }
 
         private LiveActivityHub() { }
 
@@ -293,7 +301,19 @@ namespace BoringNotchWin.Services
                 case LiveActivityActionType.Callback:
                     if (!string.IsNullOrEmpty(action.CallbackId) && !string.IsNullOrEmpty(action.Decision))
                     {
-                        OnApprovalCallback?.Invoke(action.CallbackId, action.Decision);
+                        Action<string, string>? matched = null;
+                        lock (_lock)
+                        {
+                            foreach (var kv in _callbackHandlers)
+                            {
+                                if (action.CallbackId.StartsWith(kv.Key, StringComparison.Ordinal))
+                                {
+                                    matched = kv.Value;
+                                    break;
+                                }
+                            }
+                        }
+                        matched?.Invoke(action.CallbackId, action.Decision);
                     }
                     break;
 

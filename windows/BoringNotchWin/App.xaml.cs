@@ -123,6 +123,15 @@ namespace BoringNotchWin
 
             try { KvmService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("KvmServiceStart", ex); }
             try { InputSourceService.Shared.Start(); } catch (Exception ex) { WriteCrashLog("InputSourceServiceStart", ex); }
+            // Phase 2 Live Activity Local HTTP API & GitHub CI Monitor (Default OFF on Windows -> 0 overhead)
+            if (SettingsService.Shared.Current.LiveActivityApiEnabled)
+            {
+                try { LocalLiveActivityServer.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("LiveActivityApiStart", ex); }
+            }
+            if (SettingsService.Shared.Current.GitHubCiMonitorEnabled)
+            {
+                try { GitHubCiMonitorService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("GitHubCiStart", ex); }
+            }
 
             // Subscribe system lifecycle events (sleep/wake, lock screen, display DPI/resolution changes)
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -262,6 +271,7 @@ namespace BoringNotchWin
             if (e.Mode == PowerModes.Suspend)
             {
                 try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
+                try { GitHubCiMonitorService.Shared.SetSuspended(true); } catch { }
                 try
                 {
                     if (ScreenRecorderService.Shared.IsRecording)
@@ -278,6 +288,7 @@ namespace BoringNotchWin
                     await Task.Delay(1200);
                     try { LanTransferService.Shared.RefreshPeersNow(); } catch { }
                     try { KvmService.Shared.RefreshAfterWake(); } catch { }
+                    try { GitHubCiMonitorService.Shared.SetSuspended(false); } catch { }
                     try { DisplayControlService.Shared.RefreshInBackground(400); } catch { }
                     _ = Dispatcher.BeginInvoke(() =>
                     {
@@ -295,6 +306,7 @@ namespace BoringNotchWin
                 e.Reason == SessionSwitchReason.RemoteDisconnect)
             {
                 try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
+                try { GitHubCiMonitorService.Shared.SetSuspended(true); } catch { }
                 try { InputSourceService.Shared.SetScreenLocked(true); } catch { }
             }
             else if (e.Reason == SessionSwitchReason.SessionUnlock)
@@ -431,6 +443,8 @@ namespace BoringNotchWin
 
                 try { WindowCenterService.Shared.CancelPicker(); } catch { }
                 try { AiQuotaService.Shared.Dispose(); } catch { }
+                try { GitHubCiMonitorService.Shared.Dispose(); } catch { }
+                try { LocalLiveActivityServer.Shared.Dispose(); } catch { }
                 try { InputSourceService.Shared.Stop(); } catch { }
                 try { KvmService.Shared.Stop(); } catch { }
                 try { ScreenRecorderService.Shared.Dispose(); } catch { }

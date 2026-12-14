@@ -1232,6 +1232,45 @@ final class XPCHelperClient: NSObject {
             return nil
         }
     }
+
+    nonisolated func writeLiveActivityDiscoveryFile(_ jsonContent: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.writeLiveActivityDiscoveryFile(jsonContent) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func removeLiveActivityDiscoveryFile() async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.removeLiveActivityDiscoveryFile { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func readGitHubCliToken() async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.readGitHubCliToken { token in
+                    continuation.resume(returning: token)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
 }
 
 extension Notification.Name {

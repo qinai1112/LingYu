@@ -225,6 +225,12 @@ namespace BoringNotchWin.Models
         public int AiQuotaAlertThreshold { get; set; } = 20;
         public bool AiQuotaShowIdleMiniRings { get; set; } = false;
         public int AiQuotaRefreshIntervalMinutes { get; set; } = 3;
+
+        // Live Activity Local HTTP API & GitHub CI Monitor (Default OFF on Windows for zero overhead)
+        public bool LiveActivityApiEnabled { get; set; } = false;
+        public int LiveActivityApiPort { get; set; } = 19388;
+        public bool GitHubCiMonitorEnabled { get; set; } = false;
+        public string GitHubCiRepos { get; set; } = "";
     }
 
     public sealed class MusicTrackInfo : INotifyPropertyChanged

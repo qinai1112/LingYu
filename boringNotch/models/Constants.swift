@@ -438,4 +438,10 @@ extension Defaults.Keys {
     static let aiQuotaAlertThreshold = Key<Int>("aiQuotaAlertThreshold", default: 20)
     static let aiQuotaShowIdleMiniRings = Key<Bool>("aiQuotaShowIdleMiniRings", default: false)
     static let aiQuotaRefreshIntervalMinutes = Key<Int>("aiQuotaRefreshIntervalMinutes", default: 3)
+
+    // MARK: Live Activity Local HTTP API & GitHub CI Monitor (Phase 2)
+    static let liveActivityApiEnabled = Key<Bool>("liveActivityApiEnabled", default: true)
+    static let liveActivityApiPort = Key<Int>("liveActivityApiPort", default: 19388)
+    static let githubCiMonitorEnabled = Key<Bool>("githubCiMonitorEnabled", default: false)
+    static let githubCiRepos = Key<String>("githubCiRepos", default: "")
 }

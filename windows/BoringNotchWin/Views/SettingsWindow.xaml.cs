@@ -125,6 +125,7 @@ namespace BoringNotchWin.Views
                 ["Kvm"] = (NavKvm, SectionKvm),
                 ["InputSource"] = (NavInputSource, SectionInputSource),
                 ["AiQuota"] = (NavAiQuota, SectionAiQuota),
+                ["LiveActivity"] = (NavLiveActivity, SectionLiveActivity),
                 ["Shortcuts"] = (NavShortcuts, SectionShortcuts),
                 ["About"] = (NavAbout, SectionAbout)
             };
@@ -156,6 +157,10 @@ namespace BoringNotchWin.Views
             else if (string.Equals(key, "AiQuota", StringComparison.OrdinalIgnoreCase))
             {
                 RefreshAiQuotaSection();
+            }
+            else if (string.Equals(key, "LiveActivity", StringComparison.OrdinalIgnoreCase))
+            {
+                RefreshLiveActivitySection();
             }
         }
 
@@ -251,6 +256,12 @@ namespace BoringNotchWin.Views
                 SelectComboByTag(AiQuotaThresholdCombo, s.AiQuotaAlertThreshold.ToString(CultureInfo.InvariantCulture), fallbackIndex: 2);
                 AiQuotaIdleRingsToggle.IsChecked = s.AiQuotaShowIdleMiniRings;
                 AiQuotaOptionsGroup.Visibility = s.AiQuotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+                // Live Activity Local API & GitHub CI Monitor (Default OFF on Windows)
+                LiveActivityApiEnabledToggle.IsChecked = s.LiveActivityApiEnabled;
+                LiveActivityApiOptionsGroup.Visibility = s.LiveActivityApiEnabled ? Visibility.Visible : Visibility.Collapsed;
+                GitHubCiEnabledToggle.IsChecked = s.GitHubCiMonitorEnabled;
+                GitHubCiOptionsGroup.Visibility = s.GitHubCiMonitorEnabled ? Visibility.Visible : Visibility.Collapsed;
 
                 // Shortcuts
                 SelectStringItem(HotkeyToggleCombo, s.HotkeyToggleNotch);
@@ -484,6 +495,10 @@ namespace BoringNotchWin.Views
             s.AiQuotaAlertEnabled = AiQuotaAlertToggle.IsChecked == true;
             s.AiQuotaAlertThreshold = ReadIntTag(AiQuotaThresholdCombo, 20);
             s.AiQuotaShowIdleMiniRings = AiQuotaIdleRingsToggle.IsChecked == true;
+
+            // Live Activity Local API & GitHub CI Monitor
+            s.LiveActivityApiEnabled = LiveActivityApiEnabledToggle.IsChecked == true;
+            s.GitHubCiMonitorEnabled = GitHubCiEnabledToggle.IsChecked == true;
 
             // Shortcuts
             if (HotkeyToggleCombo.SelectedItem is string hkToggle) s.HotkeyToggleNotch = hkToggle;
@@ -1588,6 +1603,174 @@ namespace BoringNotchWin.Views
 
                 block.Children.Add(optRow);
                 AiQuotaProvidersPanel.Children.Add(block);
+            }
+        }
+
+        // MARK: - Live Activity Local API & GitHub CI Monitor Settings (Phase 2)
+
+        private void OnLiveActivityApiToggleChanged(object sender, RoutedEventArgs e)
+        {
+            if (_isLoading) return;
+            bool enabled = LiveActivityApiEnabledToggle.IsChecked == true;
+            SettingsService.Shared.Current.LiveActivityApiEnabled = enabled;
+            SettingsService.Shared.Save();
+            if (enabled)
+            {
+                LocalLiveActivityServer.Shared.StartIfEnabled();
+            }
+            else
+            {
+                LocalLiveActivityServer.Shared.Stop();
+            }
+            RefreshLiveActivitySection();
+        }
+
+        private void OnLiveActivitySelfTestClick(object sender, RoutedEventArgs e)
+        {
+            LocalLiveActivityServer.Shared.SendSelfTestActivity();
+            RefreshLiveActivitySection();
+        }
+
+        private void OnLiveActivityCopyCmdClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Clipboard.SetText(LocalLiveActivityServer.Shared.BuildSamplePowerShellCommand());
+                LiveActivityCopyCmdBtn.Content = "已复制 ✓";
+            }
+            catch { }
+        }
+
+        private void OnGitHubCiToggleChanged(object sender, RoutedEventArgs e)
+        {
+            if (_isLoading) return;
+            bool enabled = GitHubCiEnabledToggle.IsChecked == true;
+            SettingsService.Shared.Current.GitHubCiMonitorEnabled = enabled;
+            SettingsService.Shared.Save();
+            if (enabled)
+            {
+                GitHubCiMonitorService.Shared.StartIfEnabled();
+            }
+            else
+            {
+                GitHubCiMonitorService.Shared.Stop();
+            }
+            RefreshLiveActivitySection();
+        }
+
+        private void OnGitHubCiSavePatClick(object sender, RoutedEventArgs e)
+        {
+            string pat = GitHubCiPatBox.Password ?? "";
+            if (string.IsNullOrWhiteSpace(pat)) return;
+            GitHubCiMonitorService.Shared.SaveCustomPat(pat);
+            GitHubCiPatBox.Clear();
+            RefreshLiveActivitySection();
+        }
+
+        private void OnGitHubCiClearPatClick(object sender, RoutedEventArgs e)
+        {
+            GitHubCiMonitorService.Shared.ClearCustomPat();
+            RefreshLiveActivitySection();
+        }
+
+        private void OnGitHubCiAddRepoClick(object sender, RoutedEventArgs e)
+        {
+            if (GitHubCiMonitorService.Shared.AddRepo(GitHubCiRepoInput.Text ?? ""))
+            {
+                GitHubCiRepoInput.Text = "";
+                RefreshLiveActivitySection();
+            }
+        }
+
+        private void OnGitHubCiQuickAddLingYuClick(object sender, RoutedEventArgs e)
+        {
+            GitHubCiMonitorService.Shared.AddRepo("qinai1112/LingYu");
+            RefreshLiveActivitySection();
+        }
+
+        private async void OnGitHubCiTestClick(object sender, RoutedEventArgs e)
+        {
+            GitHubCiTestBtn.IsEnabled = false;
+            GitHubCiStatusText.Text = "正在检测 GitHub 连接…";
+            try
+            {
+                string result = await GitHubCiMonitorService.Shared.TestConnectionAsync();
+                GitHubCiStatusText.Text = result;
+            }
+            finally
+            {
+                GitHubCiTestBtn.IsEnabled = true;
+                RefreshLiveActivitySection();
+            }
+        }
+
+        private void OnGitHubCiWakeClick(object sender, RoutedEventArgs e)
+        {
+            GitHubCiMonitorService.Shared.WakeNow();
+            RefreshLiveActivitySection();
+        }
+
+        private void RefreshLiveActivitySection()
+        {
+            var s = SettingsService.Shared.Current;
+            LiveActivityApiOptionsGroup.Visibility = s.LiveActivityApiEnabled ? Visibility.Visible : Visibility.Collapsed;
+            var api = LocalLiveActivityServer.Shared;
+            if (!s.LiveActivityApiEnabled)
+            {
+                LiveActivityApiStatusText.Text = "已关闭（0 占用）";
+            }
+            else if (api.IsRunning)
+            {
+                string fileHint = api.DiscoveryFileWritten ? " · ~/.lingyu/api.json 已写入" : "";
+                LiveActivityApiStatusText.Text = $"监听中：127.0.0.1:{api.ActivePort}{fileHint}";
+            }
+            else
+            {
+                LiveActivityApiStatusText.Text = string.IsNullOrEmpty(api.LastError) ? "未启动" : api.LastError;
+            }
+
+            GitHubCiOptionsGroup.Visibility = s.GitHubCiMonitorEnabled ? Visibility.Visible : Visibility.Collapsed;
+            var ci = GitHubCiMonitorService.Shared;
+            GitHubCiAuthSourceText.Text = ci.AuthSourceLabel;
+            GitHubCiClearPatBtn.Visibility = ci.HasCustomPat ? Visibility.Visible : Visibility.Collapsed;
+            GitHubCiStatusText.Text = ci.LastStatusMessage;
+
+            GitHubCiReposPanel.Children.Clear();
+            foreach (string repo in ci.GetParsedRepos())
+            {
+                var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var txt = new TextBlock
+                {
+                    Text = repo,
+                    Foreground = Brushes.White,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                    FontSize = 11.5,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(txt, 0);
+                row.Children.Add(txt);
+
+                var rm = new Button
+                {
+                    Content = "移除",
+                    Style = (Style)FindResource("NotchPillButton"),
+                    Height = 22,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    FontSize = 10
+                };
+                string captured = repo;
+                rm.Click += (_, _) =>
+                {
+                    GitHubCiMonitorService.Shared.RemoveRepo(captured);
+                    RefreshLiveActivitySection();
+                };
+                Grid.SetColumn(rm, 1);
+                row.Children.Add(rm);
+
+                GitHubCiReposPanel.Children.Add(row);
             }
         }
     }

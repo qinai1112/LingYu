@@ -163,6 +163,14 @@
                             </StackPanel>
                         </Button>
 
+                        <Button x:Name="NavLiveActivity" Style="{StaticResource NotchSidebarButton}" Tag="LiveActivity" Click="OnNavClick" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconBolt}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.7" Stretch="Uniform" Width="12.5" Height="13" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="实时动态" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
                         <Button x:Name="NavShortcuts" Style="{StaticResource NotchSidebarButton}" Tag="Shortcuts" Click="OnNavClick" Margin="0,0,0,2">
                             <StackPanel Orientation="Horizontal">
                                 <Path Data="{StaticResource IconKeyboard}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -1120,6 +1128,104 @@
                             <StackPanel x:Name="AiQuotaProvidersPanel"/>
                         </Border>
                     </StackPanel>
+                </StackPanel>
+
+                <!-- 9.5 LIVE ACTIVITY API & GITHUB CI MONITOR (Default OFF on Windows) -->
+                <StackPanel x:Name="SectionLiveActivity" Visibility="Collapsed">
+                    <TextBlock Text="实时动态与本地 API" Style="{StaticResource SectionHeading}"/>
+
+                    <TextBlock Text="本地 LIVE ACTIVITY HTTP API（仅限 127.0.0.1 本机访问，Windows 默认关闭零开销）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="启用本地实时活动 HTTP API" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="绑定 127.0.0.1:19388，生成随机 Bearer Token 写入 %USERPROFILE%\.lingyu\api.json" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="LiveActivityApiEnabledToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnLiveActivityApiToggleChanged" Unchecked="OnLiveActivityApiToggleChanged"/>
+                            </Grid>
+
+                            <StackPanel x:Name="LiveActivityApiOptionsGroup" Visibility="Collapsed">
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <TextBlock x:Name="LiveActivityApiStatusText" Text="已停止" Style="{StaticResource RowSubtitle}" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Content="发送测试胶囊" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0"
+                                                Click="OnLiveActivitySelfTestClick"/>
+                                        <Button x:Name="LiveActivityCopyCmdBtn" Content="复制 PowerShell 示例" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0"
+                                                Margin="6,0,0,0" Click="OnLiveActivityCopyCmdClick"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="GITHUB ACTIONS 云端编译监控（按单次提交聚合 macOS + Windows 多条 Workflow，ETag 零配额轮询）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="启用 GitHub CI 云端编译监控" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="复用本机 gh auth token 或下方 DPAPI 加密只读 PAT，休眠自动暂停" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="GitHubCiEnabledToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnGitHubCiToggleChanged" Unchecked="OnGitHubCiToggleChanged"/>
+                            </Grid>
+
+                            <StackPanel x:Name="GitHubCiOptionsGroup" Visibility="Collapsed">
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <TextBlock Text="鉴权来源" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="GitHubCiAuthSourceText" Text="未检测" Style="{StaticResource RowSubtitle}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="GitHubCiPatBox" Grid.Column="0" Height="26" Padding="6,3"
+                                                 Background="#14FFFFFF" Foreground="White" BorderBrush="#28FFFFFF" BorderThickness="1"
+                                                 ToolTip="可选：填入只读 GitHub PAT（留空自动复用 gh auth token）"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
+                                        <Button Content="保存 PAT" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Click="OnGitHubCiSavePatClick"/>
+                                        <Button x:Name="GitHubCiClearPatBtn" Content="清除" Style="{StaticResource NotchPillButton}" Height="24" Padding="9,0"
+                                                Margin="6,0,0,0" Visibility="Collapsed" Click="OnGitHubCiClearPatClick"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="GitHubCiRepoInput" Grid.Column="0" Height="26" Padding="6,3"
+                                             Background="#14FFFFFF" Foreground="White" BorderBrush="#28FFFFFF" BorderThickness="1"
+                                             ToolTip="输入 owner/repo，例如 qinai1112/LingYu"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
+                                        <Button Content="添加仓库" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Click="OnGitHubCiAddRepoClick"/>
+                                        <Button Content="+ LingYu" Style="{StaticResource NotchPillButton}" Height="24" Padding="9,0" Margin="6,0,0,0" Click="OnGitHubCiQuickAddLingYuClick"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel x:Name="GitHubCiReposPanel" Margin="0,8,0,0"/>
+
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <TextBlock x:Name="GitHubCiStatusText" Text="尚未检测" Style="{StaticResource RowSubtitle}" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button x:Name="GitHubCiTestBtn" Content="测试连接" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0"
+                                                Click="OnGitHubCiTestClick"/>
+                                        <Button Content="立即检查" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0"
+                                                Margin="6,0,0,0" Click="OnGitHubCiWakeClick"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- 10. ABOUT -->

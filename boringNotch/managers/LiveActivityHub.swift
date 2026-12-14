@@ -178,8 +178,12 @@ final class LiveActivityHub: ObservableObject {
     @Published var pinnedPrimaryId: String? = nil
     @Published var secondaryCycleIndex: Int = 0
 
-    /// Optional callback registered by Phase 3 approval server when user clicks an inline approval action.
-    var onApprovalCallback: ((_ callbackId: String, _ decision: String) -> Void)?
+    /// Prefix-routed callback handlers (e.g., Phase 2 "gh_download:", Phase 3 "approval:")
+    private var callbackHandlers: [String: (_ callbackId: String, _ decision: String) -> Void] = [:]
+
+    func registerCallbackHandler(prefix: String, handler: @escaping (_ callbackId: String, _ decision: String) -> Void) {
+        callbackHandlers[prefix] = handler
+    }
 
     private var expiryTask: Task<Void, Never>?
 
@@ -384,7 +388,10 @@ final class LiveActivityHub: ObservableObject {
 
         case .callback:
             if let cbId = action.callbackId, let decision = action.decision {
-                onApprovalCallback?(cbId, decision)
+                for (prefix, handler) in callbackHandlers where cbId.hasPrefix(prefix) {
+                    handler(cbId, decision)
+                    return
+                }
             }
 
         case .dismiss:

@@ -96,6 +96,9 @@
 		A1B2C3D42F00004A00AA0001 /* AiQuotaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004900AA0001 /* AiQuotaView.swift */; };
 		A1B2C3D42F00004C00AA0001 /* LiveActivityHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004B00AA0001 /* LiveActivityHub.swift */; };
 		A1B2C3D42F00004E00AA0001 /* LiveActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004D00AA0001 /* LiveActivityViews.swift */; };
+		A1B2C3D42F00005000AA0001 /* LocalLiveActivityServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004F00AA0001 /* LocalLiveActivityServer.swift */; };
+		A1B2C3D42F00005200AA0001 /* GitHubCiMonitorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00005100AA0001 /* GitHubCiMonitorManager.swift */; };
+		A1B2C3D42F00005400AA0001 /* LiveActivitySettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00005300AA0001 /* LiveActivitySettingsView.swift */; };
 		A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */; };
 		A1B2C3D42F00001600AA0001 /* FileConverterManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */; };
 		A1B2C3D42F00001800AA0001 /* FileConverterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001700AA0001 /* FileConverterView.swift */; };
@@ -319,6 +322,9 @@
 		A1B2C3D42F00004900AA0001 /* AiQuotaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AiQuotaView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004B00AA0001 /* LiveActivityHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityHub.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004D00AA0001 /* LiveActivityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityViews.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00004F00AA0001 /* LocalLiveActivityServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLiveActivityServer.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00005100AA0001 /* GitHubCiMonitorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubCiMonitorManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00005300AA0001 /* LiveActivitySettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivitySettingsView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageToolsManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileConverterManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001700AA0001 /* FileConverterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileConverterView.swift; sourceTree = "<group>"; };
@@ -630,6 +636,8 @@
 				A1B2C3D42F00004300AA0001 /* TimerManager.swift */,
 				A1B2C3D42F00004700AA0001 /* AiQuotaManager.swift */,
 				A1B2C3D42F00004B00AA0001 /* LiveActivityHub.swift */,
+				A1B2C3D42F00004F00AA0001 /* LocalLiveActivityServer.swift */,
+				A1B2C3D42F00005100AA0001 /* GitHubCiMonitorManager.swift */,
 				A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */,
 				A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */,
 				A1B2C3D42F00001900AA0001 /* QuickTransferManager.swift */,
@@ -845,6 +853,7 @@
 				A1B2C3D42F00004500AA0001 /* TimerContentView.swift */,
 				A1B2C3D42F00004900AA0001 /* AiQuotaView.swift */,
 				A1B2C3D42F00004D00AA0001 /* LiveActivityViews.swift */,
+				A1B2C3D42F00005300AA0001 /* LiveActivitySettingsView.swift */,
 				A1B2C3D42F00001700AA0001 /* FileConverterView.swift */,
 				A1B2C3D42F00003900AA0001 /* ArchiveView.swift */,
 				A1B2C3D42F00003F00AA0001 /* InputSourceHudWindow.swift */,
@@ -1146,6 +1155,9 @@
 				A1B2C3D42F00004A00AA0001 /* AiQuotaView.swift in Sources */,
 				A1B2C3D42F00004C00AA0001 /* LiveActivityHub.swift in Sources */,
 				A1B2C3D42F00004E00AA0001 /* LiveActivityViews.swift in Sources */,
+				A1B2C3D42F00005000AA0001 /* LocalLiveActivityServer.swift in Sources */,
+				A1B2C3D42F00005200AA0001 /* GitHubCiMonitorManager.swift in Sources */,
+				A1B2C3D42F00005400AA0001 /* LiveActivitySettingsView.swift in Sources */,
 				A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */,
 				A1B2C3D42F00001600AA0001 /* FileConverterManager.swift in Sources */,
 				A1B2C3D42F00001800AA0001 /* FileConverterView.swift in Sources */,

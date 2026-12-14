@@ -1257,4 +1257,99 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             reply(response)
         }
     }
+
+    // MARK: - Live Activity Phase 2 Helpers (Unsandboxed)
+
+    private func realUserHomeDirectoryURL() -> URL {
+        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+            return URL(fileURLWithPath: String(cString: dir), isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    @objc func writeLiveActivityDiscoveryFile(_ jsonContent: String, with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            do {
+                let dir = self.realUserHomeDirectoryURL().appendingPathComponent(".lingyu", isDirectory: true)
+                try FileManager.default.createDirectory(
+                    at: dir,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+                let fileURL = dir.appendingPathComponent("api.json")
+                guard let data = jsonContent.data(using: .utf8) else {
+                    reply(false)
+                    return
+                }
+                try data.write(to: fileURL, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+                reply(true)
+            } catch {
+                reply(false)
+            }
+        }
+    }
+
+    @objc func removeLiveActivityDiscoveryFile(with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let fileURL = self.realUserHomeDirectoryURL()
+                .appendingPathComponent(".lingyu", isDirectory: true)
+                .appendingPathComponent("api.json")
+            try? FileManager.default.removeItem(at: fileURL)
+            reply(true)
+        }
+    }
+
+    @objc func readGitHubCliToken(with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let candidates = [
+                "/opt/homebrew/bin/gh",
+                "/usr/local/bin/gh",
+                "/usr/bin/gh"
+            ]
+            guard let ghPath = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+                reply(nil)
+                return
+            }
+
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: ghPath)
+            proc.arguments = ["auth", "token"]
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            env["HOME"] = self.realUserHomeDirectoryURL().path
+            proc.environment = env
+
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
+
+            do {
+                try proc.run()
+            } catch {
+                reply(nil)
+                return
+            }
+
+            let deadline = Date().addingTimeInterval(4.5)
+            while proc.isRunning && Date() < deadline {
+                usleep(40_000)
+            }
+            if proc.isRunning {
+                proc.terminate()
+                reply(nil)
+                return
+            }
+
+            guard proc.terminationStatus == 0 else {
+                reply(nil)
+                return
+            }
+            let raw = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            reply(token.isEmpty ? nil : token)
+        }
+    }
 }
