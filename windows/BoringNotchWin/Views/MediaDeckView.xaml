@@ -25,18 +25,25 @@
             </Border>
 
             <StackPanel x:Name="AiQuotaTopActions" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Visibility="Collapsed">
-                <Button x:Name="AiBillingToggleBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="8,0" FontSize="10" Margin="0,0,6,0"
-                        Background="#2438BDF8" Foreground="#FF38BDF8" Click="OnAiBillingToggleClick" ToolTip="切换 AI 额度圆环 / 今日·近30天·历史全部总计费账单">
-                    <TextBlock x:Name="AiBillingToggleLabel" Text="总账单" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                </Button>
+                <Border Background="#14FFFFFF" CornerRadius="10" Padding="2" Margin="0,0,6,0" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="AiSegRingsBtn" Content="额度" Style="{StaticResource NotchSegmentButton}" Height="18" Padding="7,0" FontSize="10" Click="OnAiSegRingsClick"/>
+                        <Button x:Name="AiSegBillingBtn" Style="{StaticResource NotchSegmentButton}" Height="18" Padding="7,0" Margin="1,0,0,0" FontSize="10" Click="OnAiSegBillingClick">
+                            <TextBlock x:Name="AiBillingToggleLabel" Text="总账单" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="AiSegLiveBtn" Style="{StaticResource NotchSegmentButton}" Height="18" Padding="7,0" Margin="1,0,0,0" FontSize="10" Click="OnAiSegLiveClick">
+                            <TextBlock x:Name="AiLiveToggleLabel" Text="实时动态" VerticalAlignment="Center"/>
+                        </Button>
+                    </StackPanel>
+                </Border>
                 <TextBlock x:Name="AiQuotaUpdatedText" Text="" FontFamily="Consolas" FontSize="9.5" Foreground="#7AFFFFFF" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                <Button x:Name="AiQuotaRefreshBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="8,0" FontSize="10" Click="OnAiQuotaRefreshClick" ToolTip="立即刷新全部已启用 AI 额度">
+                <Button x:Name="AiQuotaRefreshBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="8,0" FontSize="10" Click="OnAiQuotaRefreshClick" ToolTip="立即刷新">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Path Data="{StaticResource IconRefresh}" Stroke="#E8FFFFFF" StrokeThickness="1.9" Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="AiQuotaRefreshLabel" Text="刷新" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
-                <Button Style="{StaticResource NotchCircleButton}" Width="21" Height="20" Margin="5,0,0,0" Click="OnAiQuotaSettingsClick" ToolTip="配置 AI 平台、密钥与预警阈值">
+                <Button Style="{StaticResource NotchCircleButton}" Width="21" Height="20" Margin="5,0,0,0" Click="OnAiQuotaSettingsClick" ToolTip="打开设置">
                     <Path Data="{StaticResource IconGear}" Fill="#D8FFFFFF" Stretch="Uniform" Width="10.5" Height="10.5"/>
                 </Button>
             </StackPanel>
@@ -272,6 +279,9 @@
 
             <!-- Phase 2 Total Billing Overview (Today / 30 Days / All-Time) -->
             <Grid x:Name="AiBillingPanelGrid" Visibility="Collapsed"/>
+
+            <!-- Phase 3 Live Activities Deck (AI Coding Agents / GitHub CI / Local API) -->
+            <Grid x:Name="AiLiveDeckGrid" Visibility="Collapsed"/>
         </Grid>
     </Grid>
 </UserControl>

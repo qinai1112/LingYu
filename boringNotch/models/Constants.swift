@@ -444,4 +444,8 @@ extension Defaults.Keys {
     static let liveActivityApiPort = Key<Int>("liveActivityApiPort", default: 19388)
     static let githubCiMonitorEnabled = Key<Bool>("githubCiMonitorEnabled", default: false)
     static let githubCiRepos = Key<String>("githubCiRepos", default: "")
+
+    // MARK: AI Coding Agent Live Capsules (Phase 3)
+    static let codingAgentMonitorEnabled = Key<Bool>("codingAgentMonitorEnabled", default: true)
+    static let claudeInlineApprovalEnabled = Key<Bool>("claudeInlineApprovalEnabled", default: true)
 }

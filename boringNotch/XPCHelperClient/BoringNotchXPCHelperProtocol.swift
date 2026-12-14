@@ -111,5 +111,10 @@ import Foundation
     func writeLiveActivityDiscoveryFile(_ jsonContent: String, with reply: @escaping (Bool) -> Void)
     func removeLiveActivityDiscoveryFile(with reply: @escaping (Bool) -> Void)
     func readGitHubCliToken(with reply: @escaping (String?) -> Void)
+    // AI Coding Agent Phase 3 helpers (unsandboxed tail probe & Claude Code Hooks)
+    func probeCodingAgentSessions(with reply: @escaping (String?) -> Void)
+    func getClaudeCodeHooksStatus(with reply: @escaping (Bool) -> Void)
+    func installClaudeCodeHooks(_ includePermissionHook: Bool, with reply: @escaping (String?) -> Void)
+    func uninstallClaudeCodeHooks(with reply: @escaping (Bool) -> Void)
 }
 

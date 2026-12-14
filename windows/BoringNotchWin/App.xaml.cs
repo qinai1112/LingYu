@@ -132,6 +132,10 @@ namespace BoringNotchWin
             {
                 try { GitHubCiMonitorService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("GitHubCiStart", ex); }
             }
+            if (SettingsService.Shared.Current.CodingAgentMonitorEnabled)
+            {
+                try { CodingAgentMonitorService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("CodingAgentStart", ex); }
+            }
 
             // Subscribe system lifecycle events (sleep/wake, lock screen, display DPI/resolution changes)
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -272,6 +276,7 @@ namespace BoringNotchWin
             {
                 try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
                 try { GitHubCiMonitorService.Shared.SetSuspended(true); } catch { }
+                try { CodingAgentMonitorService.Shared.SetSuspended(true); } catch { }
                 try
                 {
                     if (ScreenRecorderService.Shared.IsRecording)
@@ -289,6 +294,7 @@ namespace BoringNotchWin
                     try { LanTransferService.Shared.RefreshPeersNow(); } catch { }
                     try { KvmService.Shared.RefreshAfterWake(); } catch { }
                     try { GitHubCiMonitorService.Shared.SetSuspended(false); } catch { }
+                    try { CodingAgentMonitorService.Shared.SetSuspended(false); } catch { }
                     try { DisplayControlService.Shared.RefreshInBackground(400); } catch { }
                     _ = Dispatcher.BeginInvoke(() =>
                     {
@@ -307,6 +313,7 @@ namespace BoringNotchWin
             {
                 try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
                 try { GitHubCiMonitorService.Shared.SetSuspended(true); } catch { }
+                try { CodingAgentMonitorService.Shared.SetSuspended(true); } catch { }
                 try { InputSourceService.Shared.SetScreenLocked(true); } catch { }
             }
             else if (e.Reason == SessionSwitchReason.SessionUnlock)
@@ -444,6 +451,7 @@ namespace BoringNotchWin
                 try { WindowCenterService.Shared.CancelPicker(); } catch { }
                 try { AiQuotaService.Shared.Dispose(); } catch { }
                 try { GitHubCiMonitorService.Shared.Dispose(); } catch { }
+                try { CodingAgentMonitorService.Shared.Dispose(); } catch { }
                 try { LocalLiveActivityServer.Shared.Dispose(); } catch { }
                 try { InputSourceService.Shared.Stop(); } catch { }
                 try { KvmService.Shared.Stop(); } catch { }

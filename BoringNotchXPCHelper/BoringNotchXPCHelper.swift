@@ -1301,55 +1301,501 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         }
     }
 
+    private func runHelperSubprocess(
+        executablePath: String,
+        arguments: [String],
+        stdinText: String? = nil,
+        timeout: TimeInterval = 4.5
+    ) -> String? {
+        guard FileManager.default.isExecutableFile(atPath: executablePath) else { return nil }
+        let realHome = self.realUserHomeDirectoryURL().path
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executablePath)
+        proc.arguments = arguments
+
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        env["HOME"] = realHome
+        env["GH_CONFIG_DIR"] = (realHome as NSString).appendingPathComponent(".config/gh")
+        if let pw = getpwuid(getuid()), let name = pw.pointee.pw_name {
+            env["USER"] = String(cString: name)
+            env["LOGNAME"] = String(cString: name)
+        }
+        proc.environment = env
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+
+        var inPipe: Pipe? = nil
+        if stdinText != nil {
+            let p = Pipe()
+            proc.standardInput = p
+            inPipe = p
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            return nil
+        }
+
+        if let stdinText, let inPipe {
+            if let data = stdinText.data(using: .utf8) {
+                inPipe.fileHandleForWriting.write(data)
+            }
+            try? inPipe.fileHandleForWriting.close()
+        }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        while proc.isRunning && Date() < deadline {
+            usleep(35_000)
+        }
+        if proc.isRunning {
+            proc.terminate()
+            return nil
+        }
+        guard proc.terminationStatus == 0 else { return nil }
+        let raw = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     @objc func readGitHubCliToken(with reply: @escaping (String?) -> Void) {
         DispatchQueue.global(qos: .utility).async {
-            let candidates = [
-                "/opt/homebrew/bin/gh",
-                "/usr/local/bin/gh",
-                "/usr/bin/gh"
-            ]
-            guard let ghPath = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-                reply(nil)
+            let realHome = self.realUserHomeDirectoryURL().path
+
+            // Tier 1: Direct `gh auth token` (now inside interactive Aqua session via JoinExistingSession=true)
+            let ghCandidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
+            if let ghPath = ghCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }),
+               let tok = self.runHelperSubprocess(executablePath: ghPath, arguments: ["auth", "token"], timeout: 4.5) {
+                reply(tok)
                 return
             }
 
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: ghPath)
-            proc.arguments = ["auth", "token"]
-            var env = ProcessInfo.processInfo.environment
-            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-            env["HOME"] = self.realUserHomeDirectoryURL().path
-            proc.environment = env
+            // Tier 2: Plaintext `oauth_token:` in ~/.config/gh/hosts.yml (when user logged in with --insecure-storage)
+            let hostsPath = (realHome as NSString).appendingPathComponent(".config/gh/hosts.yml")
+            if let yaml = try? String(contentsOfFile: hostsPath, encoding: .utf8) {
+                for line in yaml.components(separatedBy: .newlines) {
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    if trimmed.hasPrefix("oauth_token:") {
+                        let val = trimmed.dropFirst("oauth_token:".count)
+                            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'")))
+                        if !val.isEmpty {
+                            reply(val)
+                            return
+                        }
+                    }
+                }
+            }
 
-            let outPipe = Pipe()
-            let errPipe = Pipe()
-            proc.standardOutput = outPipe
-            proc.standardError = errPipe
+            // Tier 3: Apple-signed /usr/bin/security directly reading gh:github.com (decodes go-keyring-base64:)
+            let loginKeychain = (realHome as NSString).appendingPathComponent("Library/Keychains/login.keychain-db")
+            if let rawSec = self.runHelperSubprocess(
+                executablePath: "/usr/bin/security",
+                arguments: ["find-generic-password", "-s", "gh:github.com", "-w", loginKeychain],
+                timeout: 4.0
+            ) {
+                if rawSec.hasPrefix("go-keyring-base64:") {
+                    let b64 = String(rawSec.dropFirst("go-keyring-base64:".count))
+                    if let data = Data(base64Encoded: b64),
+                       let decoded = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !decoded.isEmpty {
+                        reply(decoded)
+                        return
+                    }
+                } else {
+                    reply(rawSec)
+                    return
+                }
+            }
+
+            // Tier 4: macOS git-credential-osxkeychain for github.com
+            if let credOut = self.runHelperSubprocess(
+                executablePath: "/usr/bin/git",
+                arguments: ["credential-osxkeychain", "get"],
+                stdinText: "protocol=https\nhost=github.com\n\n",
+                timeout: 4.0
+            ) {
+                for line in credOut.components(separatedBy: .newlines) where line.hasPrefix("password=") {
+                    let pw = String(line.dropFirst("password=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !pw.isEmpty {
+                        reply(pw)
+                        return
+                    }
+                }
+            }
+
+            reply(nil)
+        }
+    }
+
+    // MARK: - AI Coding Agent Phase 3 Helpers (Unsandboxed Tail Probe & Claude Code Hooks)
+
+    private func readTailLines(at path: String, maxBytes: Int = 6144) -> [String] {
+        guard let fh = FileHandle(forReadingAtPath: path) else { return [] }
+        defer { try? fh.close() }
+        let fileSize = (try? fh.seekToEnd()) ?? 0
+        let start = fileSize > UInt64(maxBytes) ? fileSize - UInt64(maxBytes) : 0
+        try? fh.seek(toOffset: start)
+        let data = fh.readDataToEndOfFile()
+        guard let text = String(data: data, encoding: .utf8) else { return [] }
+        return text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    private func mapCodingToolAction(_ rawName: String) -> String {
+        let lower = rawName.lowercased()
+        if lower.contains("run_command") || lower.contains("bash") || lower.contains("exec") || lower.contains("shell") {
+            return "执行终端命令"
+        }
+        if lower.contains("edit") || lower.contains("write") || lower.contains("patch") || lower.contains("replace") {
+            return "编辑代码中"
+        }
+        if lower.contains("read") || lower.contains("grep") || lower.contains("find") || lower.contains("list") {
+            return "检索代码库"
+        }
+        if lower.contains("search_web") || lower.contains("browser") || lower.contains("fetch") {
+            return "检索资料中"
+        }
+        return "思考处理中"
+    }
+
+    private func findNewestFile(under root: URL, matchingFileName exactName: String?, pathExtension ext: String?, maxDepth: Int = 4) -> (url: URL, mtime: Date)? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root.path) else { return nil }
+        guard let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey],
+            options: [.skipsPackageDescendants]
+        ) else { return nil }
+
+        var newest: (URL, Date)? = nil
+        let baseDepth = root.pathComponents.count
+        for case let url as URL in enumerator {
+            let depth = url.pathComponents.count - baseDepth
+            if depth > maxDepth {
+                enumerator.skipDescendants()
+                continue
+            }
+            guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
+                  vals.isRegularFile == true,
+                  let mtime = vals.contentModificationDate
+            else { continue }
+
+            if let exactName, url.lastPathComponent != exactName { continue }
+            if let ext, url.pathExtension.lowercased() != ext { continue }
+
+            if newest == nil || mtime > newest!.1 {
+                newest = (url, mtime)
+            }
+        }
+        return newest
+    }
+
+    @objc func probeCodingAgentSessions(with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let realHome = self.realUserHomeDirectoryURL()
+            let now = Date()
+            var detected: [[String: Any]] = []
+
+            // 1. Antigravity (~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl)
+            let agRoot = realHome.appendingPathComponent(".gemini/antigravity/brain", isDirectory: true)
+            if let agFile = self.findNewestFile(under: agRoot, matchingFileName: "transcript.jsonl", pathExtension: nil, maxDepth: 4) {
+                let age = now.timeIntervalSince(agFile.mtime)
+                if age <= 24 {
+                    let lines = self.readTailLines(at: agFile.url.path)
+                    var status = "running"
+                    var action = "思考处理中"
+                    var summary = ""
+                    if let last = lines.last,
+                       let data = last.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        let typeStr = (obj["type"] as? String) ?? ""
+                        let stepStatus = (obj["status"] as? String) ?? ""
+                        let toolCalls = obj["tool_calls"] as? [Any]
+                        let content = (obj["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+                        if let toolCalls, !toolCalls.isEmpty {
+                            status = "running"
+                            if let first = toolCalls.first as? [String: Any], let name = first["name"] as? String {
+                                action = self.mapCodingToolAction(name)
+                            } else {
+                                action = "调用工具中"
+                            }
+                        } else if typeStr == "PLANNER_RESPONSE" && stepStatus.uppercased() != "RUNNING" && !content.isEmpty {
+                            status = "success"
+                            action = "已完成回复"
+                            let cleaned = content.replacingOccurrences(of: "\n", with: " ")
+                            summary = String(cleaned.prefix(18))
+                        } else if stepStatus.uppercased() == "RUNNING" || age <= 10 {
+                            status = "running"
+                            action = typeStr.isEmpty ? "处理任务中" : self.mapCodingToolAction(typeStr)
+                        } else {
+                            status = "idle"
+                        }
+                    }
+
+                    if status == "running" || (status == "success" && age <= 12) {
+                        detected.append([
+                            "id": "agent.antigravity",
+                            "agent": "antigravity",
+                            "label": "Antigravity",
+                            "status": status,
+                            "action": action,
+                            "summary": summary,
+                            "updatedAt": agFile.mtime.timeIntervalSince1970,
+                            "appIdentifier": "Antigravity"
+                        ])
+                    }
+                }
+            }
+
+            // 2. Codex CLI (~/.codex/sessions/**/*.jsonl)
+            let codexRoot = realHome.appendingPathComponent(".codex/sessions", isDirectory: true)
+            if let cxFile = self.findNewestFile(under: codexRoot, matchingFileName: nil, pathExtension: "jsonl", maxDepth: 5) {
+                let age = now.timeIntervalSince(cxFile.mtime)
+                if age <= 24 {
+                    let lines = self.readTailLines(at: cxFile.url.path)
+                    var status = "running"
+                    var action = "执行任务中"
+                    var summary = ""
+                    if let last = lines.last,
+                       let data = last.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        let payload = obj["payload"] as? [String: Any]
+                        let pType = ((payload?["type"] as? String) ?? (obj["type"] as? String) ?? "").lowercased()
+                        let msg = (payload?["message"] as? String) ?? (payload?["last_agent_message"] as? String) ?? ""
+
+                        if pType.contains("complete") || pType.contains("turn_aborted") || pType == "agent_message" {
+                            status = "success"
+                            action = "任务已完成"
+                            let cleaned = msg.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+                            summary = String(cleaned.prefix(18))
+                        } else if age <= 14 {
+                            status = "running"
+                            action = self.mapCodingToolAction(pType)
+                        } else {
+                            status = "idle"
+                        }
+                    }
+
+                    if status == "running" || (status == "success" && age <= 12) {
+                        detected.append([
+                            "id": "agent.codex",
+                            "agent": "codex",
+                            "label": "Codex",
+                            "status": status,
+                            "action": action,
+                            "summary": summary,
+                            "updatedAt": cxFile.mtime.timeIntervalSince1970,
+                            "appIdentifier": "com.apple.Terminal"
+                        ])
+                    }
+                }
+            }
+
+            if let data = try? JSONSerialization.data(withJSONObject: detected, options: []),
+               let json = String(data: data, encoding: .utf8) {
+                reply(json)
+            } else {
+                reply("[]")
+            }
+        }
+    }
+
+    @objc func getClaudeCodeHooksStatus(with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let settingsURL = self.realUserHomeDirectoryURL()
+                .appendingPathComponent(".claude/settings.json")
+            guard let text = try? String(contentsOf: settingsURL, encoding: .utf8) else {
+                reply(false)
+                return
+            }
+            reply(text.contains("claude-hook.sh"))
+        }
+    }
+
+    @objc func installClaudeCodeHooks(_ includePermissionHook: Bool, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            let realHome = self.realUserHomeDirectoryURL()
+            let lingyuDir = realHome.appendingPathComponent(".lingyu", isDirectory: true)
+            let hookScriptURL = lingyuDir.appendingPathComponent("claude-hook.sh")
+            let claudeDir = realHome.appendingPathComponent(".claude", isDirectory: true)
+            let settingsURL = claudeDir.appendingPathComponent("settings.json")
 
             do {
-                try proc.run()
+                try fm.createDirectory(at: lingyuDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try fm.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+
+                let scriptContent = """
+                #!/usr/bin/env bash
+                # LingYu Live Activity Hook for Claude Code (managed by LingYu)
+                set -u
+                EVENT="${1:-PreToolUse}"
+                CFG="$HOME/.lingyu/api.json"
+                [ -f "$CFG" ] || exit 0
+                INPUT="$(cat)"
+                python3 - "$EVENT" "$CFG" "$INPUT" <<'PYEOF'
+                import json, sys, urllib.request
+
+                event, cfg_path, raw_in = sys.argv[1], sys.argv[2], sys.argv[3]
+                try:
+                    cfg = json.load(open(cfg_path))
+                    port, tok = cfg["port"], cfg["token"]
+                except Exception:
+                    sys.exit(0)
+
+                try:
+                    data = json.loads(raw_in) if raw_in.strip() else {}
+                except Exception:
+                    data = {}
+
+                tool = str(data.get("tool_name") or data.get("tool") or "")
+                session = str(data.get("session_id") or "default")[:10]
+                act_id = f"agent.claude.{session}"
+
+                def post(path, body, timeout=2.5):
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}{path}",
+                        data=json.dumps(body).encode("utf-8"),
+                        headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=timeout) as r:
+                        return json.loads(r.read().decode("utf-8", errors="ignore") or "{}")
+
+                try:
+                    if event == "PermissionRequest":
+                        title = f"Claude 待确认：{tool or '执行操作'}"
+                        res = post("/v1/approvals", {
+                            "id": f"approval.claude.{session}",
+                            "title": title,
+                            "compactText": "待审批",
+                            "timeoutSeconds": 55,
+                        }, timeout=58)
+                        dec = res.get("decision")
+                        if dec in ("allow", "deny"):
+                            print(json.dumps({
+                                "hookSpecificOutput": {
+                                    "hookEventName": "PermissionRequest",
+                                    "decision": {"behavior": dec}
+                                }
+                            }))
+                    elif event == "Stop":
+                        msg = str(data.get("message") or data.get("last_assistant_message") or "本轮任务已完成").replace("\\n", " ")[:18]
+                        post("/v1/activities", {
+                            "id": act_id, "source": "ai_agent", "priority": 64, "status": "success",
+                            "title": f"Claude 完成 · {msg}", "compactText": "✓",
+                            "icon": "claude", "accentHex": "#22C55E", "ttlSeconds": 6, "dismissible": True
+                        })
+                    elif event == "Notification":
+                        msg = str(data.get("message") or "需要你的注意").replace("\\n", " ")[:24]
+                        post("/v1/activities", {
+                            "id": act_id, "source": "ai_agent", "priority": 96, "status": "waiting",
+                            "title": f"Claude · {msg}", "compactText": "待确认",
+                            "icon": "claude", "accentHex": "#F59E0B", "ttlSeconds": 45, "dismissible": True
+                        })
+                    else:
+                        label = f"使用 {tool}" if tool else "处理任务中"
+                        post("/v1/activities", {
+                            "id": act_id, "source": "ai_agent", "priority": 60, "status": "running",
+                            "isIndeterminate": True,
+                            "title": f"Claude · {label}", "compactText": tool[:10] if tool else "运行中",
+                            "icon": "claude", "accentHex": "#A855F7", "ttlSeconds": 90, "dismissible": True
+                        })
+                except Exception:
+                    pass
+                PYEOF
+                """
+                try scriptContent.write(to: hookScriptURL, atomically: true, encoding: .utf8)
+                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hookScriptURL.path)
+
+                var rootObj: [String: Any] = [:]
+                if let existingData = try? Data(contentsOf: settingsURL),
+                   let parsed = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] {
+                    rootObj = parsed
+                }
+
+                var hooksObj = (rootObj["hooks"] as? [String: Any]) ?? [:]
+                let events = includePermissionHook
+                    ? ["PreToolUse", "PostToolUse", "Notification", "Stop", "PermissionRequest"]
+                    : ["PreToolUse", "PostToolUse", "Notification", "Stop"]
+
+                // Remove any prior LingYu hooks cleanly first
+                for evName in ["PreToolUse", "PostToolUse", "Notification", "Stop", "PermissionRequest"] {
+                    if let arr = hooksObj[evName] as? [[String: Any]] {
+                        let filtered = arr.filter { entry in
+                            guard let data = try? JSONSerialization.data(withJSONObject: entry),
+                                  let str = String(data: data, encoding: .utf8) else { return true }
+                            return !str.contains("claude-hook.sh")
+                        }
+                        hooksObj[evName] = filtered
+                    }
+                }
+
+                for evName in events {
+                    var arr = (hooksObj[evName] as? [[String: Any]]) ?? []
+                    let hookEntry: [String: Any] = [
+                        "matcher": "",
+                        "hooks": [
+                            [
+                                "type": "command",
+                                "command": "\"\(hookScriptURL.path)\" \(evName)"
+                            ]
+                        ]
+                    ]
+                    arr.append(hookEntry)
+                    hooksObj[evName] = arr
+                }
+
+                rootObj["hooks"] = hooksObj
+                let outData = try JSONSerialization.data(withJSONObject: rootObj, options: [.prettyPrinted, .sortedKeys])
+                try outData.write(to: settingsURL, options: .atomic)
+                reply(nil)
             } catch {
-                reply(nil)
-                return
+                reply("安装失败：\(error.localizedDescription)")
             }
+        }
+    }
 
-            let deadline = Date().addingTimeInterval(4.5)
-            while proc.isRunning && Date() < deadline {
-                usleep(40_000)
-            }
-            if proc.isRunning {
-                proc.terminate()
-                reply(nil)
-                return
-            }
+    @objc func uninstallClaudeCodeHooks(with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            let realHome = self.realUserHomeDirectoryURL()
+            let hookScriptURL = realHome.appendingPathComponent(".lingyu/claude-hook.sh")
+            let settingsURL = realHome.appendingPathComponent(".claude/settings.json")
 
-            guard proc.terminationStatus == 0 else {
-                reply(nil)
-                return
+            try? fm.removeItem(at: hookScriptURL)
+
+            if let existingData = try? Data(contentsOf: settingsURL),
+               var rootObj = (try? JSONSerialization.jsonObject(with: existingData)) as? [String: Any],
+               var hooksObj = rootObj["hooks"] as? [String: Any] {
+                for evName in Array(hooksObj.keys) {
+                    if let arr = hooksObj[evName] as? [[String: Any]] {
+                        let filtered = arr.filter { entry in
+                            guard let data = try? JSONSerialization.data(withJSONObject: entry),
+                                  let str = String(data: data, encoding: .utf8) else { return true }
+                            return !str.contains("claude-hook.sh")
+                        }
+                        if filtered.isEmpty {
+                            hooksObj.removeValue(forKey: evName)
+                        } else {
+                            hooksObj[evName] = filtered
+                        }
+                    }
+                }
+                if hooksObj.isEmpty {
+                    rootObj.removeValue(forKey: "hooks")
+                } else {
+                    rootObj["hooks"] = hooksObj
+                }
+                if let outData = try? JSONSerialization.data(withJSONObject: rootObj, options: [.prettyPrinted, .sortedKeys]) {
+                    try? outData.write(to: settingsURL, options: .atomic)
+                }
             }
-            let raw = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            reply(token.isEmpty ? nil : token)
+            reply(true)
         }
     }
 }

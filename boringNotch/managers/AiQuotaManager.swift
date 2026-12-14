@@ -278,6 +278,7 @@ struct AiQuotaProviderConfig: Codable, Equatable, Identifiable {
 enum AiQuotaDeckViewMode: String {
     case rings
     case billing
+    case live
 }
 
 enum AiBillingPeriod: String, CaseIterable, Identifiable {
@@ -832,6 +833,7 @@ final class AiQuotaManager: ObservableObject {
     // MARK: - Refresh & Single Provider Test
 
     private func buildRequestItem(for cfg: AiQuotaProviderConfig) -> AiQuotaBridgeRequestItem {
+        finalizeVaultMigrationIfNeeded()
         let agPayloads = (cfg.providerId == "antigravity") ? buildAntigravityPayloads() : nil
         return AiQuotaBridgeRequestItem(
             providerId: cfg.providerId,
@@ -1214,7 +1216,52 @@ final class AiQuotaManager: ObservableObject {
         objectWillChange.send()
     }
 
-    private func getSecret(accountKey: String) -> String {
+    private static let vaultAccountKey = "__lingyu_vault_v1__"
+    private static let vaultMigratedDefaultsKey = "aiQuotaSecretsVaultMigrated_v1"
+    private var secretsVaultCache: [String: String]? = nil
+
+    private func loadSecretsVault() -> [String: String] {
+        if let cached = secretsVaultCache {
+            return cached
+        }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: Self.vaultAccountKey,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess,
+           let data = item as? Data,
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            secretsVaultCache = decoded
+            return decoded
+        }
+        let empty: [String: String] = [:]
+        secretsVaultCache = empty
+        return empty
+    }
+
+    private func saveSecretsVault(_ vault: [String: String]) {
+        secretsVaultCache = vault
+        guard let data = try? JSONEncoder().encode(vault) else { return }
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: Self.vaultAccountKey
+        ]
+        let updateAttrs: [String: Any] = [kSecValueData as String: data]
+        let status = SecItemUpdate(baseQuery as CFDictionary, updateAttrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            SecItemAdd(addQuery as CFDictionary, nil)
+        }
+    }
+
+    private func readLegacyKeychainItem(accountKey: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -1226,31 +1273,71 @@ final class AiQuotaManager: ObservableObject {
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess,
               let data = item as? Data,
-              let str = String(data: data, encoding: .utf8) else {
-            return ""
+              let str = String(data: data, encoding: .utf8),
+              !str.isEmpty else {
+            return nil
         }
         return str
     }
 
-    private func setSecret(_ value: String, accountKey: String) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseQuery: [String: Any] = [
+    private func deleteLegacyKeychainItem(accountKey: String) {
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: accountKey
         ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    private func getSecret(accountKey: String) -> String {
+        var vault = loadSecretsVault()
+        if let val = vault[accountKey] {
+            return val
+        }
+        // One-time seamless migration from legacy per-provider Keychain items into the unified vault
+        if !UserDefaults.standard.bool(forKey: Self.vaultMigratedDefaultsKey) {
+            if let legacy = readLegacyKeychainItem(accountKey: accountKey) {
+                vault[accountKey] = legacy
+                saveSecretsVault(vault)
+                deleteLegacyKeychainItem(accountKey: accountKey)
+                return legacy
+            }
+        }
+        return ""
+    }
+
+    private func setSecret(_ value: String, accountKey: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        var vault = loadSecretsVault()
         if trimmed.isEmpty {
-            SecItemDelete(baseQuery as CFDictionary)
-            return
+            vault.removeValue(forKey: accountKey)
+        } else {
+            vault[accountKey] = trimmed
         }
-        guard let data = trimmed.data(using: .utf8) else { return }
-        let updateAttrs: [String: Any] = [kSecValueData as String: data]
-        let status = SecItemUpdate(baseQuery as CFDictionary, updateAttrs as CFDictionary)
-        if status == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
-            SecItemAdd(addQuery as CFDictionary, nil)
+        saveSecretsVault(vault)
+        deleteLegacyKeychainItem(accountKey: accountKey)
+    }
+
+    /// Marks legacy migration complete once initial enabled secrets have been consolidated into the single vault item.
+    func finalizeVaultMigrationIfNeeded() {
+        guard !UserDefaults.standard.bool(forKey: Self.vaultMigratedDefaultsKey) else { return }
+        var vault = loadSecretsVault()
+        var candidateKeys = Set(providerConfigs.filter(\.enabled).map(\.providerId))
+        for acct in antigravityAccounts {
+            candidateKeys.insert(antigravityKeychainKey(acct.id))
         }
+        var migratedAny = false
+        for key in candidateKeys where vault[key] == nil {
+            if let legacy = readLegacyKeychainItem(accountKey: key) {
+                vault[key] = legacy
+                deleteLegacyKeychainItem(accountKey: key)
+                migratedAny = true
+            }
+        }
+        if migratedAny {
+            saveSecretsVault(vault)
+        }
+        UserDefaults.standard.set(true, forKey: Self.vaultMigratedDefaultsKey)
     }
 
     // MARK: - Disk Persistence

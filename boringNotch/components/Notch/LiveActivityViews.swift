@@ -350,3 +350,171 @@ func liveActivitySystemSymbol(for key: String) -> String {
     default: return "bolt.fill"
     }
 }
+
+// MARK: - Expanded Notch Live Activity Deck Panel (MediaDeck -> AI 额度 -> 实时动态)
+
+struct LiveActivityDeckPanelView: View {
+    @ObservedObject private var hub = LiveActivityHub.shared
+    @ObservedObject private var ciMonitor = GitHubCiMonitorManager.shared
+    @ObservedObject private var agentMonitor = CodingAgentMonitorManager.shared
+
+    var body: some View {
+        let items = hub.externalActivities.sorted { a, b in
+            if a.priority != b.priority { return a.priority > b.priority }
+            return a.updatedAt > b.updatedAt
+        }
+
+        if items.isEmpty {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.horizontal.circle")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.cyan.opacity(0.85))
+                    Text("当前没有进行中的 AI Agent、CI 编译或外部实时活动")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.76))
+                }
+                HStack(spacing: 8) {
+                    Text(ciMonitor.lastStatusMessage)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.white.opacity(0.46))
+                        .lineLimit(1)
+                    Button("发送测试") {
+                        LocalLiveActivityServer.shared.sendSelfTestActivity()
+                    }
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                    .buttonStyle(.plain)
+
+                    Button("实时动态设置") {
+                        SettingsWindowController.shared.showWindow(tab: "LiveActivity")
+                    }
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.cyan))
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(items) { item in
+                        liveCard(for: item)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func liveCard(for item: LiveActivityItem) -> some View {
+        let accent: Color = {
+            switch item.status {
+            case .waiting: return Color(red: 0.96, green: 0.62, blue: 0.04)
+            case .error: return Color(red: 0.94, green: 0.27, blue: 0.27)
+            case .success: return Color(red: 0.13, green: 0.77, blue: 0.37)
+            case .running: return liveActivityColor(hex: item.accentHex)
+            }
+        }()
+
+        let sourceTag: String = {
+            switch item.source {
+            case .aiAgent: return "AI Agent"
+            case .githubCi: return "GitHub CI"
+            case .localApi: return "本地 API"
+            case .builtin: return "内置"
+            }
+        }()
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: liveActivitySystemSymbol(for: item.icon))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text(sourceTag)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(accent.opacity(0.16)))
+                Spacer(minLength: 4)
+                if !item.compactText.isEmpty {
+                    Text(item.compactText)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.84))
+                }
+                if item.dismissible {
+                    Button {
+                        hub.dismissActivity(item)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Text(item.title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let progress = item.progress {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.12))
+                        Capsule()
+                            .fill(accent)
+                            .frame(width: max(6, geo.size.width * CGFloat(min(1, max(0, progress)))))
+                    }
+                }
+                .frame(height: 4)
+            }
+
+            Spacer(minLength: 0)
+
+            if !item.actions.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(item.actions.prefix(2)) { action in
+                        let btnColor = action.accentHex.map { liveActivityColor(hex: $0) } ?? accent
+                        Button {
+                            hub.performAction(action, activityId: item.id)
+                        } label: {
+                            Text(action.label)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(btnColor.opacity(0.84)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(width: 196, height: 108, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            item.status == .waiting || item.status == .error ? accent.opacity(0.65) : Color.white.opacity(0.10),
+                            lineWidth: item.status == .waiting ? 1.2 : 0.9
+                        )
+                )
+        )
+    }
+}

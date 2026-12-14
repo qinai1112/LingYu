@@ -12,8 +12,11 @@ import SwiftUI
 struct LiveActivitySettingsView: View {
     @Default(.liveActivityApiEnabled) private var apiEnabled
     @Default(.githubCiMonitorEnabled) private var ciEnabled
+    @Default(.codingAgentMonitorEnabled) private var agentEnabled
+    @Default(.claudeInlineApprovalEnabled) private var claudeApprovalEnabled
     @ObservedObject private var apiServer = LocalLiveActivityServer.shared
     @ObservedObject private var ciMonitor = GitHubCiMonitorManager.shared
+    @ObservedObject private var agentMonitor = CodingAgentMonitorManager.shared
     @ObservedObject private var hub = LiveActivityHub.shared
 
     @State private var newRepoInput: String = ""
@@ -178,8 +181,44 @@ struct LiveActivitySettingsView: View {
             } footer: {
                 Text("按单次提交自动合并 macOS 与 Windows 等多条并发 Workflow，空闲期采用 ETag 零配额轮询并在锁屏时自动休眠。")
             }
+
+            Section {
+                Toggle("启用 Antigravity / Codex 实时状态监听", isOn: $agentEnabled)
+
+                Toggle("Claude Code 胶囊内直接审批（允许 / 拒绝）", isOn: $claudeApprovalEnabled)
+
+                HStack {
+                    Circle()
+                        .fill(agentMonitor.claudeHooksInstalled ? Color.green : Color.secondary.opacity(0.5))
+                        .frame(width: 8, height: 8)
+                    Text(agentMonitor.claudeHooksInstalled ? "Claude Code Hooks 已安装" : "Claude Code Hooks 未安装")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                    Button(agentMonitor.claudeHooksInstalled ? "更新 Hooks" : "一键安装 Hooks") {
+                        Task { await agentMonitor.installClaudeHooks() }
+                    }
+                    if agentMonitor.claudeHooksInstalled {
+                        Button("卸载", role: .destructive) {
+                            Task { await agentMonitor.uninstallClaudeHooks() }
+                        }
+                    }
+                }
+
+                if !agentMonitor.lastHookMessage.isEmpty {
+                    Text(agentMonitor.lastHookMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("AI Coding Agent 实时胶囊")
+            } footer: {
+                Text("Antigravity 与 Codex 采用轻量尾行监听（仅读取最新 6KB，锁屏自动暂停）；Claude Code 通过官方 Hooks 毫秒级上报工具动作与权限审批。")
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("实时动态")
+        .onAppear {
+            Task { await agentMonitor.refreshClaudeHooksStatus() }
+        }
     }
 }

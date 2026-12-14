@@ -284,6 +284,9 @@ struct AiQuotaPanelView: View {
             if manager.deckViewMode == .billing {
                 AiBillingPanelView()
                     .transition(.opacity)
+            } else if manager.deckViewMode == .live {
+                LiveActivityDeckPanelView()
+                    .transition(.opacity)
             } else if items.isEmpty {
                 emptyStateView
             } else if items.count <= 4 {

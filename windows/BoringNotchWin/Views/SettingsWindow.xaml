@@ -1226,6 +1226,39 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
+
+                    <TextBlock Text="AI CODING AGENT 实时胶囊（Windows 默认关闭零开销）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="启用 Antigravity / Codex 实时状态监听" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="轻量尾行检测（仅读最新 6KB），锁屏休眠自动暂停，点击胶囊切回窗口" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="CodingAgentEnabledToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnCodingAgentToggleChanged" Unchecked="OnCodingAgentToggleChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="Claude Code 胶囊内直接审批（允许 / 拒绝）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="安装 Claude Code PermissionRequest Hook，55 秒超时自动退回终端防卡死" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ClaudeApprovalToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <TextBlock x:Name="ClaudeHooksStatusText" Text="Claude Code Hooks 未安装" Style="{StaticResource RowSubtitle}" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button x:Name="InstallClaudeHooksBtn" Content="一键安装 Hooks" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0"
+                                            Click="OnInstallClaudeHooksClick"/>
+                                    <Button x:Name="UninstallClaudeHooksBtn" Content="卸载" Style="{StaticResource NotchPillButton}" Height="24" Padding="9,0"
+                                            Margin="6,0,0,0" Visibility="Collapsed" Click="OnUninstallClaudeHooksClick"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- 10. ABOUT -->

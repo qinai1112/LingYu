@@ -231,6 +231,10 @@ namespace BoringNotchWin.Models
         public int LiveActivityApiPort { get; set; } = 19388;
         public bool GitHubCiMonitorEnabled { get; set; } = false;
         public string GitHubCiRepos { get; set; } = "";
+
+        // AI Coding Agent Live Capsules (Default OFF on Windows for zero overhead)
+        public bool CodingAgentMonitorEnabled { get; set; } = false;
+        public bool ClaudeInlineApprovalEnabled { get; set; } = true;
     }
 
     public sealed class MusicTrackInfo : INotifyPropertyChanged

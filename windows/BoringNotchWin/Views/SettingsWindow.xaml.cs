@@ -262,6 +262,8 @@ namespace BoringNotchWin.Views
                 LiveActivityApiOptionsGroup.Visibility = s.LiveActivityApiEnabled ? Visibility.Visible : Visibility.Collapsed;
                 GitHubCiEnabledToggle.IsChecked = s.GitHubCiMonitorEnabled;
                 GitHubCiOptionsGroup.Visibility = s.GitHubCiMonitorEnabled ? Visibility.Visible : Visibility.Collapsed;
+                CodingAgentEnabledToggle.IsChecked = s.CodingAgentMonitorEnabled;
+                ClaudeApprovalToggle.IsChecked = s.ClaudeInlineApprovalEnabled;
 
                 // Shortcuts
                 SelectStringItem(HotkeyToggleCombo, s.HotkeyToggleNotch);
@@ -499,6 +501,8 @@ namespace BoringNotchWin.Views
             // Live Activity Local API & GitHub CI Monitor
             s.LiveActivityApiEnabled = LiveActivityApiEnabledToggle.IsChecked == true;
             s.GitHubCiMonitorEnabled = GitHubCiEnabledToggle.IsChecked == true;
+            s.CodingAgentMonitorEnabled = CodingAgentEnabledToggle.IsChecked == true;
+            s.ClaudeInlineApprovalEnabled = ClaudeApprovalToggle.IsChecked == true;
 
             // Shortcuts
             if (HotkeyToggleCombo.SelectedItem is string hkToggle) s.HotkeyToggleNotch = hkToggle;
@@ -1710,6 +1714,34 @@ namespace BoringNotchWin.Views
             RefreshLiveActivitySection();
         }
 
+        private void OnCodingAgentToggleChanged(object sender, RoutedEventArgs e)
+        {
+            if (_isLoading) return;
+            bool enabled = CodingAgentEnabledToggle.IsChecked == true;
+            SettingsService.Shared.Current.CodingAgentMonitorEnabled = enabled;
+            SettingsService.Shared.Save();
+            if (enabled) CodingAgentMonitorService.Shared.StartIfEnabled();
+            else CodingAgentMonitorService.Shared.Stop();
+            RefreshLiveActivitySection();
+        }
+
+        private void OnInstallClaudeHooksClick(object sender, RoutedEventArgs e)
+        {
+            bool includeApproval = ClaudeApprovalToggle.IsChecked == true;
+            SettingsService.Shared.Current.ClaudeInlineApprovalEnabled = includeApproval;
+            SettingsService.Shared.Save();
+            string msg = CodingAgentMonitorService.Shared.InstallClaudeHooks(includeApproval);
+            RefreshLiveActivitySection();
+            ClaudeHooksStatusText.Text = msg;
+        }
+
+        private void OnUninstallClaudeHooksClick(object sender, RoutedEventArgs e)
+        {
+            string msg = CodingAgentMonitorService.Shared.UninstallClaudeHooks();
+            RefreshLiveActivitySection();
+            ClaudeHooksStatusText.Text = msg;
+        }
+
         private void RefreshLiveActivitySection()
         {
             var s = SettingsService.Shared.Current;
@@ -1772,6 +1804,13 @@ namespace BoringNotchWin.Views
 
                 GitHubCiReposPanel.Children.Add(row);
             }
+
+            bool hooksInstalled = CodingAgentMonitorService.Shared.ClaudeHooksInstalled;
+            ClaudeHooksStatusText.Text = string.IsNullOrEmpty(CodingAgentMonitorService.Shared.LastHookMessage)
+                ? (hooksInstalled ? "Claude Code Hooks 已安装" : "Claude Code Hooks 未安装")
+                : CodingAgentMonitorService.Shared.LastHookMessage;
+            InstallClaudeHooksBtn.Content = hooksInstalled ? "更新 Hooks" : "一键安装 Hooks";
+            UninstallClaudeHooksBtn.Visibility = hooksInstalled ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 }

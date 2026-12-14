@@ -128,6 +128,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         QuickTransferManager.shared.stopServerSynchronously()
         LocalLiveActivityServer.shared.stopSynchronously()
         GitHubCiMonitorManager.shared.stop()
+        CodingAgentMonitorManager.shared.stop()
         KvmManager.shared.stopSynchronously()
         MediaDeckManager.shared.cleanupSynchronouslyOnTerminate()
         cleanupDragDetectors()
@@ -622,6 +623,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         KvmManager.shared.startIfEnabled()
         LocalLiveActivityServer.shared.startIfEnabled()
         GitHubCiMonitorManager.shared.startIfEnabled()
+        CodingAgentMonitorManager.shared.startIfEnabled()
         LingYuUpdateManager.shared.checkOnLaunchIfNeeded()
 
         let powerOffObs = NSWorkspace.shared.notificationCenter.addObserver(

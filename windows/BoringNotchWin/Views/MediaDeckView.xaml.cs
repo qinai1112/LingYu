@@ -751,16 +751,23 @@ namespace BoringNotchWin.Views
             var s = SettingsService.Shared.Current;
             bool showRemaining = s.AiQuotaShowRemaining;
             double threshold = Math.Clamp(s.AiQuotaAlertThreshold, 5, 50);
-            bool isBilling = svc.DeckViewMode == AiQuotaDeckViewMode.Billing;
+            var mode = svc.DeckViewMode;
+            bool isRings = mode == AiQuotaDeckViewMode.Rings;
+            bool isBilling = mode == AiQuotaDeckViewMode.Billing;
+            bool isLive = mode == AiQuotaDeckViewMode.Live;
 
-            AiBillingToggleLabel.Text = isBilling ? "额度环" : svc.BillingPillLabel;
-            AiBillingToggleBtn.Background = new SolidColorBrush(isBilling ? Color.FromRgb(56, 189, 248) : Color.FromArgb(36, 56, 189, 248));
-            AiBillingToggleBtn.Foreground = new SolidColorBrush(isBilling ? Colors.Black : Color.FromRgb(56, 189, 248));
+            var liveItems = LiveActivityHub.Shared.GetExternalActivitiesSnapshot();
+            AiBillingToggleLabel.Text = svc.BillingPillLabel;
+            AiLiveToggleLabel.Text = liveItems.Count > 0 ? $"动态 {liveItems.Count}" : "实时动态";
 
-            bool spinning = isBilling ? svc.IsRefreshingBilling : svc.IsRefreshing;
+            StyleSeg(AiSegRingsBtn, isRings);
+            StyleSeg(AiSegBillingBtn, isBilling);
+            StyleSeg(AiSegLiveBtn, isLive);
+
+            bool spinning = isBilling ? svc.IsRefreshingBilling : (isRings && svc.IsRefreshing);
             AiQuotaRefreshBtn.IsEnabled = !spinning;
             AiQuotaRefreshLabel.Text = spinning ? "刷新中" : "刷新";
-            AiQuotaUpdatedText.Text = (!isBilling && svc.LastUpdatedUtc.HasValue)
+            AiQuotaUpdatedText.Text = (isRings && svc.LastUpdatedUtc.HasValue)
                 ? svc.LastUpdatedUtc.Value.ToLocalTime().ToString("HH:mm")
                 : "";
 
@@ -768,12 +775,24 @@ namespace BoringNotchWin.Views
             {
                 AiQuotaEmptyCard.Visibility = Visibility.Collapsed;
                 AiQuotaCardsScroll.Visibility = Visibility.Collapsed;
+                AiLiveDeckGrid.Visibility = Visibility.Collapsed;
                 AiBillingPanelGrid.Visibility = Visibility.Visible;
                 RenderAiBillingPanel();
                 return;
             }
 
+            if (isLive)
+            {
+                AiQuotaEmptyCard.Visibility = Visibility.Collapsed;
+                AiQuotaCardsScroll.Visibility = Visibility.Collapsed;
+                AiBillingPanelGrid.Visibility = Visibility.Collapsed;
+                AiLiveDeckGrid.Visibility = Visibility.Visible;
+                RenderAiLiveDeckPanel(liveItems);
+                return;
+            }
+
             AiBillingPanelGrid.Visibility = Visibility.Collapsed;
+            AiLiveDeckGrid.Visibility = Visibility.Collapsed;
             var items = svc.GetVisibleSnapshots();
             if (items.Count == 0)
             {
@@ -1229,16 +1248,264 @@ namespace BoringNotchWin.Views
             _ = AiQuotaService.Shared.RefreshNowAsync(force: false);
         }
 
-        private void OnAiBillingToggleClick(object sender, RoutedEventArgs e)
+        private static void StyleSeg(Button btn, bool active)
+        {
+            btn.Background = new SolidColorBrush(active ? Color.FromRgb(56, 189, 248) : Colors.Transparent);
+            btn.Foreground = new SolidColorBrush(active ? Colors.Black : Color.FromArgb(196, 255, 255, 255));
+            btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
+        }
+
+        private void RenderAiLiveDeckPanel(IReadOnlyList<LiveActivityItem> snapshot)
+        {
+            AiLiveDeckGrid.Children.Clear();
+            var items = new List<LiveActivityItem>(snapshot);
+            items.Sort((a, b) =>
+            {
+                int p = b.Priority.CompareTo(a.Priority);
+                return p != 0 ? p : b.UpdatedAt.CompareTo(a.UpdatedAt);
+            });
+
+            if (items.Count == 0)
+            {
+                var emptyStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                emptyStack.Children.Add(new TextBlock
+                {
+                    Text = "当前没有进行中的 AI Agent、GitHub CI 或本地 API 实时活动",
+                    FontFamily = (FontFamily)FindResource("NotchFont"),
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(Color.FromArgb(196, 255, 255, 255)),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+
+                var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+                var testBtn = new Button
+                {
+                    Content = "发送测试",
+                    Style = (Style)FindResource("NotchPillButton"),
+                    Height = 22,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    FontSize = 10
+                };
+                testBtn.Click += (_, _) =>
+                {
+                    LocalLiveActivityServer.Shared.SendSelfTestActivity();
+                    RenderAiQuotaPanel();
+                };
+                var cfgBtn = new Button
+                {
+                    Content = "实时动态设置",
+                    Style = (Style)FindResource("NotchPillButton"),
+                    Height = 22,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    Margin = new Thickness(8, 0, 0, 0),
+                    FontSize = 10,
+                    Background = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                    Foreground = Brushes.Black,
+                    FontWeight = FontWeights.SemiBold
+                };
+                cfgBtn.Click += (_, _) => OpenSettingsRequested?.Invoke("LiveActivity");
+                btnRow.Children.Add(testBtn);
+                btnRow.Children.Add(cfgBtn);
+                emptyStack.Children.Add(btnRow);
+                AiLiveDeckGrid.Children.Add(emptyStack);
+                return;
+            }
+
+            var scroll = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            var strip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var item in items)
+            {
+                Color accent = item.Status switch
+                {
+                    LiveActivityStatus.Waiting => Color.FromRgb(245, 158, 11),
+                    LiveActivityStatus.Error => Color.FromRgb(239, 68, 68),
+                    LiveActivityStatus.Success => Color.FromRgb(34, 197, 94),
+                    _ => Color.FromRgb(56, 189, 248)
+                };
+                if (item.Status == LiveActivityStatus.Running)
+                {
+                    try
+                    {
+                        if (ColorConverter.ConvertFromString(item.AccentHex) is Color c) accent = c;
+                    }
+                    catch { }
+                }
+
+                string tag = item.Source switch
+                {
+                    LiveActivitySource.AiAgent => "AI Agent",
+                    LiveActivitySource.GitHubCi => "GitHub CI",
+                    LiveActivitySource.LocalApi => "本地 API",
+                    _ => "活动"
+                };
+
+                var card = new Border
+                {
+                    Width = 200,
+                    Height = 106,
+                    Margin = new Thickness(0, 0, 8, 0),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    CornerRadius = new CornerRadius(12),
+                    Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(item.Status is LiveActivityStatus.Waiting or LiveActivityStatus.Error
+                        ? Color.FromArgb(170, accent.R, accent.G, accent.B)
+                        : Color.FromArgb(26, 255, 255, 255)),
+                    BorderThickness = new Thickness(item.Status == LiveActivityStatus.Waiting ? 1.2 : 0.9)
+                };
+
+                var body = new Grid();
+                body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                var hdr = new Grid();
+                var tagBorder = new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    Background = new SolidColorBrush(Color.FromArgb(42, accent.R, accent.G, accent.B)),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Child = new TextBlock { Text = tag, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(accent) }
+                };
+                hdr.Children.Add(tagBorder);
+
+                var rightHdr = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+                if (!string.IsNullOrEmpty(item.CompactText))
+                {
+                    rightHdr.Children.Add(new TextBlock
+                    {
+                        Text = item.CompactText,
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255)),
+                        Margin = new Thickness(0, 0, 5, 0)
+                    });
+                }
+                if (item.Dismissible)
+                {
+                    var closeBtn = new Button
+                    {
+                        Content = "✕",
+                        Background = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Foreground = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)),
+                        FontSize = 9.5,
+                        Cursor = Cursors.Hand,
+                        Padding = new Thickness(2, 0, 2, 0)
+                    };
+                    var capturedItem = item;
+                    closeBtn.Click += (_, _) =>
+                    {
+                        LiveActivityHub.Shared.DismissActivity(capturedItem);
+                        RenderAiQuotaPanel();
+                    };
+                    rightHdr.Children.Add(closeBtn);
+                }
+                hdr.Children.Add(rightHdr);
+                Grid.SetRow(hdr, 0);
+                body.Children.Add(hdr);
+
+                var mid = new StackPanel { Margin = new Thickness(0, 5, 0, 4) };
+                mid.Children.Add(new TextBlock
+                {
+                    Text = item.Title,
+                    FontFamily = (FontFamily)FindResource("NotchFont"),
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxHeight = 32
+                });
+                if (item.Progress.HasValue)
+                {
+                    var barHost = new Border
+                    {
+                        Height = 4,
+                        CornerRadius = new CornerRadius(2),
+                        Background = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+                        Margin = new Thickness(0, 5, 0, 0)
+                    };
+                    barHost.Child = new Border
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Width = Math.Max(6, 178 * Math.Clamp(item.Progress.Value, 0, 1)),
+                        CornerRadius = new CornerRadius(2),
+                        Background = new SolidColorBrush(accent)
+                    };
+                    mid.Children.Add(barHost);
+                }
+                Grid.SetRow(mid, 1);
+                body.Children.Add(mid);
+
+                if (item.Actions.Count > 0)
+                {
+                    var actRow = new StackPanel { Orientation = Orientation.Horizontal };
+                    foreach (var act in item.Actions)
+                    {
+                        Color btnCol = accent;
+                        if (!string.IsNullOrEmpty(act.AccentHex))
+                        {
+                            try { if (ColorConverter.ConvertFromString(act.AccentHex) is Color ac) btnCol = ac; } catch { }
+                        }
+                        var b = new Button
+                        {
+                            Content = act.Label,
+                            Style = (Style)FindResource("NotchPillButton"),
+                            Height = 20,
+                            Padding = new Thickness(8, 0, 8, 0),
+                            Margin = new Thickness(0, 0, 5, 0),
+                            FontSize = 9.5,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = Brushes.White,
+                            Background = new SolidColorBrush(Color.FromArgb(210, btnCol.R, btnCol.G, btnCol.B))
+                        };
+                        var cAct = act;
+                        var cId = item.Id;
+                        b.Click += (_, _) =>
+                        {
+                            LiveActivityHub.Shared.PerformAction(cAct, cId);
+                            RenderAiQuotaPanel();
+                        };
+                        actRow.Children.Add(b);
+                    }
+                    Grid.SetRow(actRow, 2);
+                    body.Children.Add(actRow);
+                }
+
+                card.Child = body;
+                strip.Children.Add(card);
+            }
+            scroll.Content = strip;
+            AiLiveDeckGrid.Children.Add(scroll);
+        }
+
+        private void OnAiSegRingsClick(object sender, RoutedEventArgs e)
+        {
+            AiQuotaService.Shared.DeckViewMode = AiQuotaDeckViewMode.Rings;
+            RenderAiQuotaPanel();
+        }
+
+        private void OnAiSegBillingClick(object sender, RoutedEventArgs e)
         {
             var svc = AiQuotaService.Shared;
-            svc.DeckViewMode = svc.DeckViewMode == AiQuotaDeckViewMode.Rings
-                ? AiQuotaDeckViewMode.Billing
-                : AiQuotaDeckViewMode.Rings;
-            if (svc.DeckViewMode == AiQuotaDeckViewMode.Billing && svc.BillingSummary == null)
+            svc.DeckViewMode = AiQuotaDeckViewMode.Billing;
+            RenderAiQuotaPanel();
+            if (svc.BillingSummary == null)
             {
                 _ = svc.RefreshBillingAsync(forceRescan: false);
             }
+        }
+
+        private void OnAiSegLiveClick(object sender, RoutedEventArgs e)
+        {
+            AiQuotaService.Shared.DeckViewMode = AiQuotaDeckViewMode.Live;
+            RenderAiQuotaPanel();
         }
 
         private void OnAiQuotaRefreshClick(object sender, RoutedEventArgs e)
@@ -1246,13 +1513,18 @@ namespace BoringNotchWin.Views
             var svc = AiQuotaService.Shared;
             if (svc.DeckViewMode == AiQuotaDeckViewMode.Billing)
                 _ = svc.RefreshBillingAsync(forceRescan: true);
+            else if (svc.DeckViewMode == AiQuotaDeckViewMode.Live)
+            {
+                GitHubCiMonitorService.Shared.WakeNow();
+                RenderAiQuotaPanel();
+            }
             else
                 _ = svc.RefreshNowAsync(force: true);
         }
 
         private void OnAiQuotaSettingsClick(object sender, RoutedEventArgs e)
         {
-            OpenSettingsRequested?.Invoke("AiQuota");
+            OpenSettingsRequested?.Invoke(AiQuotaService.Shared.DeckViewMode == AiQuotaDeckViewMode.Live ? "LiveActivity" : "AiQuota");
         }
     }
 }

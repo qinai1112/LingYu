@@ -36,8 +36,14 @@ final class LocalLiveActivityServer: ObservableObject {
     private let queue = DispatchQueue(label: "com.lingyu.liveactivity.http", qos: .utility)
     private var defaultsCancellable: AnyCancellable?
     private var startedAtISO: String = ""
+    private var pendingApprovals: [String: (conn: NWConnection, activityId: String, timeoutTask: Task<Void, Never>)] = [:]
 
     private init() {
+        LiveActivityHub.shared.registerCallbackHandler(prefix: "approval:") { [weak self] callbackId, decision in
+            guard let self else { return }
+            self.resolvePendingApproval(callbackId: callbackId, decision: decision)
+        }
+
         defaultsCancellable = Defaults.publisher(.liveActivityApiEnabled)
             .dropFirst()
             .receive(on: RunLoop.main)
@@ -73,6 +79,7 @@ final class LocalLiveActivityServer: ObservableObject {
     }
 
     func stop() {
+        resolveAllPendingApprovalsAsFallback()
         listener?.stateUpdateHandler = nil
         listener?.newConnectionHandler = nil
         listener?.cancel()
@@ -342,6 +349,9 @@ final class LocalLiveActivityServer: ObservableObject {
         case ("POST", "/v1/notify"):
             handlePostNotify(body: req.body, on: conn)
 
+        case ("POST", "/v1/approvals"):
+            handlePostApproval(body: req.body, on: conn)
+
         case ("POST", "/v1/ci/wake"):
             GitHubCiMonitorManager.shared.wakeNow(reason: "api")
             sendJSON(on: conn, status: 200, reason: "OK", body: ["ok": true])
@@ -480,6 +490,67 @@ final class LocalLiveActivityServer: ObservableObject {
         sendJSON(on: conn, status: 200, reason: "OK", body: ["ok": true, "id": id])
     }
 
+    private func handlePostApproval(body: Data, on conn: NWConnection) {
+        guard let dto = try? JSONDecoder().decode(ApprovalDTO.self, from: body) else {
+            sendJSON(on: conn, status: 400, reason: "Bad Request", body: ["error": "invalid_json"])
+            return
+        }
+        let title = dto.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else {
+            sendJSON(on: conn, status: 400, reason: "Bad Request", body: ["error": "empty_title"])
+            return
+        }
+
+        let approvalKey = "approval:\(UUID().uuidString.prefix(10))"
+        let activityId = (dto.id?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? dto.id!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : approvalKey
+        let timeoutSec = min(115.0, max(5.0, dto.timeoutSeconds ?? 55.0))
+
+        let item = LiveActivityItem(
+            id: activityId,
+            source: .aiAgent,
+            builtinKind: nil,
+            priority: LiveActivityPriority.urgentApproval,
+            status: .waiting,
+            progress: nil,
+            isIndeterminate: true,
+            title: title,
+            compactText: dto.compactText ?? "待确认",
+            icon: dto.icon ?? "claude",
+            accentHex: "#F59E0B",
+            actions: [
+                LiveActivityAction(label: "允许", type: .callback, callbackId: approvalKey, decision: "allow", accentHex: "#22C55E"),
+                LiveActivityAction(label: "拒绝", type: .callback, callbackId: approvalKey, decision: "deny", accentHex: "#EF4444")
+            ],
+            updatedAt: Date(),
+            expiresAt: Date().addingTimeInterval(timeoutSec + 2),
+            dismissible: true
+        )
+        LiveActivityHub.shared.upsertExternal(item)
+
+        let timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(timeoutSec))
+            guard !Task.isCancelled, let self else { return }
+            self.resolvePendingApproval(callbackId: approvalKey, decision: "fallback")
+        }
+        pendingApprovals[approvalKey] = (conn: conn, activityId: activityId, timeoutTask: timeoutTask)
+    }
+
+    private func resolvePendingApproval(callbackId: String, decision: String) {
+        guard let pending = pendingApprovals.removeValue(forKey: callbackId) else { return }
+        pending.timeoutTask.cancel()
+        LiveActivityHub.shared.removeExternal(id: pending.activityId)
+        sendJSON(on: pending.conn, status: 200, reason: "OK", body: ["ok": true, "decision": decision])
+    }
+
+    private func resolveAllPendingApprovalsAsFallback() {
+        let keys = Array(pendingApprovals.keys)
+        for k in keys {
+            resolvePendingApproval(callbackId: k, decision: "fallback")
+        }
+    }
+
     // MARK: - Helpers
 
     private func isAllowedLoopbackHost(_ host: String) -> Bool {
@@ -603,4 +674,12 @@ private struct NotifyDTO: Decodable {
     let icon: String?
     let accentHex: String?
     let durationSeconds: Double?
+}
+
+private struct ApprovalDTO: Decodable {
+    let id: String?
+    let title: String
+    let compactText: String?
+    let icon: String?
+    let timeoutSeconds: Double?
 }

@@ -1479,7 +1479,9 @@ namespace BoringNotchWin.Views
                 if (AiQuotaService.Shared.IsEnabled)
                 {
                     AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.AiQuota;
+                    AiQuotaService.Shared.DeckViewMode = AiQuotaDeckViewMode.Live;
                     SelectTab(NotchTab.MediaDeck);
+                    MediaDeckView.RenderAiQuotaPanel();
                 }
                 SetExpanded(true);
                 return;

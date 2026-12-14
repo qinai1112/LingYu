@@ -694,6 +694,7 @@ struct ContentView: View {
         if item.source != .builtin {
             if Defaults[.aiQuotaEnabled] {
                 aiQuotaManager.activeDeckSubMode = .aiQuota
+                aiQuotaManager.deckViewMode = .live
                 coordinator.currentView = .mediaDeck
             }
             doOpen()

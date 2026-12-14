@@ -17,6 +17,7 @@ struct MediaDeckView: View {
     @ObservedObject var manager = MediaDeckManager.shared
     @ObservedObject var aiQuota = AiQuotaManager.shared
     @ObservedObject var kvm = KvmManager.shared
+    @ObservedObject var liveHub = LiveActivityHub.shared
     @Default(.kvmEnabled) var kvmEnabled
     @Default(.kvmLinkDisplaySwitch) var kvmLinkDisplaySwitch
     @Default(.aiQuotaEnabled) var aiQuotaEnabled
@@ -166,46 +167,34 @@ struct MediaDeckView: View {
             Spacer(minLength: 4)
 
             if aiQuota.activeDeckSubMode == .aiQuota {
-                Button {
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                        aiQuota.deckViewMode = (aiQuota.deckViewMode == .rings) ? .billing : .rings
-                    }
-                    if aiQuota.deckViewMode == .billing && aiQuota.billingSummary == nil {
-                        Task { await aiQuota.refreshBilling(forceRescan: false) }
-                    }
-                } label: {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: aiQuota.deckViewMode == .billing ? "circle.circle" : "chart.bar.xaxis")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text(aiQuota.deckViewMode == .billing ? "额度环" : aiQuota.billingPillLabel)
-                            .font(.system(size: 10, weight: .semibold))
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(aiQuota.deckViewMode == .billing ? Color.black : Color.cyan)
-                    .padding(.horizontal, 7.5)
-                    .frame(height: 20)
-                    .background(Capsule().fill(aiQuota.deckViewMode == .billing ? Color.cyan : Color.cyan.opacity(0.14)))
+                // 3-segment switcher: 额度 | 总账单 | 实时动态 (fits cleanly in 640pt without touching top 8 tabs)
+                HStack(spacing: 2) {
+                    aiSubSegmentButton(mode: .rings, title: "额度", icon: "circle.circle")
+                    aiSubSegmentButton(mode: .billing, title: aiQuota.billingPillLabel, icon: "chart.bar.xaxis")
+                    aiSubSegmentButton(
+                        mode: .live,
+                        title: liveHub.externalActivities.isEmpty ? "实时动态" : "动态 \(liveHub.externalActivities.count)",
+                        icon: "bolt.horizontal.fill",
+                        showLiveDot: !liveHub.externalActivities.isEmpty
+                    )
                 }
-                .buttonStyle(.plain)
-                .help("切换 AI 额度圆环 / 今日·近30天·历史全部总计费账单")
-
-                if let updated = aiQuota.lastUpdated, aiQuota.deckViewMode == .rings {
-                    Text(updated.formatted(date: .omitted, time: .shortened))
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.48))
-                }
+                .padding(2)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
 
                 Button {
                     Task {
-                        if aiQuota.deckViewMode == .billing {
+                        switch aiQuota.deckViewMode {
+                        case .billing:
                             await aiQuota.refreshBilling(forceRescan: true)
-                        } else {
+                        case .live:
+                            GitHubCiMonitorManager.shared.wakeNow(reason: "deck_refresh")
+                        case .rings:
                             await aiQuota.refreshNow(force: true)
                         }
                     }
                 } label: {
                     HStack(spacing: 3) {
-                        let spinning = aiQuota.deckViewMode == .billing ? aiQuota.isRefreshingBilling : aiQuota.isRefreshing
+                        let spinning = aiQuota.deckViewMode == .billing ? aiQuota.isRefreshingBilling : (aiQuota.deckViewMode == .rings ? aiQuota.isRefreshing : false)
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 9.5, weight: .semibold))
                             .rotationEffect(.degrees(spinning ? 360 : 0))
@@ -219,11 +208,10 @@ struct MediaDeckView: View {
                     .background(Capsule().fill(Color.white.opacity(0.10)))
                 }
                 .buttonStyle(.plain)
-                .disabled(aiQuota.deckViewMode == .billing ? aiQuota.isRefreshingBilling : aiQuota.isRefreshing)
-                .help(aiQuota.deckViewMode == .billing ? "重新扫描本机 AI 账单日志" : "立即刷新全部已启用 AI 额度")
+                .disabled(aiQuota.deckViewMode == .billing ? aiQuota.isRefreshingBilling : (aiQuota.deckViewMode == .rings ? aiQuota.isRefreshing : false))
 
                 Button {
-                    SettingsWindowController.shared.showWindow(tab: "AiQuota")
+                    SettingsWindowController.shared.showWindow(tab: aiQuota.deckViewMode == .live ? "LiveActivity" : "AiQuota")
                 } label: {
                     Image(systemName: "gearshape")
                         .font(.system(size: 10, weight: .semibold))
@@ -232,10 +220,49 @@ struct MediaDeckView: View {
                         .background(Capsule().fill(Color.white.opacity(0.09)))
                 }
                 .buttonStyle(.plain)
-                .help("配置 AI 额度平台、密钥与预警阈值")
+                .help(aiQuota.deckViewMode == .live ? "配置本地 API、GitHub CI 与 AI Agent" : "配置 AI 额度平台、密钥与预警阈值")
             }
         }
         .frame(height: 22)
+    }
+
+    @ViewBuilder
+    private func aiSubSegmentButton(
+        mode: AiQuotaDeckViewMode,
+        title: String,
+        icon: String,
+        showLiveDot: Bool = false
+    ) -> some View {
+        let selected = aiQuota.deckViewMode == mode
+        Button {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                aiQuota.deckViewMode = mode
+            }
+            if mode == .billing && aiQuota.billingSummary == nil {
+                Task { await aiQuota.refreshBilling(forceRescan: false) }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                if showLiveDot {
+                    Circle()
+                        .fill(selected ? Color.black : Color.cyan)
+                        .frame(width: 5, height: 5)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 10, weight: selected ? .semibold : .medium))
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .foregroundStyle(selected ? Color.black : Color.white.opacity(0.76))
+            .padding(.horizontal, 7)
+            .frame(height: 18)
+            .background(Capsule().fill(selected ? Color.cyan : Color.clear))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Left Pane: External Display DDC / Gamma / Keep-Awake

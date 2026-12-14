@@ -29,7 +29,8 @@ namespace BoringNotchWin.Services
     public enum AiQuotaDeckViewMode
     {
         Rings = 0,
-        Billing = 1
+        Billing = 1,
+        Live = 2
     }
 
     public enum AiBillingPeriod

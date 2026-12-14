@@ -1,0 +1,489 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using BoringNotchWin.Models;
+
+namespace BoringNotchWin.Services
+{
+    public sealed class CodingAgentMonitorService : IDisposable
+    {
+        private const int PollSeconds = 3;
+
+        // Singleton Shared MUST be declared after all static readonly fields.
+        public static readonly CodingAgentMonitorService Shared = new();
+
+        private readonly object _lock = new();
+        private readonly Dictionary<string, DateTimeOffset> _sessionStartById = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _managedIds = new(StringComparer.Ordinal);
+        private CancellationTokenSource? _cts;
+        private bool _isSuspended;
+
+        public bool ClaudeHooksInstalled => CheckClaudeHooksInstalled();
+        public string LastHookMessage { get; private set; } = "";
+
+        public event Action? StateChanged;
+
+        private CodingAgentMonitorService() { }
+
+        public void StartIfEnabled()
+        {
+            if (!SettingsService.Shared.Current.CodingAgentMonitorEnabled)
+            {
+                Stop();
+                return;
+            }
+            if (_isSuspended) return;
+
+            lock (_lock)
+            {
+                if (_cts != null) return;
+                _cts = new CancellationTokenSource();
+                var token = _cts.Token;
+                _ = Task.Run(() => PollLoopAsync(token), token);
+            }
+        }
+
+        public void Stop()
+        {
+            List<string> toRemove;
+            lock (_lock)
+            {
+                try { _cts?.Cancel(); } catch { }
+                try { _cts?.Dispose(); } catch { }
+                _cts = null;
+                toRemove = _managedIds.ToList();
+                _managedIds.Clear();
+                _sessionStartById.Clear();
+            }
+            foreach (string id in toRemove)
+            {
+                LiveActivityHub.Shared.RemoveExternal(id);
+            }
+            StateChanged?.Invoke();
+        }
+
+        public void SetSuspended(bool suspended)
+        {
+            _isSuspended = suspended;
+            if (suspended)
+            {
+                lock (_lock)
+                {
+                    try { _cts?.Cancel(); } catch { }
+                    try { _cts?.Dispose(); } catch { }
+                    _cts = null;
+                }
+            }
+            else if (SettingsService.Shared.Current.CodingAgentMonitorEnabled)
+            {
+                StartIfEnabled();
+            }
+        }
+
+        public void Dispose() => Stop();
+
+        public bool CheckClaudeHooksInstalled()
+        {
+            try
+            {
+                string path = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    ".claude",
+                    "settings.json");
+                if (!File.Exists(path)) return false;
+                string text = File.ReadAllText(path, Encoding.UTF8);
+                return text.Contains("claude-hook.ps1", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public string InstallClaudeHooks(bool includePermissionHook)
+        {
+            try
+            {
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string lingyuDir = Path.Combine(home, ".lingyu");
+                string claudeDir = Path.Combine(home, ".claude");
+                Directory.CreateDirectory(lingyuDir);
+                Directory.CreateDirectory(claudeDir);
+
+                string scriptPath = Path.Combine(lingyuDir, "claude-hook.ps1");
+                string scriptBody = @"param([string]$EventName = 'PreToolUse')
+$ErrorActionPreference = 'SilentlyContinue'
+$cfgPath = Join-Path $env:USERPROFILE '.lingyu\api.json'
+if (-not (Test-Path $cfgPath)) { exit 0 }
+$cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+$rawIn = [Console]::In.ReadToEnd()
+$data = $null
+if ($rawIn -and $rawIn.Trim().Length -gt 0) { $data = $rawIn | ConvertFrom-Json }
+$tool = if ($data.tool_name) { [string]$data.tool_name } elseif ($data.tool) { [string]$data.tool } else { '' }
+$sid = if ($data.session_id) { ([string]$data.session_id).Substring(0, [Math]::Min(10, ([string]$data.session_id).Length)) } else { 'default' }
+$actId = ""agent.claude.$sid""
+$hdrs = @{ Authorization = ""Bearer $($cfg.token)"" }
+if ($EventName -eq 'PermissionRequest') {
+    $body = @{ id = ""approval.claude.$sid""; title = ""Claude 待确认：$(if ($tool) { $tool } else { '执行操作' })""; compactText = '待审批'; timeoutSeconds = 55 } | ConvertTo-Json -Compress
+    $res = Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/approvals"" -Headers $hdrs -ContentType 'application/json' -Body $body -TimeoutSec 58
+    if ($res.decision -eq 'allow' -or $res.decision -eq 'deny') {
+        @{ hookSpecificOutput = @{ hookEventName = 'PermissionRequest'; decision = @{ behavior = $res.decision } } } | ConvertTo-Json -Depth 4 -Compress
+    }
+} elseif ($EventName -eq 'Stop') {
+    $msg = if ($data.last_assistant_message) { [string]$data.last_assistant_message } elseif ($data.message) { [string]$data.message } else { '本轮任务已完成' }
+    $msg = ($msg -replace '\r?\n',' ').Trim()
+    if ($msg.Length -gt 18) { $msg = $msg.Substring(0, 18) }
+    $body = @{ id = $actId; source = 'ai_agent'; priority = 64; status = 'success'; title = ""Claude 完成 · $msg""; compactText = '✓'; icon = 'claude'; accentHex = '#22C55E'; ttlSeconds = 6; dismissible = $true } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/activities"" -Headers $hdrs -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
+} elseif ($EventName -eq 'Notification') {
+    $msg = if ($data.message) { [string]$data.message } else { '需要你的注意' }
+    $msg = ($msg -replace '\r?\n',' ').Trim()
+    if ($msg.Length -gt 24) { $msg = $msg.Substring(0, 24) }
+    $body = @{ id = $actId; source = 'ai_agent'; priority = 96; status = 'waiting'; title = ""Claude · $msg""; compactText = '待确认'; icon = 'claude'; accentHex = '#F59E0B'; ttlSeconds = 45; dismissible = $true } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/activities"" -Headers $hdrs -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
+} else {
+    $label = if ($tool) { ""使用 $tool"" } else { '处理任务中' }
+    $shortTool = if ($tool.Length -gt 10) { $tool.Substring(0, 10) } else { $tool }
+    $body = @{ id = $actId; source = 'ai_agent'; priority = 60; status = 'running'; isIndeterminate = $true; title = ""Claude · $label""; compactText = $(if ($shortTool) { $shortTool } else { '运行中' }); icon = 'claude'; accentHex = '#A855F7'; ttlSeconds = 90; dismissible = $true } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/activities"" -Headers $hdrs -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
+}
+";
+                File.WriteAllText(scriptPath, scriptBody, new UTF8Encoding(false));
+
+                string settingsPath = Path.Combine(claudeDir, "settings.json");
+                JsonObject root = File.Exists(settingsPath)
+                    ? (JsonNode.Parse(File.ReadAllText(settingsPath, Encoding.UTF8)) as JsonObject ?? new JsonObject())
+                    : new JsonObject();
+
+                var hooks = root["hooks"] as JsonObject ?? new JsonObject();
+                root["hooks"] = hooks;
+
+                string[] allEvents = { "PreToolUse", "PostToolUse", "Notification", "Stop", "PermissionRequest" };
+                foreach (string ev in allEvents)
+                {
+                    if (hooks[ev] is JsonArray existing)
+                    {
+                        var kept = new JsonArray();
+                        foreach (var node in existing)
+                        {
+                            if (node != null && !node.ToJsonString().Contains("claude-hook.ps1", StringComparison.OrdinalIgnoreCase))
+                            {
+                                kept.Add(node.DeepClone());
+                            }
+                        }
+                        hooks[ev] = kept;
+                    }
+                }
+
+                string[] targetEvents = includePermissionHook
+                    ? allEvents
+                    : new[] { "PreToolUse", "PostToolUse", "Notification", "Stop" };
+
+                foreach (string ev in targetEvents)
+                {
+                    var arr = hooks[ev] as JsonArray ?? new JsonArray();
+                    arr.Add(new JsonObject
+                    {
+                        ["matcher"] = "",
+                        ["hooks"] = new JsonArray
+                        {
+                            new JsonObject
+                            {
+                                ["type"] = "command",
+                                ["command"] = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" {ev}"
+                            }
+                        }
+                    });
+                    hooks[ev] = arr;
+                }
+
+                File.WriteAllText(settingsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+                LastHookMessage = includePermissionHook
+                    ? "已安装 Claude Code Hooks（含胶囊内允许/拒绝审批）"
+                    : "已安装 Claude Code Hooks（实时状态提示）";
+            }
+            catch (Exception ex)
+            {
+                LastHookMessage = $"安装失败：{ex.Message}";
+            }
+
+            StateChanged?.Invoke();
+            return LastHookMessage;
+        }
+
+        public string UninstallClaudeHooks()
+        {
+            try
+            {
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string scriptPath = Path.Combine(home, ".lingyu", "claude-hook.ps1");
+                if (File.Exists(scriptPath)) File.Delete(scriptPath);
+
+                string settingsPath = Path.Combine(home, ".claude", "settings.json");
+                if (File.Exists(settingsPath) &&
+                    JsonNode.Parse(File.ReadAllText(settingsPath, Encoding.UTF8)) is JsonObject root &&
+                    root["hooks"] is JsonObject hooks)
+                {
+                    foreach (var key in hooks.Select(kv => kv.Key).ToList())
+                    {
+                        if (hooks[key] is JsonArray arr)
+                        {
+                            var kept = new JsonArray();
+                            foreach (var node in arr)
+                            {
+                                if (node != null && !node.ToJsonString().Contains("claude-hook.ps1", StringComparison.OrdinalIgnoreCase))
+                                    kept.Add(node.DeepClone());
+                            }
+                            if (kept.Count == 0) hooks.Remove(key);
+                            else hooks[key] = kept;
+                        }
+                    }
+                    if (hooks.Count == 0) root.Remove("hooks");
+                    File.WriteAllText(settingsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+                }
+                LastHookMessage = "已卸载灵屿 Claude Code Hooks";
+            }
+            catch (Exception ex)
+            {
+                LastHookMessage = $"卸载失败：{ex.Message}";
+            }
+
+            StateChanged?.Invoke();
+            return LastHookMessage;
+        }
+
+        private async Task PollLoopAsync(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested && SettingsService.Shared.Current.CodingAgentMonitorEnabled && !_isSuspended)
+            {
+                try { PollOnce(); } catch { }
+                try { await Task.Delay(TimeSpan.FromSeconds(PollSeconds), ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+
+        private void PollOnce()
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var now = DateTimeOffset.UtcNow;
+            var currentIds = new HashSet<string>(StringComparer.Ordinal);
+
+            // 1. Antigravity tail check
+            string agRoot = Path.Combine(home, ".gemini", "antigravity", "brain");
+            var agFile = FindNewestFile(agRoot, "transcript.jsonl", null);
+            if (agFile != null)
+            {
+                double age = (now - agFile.LastWriteTimeUtc).TotalSeconds;
+                if (age <= 24)
+                {
+                    string? last = ReadLastNonEmptyLine(agFile.FullName);
+                    string status = "running";
+                    string action = "思考处理中";
+                    string summary = "";
+                    if (!string.IsNullOrEmpty(last))
+                    {
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(last);
+                            var r = doc.RootElement;
+                            string typeStr = r.TryGetProperty("type", out var tp) ? (tp.GetString() ?? "") : "";
+                            string stStr = r.TryGetProperty("status", out var st) ? (st.GetString() ?? "") : "";
+                            bool hasTools = r.TryGetProperty("tool_calls", out var tc) && tc.ValueKind == JsonValueKind.Array && tc.GetArrayLength() > 0;
+                            string content = r.TryGetProperty("content", out var ct) && ct.ValueKind == JsonValueKind.String ? (ct.GetString() ?? "").Trim() : "";
+
+                            if (hasTools)
+                            {
+                                status = "running";
+                                action = "调用工具中";
+                            }
+                            else if (typeStr == "PLANNER_RESPONSE" && !stStr.Equals("RUNNING", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(content))
+                            {
+                                status = "success";
+                                action = "已完成回复";
+                                string cleaned = content.Replace('\r', ' ').Replace('\n', ' ');
+                                summary = cleaned.Length > 18 ? cleaned[..18] : cleaned;
+                            }
+                            else if (stStr.Equals("RUNNING", StringComparison.OrdinalIgnoreCase) || age <= 10)
+                            {
+                                status = "running";
+                                action = MapToolAction(typeStr);
+                            }
+                            else
+                            {
+                                status = "idle";
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if (status == "running" || (status == "success" && age <= 12))
+                    {
+                        PublishAgentSession("agent.antigravity", "antigravity", "Antigravity", status, action, summary, "#38BDF8", "Antigravity", now);
+                        currentIds.Add("agent.antigravity");
+                    }
+                }
+            }
+
+            // 2. Codex CLI tail check
+            string codexRoot = Path.Combine(home, ".codex", "sessions");
+            var cxFile = FindNewestFile(codexRoot, null, ".jsonl");
+            if (cxFile != null)
+            {
+                double age = (now - cxFile.LastWriteTimeUtc).TotalSeconds;
+                if (age <= 24)
+                {
+                    string? last = ReadLastNonEmptyLine(cxFile.FullName);
+                    string status = "running";
+                    string action = "执行任务中";
+                    string summary = "";
+                    if (!string.IsNullOrEmpty(last))
+                    {
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(last);
+                            var r = doc.RootElement;
+                            string pType = r.TryGetProperty("type", out var tp) ? (tp.GetString() ?? "") : "";
+                            string msg = "";
+                            if (r.TryGetProperty("payload", out var pl) && pl.ValueKind == JsonValueKind.Object)
+                            {
+                                if (pl.TryGetProperty("type", out var ptp)) pType = ptp.GetString() ?? pType;
+                                if (pl.TryGetProperty("message", out var pm) && pm.ValueKind == JsonValueKind.String) msg = pm.GetString() ?? "";
+                            }
+                            string lower = pType.ToLowerInvariant();
+                            if (lower.Contains("complete") || lower.Contains("aborted") || lower == "agent_message")
+                            {
+                                status = "success";
+                                action = "任务已完成";
+                                string cleaned = msg.Trim().Replace('\r', ' ').Replace('\n', ' ');
+                                summary = cleaned.Length > 18 ? cleaned[..18] : cleaned;
+                            }
+                            else if (age <= 14)
+                            {
+                                status = "running";
+                                action = MapToolAction(lower);
+                            }
+                            else
+                            {
+                                status = "idle";
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if (status == "running" || (status == "success" && age <= 12))
+                    {
+                        PublishAgentSession("agent.codex", "codex", "Codex", status, action, summary, "#A855F7", "WindowsTerminal", now);
+                        currentIds.Add("agent.codex");
+                    }
+                }
+            }
+
+            List<string> stale;
+            lock (_lock)
+            {
+                stale = _managedIds.Where(id => !currentIds.Contains(id)).ToList();
+                foreach (string id in stale)
+                {
+                    _managedIds.Remove(id);
+                    _sessionStartById.Remove(id);
+                }
+                foreach (string id in currentIds) _managedIds.Add(id);
+            }
+            foreach (string id in stale) LiveActivityHub.Shared.RemoveExternal(id);
+        }
+
+        private void PublishAgentSession(string id, string icon, string label, string status, string action, string summary, string defaultHex, string focusApp, DateTimeOffset now)
+        {
+            DateTimeOffset start;
+            lock (_lock)
+            {
+                if (!_sessionStartById.TryGetValue(id, out start))
+                {
+                    start = now;
+                    _sessionStartById[id] = start;
+                }
+            }
+            bool isSuccess = status == "success";
+            int elapsedSec = Math.Max(0, (int)(now - start).TotalSeconds);
+            string elapsed = $"{elapsedSec / 60:00}:{elapsedSec % 60:00}";
+            string title = isSuccess && !string.IsNullOrEmpty(summary)
+                ? $"{label} 完成 · {summary}"
+                : $"{label} · {action}";
+
+            LiveActivityHub.Shared.UpsertExternal(new LiveActivityItem
+            {
+                Id = id,
+                Source = LiveActivitySource.AiAgent,
+                Priority = isSuccess ? 64 : LiveActivityPriority.CodingAgent,
+                Status = isSuccess ? LiveActivityStatus.Success : LiveActivityStatus.Running,
+                Progress = isSuccess ? 1.0 : null,
+                IsIndeterminate = !isSuccess,
+                Title = title,
+                CompactText = isSuccess ? "✓" : elapsed,
+                Icon = icon,
+                AccentHex = isSuccess ? "#22C55E" : defaultHex,
+                Actions = new[]
+                {
+                    new LiveActivityAction { Label = "切回", Type = LiveActivityActionType.FocusApp, AppIdentifier = focusApp, AccentHex = isSuccess ? "#22C55E" : defaultHex }
+                },
+                UpdatedAt = now,
+                ExpiresAt = now.AddSeconds(isSuccess ? 8 : 30),
+                Dismissible = true
+            });
+
+            if (isSuccess)
+            {
+                lock (_lock) { _sessionStartById.Remove(id); }
+            }
+        }
+
+        private static FileInfo? FindNewestFile(string root, string? exactName, string? ext)
+        {
+            try
+            {
+                if (!Directory.Exists(root)) return null;
+                var dir = new DirectoryInfo(root);
+                IEnumerable<FileInfo> files = exactName != null
+                    ? dir.EnumerateFiles(exactName, SearchOption.AllDirectories)
+                    : dir.EnumerateFiles("*" + (ext ?? ""), SearchOption.AllDirectories);
+                return files.OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string? ReadLastNonEmptyLine(string path)
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                long start = Math.Max(0, fs.Length - 6144);
+                fs.Seek(start, SeekOrigin.Begin);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                string text = sr.ReadToEnd();
+                return text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string MapToolAction(string raw)
+        {
+            string lower = (raw ?? "").ToLowerInvariant();
+            if (lower.Contains("command") || lower.Contains("bash") || lower.Contains("exec") || lower.Contains("shell")) return "执行终端命令";
+            if (lower.Contains("edit") || lower.Contains("write") || lower.Contains("patch")) return "编辑代码中";
+            if (lower.Contains("read") || lower.Contains("grep") || lower.Contains("find")) return "检索代码库";
+            return "思考处理中";
+        }
+    }
+}

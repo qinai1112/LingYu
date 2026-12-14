@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -30,6 +31,7 @@ namespace BoringNotchWin.Services
         public static readonly LocalLiveActivityServer Shared = new();
 
         private readonly object _lock = new();
+        private readonly ConcurrentDictionary<string, (TaskCompletionSource<string> Tcs, string ActivityId)> _pendingApprovals = new(StringComparer.Ordinal);
         private TcpListener? _listener;
         private CancellationTokenSource? _cts;
         private string _authToken = "";
@@ -42,7 +44,13 @@ namespace BoringNotchWin.Services
 
         public event Action? StateChanged;
 
-        private LocalLiveActivityServer() { }
+        private LocalLiveActivityServer()
+        {
+            LiveActivityHub.Shared.RegisterCallbackHandler("approval:", (cbId, decision) =>
+            {
+                ResolvePendingApproval(cbId, decision);
+            });
+        }
 
         public void StartIfEnabled()
         {
@@ -109,6 +117,10 @@ namespace BoringNotchWin.Services
 
         public void Stop()
         {
+            foreach (string key in _pendingApprovals.Keys)
+            {
+                ResolvePendingApproval(key, "fallback");
+            }
             bool changed;
             lock (_lock)
             {
@@ -248,14 +260,14 @@ namespace BoringNotchWin.Services
                     int bodyLen = Math.Min(contentLength, Math.Max(0, raw.Length - bodyStart));
                     string bodyText = bodyLen > 0 ? Encoding.UTF8.GetString(raw, bodyStart, bodyLen) : "";
 
-                    var (status, reason, json) = RouteRequest(headerText, bodyText);
+                    var (status, reason, json) = await RouteRequestAsync(headerText, bodyText, ct).ConfigureAwait(false);
                     await WriteJsonResponseAsync(stream, status, reason, json, ct).ConfigureAwait(false);
                 }
                 catch { }
             }
         }
 
-        private (int Status, string Reason, string Json) RouteRequest(string headerText, string bodyText)
+        private async Task<(int Status, string Reason, string Json)> RouteRequestAsync(string headerText, string bodyText, CancellationToken ct)
         {
             string[] lines = headerText.Split(new[] { "\r\n" }, StringSplitOptions.None);
             if (lines.Length == 0) return (400, "Bad Request", "{\"error\":\"empty_request\"}");
@@ -335,6 +347,11 @@ namespace BoringNotchWin.Services
             if (method == "POST" && path == "/v1/notify")
             {
                 return HandlePostNotify(bodyText);
+            }
+
+            if (method == "POST" && path == "/v1/approvals")
+            {
+                return await HandlePostApprovalAsync(bodyText, ct).ConfigureAwait(false);
             }
 
             if (method == "POST" && path == "/v1/ci/wake")
@@ -464,6 +481,80 @@ namespace BoringNotchWin.Services
             return (200, "OK", JsonSerializer.Serialize(new { ok = true, id }));
         }
 
+        private async Task<(int, string, string)> HandlePostApprovalAsync(string bodyText, CancellationToken ct)
+        {
+            ApprovalDto? dto;
+            try
+            {
+                dto = JsonSerializer.Deserialize<ApprovalDto>(bodyText, JsonOptions);
+            }
+            catch
+            {
+                return (400, "Bad Request", "{\"error\":\"invalid_json\"}");
+            }
+
+            string title = (dto?.Title ?? "").Trim();
+            if (string.IsNullOrEmpty(title)) return (400, "Bad Request", "{\"error\":\"empty_title\"}");
+
+            string approvalKey = $"approval:{Guid.NewGuid().ToString("N")[..10]}";
+            string activityId = !string.IsNullOrWhiteSpace(dto?.Id) ? dto!.Id!.Trim() : approvalKey;
+            double timeoutSec = Math.Clamp(dto?.TimeoutSeconds ?? 55.0, 5.0, 115.0);
+
+            var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingApprovals[approvalKey] = (tcs, activityId);
+
+            LiveActivityHub.Shared.UpsertExternal(new LiveActivityItem
+            {
+                Id = activityId,
+                Source = LiveActivitySource.AiAgent,
+                Priority = LiveActivityPriority.UrgentApproval,
+                Status = LiveActivityStatus.Waiting,
+                IsIndeterminate = true,
+                Title = title,
+                CompactText = string.IsNullOrWhiteSpace(dto?.CompactText) ? "待确认" : dto!.CompactText!,
+                Icon = string.IsNullOrWhiteSpace(dto?.Icon) ? "claude" : dto!.Icon!,
+                AccentHex = "#F59E0B",
+                Actions = new[]
+                {
+                    new LiveActivityAction { Label = "允许", Type = LiveActivityActionType.Callback, CallbackId = approvalKey, Decision = "allow", AccentHex = "#22C55E" },
+                    new LiveActivityAction { Label = "拒绝", Type = LiveActivityActionType.Callback, CallbackId = approvalKey, Decision = "deny", AccentHex = "#EF4444" }
+                },
+                UpdatedAt = DateTimeOffset.UtcNow,
+                ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(timeoutSec + 2),
+                Dismissible = true
+            });
+
+            string decision = "fallback";
+            try
+            {
+                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var delayTask = Task.Delay(TimeSpan.FromSeconds(timeoutSec), delayCts.Token);
+                var winner = await Task.WhenAny(tcs.Task, delayTask).ConfigureAwait(false);
+                if (winner == tcs.Task)
+                {
+                    delayCts.Cancel();
+                    decision = await tcs.Task.ConfigureAwait(false);
+                }
+            }
+            catch { }
+            finally
+            {
+                _pendingApprovals.TryRemove(approvalKey, out _);
+                LiveActivityHub.Shared.RemoveExternal(activityId);
+            }
+
+            return (200, "OK", JsonSerializer.Serialize(new { ok = true, decision }));
+        }
+
+        private void ResolvePendingApproval(string callbackId, string decision)
+        {
+            if (_pendingApprovals.TryRemove(callbackId, out var entry))
+            {
+                LiveActivityHub.Shared.RemoveExternal(entry.ActivityId);
+                entry.Tcs.TrySetResult(decision);
+            }
+        }
+
         private (int, string, string) HandlePostNotify(string bodyText)
         {
             NotifyDto? dto;
@@ -505,6 +596,80 @@ namespace BoringNotchWin.Services
             });
 
             return (200, "OK", JsonSerializer.Serialize(new { ok = true, id }));
+        }
+
+        private async Task<(int, string, string)> HandlePostApprovalAsync(string bodyText, CancellationToken ct)
+        {
+            ApprovalDto? dto;
+            try
+            {
+                dto = JsonSerializer.Deserialize<ApprovalDto>(bodyText, JsonOptions);
+            }
+            catch
+            {
+                return (400, "Bad Request", "{\"error\":\"invalid_json\"}");
+            }
+
+            string title = (dto?.Title ?? "").Trim();
+            if (string.IsNullOrEmpty(title)) return (400, "Bad Request", "{\"error\":\"empty_title\"}");
+
+            string approvalKey = $"approval:{Guid.NewGuid().ToString("N")[..10]}";
+            string activityId = !string.IsNullOrWhiteSpace(dto?.Id) ? dto!.Id!.Trim() : approvalKey;
+            double timeoutSec = Math.Clamp(dto?.TimeoutSeconds ?? 55.0, 5.0, 115.0);
+
+            var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingApprovals[approvalKey] = (tcs, activityId);
+
+            LiveActivityHub.Shared.UpsertExternal(new LiveActivityItem
+            {
+                Id = activityId,
+                Source = LiveActivitySource.AiAgent,
+                Priority = LiveActivityPriority.UrgentApproval,
+                Status = LiveActivityStatus.Waiting,
+                IsIndeterminate = true,
+                Title = title,
+                CompactText = string.IsNullOrWhiteSpace(dto?.CompactText) ? "待确认" : dto!.CompactText!,
+                Icon = string.IsNullOrWhiteSpace(dto?.Icon) ? "claude" : dto!.Icon!,
+                AccentHex = "#F59E0B",
+                Actions = new[]
+                {
+                    new LiveActivityAction { Label = "允许", Type = LiveActivityActionType.Callback, CallbackId = approvalKey, Decision = "allow", AccentHex = "#22C55E" },
+                    new LiveActivityAction { Label = "拒绝", Type = LiveActivityActionType.Callback, CallbackId = approvalKey, Decision = "deny", AccentHex = "#EF4444" }
+                },
+                UpdatedAt = DateTimeOffset.UtcNow,
+                ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(timeoutSec + 2),
+                Dismissible = true
+            });
+
+            string decision = "fallback";
+            try
+            {
+                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var delayTask = Task.Delay(TimeSpan.FromSeconds(timeoutSec), delayCts.Token);
+                var winner = await Task.WhenAny(tcs.Task, delayTask).ConfigureAwait(false);
+                if (winner == tcs.Task)
+                {
+                    delayCts.Cancel();
+                    decision = await tcs.Task.ConfigureAwait(false);
+                }
+            }
+            catch { }
+            finally
+            {
+                _pendingApprovals.TryRemove(approvalKey, out _);
+                LiveActivityHub.Shared.RemoveExternal(activityId);
+            }
+
+            return (200, "OK", JsonSerializer.Serialize(new { ok = true, decision }));
+        }
+
+        private void ResolvePendingApproval(string callbackId, string decision)
+        {
+            if (_pendingApprovals.TryRemove(callbackId, out var entry))
+            {
+                LiveActivityHub.Shared.RemoveExternal(entry.ActivityId);
+                entry.Tcs.TrySetResult(decision);
+            }
         }
 
         private bool IsAllowedLoopbackHost(string host)
@@ -638,6 +803,15 @@ namespace BoringNotchWin.Services
             public string? Icon { get; set; }
             public string? AccentHex { get; set; }
             public double? DurationSeconds { get; set; }
+        }
+
+        private sealed class ApprovalDto
+        {
+            public string? Id { get; set; }
+            public string? Title { get; set; }
+            public string? CompactText { get; set; }
+            public string? Icon { get; set; }
+            public double? TimeoutSeconds { get; set; }
         }
     }
 }

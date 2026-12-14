@@ -1271,6 +1271,58 @@ final class XPCHelperClient: NSObject {
             return nil
         }
     }
+
+    nonisolated func probeCodingAgentSessions() async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.probeCodingAgentSessions { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func getClaudeCodeHooksStatus() async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.getClaudeCodeHooksStatus { installed in
+                    continuation.resume(returning: installed)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func installClaudeCodeHooks(includePermissionHook: Bool) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.installClaudeCodeHooks(includePermissionHook) { err in
+                    continuation.resume(returning: err)
+                }
+            }
+        } catch {
+            return "XPC 连接失败"
+        }
+    }
+
+    nonisolated func uninstallClaudeCodeHooks() async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.uninstallClaudeCodeHooks { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
 }
 
 extension Notification.Name {
