@@ -988,7 +988,10 @@ namespace BoringNotchWin.Services
             try
             {
                 var session = _usingFallbackWindowPlayer ? null : ResolveFreshSession();
-                if (session != null && string.Equals(session.SourceAppUserModelId, track.SourceAppId, StringComparison.OrdinalIgnoreCase))
+                bool skipUnsupportedNetEaseSmtc = IsNetEase(track) &&
+                    session?.GetPlaybackInfo()?.Controls?.IsPlaybackPositionEnabled != true;
+                if (session != null && !skipUnsupportedNetEaseSmtc &&
+                    string.Equals(session.SourceAppUserModelId, track.SourceAppId, StringComparison.OrdinalIgnoreCase))
                 {
                     var timeline = session.GetTimelineProperties();
                     long start = timeline?.StartTime.Ticks ?? 0;

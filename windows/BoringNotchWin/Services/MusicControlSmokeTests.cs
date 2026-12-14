@@ -104,6 +104,29 @@ namespace BoringNotchWin.Services
                     if (bar == null || Math.Abs(bar.Value.Fraction * w - edge * scale) > 1)
                         throw new InvalidOperationException("Transport strip edge mismatch");
                 }
+
+                // Simulate post-seek hovered state: expanded 6px bar, circular red thumb with white ring,
+                // adjacent hover-shadow row, hover preview / buffered lighter gray, AND a white cue dot in unplayed gray!
+                Array.Clear(bgra, stride * 30 * scale, stride * 25 * scale);
+                int hoveredEdge = 260 * scale;
+                for (int x = 0; x < w; x++)
+                {
+                    // Adjacent uniform gray border/shadow row right above bar (must NOT poison detection)
+                    Draw(x, 35 * scale, 45, 45, 54);
+                    for (int y = 36 * scale; y < 42 * scale; y++)
+                    {
+                        if (x / scale is >= 520 and <= 523) Draw(x, y, 255, 255, 255); // cue dot in UNPLAYED gray
+                        else if (Math.Abs(x - hoveredEdge) <= 6 * scale)
+                            Draw(x, y, Math.Abs(x - hoveredEdge) <= 2 * scale ? 255 : 236, Math.Abs(x - hoveredEdge) <= 2 * scale ? 255 : 65, Math.Abs(x - hoveredEdge) <= 2 * scale ? 255 : 65);
+                        else if (x < hoveredEdge) Draw(x, y, 236, 65, 65);
+                        else if (x < 640 * scale) Draw(x, y, 108, 108, 118); // lighter hover-preview / buffered gray
+                        else Draw(x, y, 64, 64, 73);
+                    }
+                }
+                var hovered = NetEaseBarDetector.Find(bgra, w, h, stride, scale);
+                if (hovered == null || Math.Abs(hovered.Value.Fraction * w - hoveredEdge) > 8 * scale)
+                    throw new InvalidOperationException("Hovered transport strip / unplayed cue dot mismatch");
+
                 Array.Clear(bgra, stride * 70 * scale, stride * 20 * scale);
                 if (NetEaseBarDetector.Find(bgra, w, h, stride, scale) != null)
                     throw new InvalidOperationException("Accepted unrelated horizontal line");

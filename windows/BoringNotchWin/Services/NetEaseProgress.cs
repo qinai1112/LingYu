@@ -21,6 +21,7 @@ namespace BoringNotchWin.Services
         internal string FailureHint { get; private set; } = "网易云未确认跳转";
         private readonly SemaphoreSlim _gate = new(1, 1);
         private readonly NetEaseWindowBar _visibleBar = new();
+        private long _lastVisibleTick;
         private long _nextPoll;
         private string _pollKey = "";
         private string _key = "";
@@ -303,7 +304,14 @@ namespace BoringNotchWin.Services
                 _nextPoll = now + 800;
             }
             var visible = _visibleBar.Poll(key, title);
-            if (visible.HasValue) return visible;
+            if (visible.HasValue)
+            {
+                Volatile.Write(ref _lastVisibleTick, now);
+                return visible;
+            }
+            // Do not immediately launch a slow Chromium UIA tree walk on a single transient frame miss.
+            if (now - Volatile.Read(ref _lastVisibleTick) < 3500)
+                return null;
             if (now >= _nextPoll && _gate.Wait(0))
             {
                 _nextPoll = now + 650;
@@ -331,7 +339,13 @@ namespace BoringNotchWin.Services
             try
             {
                 if (await Task.Run(() => _visibleBar.SeekAsync(key, title, fraction, duration, current))
-                    .ConfigureAwait(false)) return true;
+                    .ConfigureAwait(false))
+                {
+                    Volatile.Write(ref _lastVisibleTick, Environment.TickCount64);
+                    return true;
+                }
+                if (!string.IsNullOrWhiteSpace(_visibleBar.LastFailure))
+                    FailureHint = _visibleBar.LastFailure;
             }
             catch { /* Continue with semantic controls if the window closed or moved. */ }
             if (!current() || !_gate.Wait(0)) return false;
