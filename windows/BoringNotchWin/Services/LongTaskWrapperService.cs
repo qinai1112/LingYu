@@ -59,7 +59,7 @@ function lyrun {
         [string[]]$RawArgs
     )
     if (-not $RawArgs -or $RawArgs.Count -eq 0) {
-        Write-Host '用法: lyrun ["任务名称"] <命令...>  (选项: -f 强制短任务也提醒 | --no-sound)' -ForegroundColor Yellow
+        Write-Host '用法: lyrun [""任务名称""] <命令...>  (选项: -f 强制短任务也提醒 | --no-sound)' -ForegroundColor Yellow
         return
     }
     $taskName = ''
