@@ -36,6 +36,9 @@ namespace BoringNotchWin.Services
         private GlobalSystemMediaTransportControlsSession? _activeSession;
         private Timer? _pollTimer;
         private int _pollingGate;
+        private int _playPauseGate;
+        private bool _windowPaused;
+        private string _seekTrack = "";
         private bool _disposed;
 
         private string _lastArtKey = "";
@@ -136,6 +139,7 @@ namespace BoringNotchWin.Services
                 if (!string.Equals(next.TrackKey, _lastTrackKey, StringComparison.Ordinal))
                 {
                     _lastTrackKey = next.TrackKey;
+                    _seekHoldUntilUtc = DateTime.MinValue;
                     _timelineStaleAfterResume = false;
                     _lastRawTimelineUpdated = DateTimeOffset.MinValue;
                     _lastRawTimelinePos = -1;
@@ -155,19 +159,16 @@ namespace BoringNotchWin.Services
                         next.AlbumArt = fallback;
                         next.AccentColor = ExtractAccentColor(fallback);
                     }
-                    else
-                    {
-                        // Proactively request online fallback cover (NetEase official al.picUrl + iTunes fallback)
-                        LyricsService.Shared.RequestLyricsForTrack(next, needsFallbackCover: true);
-                    }
+                    // NotchWindow requests missing artwork/lyrics once on the UI thread.
                 }
                 if (next.HasTrack && next.DurationSeconds <= 1)
                 {
                     double fallbackDur = LyricsService.Shared.GetCachedFallbackDuration(next.TrackKey);
-                    if (fallbackDur > 1)
-                    {
+                    if (CurrentTrack.TrackKey == next.TrackKey && CurrentTrack.SourceAppId == next.SourceAppId &&
+                        CurrentTrack.DurationSeconds > 1)
+                        next.DurationSeconds = CurrentTrack.DurationSeconds;
+                    else if (fallbackDur > 1)
                         next.DurationSeconds = fallbackDur;
-                    }
                 }
 
                 // Diff before firing TrackUpdated (0.25s granularity while playing for smooth lyrics sync, 0Hz when idle)
@@ -178,7 +179,7 @@ namespace BoringNotchWin.Services
                     || !string.Equals(prev.SourceApp, next.SourceApp, StringComparison.Ordinal)
                     || (int)prev.DurationSeconds != (int)next.DurationSeconds
                     || (prev.AlbumArt == null) != (next.AlbumArt == null)
-                    || (next.IsPlaying && (int)(prev.PositionSeconds * 4.0) != (int)(next.PositionSeconds * 4.0));
+                    || (int)(prev.PositionSeconds * 4.0) != (int)(next.PositionSeconds * 4.0);
 
                 CurrentTrack = next;
                 if (changed)
@@ -224,7 +225,8 @@ namespace BoringNotchWin.Services
             var timeline = session.GetTimelineProperties();
             double startSec = timeline != null ? Math.Max(0, timeline.StartTime.TotalSeconds) : 0;
             double endSec = timeline != null ? Math.Max(0, timeline.EndTime.TotalSeconds) : 0;
-            double duration = endSec > startSec ? (endSec - startSec) : endSec;
+            double duration = TimelineDuration(startSec, endSec,
+                timeline?.MinSeekTime.TotalSeconds ?? 0, timeline?.MaxSeekTime.TotalSeconds ?? 0);
             double rawPos = timeline != null ? Math.Max(0, timeline.Position.TotalSeconds - startSec) : 0;
             double pos = rawPos;
             bool hasExactTimeline = false;
@@ -253,19 +255,30 @@ namespace BoringNotchWin.Services
             _lastRawTimelineUpdated = rawUpdated;
             _lastRawTimelinePos = rawPos;
 
-            if (DateTime.UtcNow < _seekHoldUntilUtc)
+            string title = props.Title.Trim();
+            string artist = (props.Artist ?? "").Trim();
+            if (string.IsNullOrEmpty(artist) && title.Contains(" - "))
+            {
+                var split = SplitTitleArtist(title);
+                title = split.Title;
+                artist = split.Artist;
+            }
+
+            string artKey = $"{title}|{artist}|{session.SourceAppUserModelId}";
+            if (DateTime.UtcNow < _seekHoldUntilUtc && artKey == _seekTrack)
             {
                 if (isPlaying) _seekHoldPosition += dt;
                 pos = duration > 1 ? Math.Clamp(_seekHoldPosition, 0, duration) : Math.Max(0, _seekHoldPosition);
                 _estimatedPosition = pos;
                 hasExactTimeline = duration > 1;
             }
-            else if (timeline != null && duration > 1.0)
+            else if (timeline != null && (duration > 1.0 || rawPos > 0))
             {
                 hasExactTimeline = true;
                 if (isPlaying && _timelineStaleAfterResume)
                 {
-                    _estimatedPosition = Math.Min(duration, _estimatedPosition + dt);
+                    _estimatedPosition += dt;
+                    if (duration > 1) _estimatedPosition = Math.Min(duration, _estimatedPosition);
                     pos = _estimatedPosition;
                 }
                 else if (isPlaying && timeline.LastUpdatedTime.Year > 2000)
@@ -273,7 +286,8 @@ namespace BoringNotchWin.Services
                     double elapsed = (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalSeconds;
                     if (elapsed > 0 && elapsed < 3600)
                     {
-                        pos = Math.Min(duration, pos + elapsed);
+                        pos += elapsed;
+                        if (duration > 1) pos = Math.Min(duration, pos);
                     }
                     _estimatedPosition = pos;
                 }
@@ -288,16 +302,6 @@ namespace BoringNotchWin.Services
                 pos = _estimatedPosition;
             }
 
-            string title = props.Title.Trim();
-            string artist = (props.Artist ?? "").Trim();
-            if (string.IsNullOrEmpty(artist) && title.Contains(" - "))
-            {
-                var split = SplitTitleArtist(title);
-                title = split.Title;
-                artist = split.Artist;
-            }
-
-            string artKey = $"{title}|{artist}|{session.SourceAppUserModelId}";
             ImageSource? art = _cachedArt;
             Color accent = _cachedAccent;
             bool trackChanged = !string.Equals(artKey, _lastArtKey, StringComparison.Ordinal);
@@ -406,11 +410,12 @@ namespace BoringNotchWin.Services
 
                             _usingFallbackWindowPlayer = true;
                             string key = $"{title}|{artist}";
-                            if (!string.Equals(key, _lastTrackKey, StringComparison.Ordinal))
+                            if (!string.Equals(key, _lastTrackKey, StringComparison.Ordinal) || CurrentTrack.SourceAppId != procName)
                             {
                                 _estimatedPosition = 0;
+                                _windowPaused = false;
                             }
-                            else
+                            else if (!_windowPaused)
                             {
                                 _estimatedPosition += dt;
                             }
@@ -427,7 +432,7 @@ namespace BoringNotchWin.Services
                                 Artist = artist,
                                 SourceApp = displayName,
                                 SourceAppId = procName,
-                                IsPlaying = true,
+                                IsPlaying = !_windowPaused,
                                 PositionSeconds = _estimatedPosition,
                                 DurationSeconds = 0,
                                 HasExactTimeline = false,
@@ -803,66 +808,57 @@ namespace BoringNotchWin.Services
             }
         }
 
+        // EndTime is optional in several desktop players. A bounded seek range is useful
+        // even when playback position is not currently advertised as writable.
+        internal static double TimelineDuration(double start, double end, double minSeek, double maxSeek)
+        {
+            if (end - start > 1 && end - start <= TimeSpan.FromDays(7).TotalSeconds) return end - start;
+            double span = maxSeek - Math.Max(start, minSeek);
+            return span > 1 && span <= TimeSpan.FromDays(7).TotalSeconds ? span : 0;
+        }
+
+        // A delayed status notification cannot tell us whether a toggle was delivered.
+        // Select a single transport before dispatch. Never retry an ambiguous toggle.
+        internal static async Task<bool> SendPlayPauseOnceAsync(
+            Func<Task<bool>>? explicitCommand, Func<Task<bool>>? toggleCommand, Func<Task<bool>> mediaKey)
+        {
+            var command = explicitCommand ?? toggleCommand ?? mediaKey;
+            return await command();
+        }
+
         public async Task TogglePlayPauseAsync()
         {
-            bool wasPlaying = CurrentTrack.IsPlaying;
-            var session = ResolveFreshSession();
-
-            async Task<bool> HasPlayStateChangedAsync()
-            {
-                if (session == null || _usingFallbackWindowPlayer) return true;
-                try
-                {
-                    return (session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) != wasPlaying;
-                }
-                catch { return false; }
-            }
-
+            if (Interlocked.Exchange(ref _playPauseGate, 1) != 0) return;
             try
             {
-                if (session != null && !_usingFallbackWindowPlayer)
+                var track = CurrentTrack;
+                var session = _usingFallbackWindowPlayer ? null : ResolveFreshSession();
+                if (session != null && track.HasTrack && !string.Equals(session.SourceAppUserModelId,
+                        track.SourceAppId, StringComparison.OrdinalIgnoreCase)) return;
+
+                var info = session?.GetPlaybackInfo();
+                var controls = info?.Controls;
+                bool playing = info == null ? track.IsPlaying :
+                    info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                Func<Task<bool>>? direct = null;
+                Func<Task<bool>>? toggle = null;
+                if (session != null && controls != null)
                 {
-                    bool ok = wasPlaying
-                        ? await session.TryPauseAsync()
-                        : await session.TryPlayAsync();
-                    if (!ok)
-                    {
-                        ok = await session.TryTogglePlayPauseAsync();
-                    }
-
-                    if (!ok)
-                    {
-                        await DispatchReliableMediaFallbackAsync(
-                            Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE,
-                            Win32Native.VK_MEDIA_PLAY_PAUSE,
-                            0x50, // 'P' -> Ctrl+Alt+P
-                            HasPlayStateChangedAsync);
-                    }
-                    else
-                    {
-                        await Task.Delay(220);
-                        if (!await HasPlayStateChangedAsync())
-                        {
-                            await DispatchReliableMediaFallbackAsync(
-                                Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE,
-                                Win32Native.VK_MEDIA_PLAY_PAUSE,
-                                0x50,
-                                HasPlayStateChangedAsync);
-                        }
-                    }
-
-                    _ = Task.Run(async () => { await Task.Delay(120); await RefreshOnceAsync(); });
-                    return;
+                    if (playing && controls.IsPauseEnabled) direct = async () => await session.TryPauseAsync();
+                    if (!playing && controls.IsPlayEnabled) direct = async () => await session.TryPlayAsync();
+                    if (controls.IsPlayPauseToggleEnabled) toggle = async () => await session.TryTogglePlayPauseAsync();
                 }
+                bool sent = await SendPlayPauseOnceAsync(direct, toggle, () => Task.Run(() =>
+                {
+                    Win32Native.SendMediaKey(Win32Native.VK_MEDIA_PLAY_PAUSE);
+                    return true;
+                }));
+                if (sent && session == null && _usingFallbackWindowPlayer && track.TrackKey == CurrentTrack.TrackKey)
+                    _windowPaused = playing;
+                await RefreshOnceAsync();
             }
-            catch { }
-
-            await DispatchReliableMediaFallbackAsync(
-                Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE,
-                Win32Native.VK_MEDIA_PLAY_PAUSE,
-                0x50,
-                () => Task.FromResult(false));
-            _ = Task.Run(async () => { await Task.Delay(180); await RefreshOnceAsync(); });
+            catch { /* A disconnected session could already have accepted the command. */ }
+            finally { Interlocked.Exchange(ref _playPauseGate, 0); }
         }
 
         public async Task NextTrackAsync()
@@ -984,58 +980,74 @@ namespace BoringNotchWin.Services
             _ = Task.Run(async () => { await Task.Delay(220); await RefreshOnceAsync(); });
         }
 
-        public async Task<(bool Success, string? Message)> SeekAsync(double seconds)
+        internal static long SeekTicks(double fraction, double duration, long start, long minimum, long maximum)
         {
+            long target = checked(start + TimeSpan.FromSeconds(Math.Clamp(fraction, 0, 1) * duration).Ticks);
+            return maximum > minimum ? Math.Clamp(target, minimum, maximum) : target;
+        }
+
+        public async Task<(bool Success, string? Message)> SeekFractionAsync(double fraction)
+        {
+            var track = CurrentTrack;
+            string key = $"{track.TrackKey}|{track.SourceAppId}";
+            bool StillCurrent() => key == $"{CurrentTrack.TrackKey}|{CurrentTrack.SourceAppId}";
             try
             {
-                double clamped = Math.Max(0, CurrentTrack.DurationSeconds > 1
-                    ? Math.Min(seconds, CurrentTrack.DurationSeconds)
-                    : seconds);
-
-                if (_activeSession != null && !_usingFallbackWindowPlayer)
+                double duration = track.DurationSeconds;
+                bool sent = false;
+                try
                 {
-                    var timeline = _activeSession.GetTimelineProperties();
-                    long startTicks = timeline?.StartTime.Ticks ?? 0;
-                    long targetTicks = startTicks + TimeSpan.FromSeconds(clamped).Ticks;
-
-                    if (timeline != null && timeline.MaxSeekTime > timeline.MinSeekTime)
+                    var session = _usingFallbackWindowPlayer ? null : ResolveFreshSession();
+                    if (session != null && string.Equals(session.SourceAppUserModelId, track.SourceAppId, StringComparison.OrdinalIgnoreCase))
                     {
-                        targetTicks = Math.Clamp(targetTicks, timeline.MinSeekTime.Ticks, timeline.MaxSeekTime.Ticks);
-                    }
-
-                    bool ok = await _activeSession.TryChangePlaybackPositionAsync(targetTicks);
-
-                    // Some Electron players (e.g. Chromium/NetEase) expect 0-based ticks regardless of StartTime
-                    if (!ok && startTicks != 0)
-                    {
-                        long zeroBasedTicks = TimeSpan.FromSeconds(clamped).Ticks;
-                        ok = await _activeSession.TryChangePlaybackPositionAsync(zeroBasedTicks);
-                    }
-
-                    if (ok)
-                    {
-                        _estimatedPosition = clamped;
-                        _seekHoldPosition = clamped;
-                        _seekHoldUntilUtc = DateTime.UtcNow.AddSeconds(1.5);
-                        CurrentTrack.PositionSeconds = clamped;
-                        TrackUpdated?.Invoke(CurrentTrack);
-                        _ = Task.Run(async () =>
+                        var timeline = session.GetTimelineProperties();
+                        long start = timeline?.StartTime.Ticks ?? 0;
+                        long min = timeline?.MinSeekTime.Ticks ?? 0;
+                        long max = timeline?.MaxSeekTime.Ticks ?? 0;
+                        double span = TimelineDuration(TimeSpan.FromTicks(start).TotalSeconds,
+                            timeline?.EndTime.TotalSeconds ?? 0, TimeSpan.FromTicks(min).TotalSeconds, TimeSpan.FromTicks(max).TotalSeconds);
+                        if (span > 1) duration = span;
+                        if (duration <= 1) duration = LyricsService.Shared.GetCachedFallbackDuration(track.TrackKey);
+                        if (duration > 1)
                         {
-                            await Task.Delay(260);
-                            await RefreshOnceAsync();
-                        });
-                        return (true, null);
+                            if (timeline != null && timeline.EndTime <= timeline.StartTime && max > min)
+                                start = Math.Max(start, min);
+                            long target = SeekTicks(fraction, duration, start, min, max);
+                            sent = await session.TryChangePlaybackPositionAsync(target);
+                            if (!sent && start != 0 && StillCurrent())
+                            {
+                                long alternate = SeekTicks(fraction, duration, 0, min, max);
+                                if (alternate != target) sent = await session.TryChangePlaybackPositionAsync(alternate);
+                            }
+                        }
                     }
-
-                    return (false, $"{CurrentTrack.SourceApp} 暂不支持系统进度跳转");
                 }
+                catch when (StillCurrent() && IsNetEaseActive())
+                {
+                    // A disabled SMTC seek can also throw instead of returning false.
+                }
+                if (!sent && StillCurrent() && IsNetEaseActive())
+                {
+                    // A window-only player may have a writable progress slider but no SMTC duration.
+                    sent = await Task.Run(() => NetEaseProgress.TrySeek(track.Title, fraction, StillCurrent));
+                }
+                if (!StillCurrent()) return (false, "歌曲已切换，请重新拖动");
+                if (!sent)
+                    return (false, duration <= 1 ? "播放器没有提供可用的进度范围或跳转控件" :
+                        $"{track.SourceApp} 未接受跳转，请检查播放器的系统媒体控制设置");
 
-                return (false, "当前播放器未接入系统进度控制");
+                if (duration > 1)
+                {
+                    _seekTrack = key;
+                    _estimatedPosition = _seekHoldPosition = Math.Clamp(fraction, 0, 1) * duration;
+                    _seekHoldUntilUtc = DateTime.UtcNow.AddSeconds(1.5);
+                    CurrentTrack.DurationSeconds = duration;
+                    CurrentTrack.PositionSeconds = _estimatedPosition;
+                    TrackUpdated?.Invoke(CurrentTrack);
+                }
+                return (true, null);
             }
-            catch
-            {
-                return (false, "进度跳转未生效");
-            }
+            catch { return (false, "播放器未能完成进度跳转"); }
         }
 
         public void Dispose()

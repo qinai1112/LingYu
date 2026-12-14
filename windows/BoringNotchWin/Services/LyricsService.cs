@@ -65,6 +65,8 @@ namespace BoringNotchWin.Services
         private readonly ConcurrentDictionary<string, double> _durationCache = new();
         private CancellationTokenSource? _activeFetchCts;
         private string _currentTrackKey = "";
+        private readonly ConcurrentDictionary<string, DateTime> _metadataAttempts = new();
+        private Task _fetchTask = Task.CompletedTask;
         private double _currentTrackDuration;
         private List<LyricLine> _currentLines = new();
 
@@ -142,8 +144,9 @@ namespace BoringNotchWin.Services
             }
 
             bool lyricsEnabled = SettingsService.Shared.Current.EnableLyrics;
-            if (!lyricsEnabled && !needsFallbackCover)
+            if (!lyricsEnabled)
             {
+                if (needsFallbackCover) RequestMissingMetadata(track, true);
                 if (!string.IsNullOrEmpty(_currentTrackKey) || _currentLines.Count > 0)
                 {
                     _currentTrackKey = "";
@@ -164,10 +167,7 @@ namespace BoringNotchWin.Services
 
             if (sameTrack && !durationArrivedLate)
             {
-                if (needsFallbackCover && !_coverCache.ContainsKey(key))
-                {
-                    _ = FetchFallbackCoverOnlyAsync(track.Title, track.Artist, key);
-                }
+                if (_fetchTask.IsCompleted) RequestMissingMetadata(track, needsFallbackCover);
                 return;
             }
 
@@ -182,10 +182,7 @@ namespace BoringNotchWin.Services
             {
                 _currentLines = cached;
                 LyricsLoaded?.Invoke(cached);
-                if (needsFallbackCover && !_coverCache.ContainsKey(key))
-                {
-                    _ = FetchFallbackCoverOnlyAsync(track.Title, track.Artist, key);
-                }
+                RequestMissingMetadata(track, needsFallbackCover);
                 return;
             }
 
@@ -197,7 +194,7 @@ namespace BoringNotchWin.Services
             var cts = new CancellationTokenSource();
             _activeFetchCts = cts;
 
-            _ = FetchAsync(track.Title, track.Artist, track.Album, track.DurationSeconds, key, needsFallbackCover, cts.Token);
+            _fetchTask = FetchAsync(track.Title, track.Artist, track.Album, track.DurationSeconds, key, needsFallbackCover, cts.Token);
         }
 
         public (string Current, string Next) GetLyricState(double positionSeconds)
@@ -284,11 +281,7 @@ namespace BoringNotchWin.Services
 
             if (ct.IsCancellationRequested) return;
 
-            if (fallbackDuration > 1)
-            {
-                _durationCache[key] = fallbackDuration;
-                FallbackDurationLoaded?.Invoke(key, fallbackDuration);
-            }
+            StoreDuration(key, fallbackDuration);
 
             lines ??= new List<LyricLine>();
             NormalizeChineseLinesToSimplified(lines);
@@ -307,25 +300,43 @@ namespace BoringNotchWin.Services
             }
         }
 
-        private async Task FetchFallbackCoverOnlyAsync(string title, string artist, string key)
+        private void StoreDuration(string key, double seconds)
+        {
+            if (seconds <= 1 || !double.IsFinite(seconds)) return;
+            if (_durationCache.Count > 60) _durationCache.Clear();
+            _durationCache[key] = seconds;
+            if (_currentTrackKey == key) _currentTrackDuration = seconds;
+            FallbackDurationLoaded?.Invoke(key, seconds);
+        }
+
+        private void RequestMissingMetadata(MusicTrackInfo track, bool needsCover)
+        {
+            string key = track.TrackKey;
+            bool cover = needsCover && !_coverCache.ContainsKey(key);
+            if (!cover && (track.DurationSeconds > 1 || _durationCache.ContainsKey(key))) return;
+            // Several TrackUpdated events per second may see the same missing artwork.
+            var now = DateTime.UtcNow;
+            if (_metadataAttempts.TryGetValue(key, out var last) && (now - last).TotalSeconds < 60) return;
+            if (_metadataAttempts.Count > 60) _metadataAttempts.Clear();
+            _metadataAttempts[key] = now;
+            _ = FetchMetadataAsync(track.Title, track.Artist, track.DurationSeconds, key, cover);
+        }
+
+        private async Task FetchMetadataAsync(string title, string artist, double duration, string key, bool cover)
         {
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(7));
-                var ne = await TryFetchFromNetEaseAsync(title, artist, _currentTrackDuration, cts.Token, fetchLyrics: false);
+                var ne = await TryFetchFromNetEaseAsync(title, artist, duration, cts.Token,
+                    fetchLyrics: false, fetchCover: cover);
+                StoreDuration(key, ne.DurationSeconds);
+                if (!cover) return;
+                if (_coverCache.Count > 40) _coverCache.Clear();
                 string? coverUrl = ne.CoverUrl;
                 if (string.IsNullOrWhiteSpace(coverUrl))
-                {
                     coverUrl = await TryFetchItunesCoverAsync(title, artist, cts.Token);
-                }
                 if (!string.IsNullOrWhiteSpace(coverUrl))
-                {
                     await DownloadAndCacheCoverAsync(key, coverUrl, cts.Token);
-                }
-                else
-                {
-                    _coverCache[key] = null;
-                }
             }
             catch { }
         }
@@ -510,8 +521,18 @@ namespace BoringNotchWin.Services
             return null;
         }
 
+        internal static double ReadSongDuration(JsonElement song)
+        {
+            foreach (string name in new[] { "duration", "dt" })
+            {
+                if (song.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number &&
+                    value.TryGetDouble(out var ms) && ms > 1000 && ms <= 86_400_000) return ms / 1000;
+            }
+            return 0;
+        }
+
         private static async Task<(List<LyricLine>? Lines, string? CoverUrl, double DurationSeconds)> TryFetchFromNetEaseAsync(
-            string title, string artist, double targetDuration, CancellationToken ct, bool fetchLyrics = true)
+            string title, string artist, double targetDuration, CancellationToken ct, bool fetchLyrics = true, bool fetchCover = true)
         {
             try
             {
@@ -546,7 +567,7 @@ namespace BoringNotchWin.Services
                         ? (nameEl.GetString() ?? "")
                         : "";
                     string candArtist = "";
-                    if (song.TryGetProperty("artists", out var artistsEl) && artistsEl.ValueKind == JsonValueKind.Array)
+                    if ((song.TryGetProperty("artists", out var artistsEl) || song.TryGetProperty("ar", out artistsEl)) && artistsEl.ValueKind == JsonValueKind.Array)
                     {
                         var names = new List<string>();
                         foreach (var a in artistsEl.EnumerateArray())
@@ -560,11 +581,7 @@ namespace BoringNotchWin.Services
                         candArtist = string.Join("/", names);
                     }
 
-                    double candDur = 0;
-                    if (song.TryGetProperty("duration", out var durEl) && durEl.TryGetDouble(out double durMs) && durMs > 1000)
-                    {
-                        candDur = durMs / 1000.0;
-                    }
+                    double candDur = ReadSongDuration(song);
 
                     string? candCover = null;
                     if (song.TryGetProperty("album", out var albEl))
@@ -586,10 +603,13 @@ namespace BoringNotchWin.Services
                         bestScore = score;
                         songId = id;
                         coverUrl = candCover;
-                        durationSeconds = candDur;
+                        // Do not attribute the top search result's length to an unrelated song.
+                        durationSeconds = score >= 50 && candTitle.Trim().Equals(title.Trim(), StringComparison.OrdinalIgnoreCase)
+                            && (string.IsNullOrWhiteSpace(artist) || score >= 85) ? candDur : 0;
                     }
                 }
                 if (songId <= 0) return (null, null, 0);
+                if (!fetchCover && !fetchLyrics) return (null, null, durationSeconds);
 
                 // If search API didn't include a real album picUrl, fetch song detail to grab official album picUrl
                 if (string.IsNullOrWhiteSpace(coverUrl))

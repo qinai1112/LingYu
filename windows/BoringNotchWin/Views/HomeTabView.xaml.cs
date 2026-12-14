@@ -15,6 +15,7 @@ namespace BoringNotchWin.Views
         private readonly DispatcherTimer _clockTimer;
         private readonly DispatcherTimer _seekHintTimer;
         private bool _isSeeking;
+        private string _seekTrackKey = "";
         private DateTime _lastSeekCommitUtc = DateTime.MinValue;
         private int _renderedMonth = -1;
         private int _renderedDay = -1;
@@ -32,13 +33,28 @@ namespace BoringNotchWin.Views
                 SeekHintText.Visibility = Visibility.Collapsed;
             };
 
-            SeekSlider.EditingChanged += editing => _isSeeking = editing;
+            SeekSlider.EditingChanged += editing =>
+            {
+                _isSeeking = editing;
+                if (editing)
+                {
+                    var track = MusicService.Shared.CurrentTrack;
+                    _seekTrackKey = $"{track.TrackKey}|{track.SourceAppId}";
+                }
+            };
 
             // Live timestamp & lyrics preview while dragging (without spamming SMTC IPC!)
             SeekSlider.UserValueChanged += val =>
             {
                 var track = MusicService.Shared.CurrentTrack;
                 if (!track.HasTrack) return;
+                double fraction = Math.Clamp(val / SeekSlider.Maximum, 0, 1);
+                if (track.DurationSeconds <= 1)
+                {
+                    PosTimeText.Text = $"{fraction:P0}";
+                    return;
+                }
+                val = fraction * track.DurationSeconds;
                 PosTimeText.Text = FormatTime(val);
                 if (SettingsService.Shared.Current.EnableLyrics)
                 {
@@ -57,19 +73,21 @@ namespace BoringNotchWin.Views
                 var track = MusicService.Shared.CurrentTrack;
                 if (!track.HasTrack) return;
 
-                if (track.DurationSeconds <= 1)
+                if (_seekTrackKey != $"{track.TrackKey}|{track.SourceAppId}")
                 {
-                    ShowSeekHint("当前播放器未提供总时长");
+                    ShowSeekHint("歌曲已切换，请重新拖动");
+                    Dispatcher.BeginInvoke(() => UpdateTrackUi(MusicService.Shared.CurrentTrack));
                     return;
                 }
 
                 _lastSeekCommitUtc = DateTime.UtcNow;
-                var (ok, reason) = await MusicService.Shared.SeekAsync(val);
+                double fraction = Math.Clamp(val / SeekSlider.Maximum, 0, 1);
+                var (ok, reason) = await MusicService.Shared.SeekFractionAsync(fraction);
                 if (!ok)
                 {
                     _lastSeekCommitUtc = DateTime.MinValue;
                     ShowSeekHint(reason ?? "当前播放器暂不支持系统进度跳转");
-                    UpdateTrackUi(MusicService.Shared.CurrentTrack);
+                    Dispatcher.BeginInvoke(() => UpdateTrackUi(MusicService.Shared.CurrentTrack));
                 }
             };
 
