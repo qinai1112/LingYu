@@ -1,6 +1,11 @@
 using System;
 using System.Text.Json;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using BoringNotchWin.Models;
 
 namespace BoringNotchWin.Services
 {
@@ -41,6 +46,68 @@ namespace BoringNotchWin.Services
                 NetEaseProgress.IsPlaybackSlider("音量", "seekbar") ||
                 NetEaseProgress.IsPlaybackSlider("", ""))
                 throw new InvalidOperationException("Unexpected metadata or progress control match");
+
+            var model = new MusicTrackInfo { PositionSeconds = 245, DurationSeconds = 180 };
+            if (model.PositionSeconds != 180) throw new InvalidOperationException("Late duration did not clamp position");
+            model.PositionSeconds = 253;
+            if (model.PositionSeconds != 180) throw new InvalidOperationException("Position past end");
+            var clock = new PlaybackTimeline();
+            var now = DateTimeOffset.UtcNow;
+            var old = now.AddMinutes(-3);
+            clock.Observe("A", 90, 180, old, true, 1, 100, now);
+            if (clock.Observe("A", 30, 180, old, true, 1, 200, now) != 30 ||
+                clock.Observe("A", 0, 180, old, false, 1, 300, now) != 0 ||
+                clock.Observe("B", 7, 180, old, true, 1, 400, now) != 7)
+                throw new InvalidOperationException("External seek, pause or track switch lost");
+
+            double actual = 30;
+            Task Tick() => Task.CompletedTask;
+            if (await MusicService.VerifySeekAsync(() => Task.FromResult(true), () => actual, 90, () => true, Tick))
+                throw new InvalidOperationException("Accepted an ignored seek");
+            int reads = 0;
+            if (!await MusicService.VerifySeekAsync(() => Task.FromResult(true),
+                () => ++reads >= 4 ? 90 : 30, 90, () => true, Tick))
+                throw new InvalidOperationException("Delayed seek was not confirmed");
+            if (NetEaseProgress.ParseTimes("01:30 / 03:00")?.Fraction != 0.5 ||
+                NetEaseProgress.ParseTimes("04:11 / 03:00") != null)
+                throw new InvalidOperationException("Clock pair validation failed");
+
+            await CheckPlayerWindowAsync();
+        }
+
+        private static async Task CheckPlayerWindowAsync()
+        {
+            // Use a real, isolated WPF automation provider. No system media command is sent.
+            const string title = "LingYu synthetic track";
+            var progress = new Slider { Minimum = 0, Maximum = 180, Width = 320, Value = 10 };
+            var volume = new Slider { Minimum = 0, Maximum = 100, Width = 140, Value = 70 };
+            AutomationProperties.SetName(progress, "播放进度");
+            AutomationProperties.SetName(volume, "音量");
+            var panel = new StackPanel();
+            panel.Children.Add(progress);
+            panel.Children.Add(volume);
+            var window = new Window { Title = title, Content = panel, ShowActivated = false,
+                ShowInTaskbar = false, Width = 380, Height = 140 };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var handle = new WindowInteropHelper(window).Handle;
+                var target = await Task.Run(() => NetEaseProgress.Discover(AutomationElement.FromHandle(handle), title));
+                if (target == null || !await Task.Run(() => target.Write(0.5)))
+                    throw new InvalidOperationException("No writable playback control");
+                await Task.Delay(150);
+                if (Math.Abs(progress.Value - 90) > 0.01 || volume.Value != 70)
+                    throw new InvalidOperationException("Player seek failed or changed volume");
+                progress.Value = 30;
+                var received = await Task.Run(() => target.Read());
+                if (received == null || Math.Abs(received.Value.Fraction * 180 - 30) > 0.01)
+                    throw new InvalidOperationException("External player seek not read back");
+                window.Title = "Another track";
+                if (await Task.Run(() => target.Write(0.75)))
+                    throw new InvalidOperationException("Stale track accepted a seek");
+            }
+            finally { window.Close(); }
         }
     }
 }

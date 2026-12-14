@@ -2297,7 +2297,7 @@ namespace BoringNotchWin.Views
                                 }
 
                                 string bannerText;
-                                bool showingLyricsLine = s.EnableLyrics && s.ShowClosedLyrics;
+                                bool showingLyricsLine = s.EnableLyrics && s.ShowClosedLyrics && !track.PositionUnavailable;
                                 double lineDur = 4.5;
                                 if (showingLyricsLine)
                                 {

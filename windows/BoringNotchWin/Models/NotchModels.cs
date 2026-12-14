@@ -265,8 +265,25 @@ namespace BoringNotchWin.Models
         public string SourceApp { get; set; } = "";
         public string SourceAppId { get; set; } = "";
         public bool IsPlaying { get; set; }
-        public double PositionSeconds { get; set; }
-        public double DurationSeconds { get; set; }
+        private double _positionSeconds;
+        private double _durationSeconds;
+        public double PositionSeconds
+        {
+            get => _positionSeconds;
+            set => _positionSeconds = BoringNotchWin.Services.PlaybackTimeline.Bound(value, _durationSeconds);
+        }
+        public double DurationSeconds
+        {
+            get => _durationSeconds;
+            set
+            {
+                _durationSeconds = double.IsFinite(value) && value > 1 ? value : 0;
+                PositionSeconds = _positionSeconds;
+            }
+        }
+        public double? PlayerFraction { get; set; }
+        public bool PositionUnavailable { get; set; }
+        public string PlaybackKey => $"{TrackKey}|{SourceAppId}";
         public bool HasExactTimeline { get; set; }
         public bool CanSeek { get; set; }
         public ImageSource? AlbumArt { get; set; }

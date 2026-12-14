@@ -16,7 +16,8 @@ namespace BoringNotchWin.Views
         private readonly DispatcherTimer _seekHintTimer;
         private bool _isSeeking;
         private string _seekTrackKey = "";
-        private DateTime _lastSeekCommitUtc = DateTime.MinValue;
+        private int _seekRequest;
+        private bool _awaitingPosition;
         private int _renderedMonth = -1;
         private int _renderedDay = -1;
         private bool _renderedSundayStart;
@@ -38,6 +39,8 @@ namespace BoringNotchWin.Views
                 _isSeeking = editing;
                 if (editing)
                 {
+                    _seekRequest++;
+                    _awaitingPosition = false;
                     var track = MusicService.Shared.CurrentTrack;
                     _seekTrackKey = $"{track.TrackKey}|{track.SourceAppId}";
                 }
@@ -76,19 +79,18 @@ namespace BoringNotchWin.Views
                 if (_seekTrackKey != $"{track.TrackKey}|{track.SourceAppId}")
                 {
                     ShowSeekHint("歌曲已切换，请重新拖动");
-                    Dispatcher.BeginInvoke(() => UpdateTrackUi(MusicService.Shared.CurrentTrack));
+                    _ = Dispatcher.BeginInvoke(() => UpdateTrackUi(MusicService.Shared.CurrentTrack));
                     return;
                 }
 
-                _lastSeekCommitUtc = DateTime.UtcNow;
+                int request = _seekRequest;
+                _awaitingPosition = true;
                 double fraction = Math.Clamp(val / SeekSlider.Maximum, 0, 1);
                 var (ok, reason) = await MusicService.Shared.SeekFractionAsync(fraction);
-                if (!ok)
-                {
-                    _lastSeekCommitUtc = DateTime.MinValue;
-                    ShowSeekHint(reason ?? "当前播放器暂不支持系统进度跳转");
-                    Dispatcher.BeginInvoke(() => UpdateTrackUi(MusicService.Shared.CurrentTrack));
-                }
+                if (request != _seekRequest) return;
+                _awaitingPosition = false;
+                if (!ok) ShowSeekHint(reason ?? "播放器未确认跳转");
+                _ = Dispatcher.BeginInvoke(() => UpdateTrackUi(MusicService.Shared.CurrentTrack));
             };
 
             _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -219,16 +221,24 @@ namespace BoringNotchWin.Views
                 _ => new SolidColorBrush(track.AccentColor)
             };
 
-            bool inSeekGrace = (DateTime.UtcNow - _lastSeekCommitUtc).TotalSeconds < 0.75;
-            if (!_isSeeking && !inSeekGrace)
+            if (!_isSeeking && !_awaitingPosition)
             {
-                PosTimeText.Text = FormatTime(track.PositionSeconds);
-                SeekSlider.Maximum = Math.Max(1.0, track.DurationSeconds > 1 ? track.DurationSeconds : 100.0);
-                SeekSlider.Value = track.DurationSeconds > 1 ? Math.Min(track.DurationSeconds, track.PositionSeconds) : 0;
+                PosTimeText.Text = track.PositionUnavailable
+                    ? (track.PlayerFraction is double fraction ? $"{fraction:P0}" : "--:--")
+                    : FormatTime(track.PositionSeconds);
+                SeekSlider.Maximum = track.DurationSeconds > 1 ? track.DurationSeconds : 100;
+                SeekSlider.Value = track.PlayerFraction is double progress ? progress * SeekSlider.Maximum :
+                    track.DurationSeconds > 1 ? track.PositionSeconds : 0;
             }
 
             if (s.EnableLyrics && !_isSeeking)
             {
+                if (track.PositionUnavailable)
+                {
+                    LyricCurrentText.Text = track.Title;
+                    LyricNextText.Text = "";
+                    return;
+                }
                 var (current, next) = LyricsService.Shared.GetLyricState(track.PositionSeconds);
                 if (string.IsNullOrWhiteSpace(current) && string.IsNullOrWhiteSpace(next))
                 {
