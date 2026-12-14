@@ -56,12 +56,16 @@ func expect(_ file: URL) {
     exit(1)
 }
 try write(older, age: 5)
+let tooDeep = day.appendingPathComponent("a/b")
+try fm.createDirectory(at: tooDeep, withIntermediateDirectories: true)
+try write(tooDeep.appendingPathComponent("nested.jsonl"), age: 30)
+try write(root.appendingPathComponent("not-a-session.txt"), age: 30)
 let start = Date()
 expect(older)
 let first = probe.scanDate(root)
 let cached = Date()
 for _ in 0..<20 { expect(older) }
-print("2001 files: first ms", cached.timeIntervalSince(start)*1000, "20 repeats ms", -cached.timeIntervalSinceNow*1000)
+print("2001 eligible files: first ms", cached.timeIntervalSince(start)*1000, "20 repeats ms", -cached.timeIntervalSinceNow*1000)
 precondition(first == probe.scanDate(root), "no reuse of the initial scan")
 try write(newer, age: 10)
 expect(newer)

@@ -290,14 +290,14 @@ if ($EventName -eq 'PermissionRequest') {
             }
         }
 
-        private void PollOnce(SessionIndex ag, SessionIndex codex, CancellationToken ct)
+        private void PollOnce(SessionIndex ag, SessionIndex codex, CancellationToken cancellationToken)
         {
             var now = DateTimeOffset.UtcNow;
             var currentIds = new HashSet<string>(StringComparer.Ordinal);
 
             // 1. Antigravity tail check (anchor overall task start from latest USER_INPUT)
             var agFile = ag.Newest();
-            ct.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             if (agFile != null)
             {
                 double age = (now - agFile.LastWriteTimeUtc).TotalSeconds;
@@ -385,6 +385,7 @@ if ($EventName -eq 'PermissionRequest') {
                     string sessionKey = agFile.Directory?.Parent?.Parent?.Name ?? agFile.FullName;
                     if (status == "running" || (status == "success" && age <= 12))
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         PublishAgentSession("agent.antigravity", "antigravity", "Antigravity", status, action, summary, "#38BDF8", "Antigravity", sessionKey, turnStartedAt, now);
                         currentIds.Add("agent.antigravity");
                     }
@@ -393,7 +394,7 @@ if ($EventName -eq 'PermissionRequest') {
 
             // 2. Codex CLI tail check (anchor overall task_started; NEVER treat item_completed/agent_message as task end!)
             var cxFile = codex.Newest();
-            ct.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             if (cxFile != null)
             {
                 double age = (now - cxFile.LastWriteTimeUtc).TotalSeconds;
@@ -480,6 +481,7 @@ if ($EventName -eq 'PermissionRequest') {
 
                     if (status == "running" || (status == "success" && age <= 12))
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         PublishAgentSession("agent.codex", "codex", "Codex", status, action, summary, "#A855F7", "WindowsTerminal", cxFile.Name, turnStartedAt, now);
                         currentIds.Add("agent.codex");
                     }
@@ -489,6 +491,7 @@ if ($EventName -eq 'PermissionRequest') {
             List<string> stale;
             lock (_lock)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 stale = _managedIds.Where(id => !currentIds.Contains(id)).ToList();
                 foreach (string id in stale)
                 {
