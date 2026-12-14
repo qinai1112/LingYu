@@ -155,6 +155,11 @@ namespace BoringNotchWin.Services
                         next.AlbumArt = fallback;
                         next.AccentColor = ExtractAccentColor(fallback);
                     }
+                    else
+                    {
+                        // Proactively request online fallback cover (NetEase official al.picUrl + iTunes fallback)
+                        LyricsService.Shared.RequestLyricsForTrack(next, needsFallbackCover: true);
+                    }
                 }
                 if (next.HasTrack && next.DurationSeconds <= 1)
                 {
@@ -295,12 +300,35 @@ namespace BoringNotchWin.Services
             string artKey = $"{title}|{artist}|{session.SourceAppUserModelId}";
             ImageSource? art = _cachedArt;
             Color accent = _cachedAccent;
-            if (!string.Equals(artKey, _lastArtKey, StringComparison.Ordinal))
+            bool trackChanged = !string.Equals(artKey, _lastArtKey, StringComparison.Ordinal);
+            if (trackChanged)
             {
                 _lastArtKey = artKey;
+                _artRetryCount = 0;
+                _lastArtRetryUtc = DateTime.MinValue;
+                _cachedArt = null;
+                art = null;
+            }
+
+            // NetEase 3.x / Electron often attaches SMTC props.Thumbnail 300ms-1500ms AFTER Title changes;
+            // keep retrying while _cachedArt is null instead of locking null for the entire track!
+            if (_cachedArt == null && props.Thumbnail != null &&
+                _artRetryCount < 6 &&
+                (DateTime.UtcNow - _lastArtRetryUtc).TotalSeconds >= 1.1)
+            {
+                _lastArtRetryUtc = DateTime.UtcNow;
+                _artRetryCount++;
                 art = await ReadThumbnailAsync(props.Thumbnail);
-                _cachedArt = art;
-                _cachedAccent = art != null ? ExtractAccentColor(art) : Color.FromRgb(56, 189, 248);
+                if (art != null)
+                {
+                    _cachedArt = art;
+                    _cachedAccent = ExtractAccentColor(art);
+                    accent = _cachedAccent;
+                }
+            }
+            else if (trackChanged)
+            {
+                _cachedAccent = Color.FromRgb(56, 189, 248);
                 accent = _cachedAccent;
             }
 
@@ -353,6 +381,8 @@ namespace BoringNotchWin.Services
         }
 
         private DateTime _lastDomesticScanUtc = DateTime.MinValue;
+        private int _artRetryCount;
+        private DateTime _lastArtRetryUtc = DateTime.MinValue;
 
         private MusicTrackInfo? TryReadDomesticWindowFallback(double dt)
         {
@@ -647,23 +677,55 @@ namespace BoringNotchWin.Services
             try
             {
                 using var stream = await thumbRef.OpenReadAsync();
-                ulong size = stream.Size;
-                if (size == 0 || size > 8 * 1024 * 1024) return null;
+                byte[] bytes;
+                if (stream.Size > 0 && stream.Size <= 8 * 1024 * 1024)
+                {
+                    using var reader = new DataReader(stream.GetInputStreamAt(0));
+                    uint loaded = await reader.LoadAsync((uint)stream.Size);
+                    bytes = new byte[loaded];
+                    reader.ReadBytes(bytes);
+                }
+                else
+                {
+                    using var netStream = stream.AsStreamForRead();
+                    using var copyMs = new MemoryStream();
+                    await netStream.CopyToAsync(copyMs);
+                    if (copyMs.Length == 0 || copyMs.Length > 8 * 1024 * 1024) return null;
+                    bytes = copyMs.ToArray();
+                }
 
-                using var reader = new DataReader(stream.GetInputStreamAt(0));
-                uint loaded = await reader.LoadAsync((uint)size);
-                byte[] bytes = new byte[loaded];
-                reader.ReadBytes(bytes);
-
-                using var ms = new MemoryStream(bytes);
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 220;
-                bmp.StreamSource = ms;
-                bmp.EndInit();
-                bmp.Freeze();
-                return bmp;
+                // Primary fast decode via WPF BitmapImage (JPEG/PNG/BMP)
+                try
+                {
+                    using var ms = new MemoryStream(bytes);
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 240;
+                    bmp.StreamSource = ms;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    return bmp;
+                }
+                catch
+                {
+                    // Fallback via WinRT BitmapDecoder (natively decodes WebP/HEIF thumbnails from Chromium/NetEase 3.x)
+                    stream.Seek(0);
+                    var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+                    var pixelData = await decoder.GetPixelDataAsync(
+                        Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                        Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                        new Windows.Graphics.Imaging.BitmapTransform(),
+                        Windows.Graphics.Imaging.ExifOrientationMode.RespectExifOrientation,
+                        Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage);
+                    byte[] pixels = pixelData.DetachPixelData();
+                    int pw = (int)decoder.OrientedPixelWidth;
+                    int ph = (int)decoder.OrientedPixelHeight;
+                    if (pw <= 0 || ph <= 0) return null;
+                    var wb = BitmapSource.Create(pw, ph, 96, 96, PixelFormats.Pbgra32, null, pixels, pw * 4);
+                    wb.Freeze();
+                    return wb;
+                }
             }
             catch
             {
@@ -693,24 +755,58 @@ namespace BoringNotchWin.Services
             return new[] { "cloudmusic", "QQMusic", "KuGou", "kugou" };
         }
 
+        private GlobalSystemMediaTransportControlsSession? ResolveFreshSession()
+        {
+            if (_sessionManager != null)
+            {
+                var sessions = _sessionManager.GetSessions();
+                if (sessions != null && !string.IsNullOrWhiteSpace(CurrentTrack.SourceAppId))
+                {
+                    foreach (var s in sessions)
+                    {
+                        if (string.Equals(s.SourceAppUserModelId, CurrentTrack.SourceAppId, StringComparison.OrdinalIgnoreCase))
+                            return s;
+                    }
+                }
+                return PickBestSession(_sessionManager);
+            }
+            return _activeSession;
+        }
+
+        private bool IsNetEaseActive()
+        {
+            string combined = $"{CurrentTrack.SourceAppId} {CurrentTrack.SourceApp}".ToLowerInvariant();
+            return combined.Contains("cloudmusic") || combined.Contains("网易云");
+        }
+
         private async Task DispatchReliableMediaFallbackAsync(
             int appCommand,
             byte vk,
+            byte neteaseCtrlAltVk,
             Func<Task<bool>> verifyEffectAsync)
         {
-            // Step 1: Hardware global media key (works even when NetEase Cloud Music 3.x / Electron is in tray)
-            Win32Native.SendMediaKey(vk);
+            // Step 1: Hardware global media key with 28ms hold (works even when minimized to tray)
+            await Task.Run(() => Win32Native.SendMediaKey(vk)).ConfigureAwait(false);
             await Task.Delay(220).ConfigureAwait(false);
             if (await verifyEffectAsync().ConfigureAwait(false)) return;
 
-            // Step 2: Targeted WM_APPCOMMAND to real player main window (e.g. OrpheusBrowserHost, skipping lyrics overlay)
+            // Step 2: Targeted WM_APPCOMMAND to OrpheusBrowserHost + inner Chromium/CEF child window
             Win32Native.SendAppCommandToProcess(GetFallbackProcessNames(), appCommand);
+            await Task.Delay(220).ConfigureAwait(false);
+            if (await verifyEffectAsync().ConfigureAwait(false)) return;
+
+            // Step 3 (Verified last resort for NetEase Cloud Music 3.x when SMTC + media key + WM_APPCOMMAND all failed):
+            // Dispatch NetEase's built-in default global hotkey (Ctrl+Alt+P / Right / Left)
+            if (IsNetEaseActive() && neteaseCtrlAltVk != 0)
+            {
+                await Task.Run(() => Win32Native.SendCtrlAltHotkey(neteaseCtrlAltVk)).ConfigureAwait(false);
+            }
         }
 
         public async Task TogglePlayPauseAsync()
         {
             bool wasPlaying = CurrentTrack.IsPlaying;
-            var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
+            var session = ResolveFreshSession();
 
             async Task<bool> HasPlayStateChangedAsync()
             {
@@ -739,17 +835,18 @@ namespace BoringNotchWin.Services
                         await DispatchReliableMediaFallbackAsync(
                             Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE,
                             Win32Native.VK_MEDIA_PLAY_PAUSE,
+                            0x50, // 'P' -> Ctrl+Alt+P
                             HasPlayStateChangedAsync);
                     }
                     else
                     {
-                        // Verify SMTC actually toggled (NetEase 3.x / Electron players often return true without toggling)
                         await Task.Delay(220);
                         if (!await HasPlayStateChangedAsync())
                         {
                             await DispatchReliableMediaFallbackAsync(
                                 Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE,
                                 Win32Native.VK_MEDIA_PLAY_PAUSE,
+                                0x50,
                                 HasPlayStateChangedAsync);
                         }
                     }
@@ -763,6 +860,7 @@ namespace BoringNotchWin.Services
             await DispatchReliableMediaFallbackAsync(
                 Win32Native.APPCOMMAND_MEDIA_PLAY_PAUSE,
                 Win32Native.VK_MEDIA_PLAY_PAUSE,
+                0x50,
                 () => Task.FromResult(false));
             _ = Task.Run(async () => { await Task.Delay(180); await RefreshOnceAsync(); });
         }
@@ -770,7 +868,7 @@ namespace BoringNotchWin.Services
         public async Task NextTrackAsync()
         {
             string prevTitle = CurrentTrack.Title;
-            var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
+            var session = ResolveFreshSession();
 
             async Task<bool> HasTrackChangedAsync()
             {
@@ -794,6 +892,7 @@ namespace BoringNotchWin.Services
                         await DispatchReliableMediaFallbackAsync(
                             Win32Native.APPCOMMAND_MEDIA_NEXTTRACK,
                             Win32Native.VK_MEDIA_NEXT_TRACK,
+                            0x27, // VK_RIGHT -> Ctrl+Alt+Right
                             HasTrackChangedAsync);
                     }
                     else
@@ -804,6 +903,7 @@ namespace BoringNotchWin.Services
                             await DispatchReliableMediaFallbackAsync(
                                 Win32Native.APPCOMMAND_MEDIA_NEXTTRACK,
                                 Win32Native.VK_MEDIA_NEXT_TRACK,
+                                0x27,
                                 HasTrackChangedAsync);
                         }
                     }
@@ -817,6 +917,7 @@ namespace BoringNotchWin.Services
             await DispatchReliableMediaFallbackAsync(
                 Win32Native.APPCOMMAND_MEDIA_NEXTTRACK,
                 Win32Native.VK_MEDIA_NEXT_TRACK,
+                0x27,
                 () => Task.FromResult(false));
             _ = Task.Run(async () => { await Task.Delay(220); await RefreshOnceAsync(); });
         }
@@ -825,7 +926,7 @@ namespace BoringNotchWin.Services
         {
             string prevTitle = CurrentTrack.Title;
             double prevPos = CurrentTrack.PositionSeconds;
-            var session = _activeSession ?? (_sessionManager != null ? PickBestSession(_sessionManager) : null);
+            var session = ResolveFreshSession();
 
             async Task<bool> HasPrevEffectAsync()
             {
@@ -853,6 +954,7 @@ namespace BoringNotchWin.Services
                         await DispatchReliableMediaFallbackAsync(
                             Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK,
                             Win32Native.VK_MEDIA_PREV_TRACK,
+                            0x25, // VK_LEFT -> Ctrl+Alt+Left
                             HasPrevEffectAsync);
                     }
                     else
@@ -863,6 +965,7 @@ namespace BoringNotchWin.Services
                             await DispatchReliableMediaFallbackAsync(
                                 Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK,
                                 Win32Native.VK_MEDIA_PREV_TRACK,
+                                0x25,
                                 HasPrevEffectAsync);
                         }
                     }
@@ -876,6 +979,7 @@ namespace BoringNotchWin.Services
             await DispatchReliableMediaFallbackAsync(
                 Win32Native.APPCOMMAND_MEDIA_PREVIOUSTRACK,
                 Win32Native.VK_MEDIA_PREV_TRACK,
+                0x25,
                 () => Task.FromResult(false));
             _ = Task.Run(async () => { await Task.Delay(220); await RefreshOnceAsync(); });
         }

@@ -157,7 +157,7 @@ namespace BoringNotchWin.Views
             AudioControlService.Shared.DdcBridgeStateChanged += _ddcBridgeChangedHandler;
             _ddcHardwareKeyAdjustedHandler = (vol, muted) => Dispatcher.BeginInvoke(() =>
             {
-                ShowClosedToast(muted ? "🔇 显示器已静音" : $"🔊 显示器音量 {vol}%", 1.6);
+                ShowClosedToast(muted ? "显示器已静音" : $"显示器音量 {vol}%", 1.6);
             });
             AudioControlService.Shared.DdcHardwareKeyAdjusted += _ddcHardwareKeyAdjustedHandler;
 
@@ -231,7 +231,15 @@ namespace BoringNotchWin.Views
             _cursorFollowTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
             _cursorFollowTimer.Tick += (_, _) => EvaluateCursorMonitorFollow();
 
-            _spring.AfterFrameCallback = UpdateContentCornerClip;
+            _spring.AfterFrameCallback = () =>
+            {
+                UpdateContentCornerClip();
+                if (_ambientGlowDirty)
+                {
+                    _ambientGlowDirty = false;
+                    ApplyAmbientGlowBrushes();
+                }
+            };
 
             _aiAlertTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4.2) };
             _aiAlertTimer.Tick += (_, _) =>
@@ -1128,6 +1136,8 @@ namespace BoringNotchWin.Views
 
         // MARK: - Phase 2: Album Ambient Glow (450ms smooth color transition + zero idle overhead)
 
+        private bool _ambientGlowDirty;
+
         private void ApplyAmbientGlowBrushes()
         {
             byte r = (byte)Math.Clamp(Math.Round(_ambientR), 0, 255);
@@ -1162,13 +1172,13 @@ namespace BoringNotchWin.Views
             double targetOpacity = shouldShow ? 1.0 : 0.0;
 
             _spring.AnimateTo("glow.r", _ambientR, targetColor.R, AmbientGlowSpec,
-                v => { _ambientR = v; ApplyAmbientGlowBrushes(); }, posEpsilon: 0.4, velEpsilon: 1.5);
+                v => { _ambientR = v; _ambientGlowDirty = true; }, posEpsilon: 0.4, velEpsilon: 1.5);
             _spring.AnimateTo("glow.g", _ambientG, targetColor.G, AmbientGlowSpec,
-                v => { _ambientG = v; ApplyAmbientGlowBrushes(); }, posEpsilon: 0.4, velEpsilon: 1.5);
+                v => { _ambientG = v; _ambientGlowDirty = true; }, posEpsilon: 0.4, velEpsilon: 1.5);
             _spring.AnimateTo("glow.b", _ambientB, targetColor.B, AmbientGlowSpec,
-                v => { _ambientB = v; ApplyAmbientGlowBrushes(); }, posEpsilon: 0.4, velEpsilon: 1.5);
+                v => { _ambientB = v; _ambientGlowDirty = true; }, posEpsilon: 0.4, velEpsilon: 1.5);
             _spring.AnimateTo("glow.opacity", _ambientOpacity, targetOpacity, AmbientGlowSpec,
-                v => { _ambientOpacity = v; ApplyAmbientGlowBrushes(); }, posEpsilon: 0.004, velEpsilon: 0.02);
+                v => { _ambientOpacity = v; _ambientGlowDirty = true; }, posEpsilon: 0.004, velEpsilon: 0.02);
         }
 
         // MARK: - Phase 2: Smooth Fade-Edge Marquee for Overflowing Closed Lyrics
@@ -1298,27 +1308,13 @@ namespace BoringNotchWin.Views
 
         private void UpdateIslandShadow()
         {
-            // Match macOS ContentView 1:1: zero shadow on idle collapsed notch (razor-sharp hardware-notch edge),
-            // symmetric unclipped soft shadow when expanded or hovered.
+            // Decoupled sibling shadow backdrop fades smoothly at 144Hz via SpringAnimator without attaching
+            // any shader Effect to IslandShell's live visual tree.
             bool showShadow = SettingsService.Shared.Current.EnableWindowShadow && (_isExpanded || _isIslandHovered);
-            if (showShadow)
+            _spring.AnimateTo("shadow", IslandShadowBackdrop.Opacity, showShadow ? 1.0 : 0.0, SpringSpec.Content, v =>
             {
-                if (IslandShell.Effect == null)
-                {
-                    IslandShell.Effect = new DropShadowEffect
-                    {
-                        Color = Colors.Black,
-                        Direction = 270,
-                        BlurRadius = 20,
-                        ShadowDepth = 4,
-                        Opacity = 0.68
-                    };
-                }
-            }
-            else if (IslandShell.Effect != null)
-            {
-                IslandShell.Effect = null;
-            }
+                IslandShadowBackdrop.Opacity = Math.Clamp(v, 0.0, 1.0);
+            }, posEpsilon: 0.006, velEpsilon: 0.03);
         }
 
         private void AnimateIslandSize(double targetWidth, double targetHeight, double bottomCornerRadius, SpringSpec? specOverride = null)
@@ -1445,7 +1441,7 @@ namespace BoringNotchWin.Views
         {
             if (!AudioControlService.Shared.IsUsingDdcBridge) return;
             var (vol, muted) = AudioControlService.Shared.StepDdcMasterVolume(deltaPercent);
-            ShowClosedToast(muted ? "🔇 显示器音量 0%（静音）" : $"🔊 显示器音量 {vol}%", 1.6);
+            ShowClosedToast(muted ? "显示器音量 0%（静音）" : $"显示器音量 {vol}%", 1.6);
         }
 
         private void HandleDdcMuteKey()
@@ -2449,6 +2445,20 @@ namespace BoringNotchWin.Views
 
             DisableKeyboardActivation();
 
+            UIElement activeView = tab switch
+            {
+                NotchTab.Home => HomeView,
+                NotchTab.Shelf => ShelfView,
+                NotchTab.Capture => CaptureView,
+                NotchTab.Translate => TranslateView,
+                NotchTab.Clipboard => ClipboardView,
+                NotchTab.Calculator => CalculatorView,
+                NotchTab.Convert => ConvertView,
+                NotchTab.Transfer => TransferView,
+                NotchTab.MediaDeck => MediaDeckView,
+                _ => HomeView
+            };
+
             HomeView.Visibility = tab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
             ShelfView.Visibility = tab == NotchTab.Shelf ? Visibility.Visible : Visibility.Collapsed;
             CaptureView.Visibility = tab == NotchTab.Capture ? Visibility.Visible : Visibility.Collapsed;
@@ -2458,6 +2468,25 @@ namespace BoringNotchWin.Views
             ConvertView.Visibility = tab == NotchTab.Convert ? Visibility.Visible : Visibility.Collapsed;
             TransferView.Visibility = tab == NotchTab.Transfer ? Visibility.Visible : Visibility.Collapsed;
             MediaDeckView.Visibility = tab == NotchTab.MediaDeck ? Visibility.Visible : Visibility.Collapsed;
+
+            // Smooth macOS-style crossfade + 4px micro-slide on tab change (zero idle cost via SpringAnimator)
+            if (_isExpanded)
+            {
+                if (activeView.RenderTransform is not TranslateTransform tt)
+                {
+                    tt = new TranslateTransform();
+                    activeView.RenderTransform = tt;
+                }
+                _spring.SetImmediate("tab.fade", 0.18, v => activeView.Opacity = Math.Clamp(v, 0, 1));
+                _spring.SetImmediate("tab.slideY", 4.5, v => tt.Y = v);
+                _spring.AnimateTo("tab.fade", 0.18, 1.0, SpringSpec.Content, v => activeView.Opacity = Math.Clamp(v, 0, 1), posEpsilon: 0.006, velEpsilon: 0.03);
+                _spring.AnimateTo("tab.slideY", 4.5, 0.0, SpringSpec.Open, v => tt.Y = v, posEpsilon: 0.12, velEpsilon: 0.4);
+            }
+            else
+            {
+                activeView.Opacity = 1.0;
+                if (activeView.RenderTransform is TranslateTransform tt) tt.Y = 0;
+            }
 
             var tabButtons = new Dictionary<NotchTab, Button>
             {

@@ -311,11 +311,16 @@ namespace BoringNotchWin.Services
         {
             try
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(7));
                 var ne = await TryFetchFromNetEaseAsync(title, artist, _currentTrackDuration, cts.Token, fetchLyrics: false);
-                if (!string.IsNullOrWhiteSpace(ne.CoverUrl))
+                string? coverUrl = ne.CoverUrl;
+                if (string.IsNullOrWhiteSpace(coverUrl))
                 {
-                    await DownloadAndCacheCoverAsync(key, ne.CoverUrl, cts.Token);
+                    coverUrl = await TryFetchItunesCoverAsync(title, artist, cts.Token);
+                }
+                if (!string.IsNullOrWhiteSpace(coverUrl))
+                {
+                    await DownloadAndCacheCoverAsync(key, coverUrl, cts.Token);
                 }
                 else
                 {
@@ -329,7 +334,12 @@ namespace BoringNotchWin.Services
         {
             try
             {
-                string sizedUrl = coverUrl.Contains('?') ? coverUrl : $"{coverUrl}?param=240y240";
+                string httpsUrl = coverUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    ? "https://" + coverUrl[7..]
+                    : coverUrl;
+                string sizedUrl = httpsUrl.Contains("music.126.net", StringComparison.OrdinalIgnoreCase) && !httpsUrl.Contains('?')
+                    ? $"{httpsUrl}?param=260y260"
+                    : httpsUrl;
                 byte[] bytes = await Http.GetByteArrayAsync(sizedUrl, ct);
                 if (bytes.Length == 0 || bytes.Length > 5 * 1024 * 1024) return;
 
@@ -337,7 +347,7 @@ namespace BoringNotchWin.Services
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 240;
+                bmp.DecodePixelWidth = 260;
                 bmp.StreamSource = ms;
                 bmp.EndInit();
                 bmp.Freeze();
@@ -561,14 +571,12 @@ namespace BoringNotchWin.Services
                     {
                         if (albEl.TryGetProperty("picUrl", out var picEl) && picEl.ValueKind == JsonValueKind.String)
                         {
-                            candCover = picEl.GetString();
-                        }
-                        if (string.IsNullOrWhiteSpace(candCover) &&
-                            albEl.TryGetProperty("artist", out var artEl) &&
-                            artEl.TryGetProperty("img1v1Url", out var imgEl) &&
-                            imgEl.ValueKind == JsonValueKind.String)
-                        {
-                            candCover = imgEl.GetString();
+                            string? rawPic = picEl.GetString();
+                            // Reject NetEase's generic silhouette placeholder ID so detail API fetches the real album cover
+                            if (!string.IsNullOrWhiteSpace(rawPic) && !rawPic.Contains("5639395138885805", StringComparison.Ordinal))
+                            {
+                                candCover = rawPic;
+                            }
                         }
                     }
 
@@ -583,10 +591,14 @@ namespace BoringNotchWin.Services
                 }
                 if (songId <= 0) return (null, null, 0);
 
-                // If search API didn't include picUrl, fetch song detail to grab official album picUrl
+                // If search API didn't include a real album picUrl, fetch song detail to grab official album picUrl
                 if (string.IsNullOrWhiteSpace(coverUrl))
                 {
                     coverUrl = await TryFetchNetEaseSongCoverAsync(songId, ct);
+                }
+                if (string.IsNullOrWhiteSpace(coverUrl))
+                {
+                    coverUrl = await TryFetchItunesCoverAsync(title, artist, ct);
                 }
 
                 if (!fetchLyrics) return (null, coverUrl, durationSeconds);
@@ -638,6 +650,42 @@ namespace BoringNotchWin.Services
                         pic.ValueKind == JsonValueKind.String)
                     {
                         return pic.GetString();
+                    }
+                    if (first.TryGetProperty("al", out var al) &&
+                        al.TryGetProperty("picUrl", out var alPic) &&
+                        alPic.ValueKind == JsonValueKind.String)
+                    {
+                        return alPic.GetString();
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static async Task<string?> TryFetchItunesCoverAsync(string title, string artist, CancellationToken ct)
+        {
+            try
+            {
+                string term = string.IsNullOrWhiteSpace(artist) ? title : $"{title} {artist}";
+                string url = $"https://itunes.apple.com/search?term={Uri.EscapeDataString(term)}&entity=song&limit=3";
+                using var resp = await Http.GetAsync(url, ct);
+                if (!resp.IsSuccessStatusCode) return null;
+                string json = await resp.Content.ReadAsStringAsync(ct);
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("results", out var results) &&
+                    results.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in results.EnumerateArray())
+                    {
+                        if (item.TryGetProperty("artworkUrl100", out var artProp) && artProp.ValueKind == JsonValueKind.String)
+                        {
+                            string artUrl = artProp.GetString() ?? "";
+                            if (!string.IsNullOrWhiteSpace(artUrl))
+                            {
+                                return artUrl.Replace("100x100bb", "300x300bb", StringComparison.OrdinalIgnoreCase);
+                            }
+                        }
                     }
                 }
             }

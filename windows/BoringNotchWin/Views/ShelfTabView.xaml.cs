@@ -470,6 +470,17 @@ namespace BoringNotchWin.Views
                 Grid.SetRow(topRow, 0);
                 grid.Children.Add(topRow);
 
+                card.MouseEnter += (_, _) =>
+                {
+                    card.Background = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255));
+                    card.BorderBrush = new SolidColorBrush(Color.FromArgb(62, 255, 255, 255));
+                };
+                card.MouseLeave += (_, _) =>
+                {
+                    card.Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255));
+                    card.BorderBrush = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255));
+                };
+
                 var bottomRow = new Grid { Margin = new Thickness(0, 4, 0, 0) };
                 bottomRow.Children.Add(new Border
                 {
@@ -482,12 +493,65 @@ namespace BoringNotchWin.Views
 
                 var acts = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
                 string pathCopy = item.FullPath;
+                var circleStyle = (Style)FindResource("NotchCircleButton");
 
-                var addBtn = new Button { Content = "+", Width = 18, Height = 18, FontSize = 10, Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0), ToolTip = "收入暂存架" };
-                addBtn.Click += (_, ev) => { ev.Handled = true; ShelfService.Shared.AddPaths(new[] { pathCopy }); StatusHintText.Text = "已加入暂存架 ✓"; };
-                var revBtn = new Button { Content = "📂", Width = 20, Height = 18, FontSize = 9.5, Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0), ToolTip = "打开所在文件夹" };
+                var addBtn = new Button
+                {
+                    Style = circleStyle,
+                    Width = 18,
+                    Height = 18,
+                    Background = Brushes.Transparent,
+                    ToolTip = "收入暂存架",
+                    Content = new Path
+                    {
+                        Data = (Geometry)FindResource("IconPlus"),
+                        Stroke = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
+                        StrokeThickness = 2,
+                        Stretch = Stretch.Uniform,
+                        Width = 8.5,
+                        Height = 8.5
+                    }
+                };
+                addBtn.Click += (_, ev) => { ev.Handled = true; ShelfService.Shared.AddPaths(new[] { pathCopy }); StatusHintText.Text = "已加入暂存架"; };
+
+                var revBtn = new Button
+                {
+                    Style = circleStyle,
+                    Width = 18,
+                    Height = 18,
+                    Margin = new Thickness(2, 0, 0, 0),
+                    Background = Brushes.Transparent,
+                    ToolTip = "打开所在文件夹",
+                    Content = new Path
+                    {
+                        Data = (Geometry)FindResource("IconFolder"),
+                        Stroke = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
+                        StrokeThickness = 1.8,
+                        Stretch = Stretch.Uniform,
+                        Width = 9.5,
+                        Height = 8.5
+                    }
+                };
                 revBtn.Click += (_, ev) => { ev.Handled = true; ShelfService.RevealInExplorer(pathCopy); };
-                var openBtn = new Button { Content = "↗", Width = 18, Height = 18, FontSize = 10, Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0), ToolTip = "打开文件" };
+
+                var openBtn = new Button
+                {
+                    Style = circleStyle,
+                    Width = 18,
+                    Height = 18,
+                    Margin = new Thickness(2, 0, 0, 0),
+                    Background = Brushes.Transparent,
+                    ToolTip = "打开文件",
+                    Content = new Path
+                    {
+                        Data = (Geometry)FindResource("IconEye"),
+                        Stroke = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
+                        StrokeThickness = 1.8,
+                        Stretch = Stretch.Uniform,
+                        Width = 10,
+                        Height = 8
+                    }
+                };
                 openBtn.Click += (_, ev) =>
                 {
                     ev.Handled = true;

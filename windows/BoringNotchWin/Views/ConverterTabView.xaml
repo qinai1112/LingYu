@@ -34,14 +34,22 @@
                                 Margin="2,0,0,0" Background="#01FFFFFF" Foreground="#9AFFFFFF" Tag="Smart"
                                 AllowDrop="True" PreviewDragEnter="OnModePillDragEnter" PreviewDragOver="OnModePillDragOver" PreviewDragLeave="OnModePillDragLeave" PreviewDrop="OnModePillDrop"
                                 Click="OnSwitchToSmartClick">
-                            <TextBlock Text="✨ 智能处理" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconWand}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8"
+                                      Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="智能处理" VerticalAlignment="Center"/>
+                            </StackPanel>
                         </Button>
 
                         <Button x:Name="ModePdfBtn" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.8"
                                 Margin="2,0,0,0" Background="#01FFFFFF" Foreground="#9AFFFFFF" Tag="Pdf"
                                 AllowDrop="True" PreviewDragEnter="OnModePillDragEnter" PreviewDragOver="OnModePillDragOver" PreviewDragLeave="OnModePillDragLeave" PreviewDrop="OnModePillDrop"
                                 Click="OnSwitchToPdfClick">
-                            <TextBlock Text="PDF 工具" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IconPdf}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8"
+                                      Stretch="Uniform" Width="9" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="PDF 工具" VerticalAlignment="Center"/>
+                            </StackPanel>
                         </Button>
 
                         <Button x:Name="ModeArchiveBtn" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.8"
@@ -369,7 +377,11 @@
                                     <Button x:Name="ArchCleanPillBtn" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" FontSize="9.8" Margin="5,0,0,0"
                                             Background="#2438BDF8" Foreground="#FF38BDF8" Click="OnToggleCleanJunkClick"
                                             ToolTip="自动排除 .DS_Store / __MACOSX / Thumbs.db / desktop.ini">
-                                        <TextBlock x:Name="ArchCleanPillText" Text="✨ 干净打包" VerticalAlignment="Center"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="{StaticResource IconWand}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8"
+                                                  Stretch="Uniform" Width="9" Height="9" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="ArchCleanPillText" Text="干净打包" VerticalAlignment="Center"/>
+                                        </StackPanel>
                                     </Button>
                                 </StackPanel>
                             </StackPanel>
@@ -385,12 +397,10 @@
                                 </Grid>
 
                                 <Grid Margin="0,0,0,6">
-                                    <PasswordBox x:Name="CompressPwdBox" Height="26" Padding="6,3" FontSize="11"
-                                                 Background="#55000000" Foreground="White" CaretBrush="White"
-                                                 BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnCompressPwdKeyDown"/>
-                                    <TextBox x:Name="CompressPwdPlainBox" Height="26" Padding="6,3" FontSize="11" Visibility="Collapsed"
-                                             Background="#55000000" Foreground="White" CaretBrush="White"
-                                             BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnCompressPwdKeyDown"/>
+                                    <PasswordBox x:Name="CompressPwdBox" Style="{StaticResource NotchPasswordBox}" Height="26" Padding="7,3" FontSize="11"
+                                                 KeyDown="OnCompressPwdKeyDown"/>
+                                    <TextBox x:Name="CompressPwdPlainBox" Style="{StaticResource NotchTextBox}" Height="26" Padding="7,3" FontSize="11" Visibility="Collapsed"
+                                             KeyDown="OnCompressPwdKeyDown"/>
                                 </Grid>
 
                                 <Grid>
@@ -433,12 +443,10 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="26"/>
                                 </Grid.ColumnDefinitions>
-                                <PasswordBox x:Name="ExtractPwdBox" Grid.Column="0" Height="25" Padding="6,3" FontSize="11"
-                                             Background="#55000000" Foreground="White" CaretBrush="White"
-                                             BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnExtractPwdKeyDown"/>
-                                <TextBox x:Name="ExtractPwdPlainBox" Grid.Column="0" Height="25" Padding="6,3" FontSize="11" Visibility="Collapsed"
-                                         Background="#55000000" Foreground="White" CaretBrush="White"
-                                         BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnExtractPwdKeyDown"/>
+                                <PasswordBox x:Name="ExtractPwdBox" Grid.Column="0" Style="{StaticResource NotchPasswordBox}" Height="25" Padding="7,3" FontSize="11"
+                                             KeyDown="OnExtractPwdKeyDown"/>
+                                <TextBox x:Name="ExtractPwdPlainBox" Grid.Column="0" Style="{StaticResource NotchTextBox}" Height="25" Padding="7,3" FontSize="11" Visibility="Collapsed"
+                                         KeyDown="OnExtractPwdKeyDown"/>
                                 <Button Grid.Column="1" Style="{StaticResource NotchCircleButton}" Width="22" Height="22" Margin="4,0,0,0"
                                         Background="#14FFFFFF" Click="OnToggleExtractPwdVisibility" ToolTip="显示/隐藏密码">
                                     <Path Data="{StaticResource IconEye}" Stroke="#AAFFFFFF" StrokeThickness="1.7" Stretch="Uniform" Width="11" Height="8"/>
@@ -536,9 +544,8 @@
                                     <ColumnDefinition Width="6"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <PasswordBox x:Name="FailRetryPwdBox" Grid.Column="0" Height="24" Padding="6,2" FontSize="10.8"
-                                             Background="#55000000" Foreground="White" CaretBrush="White"
-                                             BorderBrush="#2CFFFFFF" BorderThickness="0.8" KeyDown="OnFailRetryPwdKeyDown"/>
+                                <PasswordBox x:Name="FailRetryPwdBox" Grid.Column="0" Style="{StaticResource NotchPasswordBox}" Height="24" Padding="7,2" FontSize="10.8"
+                                             KeyDown="OnFailRetryPwdKeyDown"/>
                                 <Button Grid.Column="2" Content="重试解压" Style="{StaticResource NotchPillButton}" Height="24" Padding="9,0" FontSize="10"
                                         Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnFailRetryPwdClick"/>
                             </Grid>
@@ -568,7 +575,9 @@
                     <Grid x:Name="SmartEmptyPanel" Cursor="Hand" MouseLeftButtonUp="OnSmartPickClick">
                         <Rectangle RadiusX="12" RadiusY="12" Fill="#0DFFFFFF" Stroke="#2838BDF8" StrokeThickness="1.2" StrokeDashArray="5 4"/>
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8">
-                            <TextBlock Text="✨ 拖入大图片或批量文件" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="SemiBold" Foreground="#F0FFFFFF" HorizontalAlignment="Center"/>
+                            <Path Data="{StaticResource IconWand}" Stroke="{DynamicResource NotchAccentBrush}" StrokeThickness="1.7"
+                                  Stretch="Uniform" Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                            <TextBlock Text="拖入大图片或批量文件" FontFamily="{StaticResource NotchFont}" FontSize="11.5" FontWeight="SemiBold" Foreground="#F0FFFFFF" HorizontalAlignment="Center"/>
                             <TextBlock Text="指定体积压缩 · 保分辨率 · 去EXIF · 批量改名打包" FontFamily="{StaticResource NotchFont}" FontSize="9.3" Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Grid>
@@ -607,8 +616,13 @@
                             <Button x:Name="SmartOverwriteChip" Content="○ 覆盖原图" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.2" Click="OnSmartOverwriteToggleClick"/>
                         </StackPanel>
 
-                        <Button x:Name="SmartRunBtn" Grid.Row="4" Content="✨ 开始智能处理" Style="{StaticResource NotchPillButton}"
-                                Height="26" FontSize="10.6" FontWeight="SemiBold" Background="#8838BDF8" Foreground="White" Click="OnSmartRunClick"/>
+                        <Button x:Name="SmartRunBtn" Grid.Row="4" Style="{StaticResource NotchPillButton}"
+                                Height="26" FontSize="10.6" FontWeight="SemiBold" Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" Click="OnSmartRunClick">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Path Data="{StaticResource IconWand}" Stroke="#FF04131D" StrokeThickness="1.9" Stretch="Uniform" Width="10.5" Height="10.5" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="SmartRunBtnText" Text="开始智能处理" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </Grid>
                 </Grid>
 

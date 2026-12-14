@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BoringNotchWin.Services;
@@ -12,11 +14,29 @@ namespace BoringNotchWin.Views
 {
     public partial class PdfPageManagerWindow : Window
     {
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
         private readonly List<PdfPageEntryWin> _workingPages;
 
         public PdfPageManagerWindow()
         {
             InitializeComponent();
+            SourceInitialized += (_, _) =>
+            {
+                try
+                {
+                    var hwnd = new WindowInteropHelper(this).Handle;
+                    if (hwnd != IntPtr.Zero)
+                    {
+                        int useDark = 1;
+                        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int));
+                    }
+                }
+                catch { }
+            };
             var svc = PdfToolboxService.Shared;
             _workingPages = svc.Pages.Select(p => new PdfPageEntryWin
             {
@@ -119,18 +139,19 @@ namespace BoringNotchWin.Views
             }
         }
 
-        private static Button MakeMiniBtn(string label, bool enabled, Action onClick, bool isDanger = false)
+        private Button MakeMiniBtn(string label, bool enabled, Action onClick, bool isDanger = false)
         {
             var btn = new Button
             {
                 Content = label,
+                Style = (Style)FindResource("NotchPillButton"),
                 Width = 19,
                 Height = 19,
                 Margin = new Thickness(1.5, 0, 0, 0),
-                FontSize = 10,
+                FontSize = 9.5,
                 Padding = new Thickness(0),
                 IsEnabled = enabled,
-                Background = new SolidColorBrush(isDanger ? Color.FromArgb(50, 239, 68, 68) : Color.FromArgb(26, 255, 255, 255)),
+                Background = new SolidColorBrush(isDanger ? Color.FromArgb(52, 239, 68, 68) : Color.FromArgb(26, 255, 255, 255)),
                 Foreground = isDanger ? new SolidColorBrush(Color.FromRgb(248, 113, 113)) : Brushes.White,
                 BorderThickness = new Thickness(0)
             };

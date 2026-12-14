@@ -129,7 +129,7 @@
                                         MouseLeftButtonUp="OnQrClick"
                                         DragOver="OnQrDragOver" DragLeave="OnQrDragLeave" Drop="OnQrDrop"
                                         ToolTip="点击弹出放大二维码；直接拖文件到二维码可仅共享给手机扫码下载">
-                                    <Image x:Name="QrCodeImage" Stretch="Uniform"/>
+                                    <Image x:Name="QrCodeImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
                                 </Border>
                                 <TextBlock x:Name="QrHintText" Text="点码放大 · 拖码供扫" FontFamily="{StaticResource NotchFont}" FontSize="8.2"
                                            Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,2,0,0"/>

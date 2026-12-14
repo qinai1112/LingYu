@@ -21,7 +21,7 @@ namespace BoringNotchWin.Views
         private string _activeUnitCategory = "长度";
         private string _lastExprResult = "0";
         private string _lastUnitResult = "0";
-        private readonly DispatcherTimer _timerAnimTimer;
+        private bool _timerRenderingAttached;
         private string _lastRenderedSecondKey = "";
         private int _lastLapRenderCount = -1;
 
@@ -29,9 +29,6 @@ namespace BoringNotchWin.Views
         {
             InitializeComponent();
             _initialized = true;
-
-            _timerAnimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
-            _timerAnimTimer.Tick += (_, _) => RenderTimerFrame();
 
             BuildUnitCategories();
             BuildTimerPresets();
@@ -49,7 +46,7 @@ namespace BoringNotchWin.Views
                 RefreshTimerStaticState();
             });
             IsVisibleChanged += (_, _) => UpdateTimerAnimLoop();
-            Unloaded += (_, _) => _timerAnimTimer.Stop();
+            Unloaded += (_, _) => DetachTimerRendering();
         }
 
         public void SwitchToTimerSubMode()
@@ -372,12 +369,33 @@ namespace BoringNotchWin.Views
             bool shouldRun = IsVisible && _activeMode == 4 && TimerService.Shared.HasRunningTimer;
             if (shouldRun)
             {
-                if (!_timerAnimTimer.IsEnabled) _timerAnimTimer.Start();
+                if (!_timerRenderingAttached)
+                {
+                    _timerRenderingAttached = true;
+                    CompositionTarget.Rendering += OnTimerCompositionRendering;
+                }
             }
             else
             {
-                if (_timerAnimTimer.IsEnabled) _timerAnimTimer.Stop();
+                DetachTimerRendering();
             }
+        }
+
+        private void DetachTimerRendering()
+        {
+            if (!_timerRenderingAttached) return;
+            _timerRenderingAttached = false;
+            CompositionTarget.Rendering -= OnTimerCompositionRendering;
+        }
+
+        private void OnTimerCompositionRendering(object? sender, EventArgs e)
+        {
+            if (!IsVisible || _activeMode != 4 || !TimerService.Shared.HasRunningTimer)
+            {
+                DetachTimerRendering();
+                return;
+            }
+            RenderTimerFrame();
         }
 
         private void RefreshTimerStaticState()

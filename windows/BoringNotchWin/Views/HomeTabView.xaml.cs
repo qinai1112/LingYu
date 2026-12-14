@@ -163,15 +163,17 @@ namespace BoringNotchWin.Views
             {
                 AlbumArtImage.Source = track.AlbumArt;
                 AlbumPlaceholderIcon.Visibility = Visibility.Collapsed;
-                AlbumGlowBackdrop.Background = new SolidColorBrush(track.AccentColor);
-                AlbumGlowBackdrop.Opacity = (s.EnableAlbumGlow && track.IsPlaying) ? 0.42 : 0;
+                AlbumGlowInnerStop.Color = Color.FromArgb(148, track.AccentColor.R, track.AccentColor.G, track.AccentColor.B);
+                AlbumGlowMidStop.Color = Color.FromArgb(56, track.AccentColor.R, track.AccentColor.G, track.AccentColor.B);
+                AlbumGlowBackdrop.Opacity = (s.EnableAlbumGlow && track.IsPlaying) ? 0.85 : 0;
             }
             else if (track.AppIcon != null)
             {
                 AlbumArtImage.Source = track.AppIcon;
                 AlbumPlaceholderIcon.Visibility = Visibility.Collapsed;
-                AlbumGlowBackdrop.Background = new SolidColorBrush(track.AccentColor);
-                AlbumGlowBackdrop.Opacity = (s.EnableAlbumGlow && track.IsPlaying) ? 0.28 : 0;
+                AlbumGlowInnerStop.Color = Color.FromArgb(110, track.AccentColor.R, track.AccentColor.G, track.AccentColor.B);
+                AlbumGlowMidStop.Color = Color.FromArgb(38, track.AccentColor.R, track.AccentColor.G, track.AccentColor.B);
+                AlbumGlowBackdrop.Opacity = (s.EnableAlbumGlow && track.IsPlaying) ? 0.62 : 0;
             }
             else
             {

@@ -10,6 +10,8 @@
         WindowStartupLocation="CenterScreen"
         SizeToContent="WidthAndHeight"
         ResizeMode="NoResize"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
         KeyDown="OnKeyDown">
     <Border Background="#F2101116"
             BorderBrush="#33FFFFFF"
@@ -26,7 +28,7 @@
                        HorizontalAlignment="Center"
                        Margin="0,0,0,10"/>
             <Border Background="White" CornerRadius="12" Padding="10">
-                <Image x:Name="QrImage" Width="210" Height="210" Stretch="Uniform"/>
+                <Image x:Name="QrImage" Width="210" Height="210" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
             </Border>
             <TextBlock x:Name="SubtitleBlock"
                        Text=""

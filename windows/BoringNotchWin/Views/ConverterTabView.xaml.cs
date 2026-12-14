@@ -133,7 +133,7 @@ namespace BoringNotchWin.Views
                     : $"{svc.InputPaths.Count} 个待处理文件";
                 SmartFilesSizeText.Text = $"原始总大小：{SmartFileProcessorService.FormatBytes(svc.TotalInputBytes)}";
                 SmartRunBtn.IsEnabled = !busy;
-                SmartRunBtn.Content = busy ? $"处理中 {(int)Math.Round(svc.Progress * 100)}%…" : "✨ 开始智能处理";
+                SmartRunBtnText.Text = busy ? $"处理中 {(int)Math.Round(svc.Progress * 100)}%…" : "开始智能处理";
             }
 
             // Preset & macOS-style dark toggle chip highlights

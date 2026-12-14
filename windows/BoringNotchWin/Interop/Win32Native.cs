@@ -639,42 +639,66 @@ namespace BoringNotchWin.Interop
         [DllImport("user32.dll")]
         private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
+        [DllImport("user32.dll")]
+        private static extern bool EnumChildWindows(IntPtr hwndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
         public static void SendMediaKey(byte vk)
         {
+            // Send KeyDown -> brief 28ms hold -> KeyUp so Chromium/Electron (NetEase 3.x) never drops 0ms synthetic pairs
             ushort scan = (ushort)MapVirtualKey(vk, 0);
-            var inputs = new SCROLL_INPUT[2];
-            inputs[0] = new SCROLL_INPUT
+            var down = new SCROLL_INPUT[1];
+            down[0] = new SCROLL_INPUT
             {
                 type = INPUT_KEYBOARD,
                 U = new SCROLL_INPUT_UNION
                 {
-                    ki = new SCROLL_KEYBDINPUT
-                    {
-                        wVk = vk,
-                        wScan = scan,
-                        dwFlags = KEYEVENTF_EXTENDEDKEY
-                    }
+                    ki = new SCROLL_KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KEYEVENTF_EXTENDEDKEY }
                 }
             };
-            inputs[1] = new SCROLL_INPUT
+            var up = new SCROLL_INPUT[1];
+            up[0] = new SCROLL_INPUT
             {
                 type = INPUT_KEYBOARD,
                 U = new SCROLL_INPUT_UNION
                 {
-                    ki = new SCROLL_KEYBDINPUT
-                    {
-                        wVk = vk,
-                        wScan = scan,
-                        dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
-                    }
+                    ki = new SCROLL_KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP }
                 }
             };
-            uint sent = SendInput(2, inputs, Marshal.SizeOf<SCROLL_INPUT>());
-            if (sent == 0)
+
+            uint sentDown = SendInput(1, down, Marshal.SizeOf<SCROLL_INPUT>());
+            if (sentDown == 0)
             {
                 keybd_event(vk, (byte)scan, KEYEVENTF_EXTENDEDKEY, UIntPtr.Zero);
+                System.Threading.Thread.Sleep(28);
+                keybd_event(vk, (byte)scan, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
+                return;
+            }
+            System.Threading.Thread.Sleep(28);
+            if (SendInput(1, up, Marshal.SizeOf<SCROLL_INPUT>()) == 0)
+            {
                 keybd_event(vk, (byte)scan, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
             }
+        }
+
+        /// <summary>
+        /// Dispatches Ctrl+Alt+&lt;vk&gt; (NetEase Cloud Music's built-in default global shortcuts:
+        /// Ctrl+Alt+P = Play/Pause, Ctrl+Alt+Right = Next, Ctrl+Alt+Left = Prev) as a verified last resort.
+        /// </summary>
+        public static void SendCtrlAltHotkey(byte vk)
+        {
+            const byte VK_LCONTROL = 0xA2;
+            const byte VK_LMENU = 0xA4;
+            bool isExt = vk == 0x25 || vk == 0x27; // VK_LEFT / VK_RIGHT
+            uint extFlag = isExt ? KEYEVENTF_EXTENDEDKEY : 0;
+            keybd_event(VK_LCONTROL, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_LMENU, 0, 0, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(12);
+            keybd_event(vk, 0, extFlag, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(30);
+            keybd_event(vk, 0, extFlag | KEYEVENTF_KEYUP, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(10);
+            keybd_event(VK_LMENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(VK_LCONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -699,6 +723,7 @@ namespace BoringNotchWin.Interop
             IntPtr lParam = new IntPtr(appCommand << 16);
 
             // Fast exact match for known main window classes (works even when minimized to tray)
+            // Also notify inner Chromium/CEF child window if present (NetEase 3.x OrpheusBrowserHost -> Chrome_WidgetWin_0/1)
             foreach (string name in processNames)
             {
                 if (name.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase))
@@ -706,7 +731,20 @@ namespace BoringNotchWin.Interop
                     IntPtr orpheus = FindWindowW("OrpheusBrowserHost", null);
                     if (orpheus != IntPtr.Zero)
                     {
-                        SendMessageTimeoutW(orpheus, WM_APPCOMMAND, orpheus, lParam, 0x0002, 250, out _);
+                        SendMessageTimeoutW(orpheus, WM_APPCOMMAND, orpheus, lParam, 0x0002, 220, out _);
+                        EnumChildWindows(orpheus, (child, _) =>
+                        {
+                            var cb = new System.Text.StringBuilder(64);
+                            GetClassNameW(child, cb, cb.Capacity);
+                            string c = cb.ToString();
+                            if (c.Contains("Chrome", StringComparison.OrdinalIgnoreCase) ||
+                                c.Contains("CefBrowser", StringComparison.OrdinalIgnoreCase))
+                            {
+                                SendMessageTimeoutW(child, WM_APPCOMMAND, child, lParam, 0x0002, 180, out _);
+                                return false;
+                            }
+                            return true;
+                        }, IntPtr.Zero);
                         return true;
                     }
                 }

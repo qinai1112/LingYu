@@ -29,15 +29,18 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="🔍" FontSize="9.5" Foreground="#99FFFFFF" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <Path Grid.Column="0" Data="{StaticResource IconSearch}" Stroke="#99FFFFFF" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="10" Height="10" VerticalAlignment="Center" Margin="0,0,5,0"/>
                         <TextBox x:Name="FastSearchBox" Grid.Column="1" MinWidth="120" Background="Transparent" Foreground="White" CaretBrush="White"
                                  BorderThickness="0" FontSize="10" VerticalContentAlignment="Center"
                                  PreviewMouseLeftButtonDown="OnFastSearchBoxMouseDown" TextChanged="OnFastSearchTextChanged"
                                  ToolTip="无需热键：直接输入关键词极速搜文件，搜完按住卡片拖走"/>
                         <TextBlock x:Name="FastSearchPlaceholder" Grid.Column="1" Text="搜文件，搜完直接拖走…" FontSize="9.8"
                                    Foreground="#6EFFFFFF" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                        <Button x:Name="FastSearchClearBtn" Grid.Column="2" Content="✕" Width="16" Height="16" FontSize="8.5"
-                                Background="Transparent" Foreground="#AAFFFFFF" BorderThickness="0" Visibility="Collapsed" Click="OnFastSearchClearClick"/>
+                        <Button x:Name="FastSearchClearBtn" Grid.Column="2" Style="{StaticResource NotchCircleButton}" Width="16" Height="16"
+                                Background="Transparent" Visibility="Collapsed" Click="OnFastSearchClearClick" ToolTip="清空搜索">
+                            <Path Data="{StaticResource IconClose}" Stroke="#AAFFFFFF" StrokeThickness="2" Stretch="Uniform" Width="7" Height="7"/>
+                        </Button>
                     </Grid>
                 </Border>
 
@@ -61,7 +64,11 @@
                         Background="#38A855F7" BorderBrush="#78A855F7" BorderThickness="0.7"
                         Foreground="#FFFFFFFF" Click="OnSmartProcessClick"
                         ToolTip="将暂存架文件送入 Clop 风格智能压缩 / 去 EXIF / 批量重命名打包">
-                    <TextBlock Text="✨ 智能处理" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconWand}" Stroke="#FFFFFFFF" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="10" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="智能处理" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
                 </Button>
 
                 <Button x:Name="PackArchiveBtn" Style="{StaticResource NotchPillButton}"

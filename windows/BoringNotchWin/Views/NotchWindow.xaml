@@ -12,17 +12,35 @@
         ResizeMode="NoResize"
         Width="740"
         Height="270"
-        UseLayoutRounding="True">
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        RenderOptions.BitmapScalingMode="HighQuality">
     <!-- Null background on root Grid guarantees pixels outside IslandShell are 100% click-through -->
     <Grid Background="{x:Null}">
-        <!-- Never set ClipToBounds="True" on a Border that hosts DropShadowEffect, or WPF chops the shadow into a sharp rectangle outside the rounded corners -->
+        <!-- Decoupled empty shadow backdrop: keeps IslandShell completely free of DropShadowEffect during 144Hz spring resize! -->
+        <Border x:Name="IslandShadowBackdrop"
+                Width="{Binding ActualWidth, ElementName=IslandShell}"
+                Height="{Binding ActualHeight, ElementName=IslandShell}"
+                CornerRadius="{Binding CornerRadius, ElementName=IslandShell}"
+                VerticalAlignment="Top"
+                HorizontalAlignment="Center"
+                Background="#FF000000"
+                IsHitTestVisible="False"
+                Opacity="0">
+            <Border.Effect>
+                <DropShadowEffect Color="Black" Direction="270" BlurRadius="20" ShadowDepth="4" Opacity="0.68"/>
+            </Border.Effect>
+        </Border>
+
+        <!-- IslandShell stays Effect-free for zero-overhead 144Hz spring rendering -->
         <Border x:Name="IslandShell"
                 Width="256"
                 Height="32"
                 VerticalAlignment="Top"
                 HorizontalAlignment="Center"
                 Background="{StaticResource NotchBackgroundBrush}"
-                BorderBrush="#16FFFFFF"
+                BorderBrush="#1EFFFFFF"
                 BorderThickness="0.8,0,0.8,0.8"
                 CornerRadius="0,0,16,16"
                 SnapsToDevicePixels="True"
@@ -269,8 +287,8 @@
                         <!-- Right Controls (1:1 macOS BoringHeader: KVM + MediaDeck + Collapse + Settings) -->
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <Grid x:Name="KvmHeaderHost" Margin="0,0,3,0" Visibility="Collapsed">
-                                <Button x:Name="KvmHeaderBtn" Style="{StaticResource NotchCircleButton}" MinWidth="28" Height="28"
-                                        Padding="0" Background="Transparent" Click="OnKvmHeaderClick"
+                                <Button x:Name="KvmHeaderBtn" Style="{StaticResource NotchPillButton}" MinWidth="28" Height="26"
+                                        Padding="7,0" Background="Transparent" Click="OnKvmHeaderClick"
                                         ToolTip="跨机键鼠：点击切换控制本机或局域网配对设备">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Ellipse x:Name="KvmHeaderActiveDot" Width="6" Height="6" Fill="#FF22C55E" Margin="0,0,4,0"

@@ -20,12 +20,16 @@
 
             <!-- Album Art with Ambient Blurred Halo + Bottom-Right Player App Icon Badge -->
             <Grid Grid.Column="0" Width="110" Height="110" VerticalAlignment="Center" HorizontalAlignment="Center">
-                <!-- Soft ambient album color halo -->
-                <Border x:Name="AlbumGlowBackdrop" Width="90" Height="90" CornerRadius="16" Background="#4038BDF8" Opacity="0">
-                    <Border.Effect>
-                        <BlurEffect Radius="28"/>
-                    </Border.Effect>
-                </Border>
+                <!-- Zero-shader RadialGradient ambient album color halo (eliminates BlurEffect(28) per-frame shader overhead at 144Hz) -->
+                <Ellipse x:Name="AlbumGlowBackdrop" Width="116" Height="116" Opacity="0" IsHitTestVisible="False">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+                            <GradientStop x:Name="AlbumGlowInnerStop" Color="#8838BDF8" Offset="0"/>
+                            <GradientStop x:Name="AlbumGlowMidStop" Color="#3438BDF8" Offset="0.55"/>
+                            <GradientStop Color="#00000000" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
 
                 <!-- Main Rounded Album Art -->
                 <Border x:Name="AlbumArtFrame" Width="100" Height="100" CornerRadius="14" Background="#14FFFFFF" ClipToBounds="True">
@@ -33,7 +37,7 @@
                         <Path x:Name="AlbumPlaceholderIcon" Data="{StaticResource IconMusicNote}"
                               Stroke="#46FFFFFF" StrokeThickness="2" Stretch="Uniform"
                               Width="32" Height="32" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <Image x:Name="AlbumArtImage" Stretch="UniformToFill"/>
+                        <Image x:Name="AlbumArtImage" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Grid>
                 </Border>
 
@@ -42,10 +46,7 @@
                         Background="#EB080A0F" BorderBrush="#26FFFFFF" BorderThickness="0.8"
                         HorizontalAlignment="Right" VerticalAlignment="Bottom"
                         Padding="2.5" Visibility="Collapsed">
-                    <Border.Effect>
-                        <DropShadowEffect Color="Black" BlurRadius="8" ShadowDepth="2" Opacity="0.65"/>
-                    </Border.Effect>
-                    <Image x:Name="AppBadgeImage" Stretch="Uniform"/>
+                    <Image x:Name="AppBadgeImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                 </Border>
             </Grid>
 
@@ -71,7 +72,11 @@
                     <Button Grid.Column="1" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" Margin="6,0,0,0"
                             FontSize="9.5" FontWeight="SemiBold" Background="#1CFFFFFF" Foreground="#E8FFFFFF"
                             Click="OnQuickNoteClick" ToolTip="一键直达速记便签并开始记录（快捷键 Alt+N）">
-                        <TextBlock Text="✎ 速记" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource IconPencil}" Stroke="#E8FFFFFF" StrokeThickness="1.8"
+                                  Stretch="Uniform" Width="9" Height="9" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="速记" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </Button>
                 </Grid>
 

@@ -4,6 +4,9 @@
         Title="灵屿离线 PDF 页面管理（排序 · 旋转 · 删页 · 范围拆分）"
         Width="720" Height="520" MinWidth="600" MinHeight="420"
         WindowStartupLocation="CenterScreen"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        RenderOptions.BitmapScalingMode="HighQuality"
         Background="#FF14161B" Foreground="White">
     <Grid Margin="14">
         <Grid.RowDefinitions>

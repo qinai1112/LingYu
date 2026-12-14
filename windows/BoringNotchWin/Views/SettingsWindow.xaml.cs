@@ -135,13 +135,28 @@ namespace BoringNotchWin.Views
             _activeSection = key;
 
             var accentBrush = ResolveAccentBrush();
+            StackPanel? activePanel = null;
             foreach (var (k, pair) in sections)
             {
                 bool active = string.Equals(k, key, StringComparison.OrdinalIgnoreCase);
                 pair.Panel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                if (active) activePanel = pair.Panel;
                 pair.Nav.Background = active ? new SolidColorBrush(Color.FromArgb(46, accentBrush.Color.R, accentBrush.Color.G, accentBrush.Color.B)) : Brushes.Transparent;
                 pair.Nav.Foreground = active ? Brushes.White : new SolidColorBrush(Color.FromArgb(184, 255, 255, 255));
                 pair.Nav.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+
+            if (activePanel != null && IsLoaded)
+            {
+                if (activePanel.RenderTransform is not TranslateTransform tt)
+                {
+                    tt = new TranslateTransform();
+                    activePanel.RenderTransform = tt;
+                }
+                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+                var dur = TimeSpan.FromMilliseconds(160);
+                activePanel.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease });
+                tt.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(5.0, 0.0, dur) { EasingFunction = ease });
             }
 
             DetailScroll.ScrollToTop();

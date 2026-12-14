@@ -6,7 +6,10 @@
         AllowsTransparency="True"
         Background="Transparent"
         Topmost="True"
-        ResizeMode="CanResizeWithGrip"
+        ResizeMode="CanResize"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        RenderOptions.BitmapScalingMode="HighQuality"
         WindowStartupLocation="CenterScreen"
         Width="640"
         Height="476"
@@ -118,9 +121,8 @@
                                TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
                     <StackPanel x:Name="UnlockPwdPanel" Orientation="Horizontal" HorizontalAlignment="Center" Visibility="Collapsed">
-                        <PasswordBox x:Name="UnlockPwdBox" Width="210" Height="28" Padding="7,4" FontSize="11.5"
-                                     Background="#55000000" Foreground="White" CaretBrush="White"
-                                     BorderBrush="#30FFFFFF" BorderThickness="0.8" KeyDown="OnUnlockPwdKeyDown"/>
+                        <PasswordBox x:Name="UnlockPwdBox" Style="{StaticResource NotchPasswordBox}" Width="210" Height="28" Padding="8,4" FontSize="11.5"
+                                     KeyDown="OnUnlockPwdKeyDown"/>
                         <Button Content="解锁预览" Style="{StaticResource NotchPillButton}" Height="28" Padding="12,0" FontSize="11" Margin="8,0,0,0"
                                 Background="{DynamicResource NotchAccentBrush}" Foreground="#FF04131D" FontWeight="SemiBold" Click="OnUnlockClick"/>
                     </StackPanel>
