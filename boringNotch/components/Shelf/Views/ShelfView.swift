@@ -65,8 +65,11 @@ struct ShelfView: View {
     }
 
     var panel: some View {
-        VStack(spacing: 5) {
-            // Unified Hotkey-Free Global File Search Bar (auto-focused when clicking top bar 🔍)
+        let isSearchingQuery = !fileSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let shelfURLs = tvm.items.compactMap(\.fileURL)
+
+        return VStack(spacing: 5) {
+            // Top Action Bar OUTSIDE the dashed drop-zone (1:1 Windows ShelfTabView clean layout)
             HStack(spacing: 5) {
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass")
@@ -74,7 +77,7 @@ struct ShelfView: View {
                         .foregroundStyle(.white.opacity(0.62))
                     TextField("搜全盘文件，搜完直接拖走…", text: $fileSearch.query)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 10))
                         .foregroundStyle(.white)
                         .focused($searchFocused)
                         .onTapGesture {
@@ -88,7 +91,7 @@ struct ShelfView: View {
                             fileSearch.clearSearch()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 10))
                                 .foregroundStyle(.white.opacity(0.55))
                         }
                         .buttonStyle(.plain)
@@ -102,7 +105,7 @@ struct ShelfView: View {
                         .overlay(Capsule().strokeBorder(searchFocused ? Color.cyan.opacity(0.65) : Color.white.opacity(0.12), lineWidth: 0.8))
                 )
 
-                if !fileSearch.query.isEmpty {
+                if isSearchingQuery {
                     HStack(spacing: 2.5) {
                         ForEach(FileSearchCategory.allCases) { cat in
                             let active = fileSearch.category == cat
@@ -112,16 +115,92 @@ struct ShelfView: View {
                                 Text(cat.label)
                                     .font(.system(size: 9, weight: active ? .bold : .medium))
                                     .foregroundStyle(active ? .white : .white.opacity(0.65))
-                                    .padding(.horizontal, 6)
+                                    .padding(.horizontal, 5.5)
                                     .padding(.vertical, 3)
                                     .background(Capsule().fill(active ? Color.cyan.opacity(0.45) : Color.white.opacity(0.07)))
                             }
                             .buttonStyle(.plain)
                         }
                     }
+                    .fixedSize()
+                } else if !shelfURLs.isEmpty {
+                    HStack(spacing: 4) {
+                        Button {
+                            SmartFileManager.shared.loadFromShelf(shelfURLs)
+                        } label: {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "wand.and.stars")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("智能处理")
+                                    .font(.system(size: 9.2, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.purple.opacity(0.32))
+                                    .overlay(Capsule().strokeBorder(Color.purple.opacity(0.6), lineWidth: 0.7))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help("将暂存架文件送入 Clop 风格智能压缩 / 去 EXIF / 批量重命名打包")
+
+                        Button {
+                            ArchiveManager.shared.loadFromShelf(shelfURLs)
+                        } label: {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "archivebox.fill")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("打包")
+                                    .font(.system(size: 9.2, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.effectiveAccent.opacity(0.32))
+                                    .overlay(Capsule().strokeBorder(Color.effectiveAccent.opacity(0.6), lineWidth: 0.7))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help("把暂存架里的全部文件/文件夹一键打包为 ZIP / 7Z")
+
+                        if let peer = transferManager.peers.first {
+                            Button {
+                                transferManager.sendFiles(shelfURLs, to: peer)
+                                withAnimation(.smooth) {
+                                    BoringViewCoordinator.shared.currentView = .transfer
+                                }
+                            } label: {
+                                HStack(spacing: 2.5) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                    Text("直传 \(peer.deviceName)")
+                                        .font(.system(size: 9.2, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.cyan.opacity(0.32))
+                                        .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.6), lineWidth: 0.7))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .help("免扫码直传暂存架文件到 \(peer.deviceName)")
+                        }
+                    }
+                    .fixedSize()
                 }
             }
 
+            // Pure, unobstructed dashed drop-zone & cards container
             RoundedRectangle(cornerRadius: 16)
                 .fill(Color.black.opacity(0.001))
                 .overlay {
@@ -134,93 +213,14 @@ struct ShelfView: View {
                         )
                 }
                 .overlay {
-                    if !fileSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if isSearchingQuery {
                         searchResultsContent
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
                     } else {
                         content
-                            .padding()
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if fileSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !tvm.isEmpty {
-                        let shelfURLs = tvm.items.compactMap(\.fileURL)
-                        if !shelfURLs.isEmpty {
-                            HStack(spacing: 5) {
-                                Button {
-                                    SmartFileManager.shared.loadFromShelf(shelfURLs)
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "wand.and.stars")
-                                            .font(.system(size: 8.5, weight: .bold))
-                                        Text("智能处理")
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3.5)
-                                    .background(
-                                        Capsule()
-                                            .fill(Color.purple.opacity(0.32))
-                                            .overlay(Capsule().strokeBorder(Color.purple.opacity(0.6), lineWidth: 0.7))
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .help("将暂存架文件送入 Clop 风格智能压缩 / 去 EXIF / 批量重命名打包")
-
-                                Button {
-                                    ArchiveManager.shared.loadFromShelf(shelfURLs)
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "archivebox.fill")
-                                            .font(.system(size: 8.5, weight: .bold))
-                                        Text("打包")
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3.5)
-                                    .background(
-                                        Capsule()
-                                            .fill(Color.effectiveAccent.opacity(0.32))
-                                            .overlay(Capsule().strokeBorder(Color.effectiveAccent.opacity(0.6), lineWidth: 0.7))
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .help("把暂存架里的全部文件/文件夹一键打包为 ZIP / 7Z")
-
-                                if let peer = transferManager.peers.first {
-                                    Button {
-                                        transferManager.sendFiles(shelfURLs, to: peer)
-                                        withAnimation(.smooth) {
-                                            BoringViewCoordinator.shared.currentView = .transfer
-                                        }
-                                    } label: {
-                                        HStack(spacing: 3) {
-                                            Image(systemName: "bolt.fill")
-                                                .font(.system(size: 8.5, weight: .bold))
-                                            Text("直传 \(peer.deviceName)")
-                                                .font(.system(size: 9.5, weight: .semibold))
-                                                .lineLimit(1)
-                                        }
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3.5)
-                                        .background(
-                                            Capsule()
-                                                .fill(Color.cyan.opacity(0.32))
-                                                .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.6), lineWidth: 0.7))
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("免扫码直传暂存架文件到 \(peer.deviceName)")
-                                }
-                            }
-                            .padding(7)
-                        }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
                     }
                 }
                 .transaction { transaction in
