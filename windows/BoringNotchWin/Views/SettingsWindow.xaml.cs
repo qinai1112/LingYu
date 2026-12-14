@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using BoringNotchWin.Interop;
 using BoringNotchWin.Models;
 using BoringNotchWin.Services;
 using Microsoft.Win32;
