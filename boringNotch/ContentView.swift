@@ -34,6 +34,7 @@ struct ContentView: View {
     @ObservedObject var aiQuotaManager = AiQuotaManager.shared
     @ObservedObject var kvmManager = KvmManager.shared
     @ObservedObject var inputSourceManager = InputSourceManager.shared
+    @ObservedObject var liveActivityHub = LiveActivityHub.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
@@ -86,8 +87,204 @@ struct ContentView: View {
         (NSScreen.screen(withUUID: coordinator.selectedScreenUUID)?.safeAreaInsets.top ?? 0) > 0
     }
 
+    private var activeBuiltinLiveActivities: [LiveActivityItem] {
+        guard vm.notchState == .closed else { return [] }
+        var items: [LiveActivityItem] = []
+
+        if recorderManager.isActiveRecording {
+            items.append(LiveActivityItem(
+                id: "builtin.recording",
+                source: .builtin,
+                builtinKind: .recording,
+                priority: LiveActivityPriority.recording,
+                status: .running,
+                isIndeterminate: true,
+                title: "录屏中",
+                icon: "record",
+                accentHex: "#EF4444"
+            ))
+        }
+
+        if kvmManager.isActiveSession || kvmManager.statusBanner != nil {
+            let kvmTitle: String = {
+                if let banner = kvmManager.statusBanner, !banner.isEmpty { return banner }
+                switch kvmManager.phase {
+                case .controlling(_, let name): return "正控 \(name)"
+                case .waitingBoot(let name): return "等待 \(name) 上线…"
+                case .controlledBy(_, let name): return "\(name) 控制中"
+                case .idle: return "跨机键鼠"
+                }
+            }()
+            items.append(LiveActivityItem(
+                id: "builtin.kvm",
+                source: .builtin,
+                builtinKind: .kvm,
+                priority: LiveActivityPriority.kvm,
+                status: .running,
+                title: kvmTitle,
+                icon: "kvm",
+                accentHex: kvmManager.isControllingRemote ? "#22C55E" : "#38BDF8"
+            ))
+        }
+
+        if recorderManager.isShowingSavedBanner {
+            items.append(LiveActivityItem(
+                id: "builtin.recordingSaved",
+                source: .builtin,
+                builtinKind: .recordingSaved,
+                priority: LiveActivityPriority.recordingSaved,
+                status: .success,
+                title: "录屏已保存",
+                icon: "check",
+                accentHex: "#22C55E"
+            ))
+        }
+
+        if screenshotManager.isShowingIngestion {
+            items.append(LiveActivityItem(
+                id: "builtin.screenshot",
+                source: .builtin,
+                builtinKind: .screenshot,
+                priority: LiveActivityPriority.screenshot,
+                status: .running,
+                title: "截图已收纳",
+                icon: "screenshot",
+                accentHex: "#38BDF8"
+            ))
+        }
+
+        if case .converting = converterManager.phase {
+            items.append(LiveActivityItem(
+                id: "builtin.converter",
+                source: .builtin,
+                builtinKind: .converter,
+                priority: LiveActivityPriority.converter,
+                status: .running,
+                progress: converterManager.progress,
+                title: "格式转换中",
+                compactText: "\(Int(round(converterManager.progress * 100)))%",
+                icon: "convert",
+                accentHex: "#38BDF8"
+            ))
+        }
+
+        if archiveManager.shouldShowClosedBanner {
+            items.append(LiveActivityItem(
+                id: "builtin.archive",
+                source: .builtin,
+                builtinKind: .archive,
+                priority: LiveActivityPriority.archive,
+                status: archiveManager.isBusy ? .running : .success,
+                progress: archiveManager.isBusy ? archiveManager.progress : 1.0,
+                title: archiveManager.isBusy ? "归档处理中" : "归档完成",
+                compactText: archiveManager.isBusy ? "\(Int(round(archiveManager.progress * 100)))%" : "",
+                icon: "archive",
+                accentHex: archiveManager.isBusy ? "#38BDF8" : "#22C55E"
+            ))
+        }
+
+        if transferManager.shouldShowClosedBanner {
+            let active = transferManager.activeTransfer
+            items.append(LiveActivityItem(
+                id: "builtin.transfer",
+                source: .builtin,
+                builtinKind: .transfer,
+                priority: LiveActivityPriority.transfer,
+                status: active != nil ? .running : .success,
+                progress: active?.progress,
+                title: active?.fileName ?? "快传完成",
+                compactText: active?.percentageText ?? "",
+                icon: "transfer",
+                accentHex: active != nil ? "#38BDF8" : "#22C55E"
+            ))
+        }
+
+        if timerManager.isCountdownCompleted {
+            items.append(LiveActivityItem(
+                id: "builtin.timerCompleted",
+                source: .builtin,
+                builtinKind: .timerCompleted,
+                priority: LiveActivityPriority.timerCompleted,
+                status: .error,
+                progress: 1.0,
+                title: "倒计时结束",
+                icon: "timer",
+                accentHex: "#EF4444"
+            ))
+        }
+
+        if let quotaAlert = aiQuotaManager.lowQuotaBanner {
+            items.append(LiveActivityItem(
+                id: "builtin.aiLowQuota",
+                source: .builtin,
+                builtinKind: .aiLowQuota,
+                priority: LiveActivityPriority.aiLowQuota,
+                status: .error,
+                progress: Double(max(0, min(100, quotaAlert.remainingPercent))) / 100.0,
+                title: "\(quotaAlert.providerName) 仅剩 \(quotaAlert.remainingPercent)%",
+                compactText: "\(quotaAlert.remainingPercent)%",
+                icon: "quota",
+                accentHex: "#EF4444"
+            ))
+        }
+
+        if isMusicLiveActivityShowing {
+            let title = musicManager.songTitle.isEmpty ? "正在播放" : musicManager.songTitle
+            items.append(LiveActivityItem(
+                id: "builtin.music",
+                source: .builtin,
+                builtinKind: .music,
+                priority: LiveActivityPriority.music,
+                status: .running,
+                title: title,
+                compactText: musicManager.artistName,
+                icon: "music",
+                accentHex: "#38BDF8"
+            ))
+        }
+
+        if timerManager.shouldShowClosedPill && !timerManager.isCountdownCompleted && !vm.hideOnClosed {
+            let mode = timerManager.primaryClosedMode()
+            items.append(LiveActivityItem(
+                id: "builtin.timer",
+                source: .builtin,
+                builtinKind: .timer,
+                priority: LiveActivityPriority.timer,
+                status: .running,
+                progress: mode == .stopwatch ? timerManager.stopwatchRingProgress() : timerManager.countdownProgress(),
+                title: mode == .stopwatch ? "秒表计时中" : "倒计时进行中",
+                icon: mode == .stopwatch ? "stopwatch" : "timer",
+                accentHex: "#38BDF8"
+            ))
+        }
+
+        return items
+    }
+
+    private var resolvedLiveSlots: LiveActivitySlotState {
+        liveActivityHub.resolveSlots(
+            builtinItems: activeBuiltinLiveActivities,
+            preserveMusicTimerCoexistence: true
+        )
+    }
+
+    private var sideBubbleDiameter: CGFloat {
+        max(26, min(32, vm.effectiveClosedNotchHeight - 2))
+    }
+
+    private var isSideBubbleVisible: Bool {
+        vm.notchState == .closed
+            && !vm.hideOnClosed
+            && !coordinator.helloAnimationRunning
+            && resolvedLiveSlots.secondary != nil
+            && inputSourceManager.closedNotchBadge == nil
+            && !(coordinator.sneakPeek.show && (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery))
+    }
+
     private var effectiveClosedLyricsWidth: CGFloat {
-        min(450, max(220, closedNotchLyricsWidth))
+        let base = min(450, max(220, closedNotchLyricsWidth))
+        // Reserve symmetric space for the +8pt trailing circular side bubble inside the 640pt window
+        return isSideBubbleVisible ? min(372, max(220, base - 56)) : base
     }
 
     private var shouldShowClosedNotchLyrics: Bool {
@@ -119,36 +316,45 @@ struct ContentView: View {
     private var computedChinWidth: CGFloat {
         var chinWidth: CGFloat = vm.closedNotchSize.width
 
-        if recorderManager.isActiveRecording && vm.notchState == .closed {
-            chinWidth += 110
-        } else if (kvmManager.isActiveSession || kvmManager.statusBanner != nil) && vm.notchState == .closed {
-            chinWidth += 136
-        } else if recorderManager.isShowingSavedBanner && vm.notchState == .closed {
-            chinWidth += 116
-        } else if screenshotManager.isShowingIngestion && vm.notchState == .closed {
-            chinWidth += 126
-        } else if case .converting = converterManager.phase, vm.notchState == .closed {
-            chinWidth += 90
-        } else if archiveManager.shouldShowClosedBanner && vm.notchState == .closed {
-            chinWidth += 110
-        } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
-            chinWidth += 96
-        } else if timerManager.isCountdownCompleted && vm.notchState == .closed {
-            chinWidth += 140
-        } else if aiQuotaManager.lowQuotaBanner != nil && vm.notchState == .closed {
-            chinWidth += 126
-        } else if inputSourceManager.closedNotchBadge != nil && vm.notchState == .closed {
+        if inputSourceManager.closedNotchBadge != nil && vm.notchState == .closed {
             chinWidth += 78
-        } else if isMusicLiveActivityShowing {
-            chinWidth += (2 * max(0, vm.effectiveClosedNotchHeight - 12) + 20)
-            if shouldShowClosedNotchLyrics {
-                chinWidth += max(0, effectiveClosedLyricsWidth - vm.closedNotchSize.width)
+        } else if vm.notchState == .closed, let primary = resolvedLiveSlots.primary {
+            if primary.source != .builtin {
+                chinWidth += 136
+            } else {
+                switch primary.builtinKind {
+                case .recording:
+                    chinWidth += 110
+                case .kvm:
+                    chinWidth += 136
+                case .recordingSaved:
+                    chinWidth += 116
+                case .screenshot:
+                    chinWidth += 126
+                case .converter:
+                    chinWidth += 90
+                case .archive:
+                    chinWidth += 110
+                case .transfer:
+                    chinWidth += 96
+                case .timerCompleted:
+                    chinWidth += 140
+                case .aiLowQuota:
+                    chinWidth += 126
+                case .music:
+                    chinWidth += (2 * max(0, vm.effectiveClosedNotchHeight - 12) + 20)
+                    if shouldShowClosedNotchLyrics {
+                        chinWidth += max(0, effectiveClosedLyricsWidth - vm.closedNotchSize.width)
+                    }
+                    if shouldCoexistTimerWithMusic {
+                        chinWidth += 64
+                    }
+                case .timer:
+                    chinWidth += 86
+                case .none:
+                    break
+                }
             }
-            if shouldCoexistTimerWithMusic {
-                chinWidth += 64
-            }
-        } else if timerManager.shouldShowClosedPill && vm.notchState == .closed && !vm.hideOnClosed {
-            chinWidth += 86
         } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty && vm.notchState == .closed && !vm.hideOnClosed {
             chinWidth += CGFloat(aiQuotaManager.idleMiniRingSnapshots.count * 38)
         } else if !coordinator.expandingView.show && vm.notchState == .closed
@@ -169,149 +375,170 @@ struct ContentView: View {
             return max(0.6, scaleFactor)
         }()
         
+        let slots = resolvedLiveSlots
+        let showSideBubble = isSideBubbleVisible
+
         ZStack(alignment: .top) {
-            VStack(spacing: 0) {
-                let mainLayout = NotchLayout()
-                    .frame(alignment: .top)
-                    .padding(
-                        .horizontal,
-                        vm.notchState == .open
-                        ? Defaults[.cornerRadiusScaling]
-                        ? (cornerRadiusInsets.opened.top) : (cornerRadiusInsets.opened.bottom)
-                        : cornerRadiusInsets.closed.bottom
-                    )
-                    .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
-                    .background(.black)
-                    .clipShape(currentNotchShape)
-                    .overlay(alignment: .top) {
+            HStack(alignment: .top, spacing: 8) {
+                // Symmetric invisible left counterweight keeps MainPill locked to exact horizontal center
+                // (never shifts hardware notch), while strictly preserving alpha==0 click-through.
+                if showSideBubble {
+                    Color.clear
+                        .frame(width: sideBubbleDiameter, height: 1)
+                        .allowsHitTesting(false)
+                }
+
+                VStack(spacing: 0) {
+                    let mainLayout = NotchLayout(slots: slots)
+                        .frame(alignment: .top)
+                        .padding(
+                            .horizontal,
+                            vm.notchState == .open
+                            ? Defaults[.cornerRadiusScaling]
+                            ? (cornerRadiusInsets.opened.top) : (cornerRadiusInsets.opened.bottom)
+                            : cornerRadiusInsets.closed.bottom
+                        )
+                        .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
+                        .background(.black)
+                        .clipShape(currentNotchShape)
+                        .overlay(alignment: .top) {
+                            Rectangle()
+                                .fill(.black)
+                                .frame(height: 1)
+                                .padding(.horizontal, topCornerRadius)
+                        }
+                        .shadow(
+                            color: ((vm.notchState == .open || isHovering) && Defaults[.enableShadow])
+                                ? .black.opacity(0.7) : .clear, radius: Defaults[.cornerRadiusScaling] ? 6 : 4
+                        )
+                        .padding(
+                            .bottom,
+                            vm.effectiveClosedNotchHeight == 0 ? 10 : 0
+                        )
+                    
+                    mainLayout
+                        .frame(height: vm.notchState == .open ? vm.notchSize.height : nil)
+                        .conditionalModifier(true) { view in
+                            let openAnimation = Animation.spring(response: 0.42, dampingFraction: 0.8, blendDuration: 0)
+                            let closeAnimation = Animation.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)
+                            
+                            return view
+                                .animation(vm.notchState == .open ? openAnimation : closeAnimation, value: vm.notchState)
+                                .animation(.smooth, value: gestureProgress)
+                        }
+                        .contentShape(Rectangle())
+                        .onHover { hovering in
+                            handleHover(hovering)
+                        }
+                        .onTapGesture {
+                            if vm.notchState == .closed {
+                                if let primary = slots.primary {
+                                    openActivityDetail(primary)
+                                } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty {
+                                    aiQuotaManager.activeDeckSubMode = .aiQuota
+                                    coordinator.currentView = .mediaDeck
+                                    doOpen()
+                                } else {
+                                    doOpen()
+                                }
+                            } else {
+                                doOpen()
+                            }
+                        }
+                        .conditionalModifier(Defaults[.enableGestures]) { view in
+                            view
+                                .panGesture(direction: .down) { translation, phase in
+                                    handleDownGesture(translation: translation, phase: phase)
+                                }
+                        }
+                        .conditionalModifier(Defaults[.closeGestureEnabled] && Defaults[.enableGestures]) { view in
+                            view
+                                .panGesture(direction: .up) { translation, phase in
+                                    handleUpGesture(translation: translation, phase: phase)
+                                }
+                        }
+                        .onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in
+                            if vm.notchState == .open && !isHovering && !vm.isBatteryPopoverActive && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
+                                hoverTask?.cancel()
+                                hoverTask = Task {
+                                    try? await Task.sleep(for: .milliseconds(100))
+                                    guard !Task.isCancelled else { return }
+                                    await MainActor.run {
+                                        if self.vm.notchState == .open && !self.isHovering && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
+                                            self.vm.close()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .onChange(of: vm.notchState) { _, newState in
+                            if newState == .closed {
+                                hoverTask?.cancel()
+                                hoverTask = nil
+                                if isHovering {
+                                    withAnimation {
+                                        isHovering = false
+                                    }
+                                }
+                            }
+                        }
+                        .onChange(of: vm.isBatteryPopoverActive) {
+                            if !vm.isBatteryPopoverActive && !isHovering && vm.notchState == .open && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
+                                hoverTask?.cancel()
+                                hoverTask = Task {
+                                    try? await Task.sleep(for: .milliseconds(100))
+                                    guard !Task.isCancelled else { return }
+                                    await MainActor.run {
+                                        if !self.vm.isBatteryPopoverActive && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
+                                            self.vm.close()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .sensoryFeedback(.alignment, trigger: haptics)
+                        .contextMenu {
+                            Button("Settings") {
+                                DispatchQueue.main.async {
+                                    SettingsWindowController.shared.showWindow()
+                                }
+                            }
+                            .keyboardShortcut(KeyEquivalent(","), modifiers: .command)
+                        }
+                    if vm.chinHeight > 0 {
                         Rectangle()
-                            .fill(.black)
-                            .frame(height: 1)
-                            .padding(.horizontal, topCornerRadius)
+                            .fill(Color.black.opacity(0.01))
+                            .frame(width: computedChinWidth, height: vm.chinHeight)
                     }
-                    .shadow(
-                        color: ((vm.notchState == .open || isHovering) && Defaults[.enableShadow])
-                            ? .black.opacity(0.7) : .clear, radius: Defaults[.cornerRadiusScaling] ? 6 : 4
+                }
+
+                // Independent iOS-style trailing circular side bubble (hover isolated from mainLayout!)
+                if showSideBubble, let secondary = slots.secondary {
+                    LiveActivitySideBubbleView(
+                        item: secondary,
+                        diameter: sideBubbleDiameter,
+                        queuedCount: slots.queuedSecondary.count,
+                        albumArt: secondary.builtinKind == .music ? musicManager.albumArt : nil,
+                        onTap: {
+                            handleSideBubbleTap(secondary, slots: slots)
+                        },
+                        onSwapToPrimary: {
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.8)) {
+                                liveActivityHub.swapPrimaryWithSecondary(slots: slots)
+                            }
+                        },
+                        onCycleNext: { step in
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                liveActivityHub.cycleSecondary(step: step, queueCount: slots.queuedSecondary.count)
+                            }
+                        },
+                        onDismiss: secondary.dismissible ? {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                                liveActivityHub.dismissActivity(secondary)
+                            }
+                        } : nil
                     )
-                    .padding(
-                        .bottom,
-                        vm.effectiveClosedNotchHeight == 0 ? 10 : 0
-                    )
-                
-                mainLayout
-                    .frame(height: vm.notchState == .open ? vm.notchSize.height : nil)
-                    .conditionalModifier(true) { view in
-                        let openAnimation = Animation.spring(response: 0.42, dampingFraction: 0.8, blendDuration: 0)
-                        let closeAnimation = Animation.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)
-                        
-                        return view
-                            .animation(vm.notchState == .open ? openAnimation : closeAnimation, value: vm.notchState)
-                            .animation(.smooth, value: gestureProgress)
-                    }
-                    .contentShape(Rectangle())
-                    .onHover { hovering in
-                        handleHover(hovering)
-                    }
-                    .onTapGesture {
-                        if recorderManager.isActiveRecording && vm.notchState == .closed {
-                            Defaults[.captureTabSubMode] = "recording"
-                            coordinator.currentView = .screenshots
-                        } else if recorderManager.isShowingSavedBanner && vm.notchState == .closed {
-                            recorderManager.dismissSavedBanner()
-                            Defaults[.captureTabSubMode] = "recording"
-                            coordinator.currentView = .screenshots
-                        } else if screenshotManager.isShowingIngestion && vm.notchState == .closed {
-                            screenshotManager.dismissIngestionImmediately()
-                            Defaults[.captureTabSubMode] = "screenshots"
-                            coordinator.currentView = .screenshots
-                        } else if case .converting = converterManager.phase, vm.notchState == .closed {
-                            converterManager.activeSubMode = .convert
-                            coordinator.currentView = .converter
-                        } else if archiveManager.shouldShowClosedBanner && vm.notchState == .closed {
-                            archiveManager.dismissClosedDoneBanner()
-                            converterManager.activeSubMode = .archive
-                            coordinator.currentView = .converter
-                        } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
-                            coordinator.currentView = .transfer
-                        } else if (timerManager.isCountdownCompleted || (timerManager.shouldShowClosedPill && !isMusicLiveActivityShowing)) && vm.notchState == .closed {
-                            calculatorManager.activeSubTab = .timer
-                            coordinator.currentView = .calculator
-                        } else if (aiQuotaManager.lowQuotaBanner != nil || (!aiQuotaManager.idleMiniRingSnapshots.isEmpty && !isMusicLiveActivityShowing)) && vm.notchState == .closed {
-                            aiQuotaManager.dismissLowQuotaBanner()
-                            aiQuotaManager.activeDeckSubMode = .aiQuota
-                            coordinator.currentView = .mediaDeck
-                        }
-                        doOpen()
-                    }
-                    .conditionalModifier(Defaults[.enableGestures]) { view in
-                        view
-                            .panGesture(direction: .down) { translation, phase in
-                                handleDownGesture(translation: translation, phase: phase)
-                            }
-                    }
-                    .conditionalModifier(Defaults[.closeGestureEnabled] && Defaults[.enableGestures]) { view in
-                        view
-                            .panGesture(direction: .up) { translation, phase in
-                                handleUpGesture(translation: translation, phase: phase)
-                            }
-                    }
-                    .onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in
-                        if vm.notchState == .open && !isHovering && !vm.isBatteryPopoverActive && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
-                            hoverTask?.cancel()
-                            hoverTask = Task {
-                                try? await Task.sleep(for: .milliseconds(100))
-                                guard !Task.isCancelled else { return }
-                                await MainActor.run {
-                                    if self.vm.notchState == .open && !self.isHovering && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
-                                        self.vm.close()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .onChange(of: vm.notchState) { _, newState in
-                        if newState == .closed {
-                            hoverTask?.cancel()
-                            hoverTask = nil
-                            if isHovering {
-                                withAnimation {
-                                    isHovering = false
-                                }
-                            }
-                        }
-                    }
-                    .onChange(of: vm.isBatteryPopoverActive) {
-                        if !vm.isBatteryPopoverActive && !isHovering && vm.notchState == .open && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
-                            hoverTask?.cancel()
-                            hoverTask = Task {
-                                try? await Task.sleep(for: .milliseconds(100))
-                                guard !Task.isCancelled else { return }
-                                await MainActor.run {
-                                    if !self.vm.isBatteryPopoverActive && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
-                                        self.vm.close()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .sensoryFeedback(.alignment, trigger: haptics)
-                    .contextMenu {
-                        Button("Settings") {
-                            DispatchQueue.main.async {
-                                SettingsWindowController.shared.showWindow()
-                            }
-                        }
-                        .keyboardShortcut(KeyEquivalent(","), modifiers: .command)
-                        //                    Button("Edit") { // Doesnt work....
-                        //                        let dn = DynamicNotch(content: EditPanelView())
-                        //                        dn.toggle()
-                        //                    }
-                        //                    .keyboardShortcut("E", modifiers: .command)
-                    }
-                if vm.chinHeight > 0 {
-                    Rectangle()
-                        .fill(Color.black.opacity(0.01))
-                        .frame(width: computedChinWidth, height: vm.chinHeight)
+                    .padding(.top, max(0, (vm.effectiveClosedNotchHeight - sideBubbleDiameter) / 2))
                 }
             }
         }
@@ -441,8 +668,79 @@ struct ContentView: View {
         }
     }
 
+    private func handleSideBubbleTap(_ item: LiveActivityItem, slots: LiveActivitySlotState) {
+        let shouldOpenDirectly: Bool = {
+            if item.status == .waiting || item.status == .error || item.status == .success {
+                return true
+            }
+            switch item.builtinKind {
+            case .aiLowQuota, .recordingSaved, .screenshot, .timerCompleted:
+                return true
+            default:
+                return false
+            }
+        }()
+
+        if shouldOpenDirectly {
+            openActivityDetail(item)
+        } else {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.8)) {
+                liveActivityHub.swapPrimaryWithSecondary(slots: slots)
+            }
+        }
+    }
+
+    private func openActivityDetail(_ item: LiveActivityItem) {
+        if item.source != .builtin {
+            if Defaults[.aiQuotaEnabled] {
+                aiQuotaManager.activeDeckSubMode = .aiQuota
+                coordinator.currentView = .mediaDeck
+            }
+            doOpen()
+            return
+        }
+
+        switch item.builtinKind {
+        case .recording:
+            Defaults[.captureTabSubMode] = "recording"
+            coordinator.currentView = .screenshots
+        case .recordingSaved:
+            recorderManager.dismissSavedBanner()
+            Defaults[.captureTabSubMode] = "recording"
+            coordinator.currentView = .screenshots
+        case .screenshot:
+            screenshotManager.dismissIngestionImmediately()
+            Defaults[.captureTabSubMode] = "screenshots"
+            coordinator.currentView = .screenshots
+        case .kvm:
+            aiQuotaManager.activeDeckSubMode = .controls
+            coordinator.currentView = .mediaDeck
+        case .converter:
+            converterManager.activeSubMode = .convert
+            coordinator.currentView = .converter
+        case .archive:
+            archiveManager.dismissClosedDoneBanner()
+            converterManager.activeSubMode = .archive
+            coordinator.currentView = .converter
+        case .transfer:
+            coordinator.currentView = .transfer
+        case .timerCompleted, .timer:
+            calculatorManager.activeSubTab = .timer
+            coordinator.currentView = .calculator
+        case .aiLowQuota:
+            aiQuotaManager.dismissLowQuotaBanner()
+            aiQuotaManager.activeDeckSubMode = .aiQuota
+            coordinator.currentView = .mediaDeck
+        case .music:
+            coordinator.currentView = .home
+        case .none:
+            break
+        }
+        doOpen()
+    }
+
     @ViewBuilder
-    func NotchLayout() -> some View {
+    func NotchLayout(slots: LiveActivitySlotState) -> some View {
         VStack(alignment: .leading) {
             VStack(alignment: .leading) {
                 if coordinator.helloAnimationRunning {
@@ -456,60 +754,77 @@ struct ContentView: View {
                     .padding(.top, 40)
                     Spacer()
                 } else {
-                    if recorderManager.isActiveRecording && vm.notchState == .closed {
-                        RecordingLiveBanner()
-                            .transition(.opacity)
-                    } else if (kvmManager.isActiveSession || kvmManager.statusBanner != nil) && vm.notchState == .closed {
-                        KvmLiveBanner()
-                            .transition(.opacity)
-                    } else if recorderManager.isShowingSavedBanner && vm.notchState == .closed {
-                        RecordingSavedBanner()
-                            .transition(.opacity)
-                    } else if screenshotManager.isShowingIngestion && vm.notchState == .closed {
-                        ScreenshotIngestionBanner()
-                            .transition(.opacity)
-                    } else if case .converting = converterManager.phase, vm.notchState == .closed {
-                        ConverterProgressBanner()
-                            .transition(.opacity)
-                    } else if archiveManager.shouldShowClosedBanner && vm.notchState == .closed {
-                        ArchiveProgressBanner()
-                            .transition(.opacity)
-                    } else if transferManager.shouldShowClosedBanner && vm.notchState == .closed {
-                        QuickTransferProgressBanner()
-                            .transition(.opacity)
-                    } else if timerManager.isCountdownCompleted && vm.notchState == .closed {
-                        TimerClosedBanner(hasHardwareNotch: hasHardwareNotch)
-                            .transition(.opacity)
-                    } else if let quotaAlert = aiQuotaManager.lowQuotaBanner, vm.notchState == .closed {
-                        AiQuotaClosedAlertBanner(alert: quotaAlert)
-                            .transition(.opacity)
-                    } else if let lang = inputSourceManager.closedNotchBadge, vm.notchState == .closed {
+                    if let lang = inputSourceManager.closedNotchBadge, vm.notchState == .closed {
                         InputSourceClosedBanner(language: lang)
                             .transition(.opacity)
                     } else if coordinator.sneakPeek.show && Defaults[.inlineHUD] && (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery) && vm.notchState == .closed {
-                          InlineHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon, hoverAnimation: $isHovering, gestureProgress: $gestureProgress)
-                              .transition(.opacity)
-                      } else if isMusicLiveActivityShowing {
-                          MusicLiveActivity()
-                              .frame(alignment: .center)
-                      } else if timerManager.shouldShowClosedPill && vm.notchState == .closed && !vm.hideOnClosed {
-                          TimerClosedBanner(hasHardwareNotch: hasHardwareNotch)
-                              .transition(.opacity)
-                      } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty && vm.notchState == .closed && !vm.hideOnClosed {
-                          AiQuotaIdleRingsBanner(
-                              items: aiQuotaManager.idleMiniRingSnapshots,
-                              alertThreshold: Double(Defaults[.aiQuotaAlertThreshold])
-                          )
-                          .transition(.opacity)
-                      } else if !coordinator.expandingView.show && vm.notchState == .closed && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace] && !vm.hideOnClosed  {
-                          BoringFaceAnimation()
-                       } else if vm.notchState == .open {
-                           BoringHeader()
-                               .frame(height: max(24, vm.effectiveClosedNotchHeight))
-                               .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
-                       } else {
-                           Rectangle().fill(.clear).frame(width: vm.closedNotchSize.width - 20, height: vm.effectiveClosedNotchHeight)
-                       }
+                        InlineHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon, hoverAnimation: $isHovering, gestureProgress: $gestureProgress)
+                            .transition(.opacity)
+                    } else if vm.notchState == .closed, let primary = slots.primary {
+                        if primary.source != .builtin {
+                            ExternalLiveActivityPillView(
+                                item: primary,
+                                pillHeight: vm.effectiveClosedNotchHeight
+                            ) { action in
+                                liveActivityHub.performAction(action, activityId: primary.id)
+                            }
+                            .transition(.opacity)
+                        } else {
+                            switch primary.builtinKind {
+                            case .recording:
+                                RecordingLiveBanner()
+                                    .transition(.opacity)
+                            case .kvm:
+                                KvmLiveBanner()
+                                    .transition(.opacity)
+                            case .recordingSaved:
+                                RecordingSavedBanner()
+                                    .transition(.opacity)
+                            case .screenshot:
+                                ScreenshotIngestionBanner()
+                                    .transition(.opacity)
+                            case .converter:
+                                ConverterProgressBanner()
+                                    .transition(.opacity)
+                            case .archive:
+                                ArchiveProgressBanner()
+                                    .transition(.opacity)
+                            case .transfer:
+                                QuickTransferProgressBanner()
+                                    .transition(.opacity)
+                            case .timerCompleted:
+                                TimerClosedBanner(hasHardwareNotch: hasHardwareNotch)
+                                    .transition(.opacity)
+                            case .aiLowQuota:
+                                if let quotaAlert = aiQuotaManager.lowQuotaBanner {
+                                    AiQuotaClosedAlertBanner(alert: quotaAlert)
+                                        .transition(.opacity)
+                                }
+                            case .music:
+                                MusicLiveActivity()
+                                    .frame(alignment: .center)
+                            case .timer:
+                                TimerClosedBanner(hasHardwareNotch: hasHardwareNotch)
+                                    .transition(.opacity)
+                            case .none:
+                                Rectangle().fill(.clear).frame(width: vm.closedNotchSize.width - 20, height: vm.effectiveClosedNotchHeight)
+                            }
+                        }
+                    } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty && vm.notchState == .closed && !vm.hideOnClosed {
+                        AiQuotaIdleRingsBanner(
+                            items: aiQuotaManager.idleMiniRingSnapshots,
+                            alertThreshold: Double(Defaults[.aiQuotaAlertThreshold])
+                        )
+                        .transition(.opacity)
+                    } else if !coordinator.expandingView.show && vm.notchState == .closed && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace] && !vm.hideOnClosed  {
+                        BoringFaceAnimation()
+                    } else if vm.notchState == .open {
+                        BoringHeader()
+                            .frame(height: max(24, vm.effectiveClosedNotchHeight))
+                            .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
+                    } else {
+                        Rectangle().fill(.clear).frame(width: vm.closedNotchSize.width - 20, height: vm.effectiveClosedNotchHeight)
+                    }
 
                       if coordinator.sneakPeek.show {
                           if (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery) && !Defaults[.inlineHUD] && vm.notchState == .closed {

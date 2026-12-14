@@ -53,6 +53,10 @@ namespace BoringNotchWin.Views
         private NotchTab _lastNonDeckTab = NotchTab.Home;
         private Action<bool>? _ddcBridgeChangedHandler;
         private Action<int, bool>? _ddcHardwareKeyAdjustedHandler;
+        private Action? _liveActivityChangedHandler;
+        private LiveActivitySlotState _currentLiveSlots = LiveActivitySlotState.Empty;
+        private bool _isSideBubbleVisible;
+        private double _lastSideBubbleX = double.NaN;
 
         public event Action<string?>? OpenSettingsRequested;
 
@@ -201,6 +205,12 @@ namespace BoringNotchWin.Views
             AiQuotaService.Shared.LowQuotaAlertTriggered += alert => Dispatcher.BeginInvoke(() => ShowAiLowQuotaAlert(alert));
             InputSourceService.Shared.NotchBadgeFlashed += lang => Dispatcher.BeginInvoke(() => FlashImeBadgeInNotch(lang));
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(ApplySettingsFromCurrent);
+            _liveActivityChangedHandler = () => Dispatcher.BeginInvoke(() =>
+            {
+                UpdateClosedBanner();
+                if (!_isExpanded) ApplyCollapsedAppearance();
+            });
+            LiveActivityHub.Shared.StateChanged += _liveActivityChangedHandler;
         }
 
         private static bool IsDropTargetTab(NotchTab tab) =>
@@ -303,6 +313,10 @@ namespace BoringNotchWin.Views
             if (_ddcHardwareKeyAdjustedHandler != null)
             {
                 AudioControlService.Shared.DdcHardwareKeyAdjusted -= _ddcHardwareKeyAdjustedHandler;
+            }
+            if (_liveActivityChangedHandler != null)
+            {
+                LiveActivityHub.Shared.StateChanged -= _liveActivityChangedHandler;
             }
             _hotkeys.UnregisterAll();
             if (_hwnd != IntPtr.Zero)
@@ -701,40 +715,81 @@ namespace BoringNotchWin.Views
         {
             if (_isExpanded) return;
 
+            var primary = _currentLiveSlots.Primary;
             bool recActive = ScreenRecorderService.Shared.IsRecording || ScreenRecorderService.Shared.IsFinalizing;
             bool taskActive = ArchiveService.Shared.ShouldShowClosedBanner || ConverterService.Shared.Phase == ConverterPhase.Converting;
             bool timerUrgent = TimerService.Shared.IsCountdownCompleted || TimerService.Shared.IsCountdownCritical();
             bool aiAlertActive = _activeAiLowAlert != null;
-            bool peek = SettingsService.Shared.Current.PeekModeEnabled && string.IsNullOrEmpty(_activeToastMessage) && !recActive && !taskActive && !timerUrgent && !aiAlertActive;
+            bool externalActive = primary != null && primary.Source != LiveActivitySource.Builtin;
+            bool peek = SettingsService.Shared.Current.PeekModeEnabled
+                && string.IsNullOrEmpty(_activeToastMessage)
+                && !recActive
+                && !taskActive
+                && !timerUrgent
+                && !aiAlertActive
+                && !externalActive;
             PeekBar.Visibility = peek ? Visibility.Visible : Visibility.Collapsed;
             ClosedPillContent.Visibility = peek ? Visibility.Collapsed : Visibility.Visible;
 
             double pillH = GetCollapsedPillHeight();
             double targetW = peek ? PeekWidth : ComputeCollapsedPillWidth();
+            bool showSideBubble = !peek && ShouldShowSideBubble();
+            if (showSideBubble)
+            {
+                // Keep MainPill strictly centered while reserving 8px gap + 30px bubble inside 740px window (half = 370px)
+                targetW = Math.Min(targetW, 600);
+            }
             double targetH = peek ? PeekHeight : pillH;
             AnimateIslandSize(targetW, targetH, peek ? 4 : Math.Min(18, pillH / 2.0));
+            UpdateSideBubblePosition(showSideBubble, targetW, pillH);
             UpdateClosedTimerLoop();
         }
 
         private double ComputeCollapsedPillWidth()
         {
-            if (ScreenRecorderService.Shared.IsRecording || ScreenRecorderService.Shared.IsFinalizing) return 268;
-            if (ArchiveService.Shared.ShouldShowClosedBanner || ConverterService.Shared.Phase == ConverterPhase.Converting)
-                return Math.Max(CollapsedPillWidth, 290);
-            if (TimerService.Shared.IsCountdownCompleted) return 304;
-            if (_activeAiLowAlert != null) return 288;
-            double lyricsW = GetCollapsedLyricsWidth();
-            if (!string.IsNullOrEmpty(_activeToastMessage)) return Math.Max(320, lyricsW);
-            var track = MusicService.Shared.CurrentTrack;
-            var s = SettingsService.Shared.Current;
-            bool musicPlaying = track.HasTrack && track.IsPlaying;
-            bool timerActive = TimerService.Shared.HasActiveTimer;
-            if (musicPlaying)
+            if (!string.IsNullOrEmpty(_activeToastMessage)) return Math.Max(320, GetCollapsedLyricsWidth());
+            if (_activeImeBadge.HasValue) return CollapsedPillWidth;
+
+            var primary = _currentLiveSlots.Primary;
+            if (primary != null)
             {
-                double baseW = (s.EnableLyrics && s.ShowClosedLyrics) ? lyricsW : CollapsedPillWidth;
-                return timerActive ? Math.Min(540, baseW + 86) : baseW;
+                if (primary.Source != LiveActivitySource.Builtin)
+                {
+                    int actionBonus = Math.Min(2, primary.Actions.Count) * 52;
+                    return Math.Clamp(280 + actionBonus, CollapsedPillWidth, 440);
+                }
+
+                switch (primary.BuiltinKind)
+                {
+                    case LiveActivityBuiltinKind.Recording:
+                        return 268;
+                    case LiveActivityBuiltinKind.Kvm:
+                        return Math.Max(CollapsedPillWidth, 276);
+                    case LiveActivityBuiltinKind.Archive:
+                    case LiveActivityBuiltinKind.Converter:
+                        return Math.Max(CollapsedPillWidth, 290);
+                    case LiveActivityBuiltinKind.TimerCompleted:
+                        return 304;
+                    case LiveActivityBuiltinKind.AiLowQuota:
+                        return 288;
+                    case LiveActivityBuiltinKind.Music:
+                        {
+                            var s = SettingsService.Shared.Current;
+                            double lyricsW = GetCollapsedLyricsWidth();
+                            double baseW = (s.EnableLyrics && s.ShowClosedLyrics) ? lyricsW : CollapsedPillWidth;
+                            bool timerCoexist = TimerService.Shared.HasActiveTimer && !TimerService.Shared.IsCountdownCompleted;
+                            return timerCoexist ? Math.Min(540, baseW + 86) : baseW;
+                        }
+                    case LiveActivityBuiltinKind.Timer:
+                        return 236;
+                }
             }
-            if (timerActive) return 236;
+
+            var idleAiItems = AiQuotaService.Shared.GetIdleMiniRingSnapshots();
+            if (idleAiItems.Count > 0)
+            {
+                return Math.Max(CollapsedPillWidth, idleAiItems.Count * 54 + 28);
+            }
             return CollapsedPillWidth;
         }
 
@@ -761,6 +816,7 @@ namespace BoringNotchWin.Views
             if (expand)
             {
                 _closedTimerTick.Stop();
+                HideSideBubbleImmediate();
                 CollapsedHost.Visibility = Visibility.Collapsed;
                 ExpandedHost.Visibility = Visibility.Visible;
                 UpdateIndicators();
@@ -772,6 +828,7 @@ namespace BoringNotchWin.Views
                 _isDragOverNotch = false;
                 ExpandedHost.Visibility = Visibility.Collapsed;
                 CollapsedHost.Visibility = Visibility.Visible;
+                UpdateClosedBanner();
                 ApplyCollapsedAppearance();
             }
             UpdateIslandShadow();
@@ -997,7 +1054,543 @@ namespace BoringNotchWin.Views
             ClosedTimerExtendBtn.Visibility = Visibility.Collapsed;
             ClosedTimerDismissBtn.Visibility = Visibility.Collapsed;
             ClosedAiIdleRingsPanel.Visibility = Visibility.Collapsed;
+            ClosedStopRecBtn.Visibility = Visibility.Collapsed;
+            ClosedKvmBtn.Visibility = Visibility.Collapsed;
+            ClosedExternalActionsPanel.Children.Clear();
+            ClosedExternalActionsPanel.Visibility = Visibility.Collapsed;
             ClosedBannerText.Visibility = Visibility.Visible;
+        }
+
+        private List<LiveActivityItem> CollectBuiltinLiveActivities(DateTimeOffset nowUtc)
+        {
+            var list = new List<LiveActivityItem>(6);
+
+            var rec = ScreenRecorderService.Shared;
+            if (rec.IsRecording || rec.IsFinalizing)
+            {
+                list.Add(new LiveActivityItem
+                {
+                    Id = "builtin.recording",
+                    Source = LiveActivitySource.Builtin,
+                    BuiltinKind = LiveActivityBuiltinKind.Recording,
+                    Priority = LiveActivityPriority.Recording,
+                    Status = LiveActivityStatus.Running,
+                    IsIndeterminate = true,
+                    Title = rec.IsFinalizing ? "正在保存录屏…" : $"录屏中 · {rec.FormattedElapsed}",
+                    Icon = "record",
+                    AccentHex = "#EF4444"
+                });
+            }
+
+            var kvm = KvmService.Shared;
+            if (kvm.IsActiveSession)
+            {
+                string title = kvm.State switch
+                {
+                    KvmSessionState.ControllingRemote => $"正控 {kvm.ActivePeerName}",
+                    KvmSessionState.WaitingBoot => $"等待 {kvm.ActivePeerName} 上线…",
+                    KvmSessionState.ControlledByRemote => $"{kvm.ActivePeerName} 控中",
+                    _ => "跨机键鼠"
+                };
+                list.Add(new LiveActivityItem
+                {
+                    Id = "builtin.kvm",
+                    Source = LiveActivitySource.Builtin,
+                    BuiltinKind = LiveActivityBuiltinKind.Kvm,
+                    Priority = LiveActivityPriority.Kvm,
+                    Status = LiveActivityStatus.Running,
+                    Title = title,
+                    Icon = "kvm",
+                    AccentHex = kvm.IsControllingRemote ? "#22C55E" : "#38BDF8"
+                });
+            }
+
+            var arch = ArchiveService.Shared;
+            if (arch.ShouldShowClosedBanner)
+            {
+                list.Add(new LiveActivityItem
+                {
+                    Id = "builtin.archive",
+                    Source = LiveActivitySource.Builtin,
+                    BuiltinKind = LiveActivityBuiltinKind.Archive,
+                    Priority = LiveActivityPriority.Archive,
+                    Status = arch.IsBusy ? LiveActivityStatus.Running : LiveActivityStatus.Success,
+                    Progress = arch.IsBusy ? arch.Progress : 1.0,
+                    Title = arch.IsBusy ? (string.IsNullOrEmpty(arch.ActiveActionTitle) ? "归档中" : arch.ActiveActionTitle) : (arch.ClosedDoneBanner ?? "归档完成"),
+                    CompactText = arch.IsBusy ? $"{(int)Math.Round(arch.Progress * 100)}%" : "",
+                    Icon = "archive",
+                    AccentHex = arch.IsBusy ? "#38BDF8" : "#22C55E"
+                });
+            }
+
+            var conv = ConverterService.Shared;
+            if (conv.Phase == ConverterPhase.Converting)
+            {
+                list.Add(new LiveActivityItem
+                {
+                    Id = "builtin.converter",
+                    Source = LiveActivitySource.Builtin,
+                    BuiltinKind = LiveActivityBuiltinKind.Converter,
+                    Priority = LiveActivityPriority.Converter,
+                    Status = LiveActivityStatus.Running,
+                    Progress = conv.Progress,
+                    Title = $"转 {conv.ActiveTargetTitle}",
+                    CompactText = $"{(int)Math.Round(conv.Progress * 100)}%",
+                    Icon = "convert",
+                    AccentHex = "#38BDF8"
+                });
+            }
+
+            var timer = TimerService.Shared;
+            if (timer.IsCountdownCompleted)
+            {
+                list.Add(new LiveActivityItem
+                {
+                    Id = "builtin.timerCompleted",
+                    Source = LiveActivitySource.Builtin,
+                    BuiltinKind = LiveActivityBuiltinKind.TimerCompleted,
+                    Priority = LiveActivityPriority.TimerCompleted,
+                    Status = LiveActivityStatus.Error,
+                    Progress = 1.0,
+                    Title = "倒计时结束 · 时间到",
+                    Icon = "timer",
+                    AccentHex = "#EF4444"
+                });
+            }
+
+            if (_activeAiLowAlert != null)
+            {
+                list.Add(new LiveActivityItem
+                {
+                    Id = "builtin.aiLowQuota",
+                    Source = LiveActivitySource.Builtin,
+                    BuiltinKind = LiveActivityBuiltinKind.AiLowQuota,
+                    Priority = LiveActivityPriority.AiLowQuota,
+                    Status = LiveActivityStatus.Error,
+                    Progress = Math.Clamp(_activeAiLowAlert.RemainingPercent / 100.0, 0.0, 1.0),
+                    Title = $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%",
+                    CompactText = $"{_activeAiLowAlert.RemainingPercent}%",
+                    Icon = "quota",
+                    AccentHex = "#EF4444"
+                });
+            }
+
+            var track = MusicService.Shared.CurrentTrack;
+            if (track.HasTrack && track.IsPlaying)
+            {
+                list.Add(new LiveActivityItem
+                {
+                    Id = "builtin.music",
+                    Source = LiveActivitySource.Builtin,
+                    BuiltinKind = LiveActivityBuiltinKind.Music,
+                    Priority = LiveActivityPriority.Music,
+                    Status = LiveActivityStatus.Running,
+                    Title = string.IsNullOrWhiteSpace(track.Title) ? "正在播放" : track.Title,
+                    CompactText = track.Artist ?? "",
+                    Icon = "music",
+                    AccentHex = "#38BDF8"
+                });
+            }
+
+            if (timer.HasActiveTimer && !timer.IsCountdownCompleted)
+            {
+                var mode = timer.GetPrimaryClosedMode(nowUtc);
+                bool isSw = mode == LingYuTimerMode.Stopwatch;
+                list.Add(new LiveActivityItem
+                {
+                    Id = "builtin.timer",
+                    Source = LiveActivitySource.Builtin,
+                    BuiltinKind = LiveActivityBuiltinKind.Timer,
+                    Priority = LiveActivityPriority.Timer,
+                    Status = LiveActivityStatus.Running,
+                    Progress = isSw ? timer.GetStopwatchRingProgress(nowUtc) : timer.GetCountdownProgress(nowUtc),
+                    Title = isSw ? $"秒表 {timer.GetClosedDisplayText(nowUtc)}" : $"倒计时 {timer.GetClosedDisplayText(nowUtc)}",
+                    CompactText = timer.GetClosedDisplayText(nowUtc),
+                    Icon = isSw ? "stopwatch" : "timer",
+                    AccentHex = "#38BDF8"
+                });
+            }
+
+            return list;
+        }
+
+        private bool ShouldShowSideBubble() =>
+            !_isExpanded
+            && !_isHiddenForFullscreen
+            && _currentLiveSlots.Secondary != null
+            && string.IsNullOrEmpty(_activeToastMessage)
+            && !_activeImeBadge.HasValue;
+
+        private static Color ParseLiveActivityColor(LiveActivityItem item, Color fallback)
+        {
+            switch (item.Status)
+            {
+                case LiveActivityStatus.Waiting: return Color.FromRgb(245, 158, 11);
+                case LiveActivityStatus.Error: return Color.FromRgb(239, 68, 68);
+                case LiveActivityStatus.Success: return Color.FromRgb(34, 197, 94);
+                default:
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(item.AccentHex) &&
+                            ColorConverter.ConvertFromString(item.AccentHex) is Color c)
+                        {
+                            return c;
+                        }
+                    }
+                    catch { }
+                    return fallback;
+            }
+        }
+
+        private string ResolveIconResourceKey(string key) => (key ?? "").ToLowerInvariant() switch
+        {
+            "music" or "audio" => "IconMusicNote",
+            "timer" or "countdown" => "IconTimer",
+            "stopwatch" or "clock" => "IconClock",
+            "record" or "recording" => "IconRecord",
+            "kvm" or "display" => "IconMonitor",
+            "screenshot" or "camera" => "IconCapture",
+            "convert" or "converter" => "IconConvert",
+            "archive" or "zip" => "IconArchive",
+            "transfer" or "send" => "IconWifi",
+            "warning" or "alert" or "quota" => "IconWarning",
+            "check" or "success" or "done" => "IconCheckCircle",
+            "github" or "ci" or "build" => "IconGauge",
+            _ => "IconBolt"
+        };
+
+        private void HideSideBubbleImmediate()
+        {
+            _isSideBubbleVisible = false;
+            _lastSideBubbleX = double.NaN;
+            SideBubbleHost.Visibility = Visibility.Collapsed;
+        }
+
+        private void UpdateSideBubbleVisuals(DateTimeOffset nowUtc, Color fallbackAccent)
+        {
+            if (!ShouldShowSideBubble() || _currentLiveSlots.Secondary == null)
+            {
+                if (_isSideBubbleVisible || SideBubbleHost.Visibility == Visibility.Visible)
+                {
+                    HideSideBubbleImmediate();
+                }
+                return;
+            }
+
+            var item = _currentLiveSlots.Secondary;
+            var accent = ParseLiveActivityColor(item, fallbackAccent);
+            if (item.BuiltinKind == LiveActivityBuiltinKind.Timer)
+            {
+                var tMode = TimerService.Shared.GetPrimaryClosedMode(nowUtc);
+                accent = TimerService.Shared.GetSemanticAccentColor(tMode, nowUtc);
+            }
+            var accentBrush = new SolidColorBrush(accent);
+
+            double pillH = GetCollapsedPillHeight();
+            double d = Math.Clamp(pillH - 2, 26, 32);
+            SideBubbleHost.Width = d;
+            SideBubbleHost.Height = d;
+            SideBubbleHost.CornerRadius = new CornerRadius(d / 2.0);
+            SideBubbleHost.BorderBrush = item.Status switch
+            {
+                LiveActivityStatus.Waiting => new SolidColorBrush(Color.FromArgb(215, 245, 158, 11)),
+                LiveActivityStatus.Error => new SolidColorBrush(Color.FromArgb(215, 239, 68, 68)),
+                LiveActivityStatus.Success => new SolidColorBrush(Color.FromArgb(200, 34, 197, 94)),
+                _ => new SolidColorBrush(Color.FromArgb(38, 255, 255, 255))
+            };
+
+            // Outer progress ring (28x28 canvas)
+            double? ringProgress = item.Progress;
+            bool isStopwatch = false;
+            if (item.BuiltinKind == LiveActivityBuiltinKind.Timer)
+            {
+                var mode = TimerService.Shared.GetPrimaryClosedMode(nowUtc);
+                isStopwatch = mode == LingYuTimerMode.Stopwatch;
+                ringProgress = isStopwatch
+                    ? TimerService.Shared.GetStopwatchRingProgress(nowUtc)
+                    : TimerService.Shared.GetCountdownProgress(nowUtc);
+            }
+
+            if (ringProgress.HasValue)
+            {
+                double clamped = Math.Clamp(ringProgress.Value, 0.03, 0.9999);
+                SideBubbleRingTrack.Visibility = Visibility.Visible;
+                SideBubbleRingArc.Visibility = Visibility.Visible;
+                SideBubblePulseRing.Visibility = Visibility.Collapsed;
+                SideBubbleRingArc.Stroke = accentBrush;
+                SideBubbleRingArc.Data = isStopwatch
+                    ? CalculatorTabView.BuildArcGeometry(14, 14, 12, Math.Max(0, clamped - 0.30), clamped)
+                    : CalculatorTabView.BuildArcGeometry(14, 14, 12, 0, clamped);
+            }
+            else if (item.IsIndeterminate || item.Status == LiveActivityStatus.Waiting || item.BuiltinKind == LiveActivityBuiltinKind.Recording)
+            {
+                SideBubbleRingTrack.Visibility = Visibility.Collapsed;
+                SideBubbleRingArc.Visibility = Visibility.Collapsed;
+                SideBubblePulseRing.Visibility = Visibility.Visible;
+                double wave = 0.5 + 0.5 * Math.Sin(nowUtc.ToUnixTimeMilliseconds() / 1000.0 * Math.PI * 2.0);
+                SideBubblePulseRing.Stroke = new SolidColorBrush(Color.FromArgb((byte)(55 + 115 * wave), accent.R, accent.G, accent.B));
+            }
+            else
+            {
+                SideBubbleRingTrack.Visibility = Visibility.Collapsed;
+                SideBubbleRingArc.Visibility = Visibility.Collapsed;
+                SideBubblePulseRing.Visibility = Visibility.Collapsed;
+            }
+
+            // Center mini album art OR semantic vector icon
+            var track = MusicService.Shared.CurrentTrack;
+            if (item.BuiltinKind == LiveActivityBuiltinKind.Music && (track.AlbumArt ?? track.AppIcon) != null)
+            {
+                SideBubbleArtImage.Source = track.AlbumArt ?? track.AppIcon;
+                SideBubbleArtHost.Visibility = Visibility.Visible;
+                SideBubbleIcon.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                SideBubbleArtHost.Visibility = Visibility.Collapsed;
+                SideBubbleIcon.Visibility = Visibility.Visible;
+                string iconKey = ResolveIconResourceKey(item.Icon);
+                if (TryFindResource(iconKey) is Geometry geo)
+                {
+                    SideBubbleIcon.Data = geo;
+                }
+                SideBubbleIcon.Stroke = accentBrush;
+            }
+
+            // Overflow numeric badge when >=2 secondary activities are queued
+            int queued = _currentLiveSlots.QueuedSecondary.Count;
+            if (queued > 1)
+            {
+                SideBubbleBadge.Visibility = Visibility.Visible;
+                SideBubbleBadgeText.Text = Math.Min(queued, 9).ToString();
+            }
+            else
+            {
+                SideBubbleBadge.Visibility = Visibility.Collapsed;
+            }
+
+            string tip = string.IsNullOrWhiteSpace(item.CompactText) || item.Title.Contains(item.CompactText)
+                ? item.Title
+                : $"{item.Title} · {item.CompactText}";
+            SideBubbleHost.ToolTip = queued > 1
+                ? $"{tip}\n单击切换为主胶囊 · 右键/滚轮切换活动（共 {queued} 项）"
+                : $"{tip}\n单击切换为主胶囊";
+        }
+
+        private void UpdateSideBubblePosition(bool show, double mainPillWidth, double pillH)
+        {
+            if (!show)
+            {
+                if (_isSideBubbleVisible || SideBubbleHost.Visibility == Visibility.Visible)
+                {
+                    HideSideBubbleImmediate();
+                }
+                return;
+            }
+
+            double d = Math.Clamp(pillH - 2, 26, 32);
+            double targetX = mainPillWidth / 2.0 + 8.0 + d / 2.0;
+            double targetY = Math.Max(0, (pillH - d) / 2.0);
+            SideBubbleTranslate.Y = targetY;
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(210);
+
+            if (!_isSideBubbleVisible || SideBubbleHost.Visibility != Visibility.Visible)
+            {
+                _isSideBubbleVisible = true;
+                _lastSideBubbleX = targetX;
+                SideBubbleHost.Visibility = Visibility.Visible;
+                SideBubbleTranslate.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(targetX - 14.0, targetX, dur) { EasingFunction = ease });
+                SideBubbleScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                    new DoubleAnimation(0.65, 1.0, dur) { EasingFunction = ease });
+                SideBubbleScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                    new DoubleAnimation(0.65, 1.0, dur) { EasingFunction = ease });
+                SideBubbleHost.BeginAnimation(OpacityProperty,
+                    new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+            }
+            else if (double.IsNaN(_lastSideBubbleX) || Math.Abs(_lastSideBubbleX - targetX) > 0.5)
+            {
+                _lastSideBubbleX = targetX;
+                SideBubbleTranslate.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(targetX, dur) { EasingFunction = ease });
+            }
+        }
+
+        private void RenderExternalPrimaryBanner(LiveActivityItem item, Color fallbackAccent)
+        {
+            var accent = ParseLiveActivityColor(item, fallbackAccent);
+            ClosedArtHost.Visibility = Visibility.Collapsed;
+            ClosedStatusDot.Visibility = Visibility.Visible;
+            ClosedStatusDot.Fill = new SolidColorBrush(accent);
+            ClosedBannerText.Text = string.IsNullOrWhiteSpace(item.CompactText) || item.Title.Contains(item.CompactText)
+                ? item.Title
+                : $"{item.Title} · {item.CompactText}";
+            if (item.Status == LiveActivityStatus.Error)
+            {
+                ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+            }
+            ClosedRightBadge.Visibility = Visibility.Collapsed;
+
+            ClosedExternalActionsPanel.Children.Clear();
+            if (item.Actions.Count > 0)
+            {
+                foreach (var act in item.Actions)
+                {
+                    Color btnColor = accent;
+                    if (!string.IsNullOrWhiteSpace(act.AccentHex))
+                    {
+                        try
+                        {
+                            if (ColorConverter.ConvertFromString(act.AccentHex) is Color c) btnColor = c;
+                        }
+                        catch { }
+                    }
+                    var btn = new Button
+                    {
+                        Style = (Style)FindResource("NotchPillButton"),
+                        Height = 20,
+                        Padding = new Thickness(7, 0, 7, 0),
+                        Margin = new Thickness(5, 0, 0, 0),
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Brushes.White,
+                        Background = new SolidColorBrush(Color.FromArgb(204, btnColor.R, btnColor.G, btnColor.B)),
+                        Content = act.Label
+                    };
+                    var captured = act;
+                    var capturedId = item.Id;
+                    btn.Click += (_, ev) =>
+                    {
+                        ev.Handled = true;
+                        LiveActivityHub.Shared.PerformAction(captured, capturedId);
+                    };
+                    ClosedExternalActionsPanel.Children.Add(btn);
+                }
+                ClosedExternalActionsPanel.Visibility = Visibility.Visible;
+            }
+        }
+
+        private void OpenActivityDetail(LiveActivityItem item)
+        {
+            if (item.Source != LiveActivitySource.Builtin)
+            {
+                if (AiQuotaService.Shared.IsEnabled)
+                {
+                    AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.AiQuota;
+                    SelectTab(NotchTab.MediaDeck);
+                }
+                SetExpanded(true);
+                return;
+            }
+
+            switch (item.BuiltinKind)
+            {
+                case LiveActivityBuiltinKind.Recording:
+                    SelectTab(NotchTab.Capture);
+                    break;
+                case LiveActivityBuiltinKind.Kvm:
+                    AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.Controls;
+                    SelectTab(NotchTab.MediaDeck);
+                    break;
+                case LiveActivityBuiltinKind.Archive:
+                    ArchiveService.Shared.DismissClosedDoneBanner();
+                    ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Archive;
+                    SelectTab(NotchTab.Convert);
+                    break;
+                case LiveActivityBuiltinKind.Converter:
+                    ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Convert;
+                    SelectTab(NotchTab.Convert);
+                    break;
+                case LiveActivityBuiltinKind.TimerCompleted:
+                case LiveActivityBuiltinKind.Timer:
+                    SelectTab(NotchTab.Calculator);
+                    CalculatorView.SwitchToTimerSubMode();
+                    break;
+                case LiveActivityBuiltinKind.AiLowQuota:
+                    _activeAiLowAlert = null;
+                    _aiAlertTimer.Stop();
+                    AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.AiQuota;
+                    SelectTab(NotchTab.MediaDeck);
+                    break;
+                case LiveActivityBuiltinKind.Music:
+                    SelectTab(NotchTab.Home);
+                    break;
+            }
+            SetExpanded(true);
+        }
+
+        private void OnSideBubbleMouseEnter(object sender, MouseEventArgs e)
+        {
+            // Strictly isolated from IslandShell hover: hovering side bubble NEVER triggers HoverToOpen!
+            var dur = TimeSpan.FromMilliseconds(140);
+            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.07, dur));
+            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.07, dur));
+        }
+
+        private void OnSideBubbleMouseLeave(object sender, MouseEventArgs e)
+        {
+            var dur = TimeSpan.FromMilliseconds(140);
+            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, dur));
+            SideBubbleScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, dur));
+        }
+
+        private void OnSideBubbleLeftClick(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            var secondary = _currentLiveSlots.Secondary;
+            if (secondary == null) return;
+
+            bool openDirectly = secondary.Status is LiveActivityStatus.Waiting or LiveActivityStatus.Error or LiveActivityStatus.Success
+                || secondary.BuiltinKind is LiveActivityBuiltinKind.AiLowQuota or LiveActivityBuiltinKind.TimerCompleted;
+            if (openDirectly)
+            {
+                OpenActivityDetail(secondary);
+            }
+            else
+            {
+                LiveActivityHub.Shared.SwapPrimaryWithSecondary(_currentLiveSlots);
+            }
+        }
+
+        private void OnSideBubbleRightClick(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            var secondary = _currentLiveSlots.Secondary;
+            if (secondary == null) return;
+
+            var menu = new ContextMenu();
+            var swapItem = new MenuItem { Header = "切换至主胶囊" };
+            swapItem.Click += (_, _) => LiveActivityHub.Shared.SwapPrimaryWithSecondary(_currentLiveSlots);
+            menu.Items.Add(swapItem);
+
+            int queued = _currentLiveSlots.QueuedSecondary.Count;
+            if (queued > 1)
+            {
+                var nextItem = new MenuItem { Header = $"切换下一个活动 ({queued})" };
+                nextItem.Click += (_, _) => LiveActivityHub.Shared.CycleSecondary(1, queued);
+                menu.Items.Add(nextItem);
+            }
+
+            if (secondary.Dismissible)
+            {
+                menu.Items.Add(new Separator());
+                var dismissItem = new MenuItem { Header = "关闭此活动" };
+                dismissItem.Click += (_, _) => LiveActivityHub.Shared.DismissActivity(secondary);
+                menu.Items.Add(dismissItem);
+            }
+
+            menu.PlacementTarget = SideBubbleHost;
+            menu.IsOpen = true;
+        }
+
+        private void OnSideBubbleMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            int queued = _currentLiveSlots.QueuedSecondary.Count;
+            if (queued <= 1) return;
+            e.Handled = true;
+            LiveActivityHub.Shared.CycleSecondary(e.Delta > 0 ? -1 : 1, queued);
         }
 
         private void RenderClosedTimerMiniRing(bool leftHost, LingYuTimerMode mode, DateTimeOffset now)
@@ -1046,108 +1639,17 @@ namespace BoringNotchWin.Views
         private void UpdateClosedBanner()
         {
             double pillH = GetCollapsedPillHeight();
-            double radius = Math.Min(18, pillH / 2.0);
             var accent = ResolveAccentColor();
+            var nowUtc = DateTimeOffset.UtcNow;
             HideClosedTimerElements();
             ClosedBannerText.Foreground = Brushes.White;
 
-            var rec = ScreenRecorderService.Shared;
-            if (rec.IsRecording || rec.IsFinalizing)
-            {
-                ClosedArtHost.Visibility = Visibility.Collapsed;
-                ClosedStatusDot.Visibility = Visibility.Visible;
-                ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
-                ClosedBannerText.Text = rec.IsFinalizing ? "正在保存录屏…" : $"录屏中 · {rec.FormattedElapsed}";
-                ClosedRightBadge.Visibility = Visibility.Collapsed;
-                ClosedStopRecBtn.Visibility = rec.IsRecording ? Visibility.Visible : Visibility.Collapsed;
-                ClosedKvmBtn.Visibility = Visibility.Collapsed;
-                if (!_isExpanded) ApplyCollapsedAppearance();
-                return;
-            }
-            ClosedStopRecBtn.Visibility = Visibility.Collapsed;
+            // Resolve unified LiveActivityHub slots (preserving Music + Timer embedded coexistence)
+            _currentLiveSlots = LiveActivityHub.Shared.ResolveSlots(
+                CollectBuiltinLiveActivities(nowUtc),
+                preserveMusicTimerCoexistence: true);
 
-            var kvm = KvmService.Shared;
-            if (kvm.IsActiveSession)
-            {
-                bool controlling = kvm.IsControllingRemote;
-                ClosedArtHost.Visibility = Visibility.Collapsed;
-                ClosedStatusDot.Visibility = Visibility.Visible;
-                ClosedStatusDot.Fill = new SolidColorBrush(controlling ? Color.FromRgb(34, 197, 94) : Color.FromRgb(56, 189, 248));
-                ClosedBannerText.Text = kvm.State switch
-                {
-                    KvmSessionState.ControllingRemote => $"正控 {kvm.ActivePeerName}",
-                    KvmSessionState.WaitingBoot => $"等待 {kvm.ActivePeerName} 上线…",
-                    KvmSessionState.ControlledByRemote => $"{kvm.ActivePeerName} 控中",
-                    _ => ""
-                };
-                ClosedRightBadge.Visibility = Visibility.Collapsed;
-                ClosedKvmBtn.Visibility = Visibility.Visible;
-                ClosedKvmBtnText.Text = controlling ? "归还" : "释放";
-                ClosedKvmBtn.Background = new SolidColorBrush(controlling ? Color.FromArgb(196, 34, 197, 94) : Color.FromArgb(180, 56, 189, 248));
-                if (!_isExpanded && !SettingsService.Shared.Current.PeekModeEnabled)
-                {
-                    AnimateIslandSize(Math.Max(CollapsedPillWidth, 276), pillH, radius);
-                }
-                return;
-            }
-            ClosedKvmBtn.Visibility = Visibility.Collapsed;
-
-            var arch = ArchiveService.Shared;
-            if (arch.ShouldShowClosedBanner)
-            {
-                ClosedArtHost.Visibility = Visibility.Collapsed;
-                ClosedStatusDot.Visibility = Visibility.Visible;
-                ClosedStatusDot.Fill = new SolidColorBrush(arch.IsBusy ? accent : Color.FromRgb(34, 197, 94));
-                ClosedBannerText.Text = arch.IsBusy
-                    ? $"{(string.IsNullOrEmpty(arch.ActiveActionTitle) ? "归档中" : arch.ActiveActionTitle)} · {(int)Math.Round(arch.Progress * 100)}%"
-                    : (arch.ClosedDoneBanner ?? "");
-                ClosedRightBadge.Visibility = Visibility.Collapsed;
-                if (!_isExpanded) ApplyCollapsedAppearance();
-                return;
-            }
-
-            var conv = ConverterService.Shared;
-            if (conv.Phase == ConverterPhase.Converting)
-            {
-                ClosedArtHost.Visibility = Visibility.Collapsed;
-                ClosedStatusDot.Visibility = Visibility.Visible;
-                ClosedStatusDot.Fill = new SolidColorBrush(accent);
-                ClosedBannerText.Text = $"转 {conv.ActiveTargetTitle} · {(int)Math.Round(conv.Progress * 100)}%";
-                ClosedRightBadge.Visibility = Visibility.Collapsed;
-                if (!_isExpanded) ApplyCollapsedAppearance();
-                return;
-            }
-
-            var timer = TimerService.Shared;
-            var nowUtc = DateTimeOffset.UtcNow;
-            if (timer.IsCountdownCompleted)
-            {
-                ClosedArtHost.Visibility = Visibility.Collapsed;
-                ClosedStatusDot.Visibility = Visibility.Collapsed;
-                ClosedTimerLeftHost.Visibility = Visibility.Visible;
-                RenderClosedTimerMiniRing(leftHost: true, LingYuTimerMode.Countdown, nowUtc);
-                ClosedBannerText.Text = "倒计时结束 · 时间到";
-                ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
-                ClosedRightBadge.Visibility = Visibility.Collapsed;
-                ClosedTimerExtendBtn.Visibility = Visibility.Visible;
-                ClosedTimerDismissBtn.Visibility = Visibility.Visible;
-                if (!_isExpanded) ApplyCollapsedAppearance();
-                return;
-            }
-
-            if (_activeAiLowAlert != null)
-            {
-                ClosedArtHost.Visibility = Visibility.Collapsed;
-                ClosedStatusDot.Visibility = Visibility.Visible;
-                ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
-                string hint = string.IsNullOrWhiteSpace(_activeAiLowAlert.ResetHint) ? "" : $" · {_activeAiLowAlert.ResetHint}";
-                ClosedBannerText.Text = $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%{hint}";
-                ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
-                ClosedRightBadge.Visibility = Visibility.Collapsed;
-                if (!_isExpanded) ApplyCollapsedAppearance();
-                return;
-            }
-
+            // Ephemeral high-priority toasts & IME flash stay immediately visible without altering activity queue
             if (!string.IsNullOrEmpty(_activeToastMessage))
             {
                 ClosedArtHost.Visibility = Visibility.Collapsed;
@@ -1155,6 +1657,7 @@ namespace BoringNotchWin.Views
                 ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94));
                 ClosedBannerText.Text = _activeToastMessage;
                 ClosedRightBadge.Visibility = Visibility.Collapsed;
+                HideSideBubbleImmediate();
                 return;
             }
 
@@ -1166,93 +1669,185 @@ namespace BoringNotchWin.Views
                 ClosedStatusDot.Fill = new SolidColorBrush(isZh ? Color.FromRgb(245, 158, 11) : Color.FromRgb(56, 189, 248));
                 ClosedBannerText.Text = isZh ? "中 · 中文输入" : "EN · English";
                 ClosedRightBadge.Visibility = Visibility.Collapsed;
+                HideSideBubbleImmediate();
                 if (!_isExpanded && !SettingsService.Shared.Current.PeekModeEnabled)
                 {
-                    AnimateIslandSize(CollapsedPillWidth, pillH, radius);
+                    AnimateIslandSize(CollapsedPillWidth, pillH, Math.Min(18, pillH / 2.0));
                 }
                 return;
             }
 
-            var track = MusicService.Shared.CurrentTrack;
-            var s = SettingsService.Shared.Current;
-            if (track.HasTrack && track.IsPlaying)
+            var primary = _currentLiveSlots.Primary;
+            if (primary != null)
             {
-                var art = track.AlbumArt ?? track.AppIcon;
-                if (art != null)
+                if (primary.Source != LiveActivitySource.Builtin)
                 {
-                    ClosedAlbumArt.Source = art;
-                    ClosedArtHost.Visibility = Visibility.Visible;
-                    ClosedStatusDot.Visibility = Visibility.Collapsed;
+                    RenderExternalPrimaryBanner(primary, accent);
                 }
                 else
                 {
-                    ClosedArtHost.Visibility = Visibility.Collapsed;
-                    ClosedStatusDot.Visibility = Visibility.Visible;
-                    ClosedStatusDot.Fill = new SolidColorBrush(accent);
+                    switch (primary.BuiltinKind)
+                    {
+                        case LiveActivityBuiltinKind.Recording:
+                            {
+                                var rec = ScreenRecorderService.Shared;
+                                ClosedArtHost.Visibility = Visibility.Collapsed;
+                                ClosedStatusDot.Visibility = Visibility.Visible;
+                                ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                                ClosedBannerText.Text = rec.IsFinalizing ? "正在保存录屏…" : $"录屏中 · {rec.FormattedElapsed}";
+                                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                ClosedStopRecBtn.Visibility = rec.IsRecording ? Visibility.Visible : Visibility.Collapsed;
+                                break;
+                            }
+                        case LiveActivityBuiltinKind.Kvm:
+                            {
+                                var kvm = KvmService.Shared;
+                                bool controlling = kvm.IsControllingRemote;
+                                ClosedArtHost.Visibility = Visibility.Collapsed;
+                                ClosedStatusDot.Visibility = Visibility.Visible;
+                                ClosedStatusDot.Fill = new SolidColorBrush(controlling ? Color.FromRgb(34, 197, 94) : Color.FromRgb(56, 189, 248));
+                                ClosedBannerText.Text = kvm.State switch
+                                {
+                                    KvmSessionState.ControllingRemote => $"正控 {kvm.ActivePeerName}",
+                                    KvmSessionState.WaitingBoot => $"等待 {kvm.ActivePeerName} 上线…",
+                                    KvmSessionState.ControlledByRemote => $"{kvm.ActivePeerName} 控中",
+                                    _ => ""
+                                };
+                                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                ClosedKvmBtn.Visibility = Visibility.Visible;
+                                ClosedKvmBtnText.Text = controlling ? "归还" : "释放";
+                                ClosedKvmBtn.Background = new SolidColorBrush(controlling ? Color.FromArgb(196, 34, 197, 94) : Color.FromArgb(180, 56, 189, 248));
+                                break;
+                            }
+                        case LiveActivityBuiltinKind.Archive:
+                            {
+                                var arch = ArchiveService.Shared;
+                                ClosedArtHost.Visibility = Visibility.Collapsed;
+                                ClosedStatusDot.Visibility = Visibility.Visible;
+                                ClosedStatusDot.Fill = new SolidColorBrush(arch.IsBusy ? accent : Color.FromRgb(34, 197, 94));
+                                ClosedBannerText.Text = arch.IsBusy
+                                    ? $"{(string.IsNullOrEmpty(arch.ActiveActionTitle) ? "归档中" : arch.ActiveActionTitle)} · {(int)Math.Round(arch.Progress * 100)}%"
+                                    : (arch.ClosedDoneBanner ?? "");
+                                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                break;
+                            }
+                        case LiveActivityBuiltinKind.Converter:
+                            {
+                                var conv = ConverterService.Shared;
+                                ClosedArtHost.Visibility = Visibility.Collapsed;
+                                ClosedStatusDot.Visibility = Visibility.Visible;
+                                ClosedStatusDot.Fill = new SolidColorBrush(accent);
+                                ClosedBannerText.Text = $"转 {conv.ActiveTargetTitle} · {(int)Math.Round(conv.Progress * 100)}%";
+                                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                break;
+                            }
+                        case LiveActivityBuiltinKind.TimerCompleted:
+                            {
+                                ClosedArtHost.Visibility = Visibility.Collapsed;
+                                ClosedStatusDot.Visibility = Visibility.Collapsed;
+                                ClosedTimerLeftHost.Visibility = Visibility.Visible;
+                                RenderClosedTimerMiniRing(leftHost: true, LingYuTimerMode.Countdown, nowUtc);
+                                ClosedBannerText.Text = "倒计时结束 · 时间到";
+                                ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                ClosedTimerExtendBtn.Visibility = Visibility.Visible;
+                                ClosedTimerDismissBtn.Visibility = Visibility.Visible;
+                                break;
+                            }
+                        case LiveActivityBuiltinKind.AiLowQuota:
+                            {
+                                if (_activeAiLowAlert != null)
+                                {
+                                    ClosedArtHost.Visibility = Visibility.Collapsed;
+                                    ClosedStatusDot.Visibility = Visibility.Visible;
+                                    ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                                    string hint = string.IsNullOrWhiteSpace(_activeAiLowAlert.ResetHint) ? "" : $" · {_activeAiLowAlert.ResetHint}";
+                                    ClosedBannerText.Text = $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%{hint}";
+                                    ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                                    ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                }
+                                break;
+                            }
+                        case LiveActivityBuiltinKind.Music:
+                            {
+                                var track = MusicService.Shared.CurrentTrack;
+                                var s = SettingsService.Shared.Current;
+                                var timer = TimerService.Shared;
+                                var art = track.AlbumArt ?? track.AppIcon;
+                                if (art != null)
+                                {
+                                    ClosedAlbumArt.Source = art;
+                                    ClosedArtHost.Visibility = Visibility.Visible;
+                                    ClosedStatusDot.Visibility = Visibility.Collapsed;
+                                }
+                                else
+                                {
+                                    ClosedArtHost.Visibility = Visibility.Collapsed;
+                                    ClosedStatusDot.Visibility = Visibility.Visible;
+                                    ClosedStatusDot.Fill = new SolidColorBrush(accent);
+                                }
+
+                                string bannerText;
+                                if (s.EnableLyrics && s.ShowClosedLyrics)
+                                {
+                                    string line = LyricsService.Shared.GetActiveLine(track.PositionSeconds);
+                                    bannerText = string.IsNullOrWhiteSpace(line) ? track.Title : line;
+                                }
+                                else
+                                {
+                                    bannerText = string.IsNullOrWhiteSpace(track.Artist) ? track.Title : $"{track.Title} · {track.Artist}";
+                                }
+
+                                ClosedBannerText.Text = bannerText;
+
+                                // Preserve Music + Timer embedded coexistence chip on the right side
+                                if (timer.HasActiveTimer && !timer.IsCountdownCompleted)
+                                {
+                                    var mode = timer.GetPrimaryClosedMode(nowUtc);
+                                    ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                    ClosedTimerCoexistChip.Visibility = Visibility.Visible;
+                                    RenderClosedTimerMiniRing(leftHost: false, mode, nowUtc);
+                                }
+                                else
+                                {
+                                    ClosedRightBadge.Visibility = Visibility.Visible;
+                                }
+                                break;
+                            }
+                        case LiveActivityBuiltinKind.Timer:
+                            {
+                                var timer = TimerService.Shared;
+                                var mode = timer.GetPrimaryClosedMode(nowUtc);
+                                bool isSw = mode == LingYuTimerMode.Stopwatch;
+                                bool isCrit = !isSw && timer.IsCountdownCritical(nowUtc);
+                                ClosedArtHost.Visibility = Visibility.Collapsed;
+                                ClosedStatusDot.Visibility = Visibility.Collapsed;
+                                ClosedTimerLeftHost.Visibility = Visibility.Visible;
+                                RenderClosedTimerMiniRing(leftHost: true, mode, nowUtc);
+                                string label = isSw ? "秒表" : (timer.IsCountdownPaused ? "已暂停" : "倒计时");
+                                ClosedBannerText.Text = $"{label}  {timer.GetClosedDisplayText(nowUtc)}";
+                                if (isCrit)
+                                {
+                                    ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                                }
+                                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                break;
+                            }
+                    }
                 }
 
-                string bannerText;
-                if (s.EnableLyrics && s.ShowClosedLyrics)
-                {
-                    string line = LyricsService.Shared.GetActiveLine(track.PositionSeconds);
-                    bannerText = string.IsNullOrWhiteSpace(line) ? track.Title : line;
-                }
-                else
-                {
-                    bannerText = string.IsNullOrWhiteSpace(track.Artist) ? track.Title : $"{track.Title} · {track.Artist}";
-                }
-
-                ClosedBannerText.Text = bannerText;
-
-                // Music + Timer Dual Coexistence on right side
-                if (timer.HasActiveTimer)
-                {
-                    var mode = timer.GetPrimaryClosedMode(nowUtc);
-                    ClosedRightBadge.Visibility = Visibility.Collapsed;
-                    ClosedTimerCoexistChip.Visibility = Visibility.Visible;
-                    RenderClosedTimerMiniRing(leftHost: false, mode, nowUtc);
-                }
-                else
-                {
-                    ClosedRightBadge.Visibility = Visibility.Visible;
-                }
-
-                if (!_isExpanded && (!s.PeekModeEnabled || timer.IsCountdownCritical(nowUtc)))
-                {
-                    ApplyCollapsedAppearance();
-                }
+                UpdateSideBubbleVisuals(nowUtc, accent);
+                if (!_isExpanded) ApplyCollapsedAppearance();
                 UpdateClosedTimerLoop();
                 return;
             }
 
-            // Standalone Timer in Closed Pill (when no music is playing)
-            if (timer.HasActiveTimer)
-            {
-                var mode = timer.GetPrimaryClosedMode(nowUtc);
-                bool isSw = mode == LingYuTimerMode.Stopwatch;
-                bool isCrit = !isSw && timer.IsCountdownCritical(nowUtc);
-                ClosedArtHost.Visibility = Visibility.Collapsed;
-                ClosedStatusDot.Visibility = Visibility.Collapsed;
-                ClosedTimerLeftHost.Visibility = Visibility.Visible;
-                RenderClosedTimerMiniRing(leftHost: true, mode, nowUtc);
-                string label = isSw ? "秒表" : (timer.IsCountdownPaused ? "已暂停" : "倒计时");
-                ClosedBannerText.Text = $"{label}  {timer.GetClosedDisplayText(nowUtc)}";
-                if (isCrit)
-                {
-                    ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
-                }
-                ClosedRightBadge.Visibility = Visibility.Collapsed;
-                if (!_isExpanded && (!s.PeekModeEnabled || isCrit))
-                {
-                    ApplyCollapsedAppearance();
-                }
-                UpdateClosedTimerLoop();
-                return;
-            }
+            HideSideBubbleImmediate();
 
             var idleAiItems = AiQuotaService.Shared.GetIdleMiniRingSnapshots();
             if (idleAiItems.Count > 0)
             {
+                var s = SettingsService.Shared.Current;
                 double thresh = Math.Clamp(s.AiQuotaAlertThreshold, 5, 50);
                 ClosedArtHost.Visibility = Visibility.Collapsed;
                 ClosedStatusDot.Visibility = Visibility.Collapsed;
@@ -1294,7 +1889,7 @@ namespace BoringNotchWin.Views
 
                 if (!_isExpanded && !s.PeekModeEnabled)
                 {
-                    AnimateIslandSize(Math.Max(CollapsedPillWidth, idleAiItems.Count * 54 + 28), pillH, radius);
+                    AnimateIslandSize(Math.Max(CollapsedPillWidth, idleAiItems.Count * 54 + 28), pillH, Math.Min(18, pillH / 2.0));
                 }
                 UpdateClosedTimerLoop();
                 return;
@@ -1306,9 +1901,9 @@ namespace BoringNotchWin.Views
             ClosedBannerText.Text = "";
             ClosedRightBadge.Visibility = Visibility.Collapsed;
 
-            if (!_isExpanded && !s.PeekModeEnabled)
+            if (!_isExpanded && !SettingsService.Shared.Current.PeekModeEnabled)
             {
-                AnimateIslandSize(CollapsedPillWidth, pillH, radius);
+                AnimateIslandSize(CollapsedPillWidth, pillH, Math.Min(18, pillH / 2.0));
             }
             UpdateClosedTimerLoop();
         }
@@ -1402,28 +1997,13 @@ namespace BoringNotchWin.Views
         {
             if (!_isExpanded)
             {
-                if (ArchiveService.Shared.ShouldShowClosedBanner)
+                if (_currentLiveSlots.Primary != null)
                 {
-                    ArchiveService.Shared.DismissClosedDoneBanner();
-                    ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Archive;
-                    SelectTab(NotchTab.Convert);
+                    OpenActivityDetail(_currentLiveSlots.Primary);
+                    return;
                 }
-                else if (ConverterService.Shared.Phase == ConverterPhase.Converting)
+                if (AiQuotaService.Shared.GetIdleMiniRingSnapshots().Count > 0)
                 {
-                    ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Convert;
-                    SelectTab(NotchTab.Convert);
-                }
-                else if (TimerService.Shared.IsCountdownCompleted ||
-                         (TimerService.Shared.HasActiveTimer && !(MusicService.Shared.CurrentTrack.HasTrack && MusicService.Shared.CurrentTrack.IsPlaying)))
-                {
-                    SelectTab(NotchTab.Calculator);
-                    CalculatorView.SwitchToTimerSubMode();
-                }
-                else if (_activeAiLowAlert != null ||
-                         (AiQuotaService.Shared.GetIdleMiniRingSnapshots().Count > 0 && !(MusicService.Shared.CurrentTrack.HasTrack && MusicService.Shared.CurrentTrack.IsPlaying)))
-                {
-                    _activeAiLowAlert = null;
-                    _aiAlertTimer.Stop();
                     AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.AiQuota;
                     SelectTab(NotchTab.MediaDeck);
                 }

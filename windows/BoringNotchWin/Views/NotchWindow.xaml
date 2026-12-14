@@ -119,6 +119,8 @@
                                     Margin="4,0,0,0" Background="#D422C55E" Foreground="White" FontWeight="SemiBold"
                                     Visibility="Collapsed" Click="OnClosedTimerDismissClick" Content="关闭" ToolTip="关闭倒计时提醒"/>
 
+                            <StackPanel x:Name="ClosedExternalActionsPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed"/>
+
                             <Path x:Name="ClosedRightBadge"
                                   Data="{StaticResource IconMusicNote}"
                                   Stroke="#AAFFFFFF" StrokeThickness="1.8" Stretch="Uniform"
@@ -284,6 +286,62 @@
                         <views:MediaDeckView x:Name="MediaDeckView" Visibility="Collapsed"/>
                     </Grid>
                 </Grid>
+            </Grid>
+        </Border>
+
+        <!-- Independent iOS-style Right Side Detached Circular Bubble (sibling in null-bg root Grid -> 8px gap stays 100% click-through & hover-isolated) -->
+        <Border x:Name="SideBubbleHost"
+                Width="30"
+                Height="30"
+                CornerRadius="15"
+                VerticalAlignment="Top"
+                HorizontalAlignment="Center"
+                Background="{StaticResource NotchBackgroundBrush}"
+                BorderBrush="#24FFFFFF"
+                BorderThickness="1"
+                Cursor="Hand"
+                SnapsToDevicePixels="True"
+                Visibility="Collapsed"
+                RenderTransformOrigin="0.5,0.5"
+                MouseEnter="OnSideBubbleMouseEnter"
+                MouseLeave="OnSideBubbleMouseLeave"
+                MouseLeftButtonUp="OnSideBubbleLeftClick"
+                MouseRightButtonUp="OnSideBubbleRightClick"
+                MouseWheel="OnSideBubbleMouseWheel">
+            <Border.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform x:Name="SideBubbleScale" ScaleX="1" ScaleY="1"/>
+                    <TranslateTransform x:Name="SideBubbleTranslate" X="0" Y="1"/>
+                </TransformGroup>
+            </Border.RenderTransform>
+            <Grid>
+                <Viewbox Margin="2" Stretch="Uniform">
+                    <Canvas x:Name="SideBubbleRingCanvas" Width="28" Height="28">
+                        <Ellipse x:Name="SideBubbleRingTrack" Width="24" Height="24" Canvas.Left="2" Canvas.Top="2"
+                                 Stroke="#24FFFFFF" StrokeThickness="2.0" Visibility="Collapsed"/>
+                        <Path x:Name="SideBubbleRingArc" Stroke="#FF38BDF8" StrokeThickness="2.1"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"/>
+                        <Ellipse x:Name="SideBubblePulseRing" Width="24" Height="24" Canvas.Left="2" Canvas.Top="2"
+                                 Stroke="#6638BDF8" StrokeThickness="1.8" Visibility="Collapsed"/>
+                    </Canvas>
+                </Viewbox>
+
+                <Border x:Name="SideBubbleArtHost" Width="17" Height="17" CornerRadius="8.5"
+                        ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Image x:Name="SideBubbleArtImage" Stretch="UniformToFill"/>
+                </Border>
+
+                <Path x:Name="SideBubbleIcon" Data="{StaticResource IconBolt}"
+                      Stroke="#FF38BDF8" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Stretch="Uniform" Width="11.5" Height="11.5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+                <Border x:Name="SideBubbleBadge" Width="12" Height="12" CornerRadius="6"
+                        Background="#FF27272A" BorderBrush="#48FFFFFF" BorderThickness="0.8"
+                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-2,-2"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="SideBubbleBadgeText" Text="2" Foreground="White"
+                               FontSize="7.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
             </Grid>
         </Border>
     </Grid>
