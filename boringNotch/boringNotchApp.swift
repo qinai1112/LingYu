@@ -64,6 +64,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowScreenDidChangeObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
     private var workspaceObservers: [NSObjectProtocol] = []
     private var dragDetectors: [String: DragDetector] = [:] // UUID -> DragDetector
+    private var cursorFollowTimer: Timer?
+    private var pendingFollowScreenUUID: String?
+    private var pendingFollowSince: Date?
+    private var isMigratingScreen: Bool = false
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return false
@@ -129,8 +133,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         LocalLiveActivityServer.shared.stopSynchronously()
         GitHubCiMonitorManager.shared.stop()
         CodingAgentMonitorManager.shared.stop()
+        SystemAnomalyMonitorManager.shared.stop()
         KvmManager.shared.stopSynchronously()
         MediaDeckManager.shared.cleanupSynchronouslyOnTerminate()
+        stopCursorScreenFollowTimer()
         cleanupDragDetectors()
         cleanupWindows()
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
@@ -139,6 +145,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func onScreenLocked(_ notification: Notification) {
         isScreenLocked = true
+        stopCursorScreenFollowTimer()
         ClipboardManager.shared.setScreenLocked(true)
         InputSourceManager.shared.setScreenLocked(true)
         KvmManager.shared.releaseControlForSystemSleepOrLock()
@@ -157,6 +164,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ClipboardManager.shared.setScreenLocked(false)
         InputSourceManager.shared.setScreenLocked(false)
         KvmManager.shared.handleSystemWake()
+        updateCursorScreenFollowTimer()
         if !Defaults[.showOnLockScreen] {
             adjustWindowPosition(changeAlpha: true)
         } else {
@@ -421,6 +429,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.cleanupWindows(shouldInvert: true)
                 self.adjustWindowPosition(changeAlpha: true)
                 self.setupDragDetectors()
+                self.updateCursorScreenFollowTimer()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name.multiDisplayModeChanged, object: nil, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                self.adjustWindowPosition(changeAlpha: true)
+                self.setupDragDetectors()
+                self.updateCursorScreenFollowTimer()
             }
         }
 
@@ -605,6 +625,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        KeyboardShortcuts.onKeyDown(for: .quickNote) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                QuickNotesManager.shared.requestQuickEntry()
+                let mouseLocation = NSEvent.mouseLocation
+                var viewModel = self.vm
+                if Defaults[.showOnAllDisplays] {
+                    for screen in NSScreen.screens {
+                        if screen.frame.contains(mouseLocation),
+                           let uuid = screen.displayUUID,
+                           let screenVM = self.viewModels[uuid] {
+                            viewModel = screenVM
+                            break
+                        }
+                    }
+                }
+                if viewModel.notchState == .closed {
+                    viewModel.open()
+                }
+            }
+        }
+
+        if Defaults[.showOnAllDisplays] && Defaults[.multiDisplayMode] != .allDisplays {
+            Defaults[.multiDisplayMode] = .allDisplays
+        }
         if !Defaults[.showOnAllDisplays] {
             let viewModel = self.vm
             let window = createBoringNotchWindow(
@@ -616,6 +661,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         setupDragDetectors()
+        updateCursorScreenFollowTimer()
         TemporaryFileStorageService.shared.cleanupOrphanedTempFiles()
         ScreenshotManager.shared.start()
         ClipboardManager.shared.startMonitoring()
@@ -624,6 +670,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         LocalLiveActivityServer.shared.startIfEnabled()
         GitHubCiMonitorManager.shared.startIfEnabled()
         CodingAgentMonitorManager.shared.startIfEnabled()
+        QuickNotesManager.shared.start()
+        SystemAnomalyMonitorManager.shared.startIfEnabled()
         LingYuUpdateManager.shared.checkOnLaunchIfNeeded()
 
         let powerOffObs = NSWorkspace.shared.notificationCenter.addObserver(
@@ -713,8 +761,112 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.cleanupWindows()
                 self?.adjustWindowPosition()
                 self?.setupDragDetectors()
+                self?.updateCursorScreenFollowTimer()
             }
         }
+    }
+
+    // MARK: - Phase 3: Multi-Screen Cursor Auto-Follow (250ms Debounce, Window Reuse, Zero Single-Screen Overhead)
+
+    @MainActor
+    private func stopCursorScreenFollowTimer() {
+        cursorFollowTimer?.invalidate()
+        cursorFollowTimer = nil
+        pendingFollowScreenUUID = nil
+        pendingFollowSince = nil
+    }
+
+    @MainActor
+    private func updateCursorScreenFollowTimer() {
+        let shouldRun = Defaults[.multiDisplayMode] == .followCursor
+            && !Defaults[.showOnAllDisplays]
+            && !isScreenLocked
+            && NSScreen.screens.count > 1
+
+        if !shouldRun {
+            stopCursorScreenFollowTimer()
+            return
+        }
+
+        guard cursorFollowTimer == nil else { return }
+        cursorFollowTimer = Timer.scheduledTimer(withTimeInterval: 0.125, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.evaluateCursorScreenFollow()
+            }
+        }
+    }
+
+    @MainActor
+    private func evaluateCursorScreenFollow() {
+        guard Defaults[.multiDisplayMode] == .followCursor,
+              !Defaults[.showOnAllDisplays],
+              !isScreenLocked,
+              !isMigratingScreen,
+              NSScreen.screens.count > 1,
+              vm.notchState == .closed,
+              !vm.anyDropZoneTargeting,
+              !vm.generalDropTargeting,
+              !ScreenRecorderManager.shared.isActiveRecording,
+              !KvmManager.shared.isActiveSession,
+              (NSEvent.pressedMouseButtons & 1) == 0,
+              let win = window
+        else {
+            pendingFollowScreenUUID = nil
+            pendingFollowSince = nil
+            return
+        }
+
+        let mousePt = NSEvent.mouseLocation
+        guard let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(mousePt) }),
+              let targetUUID = targetScreen.displayUUID
+        else { return }
+
+        if targetUUID == coordinator.selectedScreenUUID {
+            pendingFollowScreenUUID = nil
+            pendingFollowSince = nil
+            return
+        }
+
+        let now = Date()
+        if pendingFollowScreenUUID != targetUUID {
+            pendingFollowScreenUUID = targetUUID
+            pendingFollowSince = now
+            return
+        }
+
+        guard let since = pendingFollowSince, now.timeIntervalSince(since) >= 0.25 else { return }
+        pendingFollowScreenUUID = nil
+        pendingFollowSince = nil
+        migrateSingleWindow(win, to: targetScreen, uuid: targetUUID)
+    }
+
+    @MainActor
+    private func migrateSingleWindow(_ win: NSWindow, to targetScreen: NSScreen, uuid: String) {
+        isMigratingScreen = true
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.09
+            win.animator().alphaValue = 0.0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.coordinator.selectedScreenUUID = uuid
+                self.vm.screenUUID = uuid
+                self.vm.notchSize = getClosedNotchSize(screenUUID: uuid)
+                self.positionWindow(win, on: targetScreen, changeAlpha: false)
+                if self.vm.notchState == .closed {
+                    self.vm.close()
+                }
+                self.setupDragDetectors()
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.16
+                    win.animator().alphaValue = 1.0
+                }, completionHandler: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.isMigratingScreen = false
+                    }
+                })
+            }
+        })
     }
 
     @objc func adjustWindowPosition(changeAlpha: Bool = false) {
@@ -757,20 +909,42 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         } else {
+            let mode = Defaults[.multiDisplayMode]
+            let primaryScreen = NSScreen.screens.first ?? NSScreen.main
             let selectedScreen: NSScreen
 
-            if let preferredScreen = NSScreen.screen(withUUID: coordinator.preferredScreenUUID ?? "") {
-                coordinator.selectedScreenUUID = coordinator.preferredScreenUUID ?? ""
-                selectedScreen = preferredScreen
-            } else if Defaults[.automaticallySwitchDisplay], let mainScreen = NSScreen.main,
-                      let mainUUID = mainScreen.displayUUID {
-                coordinator.selectedScreenUUID = mainUUID
-                selectedScreen = mainScreen
-            } else {
-                if let window = window {
-                    window.alphaValue = 0
+            switch mode {
+            case .preferred:
+                if let pref = NSScreen.screen(withUUID: coordinator.preferredScreenUUID ?? "") {
+                    selectedScreen = pref
+                } else if let primary = primaryScreen {
+                    selectedScreen = primary
+                } else {
+                    window?.alphaValue = 0
+                    return
                 }
-                return
+            case .followCursor:
+                let mousePt = NSEvent.mouseLocation
+                if let cursorScreen = NSScreen.screens.first(where: { $0.frame.contains(mousePt) }) {
+                    selectedScreen = cursorScreen
+                } else if let existing = NSScreen.screen(withUUID: coordinator.selectedScreenUUID) {
+                    selectedScreen = existing
+                } else if let primary = primaryScreen {
+                    selectedScreen = primary
+                } else {
+                    window?.alphaValue = 0
+                    return
+                }
+            case .primary, .allDisplays:
+                guard let primary = primaryScreen else {
+                    window?.alphaValue = 0
+                    return
+                }
+                selectedScreen = primary
+            }
+
+            if let uuid = selectedScreen.displayUUID {
+                coordinator.selectedScreenUUID = uuid
             }
 
             vm.screenUUID = selectedScreen.displayUUID
@@ -849,6 +1023,7 @@ extension Notification.Name {
     static let selectedScreenChanged = Notification.Name("SelectedScreenChanged")
     static let notchHeightChanged = Notification.Name("NotchHeightChanged")
     static let showOnAllDisplaysChanged = Notification.Name("showOnAllDisplaysChanged")
+    static let multiDisplayModeChanged = Notification.Name("multiDisplayModeChanged")
     static let automaticallySwitchDisplayChanged = Notification.Name("automaticallySwitchDisplayChanged")
     static let expandedDragDetectionChanged = Notification.Name("expandedDragDetectionChanged")
     static let openNotchForTranslation = Notification.Name("openNotchForTranslation")

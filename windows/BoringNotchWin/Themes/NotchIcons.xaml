@@ -39,6 +39,7 @@
     <Geometry x:Key="IconFile">M6,3 L14,3 L19,8 L19,20 C19,20.55 18.55,21 18,21 L6,21 C5.45,21 5,20.55 5,20 L5,4 C5,3.45 5.45,3 6,3 Z M14,3 L14,8 L19,8</Geometry>
     <Geometry x:Key="IconTrash">M5,6 L19,6 M9,6 L9,4 L15,4 L15,6 M7,6 L8,20 L16,20 L17,6</Geometry>
     <Geometry x:Key="IconBolt">M13,2 L4,14 L11,14 L10,22 L20,10 L13,10 Z</Geometry>
+    <Geometry x:Key="IconBell">M18,8 A6,6 0 0,0 6,8 C6,15 3,17 3,17 L21,17 C21,17 18,15 18,8 M13.73,21 A2,2 0 0,1 10.27,21</Geometry>
     <Geometry x:Key="IconSwap">M4,8 L20,8 M16,4 L20,8 L16,12 M20,16 L4,16 M8,12 L4,16 L8,20</Geometry>
     <Geometry x:Key="IconRefresh">M19,8 A7.5,7.5 0 1 0 19.5,14 M19,3 L19,8.5 L13.5,8.5</Geometry>
     <Geometry x:Key="IconSearch">M10.5,4 A6.5,6.5 0 1 0 10.5,17 A6.5,6.5 0 1 0 10.5,4 Z M15.5,15.5 L20.5,20.5</Geometry>

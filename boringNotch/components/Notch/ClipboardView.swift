@@ -19,6 +19,7 @@ private enum ClipboardFilter: String, CaseIterable {
 struct ClipboardView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var manager = ClipboardManager.shared
+    @ObservedObject var quickNotes = QuickNotesManager.shared
     @State private var filter: ClipboardFilter = .all
 
     private var filteredItems: [ClipboardItem] {
@@ -40,7 +41,10 @@ struct ClipboardView: View {
         VStack(spacing: 8) {
             topBar
 
-            if filteredItems.isEmpty {
+            if quickNotes.activeClipboardSubTab == .notes {
+                QuickNotesPanelView()
+                    .transition(.opacity)
+            } else if filteredItems.isEmpty {
                 emptyState
             } else {
                 ScrollView(.horizontal) {
@@ -67,90 +71,154 @@ struct ClipboardView: View {
 
     private var topBar: some View {
         HStack(spacing: 6) {
-            // Filter pills
+            // Phase 4: 2-segment sub-tab switcher (剪贴板 | 便签)
             HStack(spacing: 2) {
-                ForEach(ClipboardFilter.allCases, id: \.self) { option in
+                ForEach(ClipboardPanelSubTab.allCases, id: \.self) { tab in
+                    let isSelected = quickNotes.activeClipboardSubTab == tab
                     Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            filter = option
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            quickNotes.activeClipboardSubTab = tab
                         }
                     } label: {
-                        Text(option.rawValue)
-                            .font(.system(size: 11, weight: filter == option ? .semibold : .regular))
-                            .foregroundStyle(filter == option ? .white : .gray)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                Capsule()
-                                    .fill(filter == option ? Color.white.opacity(0.16) : Color.clear)
-                            )
+                        HStack(spacing: 3) {
+                            Image(systemName: tab == .history ? "doc.on.clipboard" : "square.and.pencil")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(tab.rawValue)
+                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
+                            if tab == .notes && quickNotes.activeCount > 0 {
+                                Text("\(quickNotes.activeCount)")
+                                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                                    .foregroundStyle(isSelected ? .black : .cyan)
+                                    .padding(.horizontal, 4)
+                                    .background(Capsule().fill(isSelected ? Color.cyan : Color.cyan.opacity(0.2)))
+                            }
+                        }
+                        .foregroundStyle(isSelected ? .white : .gray)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(isSelected ? Color.white.opacity(0.18) : Color.clear))
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(1)
-            .background(Capsule().fill(Color.white.opacity(0.06)))
+            .background(Capsule().fill(Color.white.opacity(0.08)))
 
-            if !filteredItems.isEmpty {
-                Text("\(filteredItems.count) 条")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.gray)
-            }
-
-            ImageToolStatusPill()
-
-            if !manager.isMonitoring {
-                Button {
-                    manager.setEnabled(true)
-                } label: {
-                    Text("已暂停 · 点击开启")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.orange.opacity(0.14)))
-                }
-                .buttonStyle(.plain)
-            }
-
-            Spacer()
-
-            Button {
-                ImageToolsManager.shared.showQRCodeForCurrentClipboard()
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "qrcode")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("转二维码")
-                        .font(.system(size: 10.5, weight: .medium))
-                }
-                .foregroundStyle(.white.opacity(0.88))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(Color.white.opacity(0.09)))
-            }
-            .buttonStyle(.plain)
-            .help("将当前剪贴板文字/链接生成二维码，方便手机扫码打开")
-
-            if hasUnpinnedItems {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        manager.clearUnpinned()
+            if quickNotes.activeClipboardSubTab == .history {
+                // Filter pills
+                HStack(spacing: 2) {
+                    ForEach(ClipboardFilter.allCases, id: \.self) { option in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                filter = option
+                            }
+                        } label: {
+                            Text(option.rawValue)
+                                .font(.system(size: 10.5, weight: filter == option ? .semibold : .regular))
+                                .foregroundStyle(filter == option ? .white : .gray)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule()
+                                        .fill(filter == option ? Color.white.opacity(0.16) : Color.clear)
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
+                }
+                .padding(1)
+                .background(Capsule().fill(Color.white.opacity(0.06)))
+
+                if !filteredItems.isEmpty {
+                    Text("\(filteredItems.count) 条")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.gray)
+                }
+
+                ImageToolStatusPill()
+
+                if !manager.isMonitoring {
+                    Button {
+                        manager.setEnabled(true)
+                    } label: {
+                        Text("已暂停 · 点击开启")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.orange.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+
+                Button {
+                    ImageToolsManager.shared.showQRCodeForCurrentClipboard()
                 } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 10, weight: .medium))
-                        Text("清空")
-                            .font(.system(size: 11, weight: .medium))
+                        Image(systemName: "qrcode")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("转二维码")
+                            .font(.system(size: 10.5, weight: .medium))
                     }
-                    .foregroundStyle(.red.opacity(0.85))
-                    .padding(.horizontal, 8)
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.red.opacity(0.14)))
+                    .background(Capsule().fill(Color.white.opacity(0.09)))
                 }
                 .buttonStyle(.plain)
-                .help("清空未收藏的剪贴板记录（保留已收藏项）")
+                .help("将当前剪贴板文字/链接生成二维码，方便手机扫码打开")
+
+                if hasUnpinnedItems {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            manager.clearUnpinned()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10, weight: .medium))
+                            Text("清空")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(.red.opacity(0.85))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.red.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空未收藏的剪贴板记录（保留已收藏项）")
+                }
+            } else {
+                if !quickNotes.statusMessage.isEmpty {
+                    Text(quickNotes.statusMessage)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.green)
+                        .transition(.opacity)
+                }
+
+                Spacer()
+
+                if quickNotes.completedCount > 0 {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            quickNotes.clearCompleted()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark.circle")
+                                .font(.system(size: 10))
+                            Text("清理已完成 (\(quickNotes.completedCount))")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(.white.opacity(0.82))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .frame(height: 22)
@@ -274,6 +342,17 @@ private struct ClipboardCardView: View {
                                     action: presentImageToolsMenu
                                 )
                             } else {
+                                cardActionButton(
+                                    icon: "note.text.badge.plus",
+                                    tint: .mint,
+                                    help: "一键转存为速记便签",
+                                    action: {
+                                        if let txt = item.text, !txt.isEmpty {
+                                            QuickNotesManager.shared.addFromClipboard(txt)
+                                            QuickNotesManager.shared.activeClipboardSubTab = .notes
+                                        }
+                                    }
+                                )
                                 cardActionButton(
                                     icon: "qrcode",
                                     tint: .cyan,

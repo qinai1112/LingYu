@@ -185,6 +185,9 @@ namespace BoringNotchWin.Views
                 // General
                 StartWithWindowsToggle.IsChecked = s.StartWithWindows;
                 DockCombo.SelectedIndex = Math.Clamp((int)s.DockPosition, 0, 2);
+                DisplayFollowModeCombo.SelectedIndex = Math.Clamp((int)s.DisplayFollowMode, 0, 2);
+                PopulateMonitorChoices(s.LockedMonitorDeviceName);
+                LockedMonitorRow.Visibility = s.DisplayFollowMode == MultiDisplayMode.LockSpecific ? Visibility.Visible : Visibility.Collapsed;
                 PeekModeToggle.IsChecked = s.PeekModeEnabled;
                 SelectComboByTag(ClosedHeightCombo, s.ClosedNotchHeight.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
                 HoverToOpenToggle.IsChecked = s.HoverToOpen;
@@ -430,6 +433,11 @@ namespace BoringNotchWin.Views
             // General
             s.StartWithWindows = StartWithWindowsToggle.IsChecked == true;
             s.DockPosition = (DockPosition)Math.Clamp(DockCombo.SelectedIndex, 0, 2);
+            s.DisplayFollowMode = (MultiDisplayMode)Math.Clamp(DisplayFollowModeCombo.SelectedIndex, 0, 2);
+            if (LockedMonitorCombo.SelectedItem is ComboBoxItem monItem && monItem.Tag is string devName)
+            {
+                s.LockedMonitorDeviceName = devName;
+            }
             s.PeekModeEnabled = PeekModeToggle.IsChecked == true;
             s.ClosedNotchHeight = ReadIntTag(ClosedHeightCombo, 32);
             s.HoverToOpen = HoverToOpenToggle.IsChecked == true;
@@ -533,6 +541,39 @@ namespace BoringNotchWin.Views
             {
                 SelectSection(key);
             }
+        }
+
+        private void PopulateMonitorChoices(string? selectedDevice)
+        {
+            LockedMonitorCombo.Items.Clear();
+            var monitors = Win32Native.GetMonitorDescriptors();
+            int selIdx = 0;
+            for (int i = 0; i < monitors.Count; i++)
+            {
+                var m = monitors[i];
+                LockedMonitorCombo.Items.Add(new ComboBoxItem { Content = m.FriendlyName, Tag = m.DeviceName });
+                if (!string.IsNullOrWhiteSpace(selectedDevice) &&
+                    string.Equals(m.DeviceName, selectedDevice, StringComparison.OrdinalIgnoreCase))
+                {
+                    selIdx = i;
+                }
+            }
+            if (LockedMonitorCombo.Items.Count > 0)
+            {
+                LockedMonitorCombo.SelectedIndex = selIdx;
+            }
+        }
+
+        private void OnDisplayFollowModeChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (LockedMonitorRow != null)
+            {
+                LockedMonitorRow.Visibility = DisplayFollowModeCombo.SelectedIndex == (int)MultiDisplayMode.LockSpecific
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+            if (_isLoading || !IsLoaded) return;
+            CommitAllSettings();
         }
 
         private void OnSettingChanged(object sender, RoutedEventArgs e)
@@ -1815,6 +1856,38 @@ namespace BoringNotchWin.Views
                 : CodingAgentMonitorService.Shared.LastHookMessage;
             InstallClaudeHooksBtn.Content = hooksInstalled ? "更新 Hooks" : "一键安装 Hooks";
             UninstallClaudeHooksBtn.Visibility = hooksInstalled ? Visibility.Visible : Visibility.Collapsed;
+
+            bool prevLoading = _isLoading;
+            _isLoading = true;
+            try
+            {
+                AnomalyNetToggle.IsChecked = s.AnomalyNetMonitorEnabled;
+                AnomalyHighLoadToggle.IsChecked = s.AnomalyHighLoadEnabled;
+                SelectComboByTag(AnomalyNetThresholdCombo, ((int)Math.Round(s.AnomalyNetThresholdMBps)).ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
+                AnomalyWhitelistBox.Text = s.AnomalyWhitelistProcesses ?? "";
+            }
+            finally
+            {
+                _isLoading = prevLoading;
+            }
+        }
+
+        private void OnAnomalyMonitorSettingChanged(object sender, RoutedEventArgs e)
+        {
+            if (_isLoading || !IsLoaded) return;
+            var s = SettingsService.Shared.Current;
+            s.AnomalyNetMonitorEnabled = AnomalyNetToggle.IsChecked == true;
+            s.AnomalyHighLoadEnabled = AnomalyHighLoadToggle.IsChecked == true;
+            s.AnomalyNetThresholdMBps = ReadDoubleTag(AnomalyNetThresholdCombo, 3.0);
+            SettingsService.Shared.Save();
+            SystemAnomalyMonitorService.Shared.StartIfEnabled();
+        }
+
+        private void OnAnomalyWhitelistLostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_isLoading || !IsLoaded) return;
+            SettingsService.Shared.Current.AnomalyWhitelistProcesses = AnomalyWhitelistBox.Text?.Trim() ?? "";
+            SettingsService.Shared.Save();
         }
     }
 }

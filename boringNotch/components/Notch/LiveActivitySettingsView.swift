@@ -14,6 +14,11 @@ struct LiveActivitySettingsView: View {
     @Default(.githubCiMonitorEnabled) private var ciEnabled
     @Default(.codingAgentMonitorEnabled) private var agentEnabled
     @Default(.claudeInlineApprovalEnabled) private var claudeApprovalEnabled
+    @Default(.anomalyNetMonitorEnabled) private var anomalyNetEnabled
+    @Default(.anomalyNetThresholdMBps) private var anomalyNetThreshold
+    @Default(.anomalyHighLoadEnabled) private var anomalyHighLoadEnabled
+    @Default(.anomalyWhitelistProcesses) private var anomalyWhitelist
+    @ObservedObject private var anomalyMonitor = SystemAnomalyMonitorManager.shared
     @ObservedObject private var apiServer = LocalLiveActivityServer.shared
     @ObservedObject private var ciMonitor = GitHubCiMonitorManager.shared
     @ObservedObject private var agentMonitor = CodingAgentMonitorManager.shared
@@ -213,6 +218,41 @@ struct LiveActivitySettingsView: View {
                 Text("AI Coding Agent 实时胶囊")
             } footer: {
                 Text("Antigravity 与 Codex 采用轻量尾行监听（仅读取最新 6KB，锁屏自动暂停）；Claude Code 通过官方 Hooks 毫秒级上报工具动作与权限审批。")
+            }
+
+            Section {
+                Toggle("大流量实时网速感知（平时完全隐藏，满速时露头）", isOn: $anomalyNetEnabled)
+
+                if anomalyNetEnabled {
+                    Picker("触发网速阈值", selection: $anomalyNetThreshold) {
+                        Text("1 MB/s").tag(1.0)
+                        Text("3 MB/s（推荐）").tag(3.0)
+                        Text("5 MB/s").tag(5.0)
+                        Text("10 MB/s").tag(10.0)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Toggle("高 CPU / 内存防卡死预警（CPU > 85% 持续 30s 或内存 > 90%）", isOn: $anomalyHighLoadEnabled)
+
+                if anomalyHighLoadEnabled {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("免打扰进程白名单（逗号分隔，如编译/剪辑工具）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("xcodebuild,ffmpeg,obs...", text: $anomalyWhitelist)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                    }
+                }
+
+                Text(anomalyMonitor.lastStatusSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("异常感知型网速与卡顿救星")
+            } footer: {
+                Text("绝不做常驻占屏监控：网速回落 5 秒后自动收回；高负载预警同一进程 10 分钟内仅提示一次，结束进程前需弹窗二次确认且严禁误杀系统核心进程。")
             }
         }
         .formStyle(.grouped)

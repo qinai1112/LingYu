@@ -113,6 +113,47 @@ namespace BoringNotchWin.Interop
             public uint dwFlags;
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        public struct MONITORINFOEX
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string szDevice;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct FILETIME
+        {
+            public uint dwLowDateTime;
+            public uint dwHighDateTime;
+            public ulong ToUInt64() => ((ulong)dwHighDateTime << 32) | dwLowDateTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        public readonly record struct MonitorDescriptor(
+            IntPtr Handle,
+            string DeviceName,
+            string FriendlyName,
+            RECT MonitorRect,
+            bool IsPrimary,
+            uint DpiX);
+
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         public struct PHYSICAL_MONITOR
         {
@@ -193,6 +234,62 @@ namespace BoringNotchWin.Interop
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", CharSet = CharSet.Unicode)]
+        public static extern bool GetMonitorInfoEx(IntPtr hMonitor, ref MONITORINFOEX lpmi);
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetSystemTimes(out FILETIME lpIdleTime, out FILETIME lpKernelTime, out FILETIME lpUserTime);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        public static uint SafeGetMonitorDpiX(IntPtr hMonitor)
+        {
+            try
+            {
+                if (hMonitor != IntPtr.Zero && GetDpiForMonitor(hMonitor, 0, out uint dpiX, out _) == 0 && dpiX >= 72 && dpiX <= 480)
+                    return dpiX;
+            }
+            catch { }
+            return 96;
+        }
+
+        public static List<MonitorDescriptor> GetMonitorDescriptors()
+        {
+            var list = new List<MonitorDescriptor>();
+            try
+            {
+                int idx = 0;
+                EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref RECT _, IntPtr _) =>
+                {
+                    try
+                    {
+                        var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+                        if (GetMonitorInfoEx(hMon, ref mi))
+                        {
+                            idx++;
+                            bool isPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                            uint dpiX = SafeGetMonitorDpiX(hMon);
+                            int pct = (int)Math.Round(dpiX * 100.0 / 96.0);
+                            string label = isPrimary
+                                ? $"主显示器 ({mi.rcMonitor.Width}×{mi.rcMonitor.Height} · {pct}%)"
+                                : $"副显示器 {idx} ({mi.rcMonitor.Width}×{mi.rcMonitor.Height} · {pct}%)";
+                            list.Add(new MonitorDescriptor(hMon, mi.szDevice ?? $"DISPLAY{idx}", label, mi.rcMonitor, isPrimary, dpiX));
+                        }
+                    }
+                    catch { }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+
+            list.Sort((a, b) => b.IsPrimary.CompareTo(a.IsPrimary));
+            return list;
+        }
 
         public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
 

@@ -226,6 +226,25 @@
                             </Grid>
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
+                                <StackPanel Margin="0,0,175,0">
+                                    <TextBlock Text="多屏显示策略" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="跟随鼠标模式在移入新屏幕停留 250ms 后丝滑迁移，支持不同 DPI 缩放与全屏避让" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="DisplayFollowModeCombo" Style="{StaticResource NotchComboBox}" Width="162" HorizontalAlignment="Right" SelectionChanged="OnDisplayFollowModeChanged">
+                                    <ComboBoxItem Content="锁定主屏（默认）"/>
+                                    <ComboBoxItem Content="锁定指定显示器"/>
+                                    <ComboBoxItem Content="跟随鼠标所在屏幕"/>
+                                </ComboBox>
+                            </Grid>
+                            <Grid x:Name="LockedMonitorRow" Margin="0,8,0,0" Visibility="Collapsed">
+                                <StackPanel Margin="0,0,220,0">
+                                    <TextBlock Text="指定显示器" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="选择灵动岛固定驻留的目标屏幕" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="LockedMonitorCombo" Style="{StaticResource NotchComboBox}" Width="210" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
                                 <StackPanel Margin="0,0,48,0">
                                     <TextBlock Text="收起态切换为顶部隐形微条（Peek 模式）" Style="{StaticResource RowTitle}"/>
                                     <TextBlock Text="平时仅显示 4px 极细微条，鼠标碰触顶部边缘立即滑出" Style="{StaticResource RowSubtitle}"/>
@@ -1275,6 +1294,49 @@
                                             Margin="6,0,0,0" Visibility="Collapsed" Click="OnUninstallClaudeHooksClick"/>
                                 </StackPanel>
                             </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="异常感知型网速与卡顿救星（平时 0 存在感，仅超阈值时现身）" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="大流量实时网速感知（默认开启，空闲完全隐藏）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="下行/上行连续 3 秒超过阈值才露头显示实时速率，回落 5 秒后自动收回" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="AnomalyNetToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnAnomalyMonitorSettingChanged" Unchecked="OnAnomalyMonitorSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,150,0">
+                                    <TextBlock Text="大流量触发阈值" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="仅当实时网速超过此数值时展示胶囊" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="AnomalyNetThresholdCombo" Style="{StaticResource NotchComboBox}" Width="138" HorizontalAlignment="Right"
+                                          SelectionChanged="OnAnomalyMonitorSettingChanged">
+                                    <ComboBoxItem Content="1 MB/s" Tag="1"/>
+                                    <ComboBoxItem Content="3 MB/s（推荐）" Tag="3"/>
+                                    <ComboBoxItem Content="5 MB/s" Tag="5"/>
+                                    <ComboBoxItem Content="10 MB/s" Tag="10"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="高 CPU / 内存防卡死预警（Windows 默认关闭防打扰游戏）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="系统 CPU &gt; 85% 持续 30 秒或内存 &gt; 90% 时弹出救星胶囊，全屏游戏自动静默、同一进程 10 分钟冷却" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="AnomalyHighLoadToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnAnomalyMonitorSettingChanged" Unchecked="OnAnomalyMonitorSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <StackPanel>
+                                <TextBlock Text="免打扰进程白名单（逗号分隔，如游戏/编译器/渲染器）" Style="{StaticResource RowTitle}" Margin="0,0,0,5"/>
+                                <TextBox x:Name="AnomalyWhitelistBox" Style="{StaticResource NotchTextBox}" Height="28" FontSize="11"
+                                         FontFamily="Cascadia Mono, Consolas" LostFocus="OnAnomalyWhitelistLostFocus"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>

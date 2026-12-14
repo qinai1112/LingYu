@@ -14,11 +14,14 @@ namespace BoringNotchWin.Views
     public partial class ClipboardTabView : UserControl
     {
         private enum FilterMode { All, Pinned, Images }
+        private enum SubTabMode { History, Notes }
 
         public event Action? RequestKeyboardActivation;
         private bool _initialized;
         private FilterMode _filter = FilterMode.All;
+        private SubTabMode _subTab = SubTabMode.History;
         private string? _copiedEntryId;
+        private string? _copiedNoteId;
 
         public ClipboardTabView()
         {
@@ -26,11 +29,43 @@ namespace BoringNotchWin.Views
             _initialized = true;
             ClipboardService.Shared.EntriesChanged += () => Dispatcher.BeginInvoke(RenderEntries);
             LanTransferService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderEntries);
+            QuickNotesService.Shared.NotesChanged += () => Dispatcher.BeginInvoke(RenderNotes);
             Loaded += (_, _) =>
             {
+                UpdateSubTabUi();
                 UpdateFilterButtons();
                 RenderEntries();
+                RenderNotes();
             };
+        }
+
+        public void SwitchToNotesAndFocus()
+        {
+            _subTab = SubTabMode.Notes;
+            UpdateSubTabUi();
+            RenderNotes();
+            RequestKeyboardActivation?.Invoke();
+            Dispatcher.BeginInvoke(() =>
+            {
+                NoteInputBox.Focus();
+                Keyboard.Focus(NoteInputBox);
+            }, System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        private void UpdateSubTabUi()
+        {
+            bool isNotes = _subTab == SubTabMode.Notes;
+            SetFilterBtnStyle(SubTabHistoryBtn, !isNotes);
+            SetFilterBtnStyle(SubTabNotesBtn, isNotes);
+            int activeNotes = QuickNotesService.Shared.ActiveCount;
+            SubTabNotesBtn.Content = activeNotes > 0 ? $"便签 ({activeNotes})" : "便签";
+
+            HistoryToolbarHost.Visibility = isNotes ? Visibility.Collapsed : Visibility.Visible;
+            HistoryActionsHost.Visibility = isNotes ? Visibility.Collapsed : Visibility.Visible;
+            HistoryContentHost.Visibility = isNotes ? Visibility.Collapsed : Visibility.Visible;
+
+            NotesActionsHost.Visibility = isNotes ? Visibility.Visible : Visibility.Collapsed;
+            NotesContentHost.Visibility = isNotes ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void UpdateFilterButtons()
@@ -302,6 +337,38 @@ namespace BoringNotchWin.Views
 
             if (!entry.IsImage)
             {
+                // Save to Quick Notes
+                string textForNote = entry.Text;
+                var saveNoteBtn = new Button
+                {
+                    Width = 22,
+                    Height = 20,
+                    Margin = new Thickness(1, 0, 1, 0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Cursor = Cursors.Hand,
+                    ToolTip = "一键转存为速记便签",
+                    Content = new TextBlock
+                    {
+                        Text = "记",
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153)),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    }
+                };
+                saveNoteBtn.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    QuickNotesService.Shared.AddFromClipboard(textForNote);
+                    _subTab = SubTabMode.Notes;
+                    UpdateSubTabUi();
+                    RenderNotes();
+                    FlashStatus("已转存为便签");
+                };
+                actRow.Children.Add(saveNoteBtn);
+
                 // QR Code
                 string textForQr = entry.Text;
                 actRow.Children.Add(MakeCardIconButton(
@@ -458,5 +525,313 @@ namespace BoringNotchWin.Views
         private void OnSearchFocus(object sender, KeyboardFocusChangedEventArgs e) => RequestKeyboardActivation?.Invoke();
         private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => RenderEntries();
         private void OnClearUnpinnedClick(object sender, RoutedEventArgs e) => ClipboardService.Shared.ClearUnpinned();
+
+        // MARK: - Phase 4 Quick Notes Sub-Tab
+
+        private void OnSubTabHistoryClick(object sender, RoutedEventArgs e)
+        {
+            _subTab = SubTabMode.History;
+            UpdateSubTabUi();
+            RenderEntries();
+        }
+
+        private void OnSubTabNotesClick(object sender, RoutedEventArgs e)
+        {
+            _subTab = SubTabMode.Notes;
+            UpdateSubTabUi();
+            RenderNotes();
+        }
+
+        private void OnNoteInputFocus(object sender, KeyboardFocusChangedEventArgs e) => RequestKeyboardActivation?.Invoke();
+
+        private void OnNoteInputTextChanged(object sender, TextChangedEventArgs e)
+        {
+            NoteInputPlaceholder.Visibility = string.IsNullOrEmpty(NoteInputBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnNoteInputKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                SubmitNoteDraft();
+            }
+        }
+
+        private void OnAddNoteClick(object sender, RoutedEventArgs e) => SubmitNoteDraft();
+
+        private void OnClearCompletedNotesClick(object sender, RoutedEventArgs e)
+        {
+            QuickNotesService.Shared.ClearCompleted();
+            FlashStatus("已清理已完成便签");
+        }
+
+        private void SubmitNoteDraft()
+        {
+            string raw = NoteInputBox.Text?.Trim() ?? "";
+            if (string.IsNullOrEmpty(raw)) return;
+
+            DateTimeOffset? due = null;
+            if (NoteReminderCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+            {
+                var now = DateTimeOffset.Now;
+                due = tag switch
+                {
+                    "15m" => now.AddMinutes(15),
+                    "1h" => now.AddHours(1),
+                    "2h" => now.AddHours(2),
+                    "20h" => ResolveTonightReminder(now),
+                    _ => null
+                };
+            }
+
+            QuickNotesService.Shared.AddNote(raw, due);
+            NoteInputBox.Text = "";
+            NoteReminderCombo.SelectedIndex = 0;
+            FlashStatus(due.HasValue ? "已记录并设置提醒" : "已保存便签");
+        }
+
+        private static DateTimeOffset ResolveTonightReminder(DateTimeOffset now)
+        {
+            var tonight = new DateTimeOffset(now.Year, now.Month, now.Day, 20, 0, 0, now.Offset);
+            return tonight > now.AddMinutes(1) ? tonight : now.AddHours(3);
+        }
+
+        private void FlashStatus(string msg)
+        {
+            StatusText.Text = msg;
+            _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                if (StatusText.Text == msg) StatusText.Text = "";
+            }));
+        }
+
+        private void RenderNotes()
+        {
+            if (!_initialized || NotesPanel == null) return;
+            UpdateSubTabUi();
+
+            var notes = QuickNotesService.Shared.GetSortedNotes();
+            int completedCount = QuickNotesService.Shared.CompletedCount;
+            ClearCompletedNotesBtn.Visibility = completedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ClearCompletedNotesBtn.Content = $"清理已完成 ({completedCount})";
+
+            if (notes.Count == 0)
+            {
+                NotesEmptyHost.Visibility = Visibility.Visible;
+                NotesScroll.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            NotesEmptyHost.Visibility = Visibility.Collapsed;
+            NotesScroll.Visibility = Visibility.Visible;
+            NotesPanel.Children.Clear();
+
+            foreach (var note in notes)
+            {
+                NotesPanel.Children.Add(BuildNoteCard(note));
+            }
+        }
+
+        private Border BuildNoteCard(QuickNoteItem note)
+        {
+            bool copied = string.Equals(_copiedNoteId, note.Id, StringComparison.Ordinal);
+            Color borderColor = copied
+                ? Color.FromArgb(200, 34, 197, 94)
+                : (note.IsPinned ? Color.FromArgb(105, 250, 204, 21) : Color.FromArgb(28, 255, 255, 255));
+
+            var card = new Border
+            {
+                Width = 172,
+                Height = 84,
+                Margin = new Thickness(0, 0, 8, 0),
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb((byte)(note.IsCompleted ? 8 : 18), 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(borderColor),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(9, 6, 9, 6),
+                Cursor = Cursors.Hand
+            };
+
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var top = new Grid { Margin = new Thickness(0, 0, 0, 3) };
+            var leftMeta = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            string noteId = note.Id;
+            var checkBtn = new Button
+            {
+                Content = note.IsCompleted ? "✓" : "○",
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(note.IsCompleted ? Color.FromRgb(34, 197, 94) : Color.FromArgb(160, 255, 255, 255)),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0, 0, 5, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = note.IsCompleted ? "取消完成" : "勾选完成"
+            };
+            checkBtn.Click += (_, ev) => { ev.Handled = true; QuickNotesService.Shared.ToggleCompleted(noteId); };
+            leftMeta.Children.Add(checkBtn);
+
+            if (note.IsPinned)
+            {
+                leftMeta.Children.Add(new TextBlock
+                {
+                    Text = "★",
+                    FontSize = 9.5,
+                    Foreground = new SolidColorBrush(Color.FromRgb(250, 204, 21)),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+
+            if (!note.IsCompleted && note.ReminderAt.HasValue)
+            {
+                var localDue = note.ReminderAt.Value.ToLocalTime();
+                string fmt = localDue.Date == DateTime.Today ? localDue.ToString("HH:mm") : localDue.ToString("M/d HH:mm");
+                var remCol = note.ReminderFired ? Color.FromRgb(248, 113, 113) : Color.FromRgb(245, 158, 11);
+                leftMeta.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(4, 0.5, 4, 0.5),
+                    Background = new SolidColorBrush(Color.FromArgb(44, remCol.R, remCol.G, remCol.B)),
+                    Child = new TextBlock
+                    {
+                        Text = $"⏰ {fmt}",
+                        FontSize = 8.5,
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(remCol)
+                    }
+                });
+            }
+            top.Children.Add(leftMeta);
+
+            var rightBtns = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var pinBtn = new Button
+            {
+                Content = note.IsPinned ? "★" : "☆",
+                FontSize = 10,
+                Foreground = new SolidColorBrush(note.IsPinned ? Color.FromRgb(250, 204, 21) : Color.FromArgb(140, 255, 255, 255)),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(3, 0, 3, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = note.IsPinned ? "取消置顶" : "置顶"
+            };
+            pinBtn.Click += (_, ev) => { ev.Handled = true; QuickNotesService.Shared.TogglePin(noteId); };
+            rightBtns.Children.Add(pinBtn);
+
+            var remBtn = new Button
+            {
+                Content = "⏰",
+                FontSize = 9.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11)),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(3, 0, 3, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "设置提醒"
+            };
+            remBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                var menu = new ContextMenu();
+                var m15 = new MenuItem { Header = "+15 分钟提醒" };
+                m15.Click += (_, _) => QuickNotesService.Shared.SetReminder(noteId, DateTimeOffset.UtcNow.AddMinutes(15));
+                var m60 = new MenuItem { Header = "+1 小时提醒" };
+                m60.Click += (_, _) => QuickNotesService.Shared.SetReminder(noteId, DateTimeOffset.UtcNow.AddHours(1));
+                var m120 = new MenuItem { Header = "+2 小时提醒" };
+                m120.Click += (_, _) => QuickNotesService.Shared.SetReminder(noteId, DateTimeOffset.UtcNow.AddHours(2));
+                menu.Items.Add(m15);
+                menu.Items.Add(m60);
+                menu.Items.Add(m120);
+                if (note.ReminderAt.HasValue)
+                {
+                    menu.Items.Add(new Separator());
+                    var clearItem = new MenuItem { Header = "取消提醒" };
+                    clearItem.Click += (_, _) => QuickNotesService.Shared.SetReminder(noteId, null);
+                    menu.Items.Add(clearItem);
+                }
+                menu.PlacementTarget = remBtn;
+                menu.IsOpen = true;
+            };
+            rightBtns.Children.Add(remBtn);
+
+            var delBtn = new Button
+            {
+                Content = "✕",
+                FontSize = 9,
+                Foreground = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255)),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(3, 0, 0, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "删除"
+            };
+            delBtn.Click += (_, ev) => { ev.Handled = true; QuickNotesService.Shared.DeleteNote(noteId); };
+            rightBtns.Children.Add(delBtn);
+
+            top.Children.Add(rightBtns);
+            Grid.SetRow(top, 0);
+            grid.Children.Add(top);
+
+            var body = new TextBlock
+            {
+                Text = note.Text,
+                FontFamily = (FontFamily)FindResource("NotchFont"),
+                FontSize = 11,
+                Foreground = new SolidColorBrush(note.IsCompleted ? Color.FromArgb(108, 255, 255, 255) : Color.FromArgb(236, 255, 255, 255)),
+                TextDecorations = note.IsCompleted ? TextDecorations.Strikethrough : null,
+                TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxHeight = 40
+            };
+            Grid.SetRow(body, 1);
+            grid.Children.Add(body);
+
+            var footer = new TextBlock
+            {
+                Text = copied ? "已复制 ✓" : "点击复制",
+                FontSize = 8.5,
+                Foreground = new SolidColorBrush(copied ? Color.FromRgb(34, 197, 94) : Color.FromArgb(95, 255, 255, 255))
+            };
+            Grid.SetRow(footer, 2);
+            grid.Children.Add(footer);
+
+            card.Child = grid;
+            string copyText = note.Text;
+            card.MouseLeftButtonUp += (_, ev) =>
+            {
+                if (ev.Handled) return;
+                try
+                {
+                    Clipboard.SetText(copyText);
+                    _copiedNoteId = noteId;
+                    RenderNotes();
+                    _ = Task.Delay(1000).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_copiedNoteId == noteId)
+                        {
+                            _copiedNoteId = null;
+                            RenderNotes();
+                        }
+                    }));
+                }
+                catch { }
+            };
+
+            return card;
+        }
     }
 }

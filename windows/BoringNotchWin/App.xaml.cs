@@ -136,6 +136,8 @@ namespace BoringNotchWin
             {
                 try { CodingAgentMonitorService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("CodingAgentStart", ex); }
             }
+            try { QuickNotesService.Shared.Start(); } catch (Exception ex) { WriteCrashLog("QuickNotesStart", ex); }
+            try { SystemAnomalyMonitorService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("AnomalyMonitorStart", ex); }
 
             // Subscribe system lifecycle events (sleep/wake, lock screen, display DPI/resolution changes)
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -277,6 +279,7 @@ namespace BoringNotchWin
                 try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
                 try { GitHubCiMonitorService.Shared.SetSuspended(true); } catch { }
                 try { CodingAgentMonitorService.Shared.SetSuspended(true); } catch { }
+                try { SystemAnomalyMonitorService.Shared.SetSuspended(true); } catch { }
                 try
                 {
                     if (ScreenRecorderService.Shared.IsRecording)
@@ -295,6 +298,7 @@ namespace BoringNotchWin
                     try { KvmService.Shared.RefreshAfterWake(); } catch { }
                     try { GitHubCiMonitorService.Shared.SetSuspended(false); } catch { }
                     try { CodingAgentMonitorService.Shared.SetSuspended(false); } catch { }
+                    try { SystemAnomalyMonitorService.Shared.SetSuspended(false); } catch { }
                     try { DisplayControlService.Shared.RefreshInBackground(400); } catch { }
                     _ = Dispatcher.BeginInvoke(() =>
                     {
@@ -314,12 +318,14 @@ namespace BoringNotchWin
                 try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
                 try { GitHubCiMonitorService.Shared.SetSuspended(true); } catch { }
                 try { CodingAgentMonitorService.Shared.SetSuspended(true); } catch { }
+                try { SystemAnomalyMonitorService.Shared.SetSuspended(true); } catch { }
                 try { InputSourceService.Shared.SetScreenLocked(true); } catch { }
             }
             else if (e.Reason == SessionSwitchReason.SessionUnlock)
             {
                 try { KvmService.Shared.RefreshAfterWake(); } catch { }
                 try { InputSourceService.Shared.SetScreenLocked(false); } catch { }
+                try { SystemAnomalyMonitorService.Shared.SetSuspended(false); } catch { }
                 try { DisplayControlService.Shared.RefreshInBackground(1200); } catch { }
             }
         }
@@ -452,6 +458,8 @@ namespace BoringNotchWin
                 try { AiQuotaService.Shared.Dispose(); } catch { }
                 try { GitHubCiMonitorService.Shared.Dispose(); } catch { }
                 try { CodingAgentMonitorService.Shared.Dispose(); } catch { }
+                try { QuickNotesService.Shared.Dispose(); } catch { }
+                try { SystemAnomalyMonitorService.Shared.Dispose(); } catch { }
                 try { LocalLiveActivityServer.Shared.Dispose(); } catch { }
                 try { InputSourceService.Shared.Stop(); } catch { }
                 try { KvmService.Shared.Stop(); } catch { }

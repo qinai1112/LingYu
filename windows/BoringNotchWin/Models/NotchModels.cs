@@ -27,6 +27,13 @@ namespace BoringNotchWin.Models
         Right = 2
     }
 
+    public enum MultiDisplayMode
+    {
+        LockPrimary = 0,
+        LockSpecific = 1,
+        FollowCursor = 2
+    }
+
     public enum NightPreset
     {
         WarmEyeCare = 0,
@@ -138,6 +145,8 @@ namespace BoringNotchWin.Models
     {
         // General & Behavior (1:1 macOS GeneralSettings)
         public DockPosition DockPosition { get; set; } = DockPosition.Center;
+        public MultiDisplayMode DisplayFollowMode { get; set; } = MultiDisplayMode.LockPrimary;
+        public string LockedMonitorDeviceName { get; set; } = "";
         public bool PeekModeEnabled { get; set; } = false;
         public int ClosedNotchHeight { get; set; } = 32; // 28 compact, 32 standard, 36 tall
         public bool AutoHideInFullscreen { get; set; } = true;
@@ -207,6 +216,13 @@ namespace BoringNotchWin.Models
         public string HotkeyToggleNotch { get; set; } = "Alt+Space";
         public string HotkeyScreenshot { get; set; } = "Alt+A";
         public string HotkeyScrollingScreenshot { get; set; } = "Alt+Shift+L";
+        public string HotkeyQuickNote { get; set; } = "Alt+N";
+
+        // Phase 5: Anomaly-aware network speed & high-load monitor (Windows high-load default OFF for gaming!)
+        public bool AnomalyNetMonitorEnabled { get; set; } = true;
+        public double AnomalyNetThresholdMBps { get; set; } = 3.0;
+        public bool AnomalyHighLoadEnabled { get; set; } = false;
+        public string AnomalyWhitelistProcesses { get; set; } = "msbuild,dotnet,cl,clang,cargo,rustc,node,ffmpeg,obs64,blender,steam,cs2,valorant,cyberpunk2077,eldenring";
         public string HotkeyTranslate { get; set; } = "Alt+T";
         public string HotkeyCenterWindow { get; set; } = "Alt+Shift+C";
         public string HotkeyPinWindow { get; set; } = "Alt+Shift+T";

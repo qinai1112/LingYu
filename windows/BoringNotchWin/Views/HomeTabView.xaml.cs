@@ -11,6 +11,7 @@ namespace BoringNotchWin.Views
 {
     public partial class HomeTabView : UserControl
     {
+        public event Action? QuickNoteRequested;
         private readonly DispatcherTimer _clockTimer;
         private readonly DispatcherTimer _seekHintTimer;
         private bool _isSeeking;
@@ -87,6 +88,11 @@ namespace BoringNotchWin.Views
                 _clockTimer.Stop();
                 _seekHintTimer.Stop();
             };
+        }
+
+        private void OnQuickNoteClick(object sender, RoutedEventArgs e)
+        {
+            QuickNoteRequested?.Invoke();
         }
 
         private void ShowSeekHint(string message)

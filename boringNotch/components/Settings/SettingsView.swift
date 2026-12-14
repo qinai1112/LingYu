@@ -172,6 +172,7 @@ struct GeneralSettings: View {
     @Default(.notchHeight) var notchHeight
     @Default(.notchHeightMode) var notchHeightMode
     @Default(.showOnAllDisplays) var showOnAllDisplays
+    @Default(.multiDisplayMode) var multiDisplayMode
     @Default(.automaticallySwitchDisplay) var automaticallySwitchDisplay
     @Default(.enableGestures) var enableGestures
     @Default(.openNotchOnHover) var openNotchOnHover
@@ -188,34 +189,43 @@ struct GeneralSettings: View {
                 }
                 .tint(.effectiveAccent)
                 LaunchAtLogin.Toggle("开机自动启动")
-                Defaults.Toggle(key: .showOnAllDisplays) {
-                    Text("Show on all displays")
-                }
-                .onChange(of: showOnAllDisplays) {
-                    NotificationCenter.default.post(
-                        name: Notification.Name.showOnAllDisplaysChanged, object: nil)
-                }
-                Picker("Preferred display", selection: $coordinator.preferredScreenUUID) {
-                    ForEach(screens, id: \.uuid) { screen in
-                        Text(screen.name).tag(screen.uuid as String?)
+
+                Picker("多屏显示模式", selection: $multiDisplayMode) {
+                    ForEach(MultiDisplayMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
                     }
                 }
-                .onChange(of: NSScreen.screens) {
-                    screens = NSScreen.screens.compactMap { screen in
-                        guard let uuid = screen.displayUUID else { return nil }
-                        return (uuid, screen.localizedName)
-                    }
-                }
-                .disabled(showOnAllDisplays)
-                
-                Defaults.Toggle(key: .automaticallySwitchDisplay) {
-                    Text("Automatically switch displays")
-                }
-                    .onChange(of: automaticallySwitchDisplay) {
+                .onChange(of: multiDisplayMode) { _, newMode in
+                    let shouldAll = (newMode == .allDisplays)
+                    if showOnAllDisplays != shouldAll {
+                        showOnAllDisplays = shouldAll
                         NotificationCenter.default.post(
-                            name: Notification.Name.automaticallySwitchDisplayChanged, object: nil)
+                            name: Notification.Name.showOnAllDisplaysChanged, object: nil)
+                    } else {
+                        NotificationCenter.default.post(
+                            name: Notification.Name.multiDisplayModeChanged, object: nil)
                     }
-                    .disabled(showOnAllDisplays)
+                }
+
+                if multiDisplayMode == .preferred {
+                    Picker("指定显示器", selection: $coordinator.preferredScreenUUID) {
+                        ForEach(screens, id: \.uuid) { screen in
+                            Text(screen.name).tag(screen.uuid as String?)
+                        }
+                    }
+                    .onChange(of: NSScreen.screens) {
+                        screens = NSScreen.screens.compactMap { screen in
+                            guard let uuid = screen.displayUUID else { return nil }
+                            return (uuid, screen.localizedName)
+                        }
+                    }
+                }
+
+                if multiDisplayMode == .followCursor {
+                    Text("鼠标移入其他显示器停留 250ms 后自动迁移（仅收起态且非拖拽/录屏/跨机控制时触发）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } header: {
                 Text("System features")
             }
@@ -2194,6 +2204,7 @@ struct Shortcuts: View {
                 KeyboardShortcuts.Recorder("划词 / 剪贴板翻译：", name: .translateSelection)
                 KeyboardShortcuts.Recorder("开始 / 停止录屏：", name: .toggleScreenRecording)
                 KeyboardShortcuts.Recorder("长截图（滚动拼接）：", name: .scrollingScreenshot)
+                KeyboardShortcuts.Recorder("速记便签（一键直达输入）：", name: .quickNote)
                 KeyboardShortcuts.Recorder("点选窗口居中：", name: .centerWindowPicker)
             }
         }

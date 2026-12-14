@@ -35,6 +35,7 @@ struct ContentView: View {
     @ObservedObject var kvmManager = KvmManager.shared
     @ObservedObject var inputSourceManager = InputSourceManager.shared
     @ObservedObject var liveActivityHub = LiveActivityHub.shared
+    @ObservedObject var quickNotesManager = QuickNotesManager.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var isHoveringClosedActionButton: Bool = false
@@ -91,6 +92,7 @@ struct ContentView: View {
             || timerManager.wantsKeyboardFocus
             || transferManager.wantsKeyboardFocus
             || archiveManager.wantsKeyboardFocus
+            || quickNotesManager.wantsKeyboardFocus
     }
 
     private var isMusicLiveActivityShowing: Bool {

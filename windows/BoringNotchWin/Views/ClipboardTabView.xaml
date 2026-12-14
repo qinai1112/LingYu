@@ -9,39 +9,49 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Filter Segmented Control + Compact Search + Actions -->
+        <!-- Row 0: Sub-tab Switcher (剪贴板 | 便签) + Filter / Actions -->
         <Grid Grid.Row="0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <!-- Mac-style Segmented Filter Pill Container -->
-                <Border Background="#10FFFFFF" CornerRadius="10" Padding="2">
+                <!-- Phase 4: 2-Segment Sub-Tab Switcher -->
+                <Border Background="#16FFFFFF" CornerRadius="10" Padding="2" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal">
-                        <Button x:Name="FilterAllBtn" Content="全部" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Click="OnFilterAllClick"/>
-                        <Button x:Name="FilterPinnedBtn" Content="收藏" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnFilterPinnedClick"/>
-                        <Button x:Name="FilterImagesBtn" Content="图片" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnFilterImagesClick"/>
+                        <Button x:Name="SubTabHistoryBtn" Content="剪贴板" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Click="OnSubTabHistoryClick"/>
+                        <Button x:Name="SubTabNotesBtn" Content="便签" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Margin="1,0,0,0" Click="OnSubTabNotesClick"/>
                     </StackPanel>
                 </Border>
 
-                <!-- Compact Search Input -->
-                <Grid Width="136" Margin="6,0,0,0" VerticalAlignment="Center">
-                    <TextBox x:Name="SearchBox" Style="{StaticResource NotchTextBox}"
-                             Height="24" FontSize="10" Padding="20,1,6,1"
-                             GotKeyboardFocus="OnSearchFocus"
-                             TextChanged="OnSearchTextChanged"
-                             ToolTip="搜索剪贴板文字历史"/>
-                    <Path Data="{StaticResource IconSearch}" Stroke="#68FFFFFF" StrokeThickness="1.8"
-                          Stretch="Uniform" Width="9.5" Height="9.5" HorizontalAlignment="Left" VerticalAlignment="Center"
-                          Margin="7,0,0,0" IsHitTestVisible="False"/>
-                    <TextBlock x:Name="SearchPlaceholder" Text="搜索…" FontFamily="{StaticResource NotchFont}" FontSize="10"
-                               Foreground="{StaticResource NotchTextMutedBrush}" VerticalAlignment="Center" Margin="22,0,0,0" IsHitTestVisible="False"/>
-                </Grid>
+                <!-- Clipboard-only Filter + Search -->
+                <StackPanel x:Name="HistoryToolbarHost" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="#10FFFFFF" CornerRadius="10" Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="FilterAllBtn" Content="全部" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Click="OnFilterAllClick"/>
+                            <Button x:Name="FilterPinnedBtn" Content="收藏" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Margin="1,0,0,0" Click="OnFilterPinnedClick"/>
+                            <Button x:Name="FilterImagesBtn" Content="图片" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="7,0" Margin="1,0,0,0" Click="OnFilterImagesClick"/>
+                        </StackPanel>
+                    </Border>
 
-                <TextBlock x:Name="CountLabel" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5"
-                           Foreground="#8E8E93" VerticalAlignment="Center" Margin="7,0,0,0"/>
+                    <Grid Width="118" Margin="6,0,0,0" VerticalAlignment="Center">
+                        <TextBox x:Name="SearchBox" Style="{StaticResource NotchTextBox}"
+                                 Height="24" FontSize="10" Padding="20,1,6,1"
+                                 GotKeyboardFocus="OnSearchFocus"
+                                 TextChanged="OnSearchTextChanged"
+                                 ToolTip="搜索剪贴板文字历史"/>
+                        <Path Data="{StaticResource IconSearch}" Stroke="#68FFFFFF" StrokeThickness="1.8"
+                              Stretch="Uniform" Width="9.5" Height="9.5" HorizontalAlignment="Left" VerticalAlignment="Center"
+                              Margin="7,0,0,0" IsHitTestVisible="False"/>
+                        <TextBlock x:Name="SearchPlaceholder" Text="搜索…" FontFamily="{StaticResource NotchFont}" FontSize="10"
+                                   Foreground="{StaticResource NotchTextMutedBrush}" VerticalAlignment="Center" Margin="22,0,0,0" IsHitTestVisible="False"/>
+                    </Grid>
+
+                    <TextBlock x:Name="CountLabel" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                               Foreground="#8E8E93" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                </StackPanel>
+
                 <TextBlock x:Name="StatusText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10"
-                           Foreground="#FF4ADE80" VerticalAlignment="Center" Margin="7,0,0,0"/>
+                           Foreground="#FF4ADE80" VerticalAlignment="Center" Margin="6,0,0,0"/>
             </StackPanel>
 
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <StackPanel x:Name="HistoryActionsHost" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10"
                         Click="OnCurrentQrClick" ToolTip="将当前系统剪贴板文字/链接生成二维码">
                     <StackPanel Orientation="Horizontal">
@@ -61,27 +71,89 @@
                     </StackPanel>
                 </Button>
             </StackPanel>
+
+            <StackPanel x:Name="NotesActionsHost" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
+                <Button x:Name="ClearCompletedNotesBtn" Style="{StaticResource NotchPillButton}" Padding="8,0" Height="22" FontSize="10"
+                        Background="#1AFFFFFF" Foreground="#D8FFFFFF" Visibility="Collapsed"
+                        Click="OnClearCompletedNotesClick" Content="清理已完成"/>
+            </StackPanel>
         </Grid>
 
-        <!-- Row 2: Horizontal Card Gallery (1:1 Mac ClipboardView) -->
+        <!-- Row 2: Clipboard Card Gallery OR Quick Notes Panel -->
         <Grid Grid.Row="2">
-            <!-- Mac-style Dashed Empty State -->
-            <Grid x:Name="EmptyStateHost">
-                <Rectangle RadiusX="14" RadiusY="14" Fill="#06FFFFFF" Stroke="#1CFFFFFF" StrokeThickness="1.5" StrokeDashArray="5 4"/>
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Path x:Name="EmptyIcon" Data="{StaticResource IconClipboard}" Fill="#80FFFFFF"
-                          Stretch="Uniform" Width="22" Height="22" HorizontalAlignment="Center" Margin="0,0,0,6"/>
-                    <TextBlock x:Name="EmptyTitleText" Text="剪贴板历史还是空的" FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="Medium"
-                               Foreground="#CCFFFFFF" HorizontalAlignment="Center"/>
-                    <TextBlock Text="自动记录复制的文字、链接与图片 · 点击卡片即刻复制"
-                               FontFamily="{StaticResource NotchFont}" FontSize="10"
-                               Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                </StackPanel>
+            <!-- Clipboard History View -->
+            <Grid x:Name="HistoryContentHost">
+                <Grid x:Name="EmptyStateHost">
+                    <Rectangle RadiusX="14" RadiusY="14" Fill="#06FFFFFF" Stroke="#1CFFFFFF" StrokeThickness="1.5" StrokeDashArray="5 4"/>
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Path x:Name="EmptyIcon" Data="{StaticResource IconClipboard}" Fill="#80FFFFFF"
+                              Stretch="Uniform" Width="22" Height="22" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                        <TextBlock x:Name="EmptyTitleText" Text="剪贴板历史还是空的" FontFamily="{StaticResource NotchFont}" FontSize="12.5" FontWeight="Medium"
+                                   Foreground="#CCFFFFFF" HorizontalAlignment="Center"/>
+                        <TextBlock Text="自动记录复制的文字、链接与图片 · 点击卡片即刻复制"
+                                   FontFamily="{StaticResource NotchFont}" FontSize="10"
+                                   Foreground="#8E8E93" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Grid>
+
+                <ScrollViewer x:Name="EntriesScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                    <StackPanel x:Name="EntriesPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                </ScrollViewer>
             </Grid>
 
-            <ScrollViewer x:Name="EntriesScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                <StackPanel x:Name="EntriesPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
-            </ScrollViewer>
+            <!-- Phase 4: Quick Notes View -->
+            <Grid x:Name="NotesContentHost" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="6"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Quick Composer -->
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Grid Grid.Column="0">
+                        <TextBox x:Name="NoteInputBox" Style="{StaticResource NotchTextBox}" Height="26" FontSize="11" Padding="10,2,8,2"
+                                 GotKeyboardFocus="OnNoteInputFocus" KeyDown="OnNoteInputKeyDown" TextChanged="OnNoteInputTextChanged"/>
+                        <TextBlock x:Name="NoteInputPlaceholder" Text="随手记一条想法或待办… 回车立即保存" FontFamily="{StaticResource NotchFont}" FontSize="10.5"
+                                   Foreground="{StaticResource NotchTextMutedBrush}" VerticalAlignment="Center" Margin="11,0,0,0" IsHitTestVisible="False"/>
+                    </Grid>
+
+                    <ComboBox x:Name="NoteReminderCombo" Grid.Column="1" Style="{StaticResource NotchComboBox}" Width="88" Height="26" Margin="6,0,0,0" FontSize="10">
+                        <ComboBoxItem Content="无提醒" Tag="none" IsSelected="True"/>
+                        <ComboBoxItem Content="+15m" Tag="15m"/>
+                        <ComboBoxItem Content="+1h" Tag="1h"/>
+                        <ComboBoxItem Content="+2h" Tag="2h"/>
+                        <ComboBoxItem Content="今晚20点" Tag="20h"/>
+                    </ComboBox>
+
+                    <Button Grid.Column="2" Style="{StaticResource NotchPillButton}" Height="26" Padding="11,0" Margin="6,0,0,0"
+                            Background="#FF38BDF8" Foreground="#FF09090B" FontSize="10.5" FontWeight="SemiBold"
+                            Content="记录" Click="OnAddNoteClick"/>
+                </Grid>
+
+                <!-- Notes Horizontal Cards -->
+                <Grid Grid.Row="2">
+                    <Grid x:Name="NotesEmptyHost">
+                        <Rectangle RadiusX="12" RadiusY="12" Fill="#06FFFFFF" Stroke="#18FFFFFF" StrokeThickness="1.2" StrokeDashArray="4 4"/>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="还没有速记便签" FontFamily="{StaticResource NotchFont}" FontSize="12" FontWeight="Medium"
+                                       Foreground="#CCFFFFFF" HorizontalAlignment="Center"/>
+                            <TextBlock Text="上方直接打字回车即存 · 可设 +15m / +1h 到期提醒胶囊 · 剪贴板文字可一键转存"
+                                       FontFamily="{StaticResource NotchFont}" FontSize="9.5" Foreground="#8E8E93"
+                                       HorizontalAlignment="Center" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                    <ScrollViewer x:Name="NotesScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                        <StackPanel x:Name="NotesPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
         </Grid>
     </Grid>
 </UserControl>

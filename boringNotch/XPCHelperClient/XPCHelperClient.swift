@@ -1323,6 +1323,34 @@ final class XPCHelperClient: NSObject {
             return false
         }
     }
+
+    // MARK: - Phase 5: Anomaly-Aware Network & High-Load Rescue
+
+    nonisolated func sampleSystemAnomalyMetrics() async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.sampleSystemAnomalyMetrics { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func terminateUserProcess(pid: Int32, expectedName: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.terminateUserProcess(pid, expectedName: expectedName) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
+        }
+    }
 }
 
 extension Notification.Name {

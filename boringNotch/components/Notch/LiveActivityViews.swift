@@ -369,6 +369,8 @@ func liveActivitySystemSymbol(for key: String) -> String {
     case "check", "success", "done": return "checkmark"
     case "error", "fail": return "xmark.octagon.fill"
     case "bell", "notify": return "bell.fill"
+    case "download", "network": return "arrow.down.circle.fill"
+    case "upload": return "arrow.up.circle.fill"
     default: return "bolt.fill"
     }
 }

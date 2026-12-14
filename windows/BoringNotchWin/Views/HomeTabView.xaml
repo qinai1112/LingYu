@@ -59,10 +59,21 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- Song Title -->
-                <TextBlock x:Name="TrackTitleText" Grid.Row="0" Text="暂无正在播放的音乐"
-                           Foreground="#FFFFFFFF" FontFamily="{StaticResource NotchFont}"
-                           FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <!-- Song Title + 1-Click Quick Note Entry -->
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TrackTitleText" Grid.Column="0" Text="暂无正在播放的音乐"
+                               Foreground="#FFFFFFFF" FontFamily="{StaticResource NotchFont}"
+                               FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <Button Grid.Column="1" Style="{StaticResource NotchPillButton}" Height="20" Padding="7,0" Margin="6,0,0,0"
+                            FontSize="9.5" FontWeight="SemiBold" Background="#1CFFFFFF" Foreground="#E8FFFFFF"
+                            Click="OnQuickNoteClick" ToolTip="一键直达速记便签并开始记录（快捷键 Alt+N）">
+                        <TextBlock Text="✎ 速记" VerticalAlignment="Center"/>
+                    </Button>
+                </Grid>
 
                 <!-- Artist + Source -->
                 <TextBlock x:Name="TrackArtistText" Grid.Row="1" Text="支持网易云 / QQ音乐 / 酷狗 / Edge"

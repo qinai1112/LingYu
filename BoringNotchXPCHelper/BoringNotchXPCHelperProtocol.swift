@@ -116,6 +116,9 @@ import Foundation
     func getClaudeCodeHooksStatus(with reply: @escaping (Bool) -> Void)
     func installClaudeCodeHooks(_ includePermissionHook: Bool, with reply: @escaping (String?) -> Void)
     func uninstallClaudeCodeHooks(with reply: @escaping (Bool) -> Void)
+    // Phase 5: Anomaly-aware network throughput & high-load rescue (unsandboxed)
+    func sampleSystemAnomalyMetrics(with reply: @escaping (String?) -> Void)
+    func terminateUserProcess(_ pid: Int32, expectedName: String, with reply: @escaping (Bool) -> Void)
 }
 
 /*

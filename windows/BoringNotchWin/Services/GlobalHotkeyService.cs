@@ -16,6 +16,7 @@ namespace BoringNotchWin.Services
         public const int IdCenterWindow = 9004;
         public const int IdPinWindow = 9005;
         public const int IdScrollingScreenshot = 9006;
+        public const int IdQuickNote = 9007;
         public const int IdDdcVolumeUp = 9010;
         public const int IdDdcVolumeDown = 9011;
         public const int IdDdcVolumeMute = 9012;
@@ -54,6 +55,11 @@ namespace BoringNotchWin.Services
             "Alt+Shift+T", "Ctrl+Alt+T", "Alt+P", "F3", "禁用"
         };
 
+        public static readonly string[] QuickNotePresets =
+        {
+            "Alt+N", "Ctrl+Alt+N", "Alt+Shift+N", "禁用"
+        };
+
         private IntPtr _hwnd;
         private readonly HashSet<int> _registeredIds = new();
         private bool _ddcVolumeHotkeysEnabled;
@@ -64,6 +70,7 @@ namespace BoringNotchWin.Services
         public event Action? CenterWindowTriggered;
         public event Action? PinWindowTriggered;
         public event Action? ScrollingScreenshotTriggered;
+        public event Action? QuickNoteTriggered;
         public event Action? VolumeUpTriggered;
         public event Action? VolumeDownTriggered;
         public event Action? VolumeMuteTriggered;
@@ -87,6 +94,7 @@ namespace BoringNotchWin.Services
             TryRegister(IdCenterWindow, s.HotkeyCenterWindow);
             TryRegister(IdPinWindow, s.HotkeyPinWindow);
             TryRegister(IdScrollingScreenshot, s.HotkeyScrollingScreenshot);
+            TryRegister(IdQuickNote, s.HotkeyQuickNote);
 
             if (keepDdcVolume)
             {
@@ -143,6 +151,9 @@ namespace BoringNotchWin.Services
                     return true;
                 case IdScrollingScreenshot:
                     ScrollingScreenshotTriggered?.Invoke();
+                    return true;
+                case IdQuickNote:
+                    QuickNoteTriggered?.Invoke();
                     return true;
                 case IdDdcVolumeUp:
                     VolumeUpTriggered?.Invoke();

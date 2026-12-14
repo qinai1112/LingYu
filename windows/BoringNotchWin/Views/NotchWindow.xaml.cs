@@ -56,10 +56,15 @@ namespace BoringNotchWin.Views
         private readonly DispatcherTimer _imeFlashTimer;
         private readonly DispatcherTimer _closedTimerTick;
         private readonly DispatcherTimer _liveElapsedTick;
+        private readonly DispatcherTimer _cursorFollowTimer;
         private readonly DispatcherTimer _aiAlertTimer;
 
         private IntPtr _hwnd;
         private HwndSource? _hwndSource;
+        private IntPtr _currentMonitorHandle;
+        private IntPtr _pendingMonitorHandle;
+        private DateTimeOffset _pendingMonitorSinceUtc = DateTimeOffset.MinValue;
+        private bool _isMigratingMonitor;
         private bool _isExpanded;
         private bool _isIslandHovered;
         private bool _isHoveringClosedActionButton;
@@ -102,6 +107,7 @@ namespace BoringNotchWin.Views
             IslandShell.BorderBrush = _ambientBorderBrush;
 
             // Child view hooks
+            HomeView.QuickNoteRequested += OpenQuickNoteEntry;
             ShelfView.SwitchToTransferRequested += () => SelectTab(NotchTab.Transfer);
             ShelfView.SwitchToArchiveRequested += () =>
             {
@@ -133,6 +139,7 @@ namespace BoringNotchWin.Views
             _hotkeys.ToggleNotchTriggered += ToggleExpandedFromUser;
             _hotkeys.ScreenshotTriggered += StartInteractiveScreenshot;
             _hotkeys.ScrollingScreenshotTriggered += ToggleScrollingCaptureFromHotkey;
+            _hotkeys.QuickNoteTriggered += OpenQuickNoteEntry;
             _hotkeys.TranslateTriggered += () => _ = TriggerSelectionTranslateAsync();
             _hotkeys.CenterWindowTriggered += StartWindowCenterPicker;
             _hotkeys.PinWindowTriggered += () => WindowCenterService.Shared.ToggleForegroundWindowTopmost();
@@ -214,6 +221,9 @@ namespace BoringNotchWin.Views
                 string liveElapsed = LiveActivityItem.FormatLiveElapsed(p.StartedAt.Value, DateTimeOffset.UtcNow);
                 ClosedBannerText.Text = $"{p.Title} · {liveElapsed}";
             };
+
+            _cursorFollowTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
+            _cursorFollowTimer.Tick += (_, _) => EvaluateCursorMonitorFollow();
 
             _spring.AfterFrameCallback = UpdateContentCornerClip;
 
@@ -361,6 +371,7 @@ namespace BoringNotchWin.Views
             _imeFlashTimer.Stop();
             _closedTimerTick.Stop();
             _liveElapsedTick.Stop();
+            _cursorFollowTimer.Stop();
             _aiAlertTimer.Stop();
             StopLyricsMarquee();
             _spring.Dispose();
@@ -533,6 +544,7 @@ namespace BoringNotchWin.Views
             ApplyWindowDisplayAffinity();
             _hotkeys.ReloadFromSettings();
             RepositionToDock();
+            UpdateCursorFollowTimer();
             ApplyCollapsedAppearance();
             HomeView.ApplySettings();
             UpdateClosedBanner();
@@ -758,17 +770,183 @@ namespace BoringNotchWin.Views
             catch { }
         }
 
+        private IntPtr ResolveTargetMonitorHandle()
+        {
+            var monitors = Win32Native.GetMonitorDescriptors();
+            if (monitors.Count == 0)
+            {
+                return Win32Native.MonitorFromPoint(new Win32Native.POINT { X = 0, Y = 0 }, Win32Native.MONITOR_DEFAULTTOPRIMARY);
+            }
+
+            var s = SettingsService.Shared.Current;
+            if (s.DisplayFollowMode == MultiDisplayMode.LockSpecific && !string.IsNullOrWhiteSpace(s.LockedMonitorDeviceName))
+            {
+                foreach (var m in monitors)
+                {
+                    if (string.Equals(m.DeviceName, s.LockedMonitorDeviceName, StringComparison.OrdinalIgnoreCase))
+                        return m.Handle;
+                }
+            }
+            else if (s.DisplayFollowMode == MultiDisplayMode.FollowCursor)
+            {
+                if (Win32Native.GetCursorPos(out var pt))
+                {
+                    IntPtr h = Win32Native.MonitorFromPoint(pt, Win32Native.MONITOR_DEFAULTTONEAREST);
+                    if (h != IntPtr.Zero) return h;
+                }
+                if (_currentMonitorHandle != IntPtr.Zero) return _currentMonitorHandle;
+            }
+
+            foreach (var m in monitors)
+            {
+                if (m.IsPrimary) return m.Handle;
+            }
+            return monitors[0].Handle;
+        }
+
+        private void PositionWindowOnMonitor(IntPtr hMonitor)
+        {
+            if (hMonitor == IntPtr.Zero)
+            {
+                hMonitor = Win32Native.MonitorFromPoint(new Win32Native.POINT { X = 0, Y = 0 }, Win32Native.MONITOR_DEFAULTTOPRIMARY);
+            }
+            _currentMonitorHandle = hMonitor;
+
+            var mi = new Win32Native.MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Win32Native.MONITORINFO>() };
+            if (!Win32Native.GetMonitorInfo(hMonitor, ref mi))
+            {
+                double sw = SystemParameters.PrimaryScreenWidth;
+                Top = 0;
+                Left = (sw - Width) / 2.0;
+                return;
+            }
+
+            uint dpiX = Win32Native.SafeGetMonitorDpiX(hMonitor);
+            double scale = dpiX / 96.0;
+            int physW = (int)Math.Round(Width * scale);
+            int physH = (int)Math.Round(Height * scale);
+            int margin = (int)Math.Round(12.0 * scale);
+            var rc = mi.rcMonitor;
+
+            int physX = SettingsService.Shared.Current.DockPosition switch
+            {
+                DockPosition.Left => Math.Max(rc.Left + margin, rc.Left + (int)Math.Round(rc.Width * 0.16) - physW / 2),
+                DockPosition.Right => Math.Min(rc.Right - physW - margin, rc.Left + (int)Math.Round(rc.Width * 0.84) - physW / 2),
+                _ => rc.Left + (rc.Width - physW) / 2
+            };
+            int physY = rc.Top;
+
+            if (_hwnd != IntPtr.Zero)
+            {
+                // Exact physical-pixel positioning handles negative coordinates and mixed Per-Monitor DPI cleanly
+                Win32Native.SetWindowPos(
+                    _hwnd,
+                    Win32Native.HWND_TOPMOST,
+                    physX,
+                    physY,
+                    physW,
+                    physH,
+                    Win32Native.SWP_NOACTIVATE);
+            }
+            else
+            {
+                Left = physX / scale;
+                Top = physY / scale;
+            }
+        }
+
         public void RepositionToDock()
         {
-            double screenWidth = SystemParameters.PrimaryScreenWidth;
-            Top = 0;
+            PositionWindowOnMonitor(ResolveTargetMonitorHandle());
+        }
 
-            Left = SettingsService.Shared.Current.DockPosition switch
+        private void UpdateCursorFollowTimer()
+        {
+            bool shouldRun = SettingsService.Shared.Current.DisplayFollowMode == MultiDisplayMode.FollowCursor
+                && Win32Native.GetActiveMonitorsPrimaryFirst().Count > 1;
+            if (shouldRun)
             {
-                DockPosition.Left => Math.Max(12, screenWidth * 0.16 - Width / 2.0),
-                DockPosition.Right => Math.Min(screenWidth - Width - 12, screenWidth * 0.84 - Width / 2.0),
-                _ => (screenWidth - Width) / 2.0
-            };
+                if (!_cursorFollowTimer.IsEnabled) _cursorFollowTimer.Start();
+            }
+            else
+            {
+                if (_cursorFollowTimer.IsEnabled) _cursorFollowTimer.Stop();
+                _pendingMonitorHandle = IntPtr.Zero;
+            }
+        }
+
+        private void EvaluateCursorMonitorFollow()
+        {
+            if (_isMigratingMonitor ||
+                _isExpanded ||
+                _isDragOverNotch ||
+                _allowKeyboardActivation ||
+                _isCapturingScreen ||
+                ScreenRecorderService.Shared.IsRecording ||
+                KvmService.Shared.IsActiveSession ||
+                (Win32Native.GetAsyncKeyState(Win32Native.VK_LBUTTON) & 0x8000) != 0)
+            {
+                _pendingMonitorHandle = IntPtr.Zero;
+                return;
+            }
+
+            if (SettingsService.Shared.Current.DisplayFollowMode != MultiDisplayMode.FollowCursor)
+            {
+                _cursorFollowTimer.Stop();
+                return;
+            }
+
+            if (!Win32Native.GetCursorPos(out var pt)) return;
+            IntPtr targetMon = Win32Native.MonitorFromPoint(pt, Win32Native.MONITOR_DEFAULTTONEAREST);
+            if (targetMon == IntPtr.Zero || targetMon == _currentMonitorHandle)
+            {
+                _pendingMonitorHandle = IntPtr.Zero;
+                return;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            if (_pendingMonitorHandle != targetMon)
+            {
+                _pendingMonitorHandle = targetMon;
+                _pendingMonitorSinceUtc = now;
+                return;
+            }
+
+            if ((now - _pendingMonitorSinceUtc).TotalMilliseconds < 250) return;
+
+            _pendingMonitorHandle = IntPtr.Zero;
+            MigrateToMonitorSmoothly(targetMon);
+        }
+
+        private async void MigrateToMonitorSmoothly(IntPtr targetMon)
+        {
+            if (_isMigratingMonitor) return;
+            _isMigratingMonitor = true;
+            try
+            {
+                _spring.AnimateTo("migrate.opacity", IslandShell.Opacity, 0.0, new SpringSpec(0.14, 1.0),
+                    v => IslandShell.Opacity = Math.Clamp(v, 0.0, 1.0), posEpsilon: 0.02, velEpsilon: 0.1);
+                await Task.Delay(85);
+                PositionWindowOnMonitor(targetMon);
+                // Re-apply once after WPF processes any Per-Monitor DPI change
+                await Task.Delay(25);
+                PositionWindowOnMonitor(targetMon);
+                CheckFullscreenAutoHide();
+                _spring.AnimateTo("migrate.opacity", 0.0, 1.0, SpringSpec.Bubble,
+                    v => IslandShell.Opacity = Math.Clamp(v, 0.0, 1.0), posEpsilon: 0.005, velEpsilon: 0.02, forceStartValue: 0.0);
+            }
+            catch { IslandShell.Opacity = 1.0; }
+            finally
+            {
+                _isMigratingMonitor = false;
+            }
+        }
+
+        public void OpenQuickNoteEntry()
+        {
+            SelectTab(NotchTab.Clipboard);
+            SetExpanded(true);
+            ClipboardView.SwitchToNotesAndFocus();
         }
 
         public void ToggleExpandedFromUser() => SetExpanded(!_isExpanded);
@@ -1241,7 +1419,7 @@ namespace BoringNotchWin.Views
                 return;
             }
 
-            bool isFullscreen = _fullscreenMonitor.IsFullscreenAppActiveOnPrimaryMonitor(_hwnd);
+            bool isFullscreen = _fullscreenMonitor.IsFullscreenAppActiveOnMonitor(_hwnd, _currentMonitorHandle);
             if (isFullscreen && !_isHiddenForFullscreen)
             {
                 _isHiddenForFullscreen = true;
@@ -1558,6 +1736,8 @@ namespace BoringNotchWin.Views
             "warning" or "alert" or "quota" => "IconWarning",
             "check" or "success" or "done" => "IconCheckCircle",
             "github" or "ci" or "build" => "IconGauge",
+            "download" or "upload" or "network" => "IconWifi",
+            "bell" or "notify" => "IconBell",
             _ => "IconBolt"
         };
 

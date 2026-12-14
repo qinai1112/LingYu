@@ -231,10 +231,31 @@ struct InputDomainRule: Codable, Hashable, Identifiable, Defaults.Serializable {
     ]
 }
 
+enum MultiDisplayMode: String, Defaults.Serializable, CaseIterable {
+    case primary = "primary"
+    case preferred = "preferred"
+    case followCursor = "followCursor"
+    case allDisplays = "allDisplays"
+
+    var displayName: String {
+        switch self {
+        case .primary: return "锁定主屏（默认）"
+        case .preferred: return "锁定指定显示器"
+        case .followCursor: return "跟随鼠标所在屏幕"
+        case .allDisplays: return "所有显示器同时显示"
+        }
+    }
+}
+
 extension Defaults.Keys {
     // MARK: General
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
+    static let multiDisplayMode = Key<MultiDisplayMode>("multiDisplayMode", default: .primary)
+    static let anomalyNetMonitorEnabled = Key<Bool>("anomalyNetMonitorEnabled", default: true)
+    static let anomalyNetThresholdMBps = Key<Double>("anomalyNetThresholdMBps", default: 3.0)
+    static let anomalyHighLoadEnabled = Key<Bool>("anomalyHighLoadEnabled", default: true)
+    static let anomalyWhitelistProcesses = Key<String>("anomalyWhitelistProcesses", default: "xcodebuild,swift-frontend,clang,cargo,rustc,node,ffmpeg,obs,blender,Final Cut Pro,DaVinci Resolve")
     static let automaticallySwitchDisplay = Key<Bool>("automaticallySwitchDisplay", default: true)
     static let releaseName = Key<String>("releaseName", default: "灵屿 LingYu")
     static let autoCheckUpdates = Key<Bool>("autoCheckUpdates", default: true)

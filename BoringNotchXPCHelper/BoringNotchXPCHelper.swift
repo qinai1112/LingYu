@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Darwin
 import ApplicationServices
 import IOKit
 import CoreGraphics
@@ -1877,6 +1878,172 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                 }
             }
             reply(true)
+        }
+    }
+
+    // MARK: - Phase 5: Anomaly-Aware Network & High-Load Rescue (Unsandboxed)
+
+    private static let criticalSystemProcessBlacklist: Set<String> = [
+        "kernel_task", "launchd", "windowserver", "loginwindow", "finder", "dock",
+        "systemuiserver", "controlcenter", "coreservicesuiagent", "mds", "mds_stores",
+        "spotlight", "cfprefsd", "distnoted", "syslogd", "configd", "powerd",
+        "lingyu", "boringnotchxpchelper", "lingyuwidgetextension"
+    ]
+
+    @objc func sampleSystemAnomalyMetrics(with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            // 1. Cumulative NIC RX/TX bytes via getifaddrs (en* physical interfaces, zero external commands)
+            var rxBytes: UInt64 = 0
+            var txBytes: UInt64 = 0
+            var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
+            if getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr {
+                defer { freeifaddrs(first) }
+                var ptr: UnsafeMutablePointer<ifaddrs>? = first
+                while let cur = ptr {
+                    let flags = Int32(cur.pointee.ifa_flags)
+                    let isUp = (flags & IFF_UP) != 0
+                    let isLoopback = (flags & IFF_LOOPBACK) != 0
+                    if isUp && !isLoopback,
+                       let namePtr = cur.pointee.ifa_name,
+                       let addr = cur.pointee.ifa_addr,
+                       addr.pointee.sa_family == UInt8(AF_LINK),
+                       let dataPtr = cur.pointee.ifa_data {
+                        let name = String(cString: namePtr)
+                        if name.hasPrefix("en") || name.hasPrefix("pdp_ip") {
+                            let ifData = dataPtr.assumingMemoryBound(to: if_data.self).pointee
+                            rxBytes &+= UInt64(ifData.ifi_ibytes)
+                            txBytes &+= UInt64(ifData.ifi_obytes)
+                        }
+                    }
+                    ptr = cur.pointee.ifa_next
+                }
+            }
+
+            // 2. Host normalized CPU tick counters (host_statistics)
+            var cpuActive: UInt64 = 0
+            var cpuTotal: UInt64 = 0
+            var cpuInfo = host_cpu_load_info()
+            var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.stride / MemoryLayout<integer_t>.stride)
+            let krCpu = withUnsafeMutablePointer(to: &cpuInfo) { ptr in
+                ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                    host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, intPtr, &count)
+                }
+            }
+            if krCpu == KERN_SUCCESS {
+                let user = UInt64(cpuInfo.cpu_ticks.0)
+                let sys = UInt64(cpuInfo.cpu_ticks.1)
+                let idle = UInt64(cpuInfo.cpu_ticks.2)
+                let nice = UInt64(cpuInfo.cpu_ticks.3)
+                cpuActive = user &+ sys &+ nice
+                cpuTotal = cpuActive &+ idle
+            }
+
+            // 3. System memory utilization via host_statistics64
+            var memPercent: Double = 0
+            var vmStats = vm_statistics64()
+            var vmCount = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
+            let krVm = withUnsafeMutablePointer(to: &vmStats) { ptr in
+                ptr.withMemoryRebound(to: integer_t.self, capacity: Int(vmCount)) { intPtr in
+                    host_statistics64(mach_host_self(), HOST_VM_INFO64, intPtr, &vmCount)
+                }
+            }
+            let totalMem = ProcessInfo.processInfo.physicalMemory
+            if krVm == KERN_SUCCESS && totalMem > 0 {
+                let pageSize = UInt64(vm_kernel_page_size)
+                let used = (UInt64(vmStats.active_count) &+ UInt64(vmStats.wire_count) &+ UInt64(vmStats.compressor_page_count)) &* pageSize
+                memPercent = min(100.0, max(0.0, (Double(used) / Double(totalMem)) * 100.0))
+            }
+
+            // 4. Lightweight top user process scan (only when memory >= 85% or caller requests; cheap ps)
+            var topPid: Int32 = 0
+            var topName = ""
+            var topCpuRaw: Double = 0
+            var topMemPct: Double = 0
+
+            if let psOut = self.runHelperSubprocess(executablePath: "/bin/ps", arguments: ["-axo", "pid=,uid=,pcpu=,pmem=,comm="], timeout: 1.5) {
+                let myPid = ProcessInfo.processInfo.processIdentifier
+                for rawLine in psOut.components(separatedBy: .newlines) {
+                    let parts = rawLine.trimmingCharacters(in: .whitespaces).split(maxSplits: 4, omittingEmptySubsequences: true, whereSeparator: { $0.isWhitespace })
+                    guard parts.count == 5,
+                          let pid = Int32(parts[0]),
+                          let uid = UInt32(parts[1]),
+                          let pcpu = Double(parts[2]),
+                          let pmem = Double(parts[3]),
+                          pid > 1, pid != myPid, uid > 0
+                    else { continue }
+
+                    let commPath = String(parts[4]).trimmingCharacters(in: .whitespaces)
+                    let baseName = URL(fileURLWithPath: commPath).lastPathComponent
+                    if Self.criticalSystemProcessBlacklist.contains(baseName.lowercased()) { continue }
+
+                    let score = (memPercent >= 88.0) ? (pmem * 3.0 + pcpu * 0.2) : pcpu
+                    let bestScore = (memPercent >= 88.0) ? (topMemPct * 3.0 + topCpuRaw * 0.2) : topCpuRaw
+                    if score > bestScore {
+                        topPid = pid
+                        topName = baseName
+                        topCpuRaw = pcpu
+                        topMemPct = pmem
+                    }
+                }
+            }
+
+            let payload: [String: Any] = [
+                "rxBytes": rxBytes,
+                "txBytes": txBytes,
+                "cpuActive": cpuActive,
+                "cpuTotal": cpuTotal,
+                "memPercent": memPercent,
+                "cpuCores": max(1, ProcessInfo.processInfo.processorCount),
+                "topPid": topPid,
+                "topName": topName,
+                "topCpuRaw": topCpuRaw,
+                "topMemPct": topMemPct
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload),
+               let json = String(data: data, encoding: .utf8) {
+                reply(json)
+            } else {
+                reply(nil)
+            }
+        }
+    }
+
+    @objc func terminateUserProcess(_ pid: Int32, expectedName: String, with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let myPid = ProcessInfo.processInfo.processIdentifier
+            let parentPid = getppid()
+            guard pid > 1, pid != myPid, pid != parentPid else {
+                reply(false)
+                return
+            }
+            let lowerExpected = expectedName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !lowerExpected.isEmpty, !Self.criticalSystemProcessBlacklist.contains(lowerExpected) else {
+                reply(false)
+                return
+            }
+
+            // Verify UID > 0 and process name matches expectedName (prevent PID reuse races or root kills)
+            guard let psOut = self.runHelperSubprocess(executablePath: "/bin/ps", arguments: ["-p", "\(pid)", "-o", "uid=,comm="], timeout: 1.5) else {
+                reply(false)
+                return
+            }
+            let line = psOut.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = line.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: { $0.isWhitespace })
+            guard parts.count == 2,
+                  let uid = UInt32(parts[0]),
+                  uid > 0
+            else {
+                reply(false)
+                return
+            }
+            let actualName = URL(fileURLWithPath: String(parts[1]).trimmingCharacters(in: .whitespaces)).lastPathComponent.lowercased()
+            guard actualName == lowerExpected, !Self.criticalSystemProcessBlacklist.contains(actualName) else {
+                reply(false)
+                return
+            }
+
+            let rc = Darwin.kill(pid, SIGTERM)
+            reply(rc == 0)
         }
     }
 }

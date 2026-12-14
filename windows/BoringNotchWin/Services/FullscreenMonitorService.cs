@@ -23,18 +23,29 @@ namespace BoringNotchWin.Services
             IntPtr primaryMonitor = Win32Native.MonitorFromPoint(
                 new Win32Native.POINT { X = 0, Y = 0 },
                 Win32Native.MONITOR_DEFAULTTOPRIMARY);
+            return IsFullscreenAppActiveOnMonitor(notchHwnd, primaryMonitor);
+        }
+
+        public bool IsFullscreenAppActiveOnMonitor(IntPtr notchHwnd, IntPtr targetMonitor)
+        {
+            if (targetMonitor == IntPtr.Zero)
+            {
+                targetMonitor = Win32Native.MonitorFromPoint(
+                    new Win32Native.POINT { X = 0, Y = 0 },
+                    Win32Native.MONITOR_DEFAULTTOPRIMARY);
+            }
 
             var mi = new Win32Native.MONITORINFO { cbSize = Marshal.SizeOf<Win32Native.MONITORINFO>() };
-            if (!Win32Native.GetMonitorInfo(primaryMonitor, ref mi))
+            if (!Win32Native.GetMonitorInfo(targetMonitor, ref mi))
                 return false;
 
             // 1. Check foreground window first (fast path)
             IntPtr fg = Win32Native.GetForegroundWindow();
-            bool fgOnPrimary = fg != IntPtr.Zero &&
-                Win32Native.MonitorFromWindow(fg, Win32Native.MONITOR_DEFAULTTONEAREST) == primaryMonitor;
+            bool fgOnTarget = fg != IntPtr.Zero &&
+                Win32Native.MonitorFromWindow(fg, Win32Native.MONITOR_DEFAULTTONEAREST) == targetMonitor;
 
-            // Fast Shell check (D3D exclusive fullscreen / presentation mode) — scoped to primary monitor
-            if (fgOnPrimary && Win32Native.SHQueryUserNotificationState(out var state) == 0)
+            // Fast Shell check (D3D exclusive fullscreen / presentation mode) — scoped to target monitor
+            if (fgOnTarget && Win32Native.SHQueryUserNotificationState(out var state) == 0)
             {
                 if (state == Win32Native.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN ||
                     state == Win32Native.QUERY_USER_NOTIFICATION_STATE.QUNS_PRESENTATION_MODE)
@@ -43,17 +54,17 @@ namespace BoringNotchWin.Services
                 }
             }
 
-            if (fgOnPrimary && IsWindowTrueFullscreenOnMonitor(fg, notchHwnd, primaryMonitor, mi.rcMonitor))
+            if (fgOnTarget && IsWindowTrueFullscreenOnMonitor(fg, notchHwnd, targetMonitor, mi.rcMonitor))
             {
                 return true;
             }
 
-            // 2. Multi-monitor scenario: user alt-tabbed to a secondary monitor while a borderless fullscreen
-            //    game/video remains topmost visible on the primary monitor. Check top visible non-own window on primary!
-            if (!fgOnPrimary)
+            // 2. Multi-monitor scenario: user alt-tabbed to another monitor while a borderless fullscreen
+            //    game/video remains topmost visible on the target monitor. Check top visible non-own window on target!
+            if (!fgOnTarget)
             {
-                bool foundFullscreenOnPrimary = false;
-                int inspectedOnPrimary = 0;
+                bool foundFullscreenOnTarget = false;
+                int inspectedOnTarget = 0;
                 Win32Native.EnumWindows((hwnd, _) =>
                 {
                     try
@@ -70,18 +81,18 @@ namespace BoringNotchWin.Services
                         if ((exStyle & Win32Native.WS_EX_TOOLWINDOW) != 0) return true;
 
                         IntPtr mon = Win32Native.MonitorFromWindow(hwnd, Win32Native.MONITOR_DEFAULTTONEAREST);
-                        if (mon != primaryMonitor) return true;
+                        if (mon != targetMonitor) return true;
 
                         if (IsShellOrDesktopClass(hwnd)) return true;
 
-                        inspectedOnPrimary++;
-                        if (IsWindowTrueFullscreenOnMonitor(hwnd, notchHwnd, primaryMonitor, mi.rcMonitor))
+                        inspectedOnTarget++;
+                        if (IsWindowTrueFullscreenOnMonitor(hwnd, notchHwnd, targetMonitor, mi.rcMonitor))
                         {
-                            foundFullscreenOnPrimary = true;
+                            foundFullscreenOnTarget = true;
                             return false;
                         }
-                        // Only inspect the topmost 2 real app windows on primary monitor
-                        return inspectedOnPrimary < 2;
+                        // Only inspect the topmost 2 real app windows on target monitor
+                        return inspectedOnTarget < 2;
                     }
                     catch
                     {
@@ -89,7 +100,7 @@ namespace BoringNotchWin.Services
                     }
                 }, IntPtr.Zero);
 
-                if (foundFullscreenOnPrimary) return true;
+                if (foundFullscreenOnTarget) return true;
             }
 
             return false;
