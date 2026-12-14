@@ -46,8 +46,9 @@ namespace BoringNotchWin.Services
 
         private GitHubCiMonitorService()
         {
-            LiveActivityHub.Shared.RegisterCallbackHandler("gh_download:", (cbId, _) =>
+            LiveActivityHub.Shared.RegisterCallbackHandler("gh_download:", (cbId, decision) =>
             {
+                _ = decision;
                 _ = Task.Run(() => HandleDownloadArtifactCallbackAsync(cbId));
             });
         }
