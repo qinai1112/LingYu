@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v4.2.0)'
+        description: 'Release tag matching the app version (vMAJOR.MINOR.PATCH)'
         required: true
-        default: 'v4.2.0'
       title:
         description: 'Release title'
         required: false
@@ -16,7 +15,10 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build-macos:
@@ -41,6 +43,8 @@ jobs:
       - name: Localize, Re-sign, and Package Chinese macOS DMG
         run: |
           APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release/LingYu.app"
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v$VERSION" ]] || exit 1
           mkdir -p "$APP_PATH/Contents/Resources/zh-Hans.lproj" "$APP_PATH/Contents/Resources/Base.lproj"
           printf '"CFBundleDisplayName" = "灵屿";\n"CFBundleName" = "灵屿";\n' > "$APP_PATH/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
           printf '"CFBundleDisplayName" = "灵屿";\n"CFBundleName" = "灵屿";\n' > "$APP_PATH/Contents/Resources/Base.lproj/InfoPlist.strings"
@@ -109,6 +113,17 @@ jobs:
             -p:DebugType=None `
             -p:DebugSymbols=false `
             -o "${{ runner.temp }}\LingYu-Windows-Portable"
+      - name: Check application and installer versions and smoke-test both builds
+        shell: pwsh
+        run: |
+          $expected = $env:TAG.Substring(1)
+          foreach ($variant in 'SetupSrc', 'Portable') {
+            $version = (Get-Item "$env:RUNNER_TEMP\LingYu-Windows-$variant\LingYu.exe").VersionInfo.FileVersion
+            if ($version -ne "$expected.0") { throw "Unexpected version $version" }
+          }
+          $installer = Get-Content -LiteralPath windows/installer/BoringNotchWin.iss
+          if ($installer -notcontains "AppVersion=$expected") { throw 'Installer version mismatch' }
+          ./.github/scripts/smoke-windows.ps1
       - name: Package Portable ZIP + Chinese Inno Setup Installer
         shell: pwsh
         run: |
@@ -130,21 +145,29 @@ jobs:
           path: ${{ runner.temp }}\release-win\*
 
   publish-release:
+    permissions:
+      contents: write
     needs: [build-macos, build-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Create or Update GitHub Release
+      - name: Publish a new version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: ${{ inputs.title }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          TITLE="${{ github.event.inputs.title || format('灵屿 LingYu {0}', github.event.inputs.tag || github.ref_name) }}"
-          NOTES="## 灵屿 LingYu 双端中文安装包\n\n- **macOS (Apple Silicon arm64)**：下载 \`LingYu-macOS-arm64.dmg\`，打开后把「灵屿」拖入「应用程序」文件夹即可。\n- **Windows 11/10 (x64 中文安装版)**：下载 \`LingYu-Windows-x64-Setup.exe\` 双击一键中文向导安装。\n- **Windows 11/10 (x64 绿色便携版)**：下载 \`LingYu-Windows-x64-Portable.zip\` 解压双击 \`LingYu.exe\` 直接运行。"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/release-macos/* artifacts/release-windows/* --clobber
-          else
-            gh release create "$TAG" artifacts/release-macos/* artifacts/release-windows/* --title "$TITLE" --notes "$(echo -e "$NOTES")"
+          set -euo pipefail
+          cd artifacts
+          files=(release-macos/LingYu-macOS-arm64.dmg release-windows/LingYu-Windows-x64-{Setup.exe,Portable.zip})
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" | sed 's|  release-[^/]*/|  |' > SHA256SUMS
+          # An empty result means a new tag. API failures must stop the release.
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            test "$(gh api "repos/$GH_REPO/commits/refs%2Ftags%2F$TAG" --jq .sha)" = "$GITHUB_SHA"
           fi
+          NOTES="## 灵屿 LingYu 双端中文安装包\n\n- **macOS (Apple Silicon arm64)**：下载 \`LingYu-macOS-arm64.dmg\`，打开后把「灵屿」拖入「应用程序」文件夹即可。\n- **Windows 11/10 (x64 中文安装版)**：下载 \`LingYu-Windows-x64-Setup.exe\` 双击一键中文向导安装。\n- **Windows 11/10 (x64 绿色便携版)**：下载 \`LingYu-Windows-x64-Portable.zip\` 解压双击 \`LingYu.exe\` 直接运行。"
+          gh release create "$TAG" "${files[@]}" SHA256SUMS --target "$GITHUB_SHA" --title "${TITLE:-灵屿 LingYu $TAG}" --notes "$(echo -e "$NOTES")"

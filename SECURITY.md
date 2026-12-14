@@ -1,11 +1,7 @@
-# Security Policy
+# Reporting security issues in LingYu
 
-## Reporting a Vulnerability
+For issues in this fork, check [LingYu’s Security tab](https://github.com/qinai1112/LingYu/security). If GitHub offers **Report a vulnerability**, use that form for private disclosure. If the form is unavailable, request a private contact from the maintainer in a public issue without disclosing technical details.
 
-The Bored Team and community take security bugs in Boring Notch seriously. We appreciate your efforts to responsibly disclose your findings, and will make every effort to acknowledge your contributions.
+Do not post credentials, clipboard contents, private conversations, or unredacted logs. In private, include the LingYu version, platform, impact, and the smallest reproducible example using synthetic data.
 
-To report a security issue, please use the GitHub Security Advisory ["Report a Vulnerability"](https://github.com/TheBoredTeam/boring.notch/security/advisories/new) tab.
-
-The Bored Team will send a response indicating the next steps in handling your report. After the initial reply to your report, we will keep you informed of the progress towards a fix and full announcement, and may ask for additional information or guidance.
-
-Report security bugs in third-party dependencies to the person or team maintaining the package or dependency.
+Report issues specific to an upstream dependency to its own maintainers.

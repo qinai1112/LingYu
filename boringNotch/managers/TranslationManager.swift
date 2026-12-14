@@ -76,14 +76,14 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
 
     @Published var sourceText: String = "" {
         didSet {
-            if Defaults[.translationLastSourceText] != sourceText {
+            if Defaults[.saveTranslationHistory] && Defaults[.translationLastSourceText] != sourceText {
                 Defaults[.translationLastSourceText] = sourceText
             }
         }
     }
     @Published var translatedText: String = "" {
         didSet {
-            if Defaults[.translationLastTranslatedText] != translatedText {
+            if Defaults[.saveTranslationHistory] && Defaults[.translationLastTranslatedText] != translatedText {
                 Defaults[.translationLastTranslatedText] = translatedText
             }
         }
@@ -132,11 +132,13 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
 
     private override init() {
         super.init()
-        self.sourceText = Defaults[.translationLastSourceText]
-        self.translatedText = Defaults[.translationLastTranslatedText]
+        if Defaults[.saveTranslationHistory] {
+            self.sourceText = Defaults[.translationLastSourceText]
+            self.translatedText = Defaults[.translationLastTranslatedText]
+            self.loadHistoryFromDisk()
+        }
         self.resolvedPairLabel = Defaults[.translationLastPairLabel]
         self.targetIsChinese = Defaults[.translationLastTargetIsChinese]
-        self.loadHistoryFromDisk()
         synthesizer.delegate = self
         Task {
             await refreshApplePackStatus()
@@ -271,6 +273,9 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
     }
 
     func clearAll() {
+        activeRequestID = UUID()
+        pendingAppleRequestID = nil
+        pendingAppleText = nil
         debounceTask?.cancel()
         aiRequestTask?.cancel()
         stopSpeaking()
@@ -531,7 +536,9 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
     func translateWithCustomAI(text: String, sourceLang: String, targetLang: String) async throws -> String {
         let baseURLRaw = Defaults[.translationAIBaseURL].trimmingCharacters(in: .whitespacesAndNewlines)
         let model = Defaults[.translationAIModel].trimmingCharacters(in: .whitespacesAndNewlines)
-        let apiKey = Defaults[.translationAIAPIKey].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let apiKey = AiQuotaManager.shared.translationKey() else {
+            throw TranslationAPIError.message("无法读取钥匙串，请检查授权后重试")
+        }
 
         guard !baseURLRaw.isEmpty else {
             throw TranslationAPIError.message("请先在「设置 → 翻译」填写 API 地址")
@@ -643,6 +650,7 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
     // MARK: - Translation History (Recent 20)
 
     private func recordHistory(source: String, translated: String, pairLabel: String, targetIsChinese: Bool) {
+        guard Defaults[.saveTranslationHistory] else { return }
         let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTranslated = translated.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedSource.isEmpty, !trimmedTranslated.isEmpty else { return }
@@ -681,6 +689,12 @@ final class TranslationManager: NSObject, ObservableObject, AVSpeechSynthesizerD
     func deleteHistoryItem(_ item: TranslationHistoryItem) {
         history.removeAll { $0.id == item.id }
         saveHistoryToDisk()
+    }
+
+    func clearSavedTranslations() {
+        clearHistory()
+        Defaults.reset(.translationLastSourceText)
+        Defaults.reset(.translationLastTranslatedText)
     }
 
     func clearHistory() {

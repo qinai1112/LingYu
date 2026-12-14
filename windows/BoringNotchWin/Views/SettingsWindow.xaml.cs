@@ -110,10 +110,8 @@ namespace BoringNotchWin.Views
             _isLoading = false;
         }
 
-        public void SelectSection(string? sectionKey)
-        {
-            string key = string.IsNullOrWhiteSpace(sectionKey) ? "General" : sectionKey;
-            var sections = new Dictionary<string, (Button Nav, StackPanel Panel)>(StringComparer.OrdinalIgnoreCase)
+        private Dictionary<string, (Button Nav, StackPanel Panel)> Sections =>
+            new Dictionary<string, (Button Nav, StackPanel Panel)>(StringComparer.OrdinalIgnoreCase)
             {
                 ["General"] = (NavGeneral, SectionGeneral),
                 ["Appearance"] = (NavAppearance, SectionAppearance),
@@ -130,6 +128,11 @@ namespace BoringNotchWin.Views
                 ["Shortcuts"] = (NavShortcuts, SectionShortcuts),
                 ["About"] = (NavAbout, SectionAbout)
             };
+
+        public void SelectSection(string? sectionKey)
+        {
+            string key = string.IsNullOrWhiteSpace(sectionKey) ? "General" : sectionKey;
+            var sections = Sections;
 
             if (!sections.ContainsKey(key)) key = "General";
             _activeSection = key;
@@ -256,6 +259,8 @@ namespace BoringNotchWin.Views
                 KeepOpenTranslateToggle.IsChecked = s.KeepNotchOpenInTranslation;
                 AiBaseUrlBox.Text = s.TranslationAIBaseUrl ?? "";
                 AiModelBox.Text = s.TranslationAIModel ?? "";
+                SaveTranslationsToggle.IsChecked = s.SaveTranslationHistory;
+                TranslationKeyWarning.Visibility = SettingsService.Shared.TranslationKeyError ? Visibility.Visible : Visibility.Collapsed;
                 AiApiKeyBox.Password = s.TranslationAIApiKey ?? "";
 
                 // Clipboard
@@ -506,6 +511,9 @@ namespace BoringNotchWin.Views
             s.TranslationAIBaseUrl = AiBaseUrlBox.Text.Trim();
             s.TranslationAIModel = AiModelBox.Text.Trim();
             s.TranslationAIApiKey = AiApiKeyBox.Password.Trim();
+            bool saveTranslations = SaveTranslationsToggle.IsChecked == true;
+            if (s.SaveTranslationHistory && !saveTranslations) TranslationService.Shared.ClearHistory();
+            s.SaveTranslationHistory = saveTranslations;
 
             // Clipboard
             s.EnableClipboardHistory = EnableClipboardToggle.IsChecked == true;
@@ -604,20 +612,23 @@ namespace BoringNotchWin.Views
             CommitAllSettings();
         }
 
+        private void OnClearTranslationsClick(object sender, RoutedEventArgs e)
+        {
+            TranslationService.Shared.ClearAll();
+            TranslationService.Shared.ClearHistory();
+        }
+
         private void OnAiApiKeyLostFocus(object sender, RoutedEventArgs e)
         {
             if (_isLoading || !IsLoaded) return;
             SettingsService.Shared.Current.TranslationAIApiKey = (AiApiKeyBox.Password ?? "").Trim();
             SettingsService.Shared.Save();
+            TranslationKeyWarning.Visibility = SettingsService.Shared.TranslationKeyError ? Visibility.Visible : Visibility.Collapsed;
         }
 
         internal void SmokeTestSweepAllSections()
         {
-            string[] allSections =
-            {
-                "General", "Appearance", "Media", "Calendar", "Shelf", "Capture",
-                "Translation", "Clipboard", "Kvm", "InputSource", "AiQuota", "Shortcuts", "About"
-            };
+            var allSections = Sections.Keys;
             foreach (string sec in allSections)
             {
                 SelectSection(sec);

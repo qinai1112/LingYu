@@ -65,6 +65,8 @@ namespace BoringNotchWin.Services
         public string ErrorMessage { get; private set; } = "";
 
         private CancellationTokenSource? _cts;
+        private readonly object _commitLock = new();
+        private bool _committing;
 
         private SmartFileProcessorService() { }
 
@@ -85,6 +87,7 @@ namespace BoringNotchWin.Services
 
         public void LoadPaths(IEnumerable<string> paths, bool append = false)
         {
+            if (IsBusy) return;
             var valid = paths.Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (valid.Count == 0) return;
             if (append)
@@ -107,7 +110,7 @@ namespace BoringNotchWin.Services
 
         public void Clear()
         {
-            Cancel();
+            if (IsBusy) return;
             InputPaths = new List<string>();
             Phase = SmartFilePhase.Idle;
             Progress = 0;
@@ -120,22 +123,20 @@ namespace BoringNotchWin.Services
 
         public void Cancel()
         {
-            try { _cts?.Cancel(); } catch { }
-            _cts = null;
-            LiveActivityHub.Shared.RemoveExternal("local.smartfile");
-            if (Phase == SmartFilePhase.Running)
+            lock (_commitLock)
             {
-                Phase = SmartFilePhase.Idle;
-                StageText = "";
-                StateChanged?.Invoke();
+                if (!IsBusy || _committing) return;
+                _cts?.Cancel();
+                StageText = "正在取消…";
             }
+            StateChanged?.Invoke();
         }
 
         public static string ComputePreviewName(string samplePath, SmartFileOptions opt)
         {
             string origBase = IOPath.GetFileNameWithoutExtension(samplePath);
             string origExt = IOPath.GetExtension(samplePath).TrimStart('.').ToLowerInvariant();
-            string outExt = ResolveExt(origExt, opt.OutputFormat);
+            string outExt = ImageExts.Contains("." + origExt) ? ResolveExt(origExt, opt.OutputFormat) : origExt;
             string newBase = ComputeBaseName(origBase, 1, DateTime.Now.ToString("yyyyMMdd"), opt);
             return $"{IOPath.GetFileName(samplePath)} → {newBase}.{outExt}";
         }
@@ -146,6 +147,7 @@ namespace BoringNotchWin.Services
             opt.InputPaths = new List<string>(InputPaths);
 
             _cts?.Cancel();
+            _committing = false;
             _cts = new CancellationTokenSource();
             var ct = _cts.Token;
 
@@ -157,7 +159,7 @@ namespace BoringNotchWin.Services
             ErrorMessage = "";
             StateChanged?.Invoke();
 
-            _ = Task.Run(() => Execute(opt, ct), ct);
+            _ = Task.Run(() => Execute(opt, ct));
         }
 
         private void Execute(SmartFileOptions opt, CancellationToken ct)
@@ -166,10 +168,19 @@ namespace BoringNotchWin.Services
             string? stagingDir = opt.PackageAsZip
                 ? IOPath.Combine(IOPath.GetTempPath(), $"LingYuSmartZip_{Guid.NewGuid():N}")
                 : null;
-            if (stagingDir != null) Directory.CreateDirectory(stagingDir);
+            var pending = new List<(string Temp, string Target, FileInfo? Source)>();
+            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int written = 0;
+            string Stage(string target, FileInfo? source = null)
+            {
+                string temp = IOPath.Combine(IOPath.GetDirectoryName(target)!, $".lingyu-{Guid.NewGuid():N}.tmp");
+                pending.Add((temp, target, source));
+                return temp;
+            }
 
             try
             {
+                if (stagingDir != null) Directory.CreateDirectory(stagingDir);
                 long totalIn = 0;
                 long totalOut = 0;
                 var generated = new List<string>();
@@ -179,7 +190,9 @@ namespace BoringNotchWin.Services
                 {
                     ct.ThrowIfCancellationRequested();
                     string src = opt.InputPaths[i];
-                    if (!File.Exists(src)) continue;
+                    var original = new FileInfo(src);
+                    if (!original.Exists || original.Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint))
+                        throw new IOException($"文件不存在或为链接：{original.Name}");
 
                     long srcLen = new FileInfo(src).Length;
                     totalIn += srcLen;
@@ -194,43 +207,29 @@ namespace BoringNotchWin.Services
                     string newBase = ComputeBaseName(IOPath.GetFileNameWithoutExtension(src), i + 1, today, opt);
                     string destDir = stagingDir ?? WritableDir(IOPath.GetDirectoryName(src));
 
-                    string desiredPath;
-                    if (opt.OverwriteOriginal && stagingDir == null && string.Equals(outExt, srcExt, StringComparison.OrdinalIgnoreCase) && !opt.RenameEnabled)
+                    bool image = ImageExts.Contains("." + srcExt);
+                    if (!image) outExt = IOPath.GetExtension(src).TrimStart('.');
+                    bool replace = image && opt.OverwriteOriginal && stagingDir == null && outExt == srcExt && !opt.RenameEnabled;
+                    string suffix = outExt.Length > 0 ? "." + outExt : "";
+                    string dest = replace ? src : UniquePath(IOPath.Combine(destDir, newBase + suffix), reserved);
+                    reserved.Add(dest);
+                    string temp = stagingDir == null ? Stage(dest, replace ? original : null) : dest;
+                    if (image)
                     {
-                        desiredPath = src;
+                        byte[] data = ProcessImage(src, outExt, opt, ct);
+                        ct.ThrowIfCancellationRequested();
+                        if (data.Length == 0 || data.LongLength > opt.TargetMaxBytes)
+                            throw new IOException($"输出 {data.Length} 字节，未达到目标大小，请调整尺寸或更换格式");
+                        using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
+                        stream.Write(data);
+                        totalOut += data.Length;
                     }
                     else
                     {
-                        string cand = IOPath.Combine(destDir, $"{newBase}.{outExt}");
-                        desiredPath = (opt.OverwriteOriginal && stagingDir == null) ? cand : UniquePath(cand);
+                        File.Copy(src, temp, overwrite: false);
+                        totalOut += srcLen;
                     }
-
-                    if (ImageExts.Contains("." + srcExt))
-                    {
-                        byte[] outBytes = ProcessImage(src, outExt, opt);
-                        string tmp = desiredPath + ".lingyu.tmp";
-                        File.WriteAllBytes(tmp, outBytes);
-                        File.Move(tmp, desiredPath, overwrite: true);
-                        if (opt.OverwriteOriginal && stagingDir == null && !string.Equals(desiredPath, src, StringComparison.OrdinalIgnoreCase))
-                        {
-                            try { File.Delete(src); } catch { }
-                        }
-                        totalOut += outBytes.Length;
-                        generated.Add(desiredPath);
-                    }
-                    else
-                    {
-                        if (!string.Equals(desiredPath, src, StringComparison.OrdinalIgnoreCase))
-                        {
-                            File.Copy(src, desiredPath, overwrite: true);
-                            if (opt.OverwriteOriginal && stagingDir == null)
-                            {
-                                try { File.Delete(src); } catch { }
-                            }
-                        }
-                        totalOut += new FileInfo(desiredPath).Length;
-                        generated.Add(desiredPath);
-                    }
+                    generated.Add(dest);
                 }
 
                 ct.ThrowIfCancellationRequested();
@@ -253,17 +252,39 @@ namespace BoringNotchWin.Services
                         : $"灵屿批处理_{total}个文件_{today}";
                     string zipPath = UniquePath(IOPath.Combine(outDir, $"{zipBase}.zip"));
 
-                    using (var zf = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                    string tempZip = Stage(zipPath);
+                    using (var zf = ZipFile.Open(tempZip, ZipArchiveMode.Create))
                     {
                         foreach (string f in generated)
                         {
+                            ct.ThrowIfCancellationRequested();
                             zf.CreateEntryFromFile(f, IOPath.GetFileName(f), CompressionLevel.Optimal);
                         }
                     }
                     primaryOut = zipPath;
-                    finalOutBytes = new FileInfo(zipPath).Length;
+                    finalOutBytes = new FileInfo(tempZip).Length;
                 }
 
+                lock (_commitLock)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    _committing = true;
+                    StageText = "正在保存…";
+                }
+                foreach (var entry in pending)
+                {
+                    if (entry.Source is { } before)
+                    {
+                        var now = new FileInfo(entry.Target);
+                        if (!now.Exists || now.Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint) ||
+                            now.Length != before.Length || now.LastWriteTimeUtc != before.LastWriteTimeUtc ||
+                            now.CreationTimeUtc != before.CreationTimeUtc)
+                            throw new IOException("原文件已变化，请重新选择");
+                        File.Replace(entry.Temp, entry.Target, null);
+                    }
+                    else File.Move(entry.Temp, entry.Target, overwrite: false);
+                    written++;
+                }
                 OutputPath = primaryOut;
                 SummaryText = FormatSummary(totalIn, finalOutBytes, total, opt.PackageAsZip);
                 Progress = 1.0;
@@ -295,11 +316,12 @@ namespace BoringNotchWin.Services
             {
                 LiveActivityHub.Shared.RemoveExternal("local.smartfile");
                 Phase = SmartFilePhase.Failed;
-                ErrorMessage = ex.Message;
+                ErrorMessage = written == 0 ? ex.Message : $"已保存 {written} 项，后续失败：{ex.Message}";
                 StateChanged?.Invoke();
             }
             finally
             {
+                foreach (var entry in pending) { try { File.Delete(entry.Temp); } catch { } }
                 if (stagingDir != null)
                 {
                     try { Directory.Delete(stagingDir, recursive: true); } catch { }
@@ -307,9 +329,29 @@ namespace BoringNotchWin.Services
             }
         }
 
-        private static byte[] ProcessImage(string srcPath, string targetExt, SmartFileOptions opt)
+        private static byte[] ProcessImage(string srcPath, string targetExt, SmartFileOptions opt, CancellationToken ct)
         {
             using var raw = new Bitmap(srcPath);
+            if (raw.FrameDimensionsList.Any(id => raw.GetFrameCount(new FrameDimension(id)) > 1))
+                throw new InvalidOperationException("暂不支持多帧图片，请先拆分");
+            System.Windows.Media.Imaging.BitmapMetadata? metadata = null;
+            if (!opt.StripExif && raw.PropertyIdList.Length > 0)
+            {
+                if (targetExt is not ("jpg" or "jpeg") || raw.RawFormat.Guid != ImageFormat.Jpeg.Guid)
+                    throw new InvalidOperationException("仅 JPEG 转 JPEG 支持保留相机信息。其他格式请启用去 EXIF");
+                using var input = File.OpenRead(srcPath);
+                var frame = System.Windows.Media.Imaging.BitmapFrame.Create(input,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                metadata = (frame.Metadata as System.Windows.Media.Imaging.BitmapMetadata)?.Clone()
+                    ?? throw new InvalidOperationException("无法读取相机信息");
+                metadata.SetQuery("/app1/ifd/{ushort=274}", (ushort)1);
+            }
+            byte[] Encode(Bitmap image, string ext, int quality)
+            {
+                ct.ThrowIfCancellationRequested();
+                return EncodeBitmap(image, ext, quality, metadata);
+            }
             // Apply EXIF orientation upright & strip EXIF cleanly by drawing onto fresh pixel buffer
             ApplyExifOrientation(raw);
             using var upright = CloneCleanBitmap(raw, raw.Width, raw.Height, cropToFill: false);
@@ -319,18 +361,18 @@ namespace BoringNotchWin.Services
 
             if (!opt.TargetMaxBytes.HasValue || opt.TargetMaxBytes.Value <= 8192)
             {
-                return EncodeBitmap(resized, targetExt, quality: 88);
+                return Encode(resized, targetExt, quality: 88);
             }
 
             long limit = opt.TargetMaxBytes.Value;
 
             if (isLossy)
             {
-                byte[] hiData = EncodeBitmap(resized, targetExt, 92);
+                byte[] hiData = Encode(resized, targetExt, 92);
                 if (hiData.Length <= limit) return hiData;
 
                 int minFloor = opt.PreferOriginalResolution ? 44 : 62;
-                byte[] floorData = EncodeBitmap(resized, targetExt, minFloor);
+                byte[] floorData = Encode(resized, targetExt, minFloor);
                 if (floorData.Length <= limit)
                 {
                     int lo = minFloor;
@@ -339,7 +381,7 @@ namespace BoringNotchWin.Services
                     for (int iter = 0; iter < 7 && lo <= hi; iter++)
                     {
                         int mid = (lo + hi) / 2;
-                        byte[] cand = EncodeBitmap(resized, targetExt, mid);
+                        byte[] cand = Encode(resized, targetExt, mid);
                         if (cand.Length <= limit) { best = cand; lo = mid + 1; }
                         else { hi = mid - 1; }
                     }
@@ -353,18 +395,18 @@ namespace BoringNotchWin.Services
                 {
                     for (int step = 0; step < 9; step++)
                     {
-                        int nw = Math.Max(160, (int)Math.Round(current.Width * 0.85));
-                        int nh = Math.Max(160, (int)Math.Round(current.Height * 0.85));
+                        int nw = Math.Max(1, (int)Math.Round(current.Width * 0.85));
+                        int nh = Math.Max(1, (int)Math.Round(current.Height * 0.85));
                         var next = CloneCleanBitmap(current, nw, nh, cropToFill: false);
                         current.Dispose();
                         current = next;
 
                         int qTry = opt.PreferOriginalResolution ? 58 : 72;
-                        byte[] cand = EncodeBitmap(current, targetExt, qTry);
+                        byte[] cand = Encode(current, targetExt, qTry);
                         bestData = cand;
                         if (cand.Length <= limit)
                         {
-                            byte[] higher = EncodeBitmap(current, targetExt, Math.Min(86, qTry + 16));
+                            byte[] higher = Encode(current, targetExt, Math.Min(86, qTry + 16));
                             return higher.Length <= limit ? higher : cand;
                         }
                     }
@@ -377,20 +419,20 @@ namespace BoringNotchWin.Services
             }
             else
             {
-                byte[] direct = EncodeBitmap(resized, targetExt, 90);
+                byte[] direct = Encode(resized, targetExt, 90);
                 if (direct.Length <= limit) return direct;
                 Bitmap current = (Bitmap)resized.Clone();
                 byte[] best = direct;
                 try
                 {
-                    for (int step = 0; step < 8; step++)
+                    for (int step = 0; step < 20; step++)
                     {
-                        int nw = Math.Max(160, (int)Math.Round(current.Width * 0.82));
-                        int nh = Math.Max(160, (int)Math.Round(current.Height * 0.82));
+                        int nw = Math.Max(1, (int)Math.Round(current.Width * 0.82));
+                        int nh = Math.Max(1, (int)Math.Round(current.Height * 0.82));
                         var next = CloneCleanBitmap(current, nw, nh, cropToFill: false);
                         current.Dispose();
                         current = next;
-                        byte[] cand = EncodeBitmap(current, targetExt, 90);
+                        byte[] cand = Encode(current, targetExt, 90);
                         best = cand;
                         if (cand.Length <= limit) return cand;
                     }
@@ -476,13 +518,17 @@ namespace BoringNotchWin.Services
             catch { }
         }
 
-        private static byte[] EncodeBitmap(Bitmap bmp, string ext, int quality)
+        private static byte[] EncodeBitmap(Bitmap bmp, string ext, int quality, System.Windows.Media.Imaging.BitmapMetadata? metadata)
         {
             string lower = ext.ToLowerInvariant();
-            if (lower == "png")
+            if (lower is "png" or "bmp" or "tif" or "tiff" or "gif")
             {
                 using var ms = new MemoryStream();
-                bmp.Save(ms, ImageFormat.Png);
+                bmp.Save(ms, lower switch
+                {
+                    "bmp" => ImageFormat.Bmp, "gif" => ImageFormat.Gif,
+                    "tiff" or "tif" => ImageFormat.Tiff, _ => ImageFormat.Png
+                });
                 return ms.ToArray();
             }
 
@@ -502,8 +548,12 @@ namespace BoringNotchWin.Services
                             UseShellExecute = false
                         };
                         using var p = Process.Start(psi);
-                        p?.WaitForExit(15000);
-                        if (File.Exists(tmpOut)) return File.ReadAllBytes(tmpOut);
+                        if (p != null && !p.WaitForExit(15000)) { p.Kill(true); p.WaitForExit(); }
+                        if (p?.ExitCode == 0 && File.Exists(tmpOut))
+                        {
+                            var data = File.ReadAllBytes(tmpOut);
+                            if (data.Length >= 12 && data.AsSpan(8, 4).SequenceEqual("WEBP"u8)) return data;
+                        }
                     }
                     catch { }
                     finally
@@ -514,12 +564,25 @@ namespace BoringNotchWin.Services
                 }
             }
 
-            // JPEG (also graceful fallback when WebP ffmpeg isn't installed)
+            if (lower is not ("jpg" or "jpeg"))
+                throw new InvalidOperationException($"无法编码 {ext}，请更换输出格式或检查 FFmpeg");
             using var jpgBmp = new Bitmap(bmp.Width, bmp.Height, PixelFormat.Format24bppRgb);
             using (var g = Graphics.FromImage(jpgBmp))
             {
                 g.Clear(Color.White);
                 g.DrawImage(bmp, 0, 0, bmp.Width, bmp.Height);
+            }
+            if (metadata != null)
+            {
+                using var pixelBuffer = new MemoryStream();
+                jpgBmp.Save(pixelBuffer, ImageFormat.Bmp);
+                pixelBuffer.Position = 0;
+                var pixels = System.Windows.Media.Imaging.BitmapFrame.Create(pixelBuffer);
+                var jpeg = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = quality };
+                jpeg.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(pixels, null, metadata, null));
+                using var output = new MemoryStream();
+                jpeg.Save(output);
+                return output.ToArray();
             }
             var encoder = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
             using var encParams = new EncoderParameters(1);
@@ -590,16 +653,16 @@ namespace BoringNotchWin.Services
             return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         }
 
-        private static string UniquePath(string path)
+        private static string UniquePath(string path, HashSet<string>? reserved = null)
         {
-            if (!File.Exists(path)) return path;
+            if (!IOPath.Exists(path) && reserved?.Contains(path) != true) return path;
             string dir = IOPath.GetDirectoryName(path) ?? "";
             string baseName = IOPath.GetFileNameWithoutExtension(path);
             string ext = IOPath.GetExtension(path);
             for (int i = 1; i <= 999; i++)
             {
                 string c = IOPath.Combine(dir, $"{baseName}_{i}{ext}");
-                if (!File.Exists(c)) return c;
+                if (!IOPath.Exists(c) && reserved?.Contains(c) != true) return c;
             }
             return IOPath.Combine(dir, $"{baseName}_{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}{ext}");
         }
@@ -643,7 +706,8 @@ namespace BoringNotchWin.Services
     {
         public int OriginalIndex { get; set; }
         public int Rotation { get; set; }
-        public string ThumbPath { get; set; } = "";
+        public byte[]? Thumbnail { get; set; }
+        public int DocumentVersion { get; set; }
         public bool IsBlank { get; set; }
     }
 
@@ -667,12 +731,20 @@ namespace BoringNotchWin.Services
         public string ErrorMessage { get; private set; } = "";
         public string BlankScanMessage { get; private set; } = "";
 
+        private int _documentVersion;
+        private (long Size, DateTime Modified, DateTime Created) _previewStamp;
+        private static (long, DateTime, DateTime) Stamp(string path)
+        {
+            var file = new FileInfo(path);
+            return (file.Length, file.LastWriteTimeUtc, file.CreationTimeUtc);
+        }
         private PdfToolboxService() { }
 
         public bool IsBusy => Phase == SmartFilePhase.Running;
 
         public void LoadPaths(IEnumerable<string> paths, bool append = false)
         {
+            if (IsBusy) return;
             var pdfs = paths
                 .Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p) && p.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -693,12 +765,13 @@ namespace BoringNotchWin.Services
             OutputPath = "";
             SummaryText = "";
             ErrorMessage = "";
-            StateChanged?.Invoke();
             _ = InspectPrimaryAsync();
         }
 
         public void Clear()
         {
+            if (IsBusy) return;
+            _documentVersion++;
             InputPaths = new List<string>();
             Pages = new List<PdfPageEntryWin>();
             IsEncrypted = false;
@@ -713,30 +786,41 @@ namespace BoringNotchWin.Services
 
         public void MoveFile(int index, int delta)
         {
+            if (IsBusy) return;
             int target = index + delta;
             if (index < 0 || index >= InputPaths.Count || target < 0 || target >= InputPaths.Count) return;
             var item = InputPaths[index];
             InputPaths.RemoveAt(index);
             InputPaths.Insert(target, item);
-            StateChanged?.Invoke();
+            if (index == 0 || target == 0) _ = InspectPrimaryAsync();
+            else StateChanged?.Invoke();
         }
 
         public void RemoveFile(int index)
         {
             if (index < 0 || index >= InputPaths.Count) return;
+            if (IsBusy) return;
             InputPaths.RemoveAt(index);
             if (InputPaths.Count == 0) Clear();
-            else { StateChanged?.Invoke(); _ = InspectPrimaryAsync(); }
+            else _ = InspectPrimaryAsync();
         }
 
         public async Task InspectPrimaryAsync()
         {
-            if (InputPaths.Count == 0) return;
+            if (IsBusy || InputPaths.Count == 0) return;
+            int version = ++_documentVersion;
+            Pages = new();
+            BlankScanMessage = OutputPath = SummaryText = ErrorMessage = "";
+            IsEncrypted = false;
+            IsUnlocked = false;
+            Phase = SmartFilePhase.Idle;
+            StateChanged?.Invoke();
             string path = InputPaths[0];
             string pwd = Password ?? "";
 
             try
             {
+                var stamp = Stamp(path);
                 var file = await StorageFile.GetFileFromPathAsync(path);
                 Windows.Data.Pdf.PdfDocument pdfDoc;
                 try
@@ -744,11 +828,13 @@ namespace BoringNotchWin.Services
                     pdfDoc = string.IsNullOrEmpty(pwd)
                         ? await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file)
                         : await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file, pwd);
+                    if (version != _documentVersion) return;
                     IsEncrypted = pdfDoc.IsPasswordProtected;
                     IsUnlocked = true;
                 }
                 catch
                 {
+                    if (version != _documentVersion) return;
                     IsEncrypted = true;
                     IsUnlocked = false;
                     Pages = new List<PdfPageEntryWin>();
@@ -756,31 +842,31 @@ namespace BoringNotchWin.Services
                     return;
                 }
 
-                string thumbDir = IOPath.Combine(IOPath.GetTempPath(), $"LingYuPdfThumbs_{Math.Abs(path.GetHashCode())}");
-                Directory.CreateDirectory(thumbDir);
-
                 var entries = new List<PdfPageEntryWin>();
                 int count = (int)pdfDoc.PageCount;
                 int maxThumb = Math.Min(count, 80);
 
                 for (int i = 0; i < count; i++)
                 {
-                    string thumbPath = "";
+                    if (version != _documentVersion) return;
+                    byte[]? thumbnail = null;
                     if (i < maxThumb)
                     {
                         using var page = pdfDoc.GetPage((uint)i);
                         var opts = new PdfPageRenderOptions { DestinationWidth = 140 };
                         using var mem = new InMemoryRandomAccessStream();
                         await page.RenderToStreamAsync(mem, opts);
-                        thumbPath = IOPath.Combine(thumbDir, $"p_{i}.png");
                         using var netStream = mem.AsStreamForRead();
                         netStream.Position = 0;
-                        using var fs = File.Create(thumbPath);
-                        await netStream.CopyToAsync(fs);
+                        using var buffer = new MemoryStream();
+                        await netStream.CopyToAsync(buffer);
+                        thumbnail = buffer.ToArray();
                     }
-                    entries.Add(new PdfPageEntryWin { OriginalIndex = i, Rotation = 0, ThumbPath = thumbPath });
+                    entries.Add(new PdfPageEntryWin { OriginalIndex = i, Rotation = 0, Thumbnail = thumbnail, DocumentVersion = version });
                 }
-
+                if (version != _documentVersion) return;
+                if (stamp != Stamp(path)) throw new IOException("文档已变化，请重新载入");
+                _previewStamp = stamp;
                 Pages = entries;
                 StateChanged?.Invoke();
             }
@@ -792,7 +878,8 @@ namespace BoringNotchWin.Services
 
         public async Task ScanBlankPagesAsync(bool autoRemove)
         {
-            if (InputPaths.Count == 0) return;
+            if (IsBusy || Pages.Count == 0 || InputPaths.Count == 0) return;
+            int version = _documentVersion;
             BlankScanMessage = "正在检测空白页…";
             StateChanged?.Invoke();
 
@@ -816,6 +903,7 @@ namespace BoringNotchWin.Services
                     if (IsVisuallyBlank(bmp)) blanks.Add(i);
                 }
 
+                if (version != _documentVersion || IsBusy) return;
                 foreach (var p in Pages) p.IsBlank = blanks.Contains(p.OriginalIndex);
                 if (blanks.Count == 0)
                 {
@@ -836,6 +924,7 @@ namespace BoringNotchWin.Services
             }
             catch (Exception ex)
             {
+                if (version != _documentVersion || IsBusy) return;
                 BlankScanMessage = $"检测失败：{ex.Message}";
                 StateChanged?.Invoke();
             }
@@ -843,7 +932,8 @@ namespace BoringNotchWin.Services
 
         public void RunMerge()
         {
-            if (IsBusy || InputPaths.Count < 2)
+            if (IsBusy) return;
+            if (InputPaths.Count < 2)
             {
                 ErrorMessage = "请至少选择 2 个 PDF 文件进行合并";
                 Phase = SmartFilePhase.Failed;
@@ -864,6 +954,7 @@ namespace BoringNotchWin.Services
                     using var src = string.IsNullOrEmpty(pwd)
                         ? PdfReader.Open(files[i], PdfDocumentOpenMode.Import)
                         : PdfReader.Open(files[i], pwd, PdfDocumentOpenMode.Import);
+                    if (src.PageCount == 0) throw new IOException($"第 {i + 1} 个文档没有可合并的页面");
                     for (int p = 0; p < src.PageCount; p++)
                     {
                         outDoc.AddPage(src.Pages[p]);
@@ -881,17 +972,20 @@ namespace BoringNotchWin.Services
             if (IsBusy || InputPaths.Count == 0 || customPages.Count == 0) return;
             string srcPath = InputPaths[0];
             string pwd = Password ?? "";
+            if (Pages.Count == 0 || customPages.Any(page => page.DocumentVersion != _documentVersion)) return;
+            var stamp = _previewStamp;
             var snapshot = customPages.Select(p => (p.OriginalIndex, p.Rotation)).ToList();
 
             RunJobAsync("导出整理后 PDF", () =>
             {
+                if (Stamp(srcPath) != stamp) throw new IOException("文档已变化，请重新载入");
                 using var src = string.IsNullOrEmpty(pwd)
                     ? PdfReader.Open(srcPath, PdfDocumentOpenMode.Import)
                     : PdfReader.Open(srcPath, pwd, PdfDocumentOpenMode.Import);
                 using var outDoc = new PdfSharp.Pdf.PdfDocument();
                 foreach (var (idx, rot) in snapshot)
                 {
-                    if (idx < 0 || idx >= src.PageCount) continue;
+                    if (idx < 0 || idx >= src.PageCount) throw new IOException("页面已更改，请重新载入 PDF");
                     var added = outDoc.AddPage(src.Pages[idx]);
                     if (rot != 0) added.Rotate = (added.Rotate + rot) % 360;
                 }
@@ -903,6 +997,7 @@ namespace BoringNotchWin.Services
 
         public void RunExtractRange(string spec)
         {
+            if (IsBusy || Pages.Count == 0) return;
             var indices = ParsePageRange(spec, Pages.Count);
             if (indices.Count == 0)
             {
@@ -920,7 +1015,6 @@ namespace BoringNotchWin.Services
             if (IsBusy || InputPaths.Count == 0) return;
             string srcPath = InputPaths[0];
             string pwd = Password ?? "";
-            long inLen = new FileInfo(srcPath).Length;
             (uint dpi, int quality) = level switch
             {
                 "light" => (180u, 80),
@@ -930,20 +1024,49 @@ namespace BoringNotchWin.Services
 
             RunJobAsync("离线压缩 PDF", () =>
             {
+                long inLen = new FileInfo(srcPath).Length;
                 string outPath = UniquePdfPath(srcPath, "_压缩");
-                CompressPassAsync(srcPath, pwd, outPath, dpi, quality).GetAwaiter().GetResult();
-                if (targetMaxBytes.HasValue && targetMaxBytes.Value > 50_000)
+                string temp = outPath + $".{Guid.NewGuid():N}.tmp";
+                long outLen;
+                try
                 {
-                    long len1 = new FileInfo(outPath).Length;
-                    if (len1 > targetMaxBytes.Value)
+                    var options = new UglyToad.PdfPig.ParsingOptions { Password = pwd };
+                    using var original = UglyToad.PdfPig.PdfDocument.Open(srcPath, options);
+                    bool hasText = original.GetPages().Any(page => page.Letters.Count > 0);
+                    if (hasText)
                     {
-                        double ratio = Math.Sqrt((double)targetMaxBytes.Value / Math.Max(1, len1));
-                        uint nextDpi = (uint)Math.Clamp((int)(dpi * ratio * 0.92), 72, (int)dpi);
-                        int nextQ = Math.Clamp((int)(quality * 0.78), 35, quality);
-                        CompressPassAsync(srcPath, pwd, outPath, nextDpi, nextQ).GetAwaiter().GetResult();
+                        using var doc = PdfReader.Open(srcPath, pwd, PdfDocumentOpenMode.Modify);
+                        doc.Options.CompressContentStreams = true;
+                        doc.Options.NoCompression = false;
+                        doc.Save(temp);
                     }
+                    else
+                    {
+                        CompressPassAsync(srcPath, pwd, temp, dpi, quality).GetAwaiter().GetResult();
+                        if (targetMaxBytes.HasValue && targetMaxBytes.Value > 50_000)
+                        {
+                            long len1 = new FileInfo(temp).Length;
+                            if (len1 > targetMaxBytes.Value)
+                            {
+                                double ratio = Math.Sqrt((double)targetMaxBytes.Value / Math.Max(1, len1));
+                                uint nextDpi = (uint)Math.Clamp((int)(dpi * ratio * 0.92), 72, (int)dpi);
+                                int nextQ = Math.Clamp((int)(quality * 0.78), 35, quality);
+                                CompressPassAsync(srcPath, pwd, temp, nextDpi, nextQ).GetAwaiter().GetResult();
+                            }
+                        }
+                    }
+                    outLen = new FileInfo(temp).Length;
+                    if (outLen <= 0 || outLen >= inLen || outLen > targetMaxBytes)
+                        throw new IOException("无法减小到目标体积，已保留原稿");
+                    using (var output = UglyToad.PdfPig.PdfDocument.Open(temp, options))
+                    {
+                        if (output.NumberOfPages != original.NumberOfPages || (hasText &&
+                            !output.GetPages().Select(page => page.Text).SequenceEqual(original.GetPages().Select(page => page.Text))))
+                            throw new IOException("压缩后的页数或文字校验失败，已保留原稿");
+                    }
+                    File.Move(temp, outPath);
                 }
-                long outLen = new FileInfo(outPath).Length;
+                finally { try { File.Delete(temp); } catch { } }
                 int pct = inLen > 0 ? (int)Math.Round((outLen - inLen) / (double)inLen * 100.0) : 0;
                 return (outPath, $"{SmartFileProcessorService.FormatBytes(inLen)} → {SmartFileProcessorService.FormatBytes(outLen)} ({(pct <= 0 ? $"{pct}%" : $"+{pct}%")})");
             });

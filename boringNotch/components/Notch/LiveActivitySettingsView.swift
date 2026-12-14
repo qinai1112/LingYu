@@ -220,7 +220,7 @@ struct LiveActivitySettingsView: View {
             } header: {
                 Text("AI Coding Agent 实时胶囊")
             } footer: {
-                Text("Antigravity 与 Codex 采用轻量尾行监听（仅读取最新 6KB，锁屏自动暂停）；Claude Code 通过官方 Hooks 毫秒级上报工具动作与权限审批。")
+                Text("Antigravity 和 Codex 从最新日志末尾读取最多 128 KiB，按整轮任务计时。已装过 Claude Code Hooks 的用户请点「更新 Hooks」，从提交提示词开始计时。")
             }
 
             Section {

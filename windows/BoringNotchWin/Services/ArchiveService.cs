@@ -114,7 +114,6 @@ namespace BoringNotchWin.Services
     /// </summary>
     public sealed class ArchiveService
     {
-        public static ArchiveService Shared { get; } = new ArchiveService();
 
         private const string Primary7zrUrl = "https://www.7-zip.org/a/7zr.exe";
         private const string Fallback7zrUrl = "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe";
@@ -145,6 +144,8 @@ namespace BoringNotchWin.Services
         private static readonly Regex SplitNumericRegex = new(@"^(.+)\.(\d{3})$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex SplitPartRarRegex = new(@"^(.+)\.part(\d+)\.rar$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex SplitZRegex = new(@"^(.+)\.z(\d{2})$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        public static ArchiveService Shared { get; } = new ArchiveService();
 
         private readonly string _managed7zDir;
         private readonly string _managed7zExe;
@@ -368,6 +369,7 @@ namespace BoringNotchWin.Services
 
             if (targetMode == ConvertTabSubMode.Smart && !hasDir)
             {
+                if (SmartFileProcessorService.Shared.IsBusy) return;
                 ActiveSubMode = ConvertTabSubMode.Smart;
                 SmartFileProcessorService.Shared.LoadPaths(valid);
                 Notify();
@@ -376,6 +378,7 @@ namespace BoringNotchWin.Services
 
             if ((targetMode == ConvertTabSubMode.Pdf || (allPdfs && valid.Count > 1)) && allPdfs)
             {
+                if (PdfToolboxService.Shared.IsBusy) return;
                 ActiveSubMode = ConvertTabSubMode.Pdf;
                 bool append = targetMode == ConvertTabSubMode.Pdf && PdfToolboxService.Shared.InputPaths.Count > 0;
                 PdfToolboxService.Shared.LoadPaths(valid, append: append);

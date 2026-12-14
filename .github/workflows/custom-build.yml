@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -115,17 +115,3 @@ jobs:
           name: LingYu-macOS-arm64-DMG
           path: ${{ runner.temp }}/LingYu-macOS-arm64.dmg
           retention-days: 14
-
-      - name: Sync Matching GitHub Release Asset
-        if: success() && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          APP_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$RUNNER_TEMP/DerivedData/Build/Products/Release/LingYu.app/Contents/Info.plist" 2>/dev/null || true)
-          TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
-          if [[ -n "$TAG" && -n "$APP_VER" && "$TAG" == "v$APP_VER" ]]; then
-            echo "Syncing macOS DMG to matching release: $TAG"
-            gh release upload "$TAG" "$RUNNER_TEMP/LingYu-macOS-arm64.dmg" --clobber
-          else
-            echo "Skipping auto-sync (latest release $TAG != v$APP_VER)"
-          fi

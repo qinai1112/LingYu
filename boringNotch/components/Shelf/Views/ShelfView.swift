@@ -324,12 +324,7 @@ struct ShelfView: View {
                                 .fill(Color.white.opacity(0.08))
                                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
                         )
-                        .onHover { hovering in
-                            if hovering { fileSearch.prestageForDrag(item) }
-                        }
-                        .onDrag {
-                            NSItemProvider(object: fileSearch.dragURL(for: item) as NSURL)
-                        }
+                        .onDrag { fileSearch.dragProvider(for: item) }
                     }
                 }
             }

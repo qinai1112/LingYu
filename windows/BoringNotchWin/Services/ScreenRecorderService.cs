@@ -29,10 +29,11 @@ namespace BoringNotchWin.Services
     /// </summary>
     public sealed class ScreenRecorderService : IDisposable
     {
-        public static ScreenRecorderService Shared { get; } = new ScreenRecorderService();
 
         private static readonly Regex DurationRegex = new(@"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", RegexOptions.Compiled);
         private static readonly Regex TimeRegex = new(@"time=(\d+):(\d+):(\d+(?:\.\d+)?)", RegexOptions.Compiled);
+
+        public static ScreenRecorderService Shared { get; } = new ScreenRecorderService();
 
         private sealed class SilentWaveProvider : IWaveProvider
         {

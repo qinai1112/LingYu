@@ -270,12 +270,14 @@ final class FileConverterManager: ObservableObject {
         let singleConvertible = !hasDir && localURLs.count == 1 && !anyArchive && classify(ext: localURLs[0].pathExtension.lowercased()) != .unsupported
 
         if targetMode == .smart && !hasDir {
+            guard !SmartFileManager.shared.isBusy else { return }
             activeSubMode = .smart
             SmartFileManager.shared.loadURLs(localURLs)
             return
         }
 
         if (targetMode == .pdf || (allPdfs && localURLs.count > 1)) && allPdfs {
+            guard !PdfToolboxManager.shared.isBusy else { return }
             activeSubMode = .pdf
             PdfToolboxManager.shared.loadURLs(localURLs, append: targetMode == .pdf && !PdfToolboxManager.shared.inputURLs.isEmpty)
             return

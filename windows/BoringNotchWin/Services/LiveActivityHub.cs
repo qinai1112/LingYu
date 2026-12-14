@@ -158,6 +158,9 @@ namespace BoringNotchWin.Services
             StateChanged?.Invoke();
         }
 
+        // Keep the Claude turn clock independent of notification / pill expiry.
+        private readonly Dictionary<string, DateTimeOffset> _claudeStarts = new(StringComparer.Ordinal);
+
         public void UpsertExternal(LiveActivityItem item)
         {
             if (item.Source == LiveActivitySource.Builtin || string.IsNullOrWhiteSpace(item.Id)) return;
@@ -172,7 +175,24 @@ namespace BoringNotchWin.Services
             DateTimeOffset? resolvedStartedAt = null;
             lock (_lock)
             {
-                if (item.Status == LiveActivityStatus.Running)
+                if (item.Source == LiveActivitySource.AiAgent && trimmedId.StartsWith("agent.claude.", StringComparison.Ordinal))
+                {
+                    foreach (var key in _claudeStarts.Where(p => (now - p.Value).TotalHours >= 24).Select(p => p.Key).ToArray())
+                        _claudeStarts.Remove(key);
+                    if (item.Status is LiveActivityStatus.Success or LiveActivityStatus.Error)
+                        _claudeStarts.Remove(trimmedId);
+                    else if (item.Status == LiveActivityStatus.Waiting)
+                        resolvedStartedAt = _claudeStarts.TryGetValue(trimmedId, out var previous) ? previous : null;
+                    else
+                    {
+                        var start = item.StartedAt ?? (_claudeStarts.TryGetValue(trimmedId, out var prior) ? prior : now);
+                        if (_claudeStarts.Count >= 128 && !_claudeStarts.ContainsKey(trimmedId))
+                            _claudeStarts.Remove(_claudeStarts.MinBy(p => p.Value).Key);
+                        _claudeStarts[trimmedId] = start;
+                        resolvedStartedAt = start;
+                    }
+                }
+                else if (item.Status == LiveActivityStatus.Running)
                 {
                     if (item.StartedAt.HasValue)
                     {

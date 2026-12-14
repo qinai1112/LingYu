@@ -42,7 +42,8 @@ namespace BoringNotchWin.Views
             {
                 OriginalIndex = p.OriginalIndex,
                 Rotation = p.Rotation,
-                ThumbPath = p.ThumbPath,
+                Thumbnail = p.Thumbnail,
+                DocumentVersion = p.DocumentVersion,
                 IsBlank = p.IsBlank
             }).ToList();
 
@@ -76,12 +77,13 @@ namespace BoringNotchWin.Views
                 var stack = new StackPanel();
                 var imgHost = new Grid { Width = 96, Height = 120, Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)) };
 
-                if (!string.IsNullOrEmpty(entry.ThumbPath) && File.Exists(entry.ThumbPath))
+                if (entry.Thumbnail is { Length: > 0 })
                 {
                     var bmp = new BitmapImage();
                     bmp.BeginInit();
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.UriSource = new Uri(entry.ThumbPath, UriKind.Absolute);
+                    using var stream = new System.IO.MemoryStream(entry.Thumbnail);
+                    bmp.StreamSource = stream;
                     bmp.EndInit();
                     var img = new Image
                     {

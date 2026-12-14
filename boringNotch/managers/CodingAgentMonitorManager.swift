@@ -125,10 +125,13 @@ final class CodingAgentMonitorManager: ObservableObject {
         var currentIds = Set<String>()
         var summaries: [String] = []
 
+        // A large tool result can push USER_INPUT out of the log tail.
+        activeTurnsById = activeTurnsById.filter { now.timeIntervalSince($0.value.lastSeenAt) < 86_400 }
         for s in sessions {
             currentIds.insert(s.id)
             let isSuccess = s.status == "success"
             let sessionKey = s.sessionKey ?? s.id
+            let key = s.id + ":" + sessionKey
 
             // Anchor overall task start time from transcript turn start (never reset on sub-commands!)
             let anchoredStart: Date = {
@@ -139,16 +142,14 @@ final class CodingAgentMonitorManager: ObservableObject {
                         return parsed
                     }
                 }
-                if let prev = activeTurnsById[s.id],
-                   prev.sessionKey == sessionKey,
-                   now.timeIntervalSince(prev.lastSeenAt) <= 25 {
+                if let prev = activeTurnsById[key] {
                     return prev.startedAt
                 }
                 return now
             }()
 
-            if !isSuccess {
-                activeTurnsById[s.id] = TrackedAgentTurn(
+            if !isSuccess || s.agent == "antigravity" {
+                activeTurnsById[key] = TrackedAgentTurn(
                     sessionKey: sessionKey,
                     startedAt: anchoredStart,
                     lastSeenAt: now
@@ -192,8 +193,8 @@ final class CodingAgentMonitorManager: ObservableObject {
                 dismissible: true
             ))
 
-            if isSuccess {
-                activeTurnsById.removeValue(forKey: s.id)
+            if isSuccess && s.agent != "antigravity" {
+                activeTurnsById.removeValue(forKey: key)
             }
         }
 
@@ -201,9 +202,6 @@ final class CodingAgentMonitorManager: ObservableObject {
         let stale = managedAgentIds.subtracting(currentIds)
         for id in stale {
             LiveActivityHub.shared.removeExternal(id: id)
-            if let prev = activeTurnsById[id], now.timeIntervalSince(prev.lastSeenAt) > 25 {
-                activeTurnsById.removeValue(forKey: id)
-            }
         }
         managedAgentIds = currentIds
         activeAgentSummaries = summaries

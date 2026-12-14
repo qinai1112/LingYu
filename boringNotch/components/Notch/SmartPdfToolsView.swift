@@ -126,7 +126,7 @@ struct SmartFileProcessorView: View {
                 HStack(spacing: 6) {
                     compactToggleChip(title: "保原分辨率优先", isOn: $smart.preferOriginalResolution)
                     compactToggleChip(title: "去EXIF隐私", isOn: $smart.stripExif)
-                    compactToggleChip(title: "覆盖原图", isOn: $smart.overwriteOriginal, warnTint: true)
+                    compactToggleChip(title: "仅同格式覆盖原图", isOn: $smart.overwriteOriginal, warnTint: true)
                 }
 
                 Spacer(minLength: 0)
@@ -174,6 +174,7 @@ struct SmartFileProcessorView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.white.opacity(0.8))
                         .lineLimit(3)
+                    Button("继续调整") { smart.resumeEditing() }.controlSize(.small)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -486,7 +487,7 @@ struct PdfToolboxView: View {
                             .background(Capsule().fill(Color.orange.opacity(0.45)))
                     }
                     .buttonStyle(.plain)
-                    .disabled(pdf.pages.isEmpty)
+                    .disabled(pdf.isBusy || pdf.isInspecting || pdf.pages.isEmpty)
                 }
             }
         }
@@ -507,6 +508,7 @@ struct PdfToolboxView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.white.opacity(0.82))
                         .lineLimit(3)
+                    Button("继续调整") { pdf.resumeEditing() }.controlSize(.small)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -514,6 +516,11 @@ struct PdfToolboxView: View {
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("目标 MB")
+                            TextField("选填", text: $pdf.targetCompressMB).frame(width: 48)
+                            Text("无文字页的文档将转为图片").foregroundStyle(.secondary)
+                        }.font(.system(size: 9))
                         // Compress bar
                         HStack(spacing: 3.5) {
                             ForEach(PdfCompressLevel.allCases) { lvl in
@@ -580,7 +587,8 @@ struct PdfToolboxView: View {
 
                         // Decrypt known password row
                         HStack(spacing: 4) {
-                            SecureField("已知 PDF 密码（用于解锁/去密码）", text: $pdf.password)
+                            SecureField("PDF 密码（回车解锁预览）", text: $pdf.password)
+                                .onSubmit { pdf.inspectPrimary() }
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(.white)
@@ -724,13 +732,7 @@ final class PdfPageManagerWindowController {
 private struct PdfPageManagerWindowContent: View {
     @ObservedObject var pdf = PdfToolboxManager.shared
     @State private var rangeSpec: String = ""
-    @State private var thumbCache: [String: NSImage] = [:]
     let onClose: () -> Void
-
-    private func cachedThumbnail(for path: String) -> NSImage? {
-        guard !path.isEmpty else { return nil }
-        return thumbCache[path]
-    }
 
     private let columns = [GridItem(.adaptive(minimum: 112, maximum: 140), spacing: 12)]
 
@@ -764,7 +766,7 @@ private struct PdfPageManagerWindowContent: View {
                     onClose()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(pdf.pages.isEmpty)
+                .disabled(pdf.isBusy || pdf.isInspecting || pdf.pages.isEmpty)
             }
             .padding(.horizontal, 14)
             .padding(.top, 12)
@@ -853,7 +855,7 @@ private struct PdfPageManagerWindowContent: View {
 
     @ViewBuilder
     private func pageThumbnail(entry: PdfPageEntry) -> some View {
-        if let nsImg = cachedThumbnail(for: entry.thumbPath) {
+        if let data = entry.thumbnail, let nsImg = NSImage(data: data) {
             Image(nsImage: nsImg)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
@@ -863,16 +865,7 @@ private struct PdfPageManagerWindowContent: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(Color.white.opacity(0.08))
                 .overlay(Text("P\(entry.originalIndex + 1)").foregroundStyle(.gray))
-                .task(id: entry.thumbPath) {
-                    let path = entry.thumbPath
-                    guard !path.isEmpty, thumbCache[path] == nil else { return }
-                    let loaded = await Task.detached(priority: .userInitiated) {
-                        NSImage(contentsOfFile: path)
-                    }.value
-                    if let loaded {
-                        thumbCache[path] = loaded
-                    }
-                }
+
         }
     }
 }

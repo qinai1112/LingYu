@@ -613,7 +613,7 @@
                         <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,5">
                             <Button x:Name="SmartPreferResChip" Content="✓ 保原分辨率" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.2" Margin="0,0,4,0" Click="OnSmartPreferResToggleClick"/>
                             <Button x:Name="SmartStripExifChip" Content="✓ 去EXIF隐私" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.2" Margin="0,0,4,0" Click="OnSmartStripExifToggleClick"/>
-                            <Button x:Name="SmartOverwriteChip" Content="○ 覆盖原图" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.2" Click="OnSmartOverwriteToggleClick"/>
+                            <Button x:Name="SmartOverwriteChip" ToolTip="仅替换同格式、未改名的原图。其他结果另存" Content="○ 覆盖原图" Style="{StaticResource NotchPillButton}" Height="21" Padding="7,0" FontSize="9.2" Click="OnSmartOverwriteToggleClick"/>
                         </StackPanel>
 
                         <Button x:Name="SmartRunBtn" Grid.Row="4" Style="{StaticResource NotchPillButton}"
@@ -737,6 +737,11 @@
                     <Grid>
                         <ScrollViewer x:Name="PdfActionsScroll" VerticalScrollBarVisibility="Auto">
                             <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <TextBlock Text="目标 MB" Foreground="White" FontSize="9" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="PdfTargetMB" Width="42" Margin="5,0" ToolTip="留空不限，最低 0.1 MB"/>
+                                    <TextBlock Text="无文字文档将转为图片" Foreground="#CCCCCC" FontSize="9" VerticalAlignment="Center"/>
+                                </StackPanel>
                                 <!-- Compress Level Segmented Pills -->
                                 <Grid Margin="0,0,0,5">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -775,7 +780,7 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <PasswordBox x:Name="PdfPwdBox" Grid.Column="0" Style="{StaticResource NotchPasswordBox}" Height="22" Padding="6,2" FontSize="9.5"/>
+                                    <PasswordBox x:Name="PdfPwdBox" LostFocus="OnPdfPasswordLostFocus" Grid.Column="0" Style="{StaticResource NotchPasswordBox}" Height="22" Padding="6,2" FontSize="9.5"/>
                                     <Button Grid.Column="1" Content="去密码" Style="{StaticResource NotchPillButton}" Height="22" Padding="8,0" Margin="5,0,0,0" FontSize="9.4"
                                             Background="#6022C55E" Foreground="White" Click="OnPdfDecryptClick"/>
                                 </Grid>

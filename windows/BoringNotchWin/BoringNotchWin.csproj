@@ -33,6 +33,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\AppIcon.ico" />
+    <None Update="THIRD_PARTY_NOTICES.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
 </Project>

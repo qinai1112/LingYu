@@ -189,77 +189,91 @@ Set-Alias -Name lingyu-run -Value lyrun -Force
 " + EndMarker;
         }
 
-        public static string Install()
-        {
-            int written = 0;
-            string? lastErr = null;
-            string block = BuildWrapperBlock();
+        public static string Install() => UpdateProfiles(true);
+        public static string Uninstall() => UpdateProfiles(false);
 
+        private static string UpdateProfiles(bool install)
+        {
+            var results = new List<string>();
             foreach (string path in GetProfilePaths())
             {
                 try
                 {
-                    string? dir = Path.GetDirectoryName(path);
-                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    string existing = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "";
-                    string stripped = StripBlock(existing);
-                    string sep = string.IsNullOrEmpty(stripped) || stripped.EndsWith("\n", StringComparison.Ordinal) ? "" : "\r\n";
-                    string updated = stripped + sep + "\r\n" + block + "\r\n";
-                    File.WriteAllText(path, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-                    written++;
+                    UpdateProfile(path, install);
+                    results.Add($"{path}：{(install ? "已安装，新开终端生效" : "已移除或未安装")}");
                 }
-                catch (Exception ex)
-                {
-                    lastErr = ex.Message;
-                }
+                catch (Exception ex) { results.Add($"{path}：失败，{ex.Message}"); }
             }
-
-            if (written > 0)
-            {
-                return $"已安装 lyrun 到 PowerShell 配置（新开终端或执行 . $PROFILE 即可生效）";
-            }
-            return $"安装失败：{lastErr ?? "无法写入 PowerShell 配置文件"}";
+            return string.Join(Environment.NewLine, results);
         }
 
-        public static string Uninstall()
+        internal static void UpdateProfile(string path, bool install)
         {
-            int touched = 0;
-            foreach (string path in GetProfilePaths())
-            {
-                try
-                {
-                    if (!File.Exists(path)) continue;
-                    string existing = File.ReadAllText(path, Encoding.UTF8);
-                    string stripped = StripBlock(existing);
-                    if (!string.Equals(stripped, existing, StringComparison.Ordinal))
-                    {
-                        File.WriteAllText(path, stripped, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-                        touched++;
-                    }
-                }
-                catch { }
-            }
-            return touched > 0 ? "已从 PowerShell 配置文件中卸载 lyrun" : "未检测到已安装的 lyrun 包装块";
-        }
+            const string insertedNewline = "# LingYu: inserted newline";
+            byte[]? raw = null;
+            try { raw = File.ReadAllBytes(path); }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            if (raw == null && !install) return;
+            if (raw != null && (File.GetAttributes(path) & (FileAttributes.ReadOnly | FileAttributes.ReparsePoint)) != 0)
+                throw new IOException("不修改只读文件或链接");
 
-        private static string StripBlock(string text)
-        {
+            Encoding encoding = new UTF8Encoding(raw == null, true);
+            var bytes = raw ?? Array.Empty<byte>();
+            int offset = 0;
+            foreach (var candidate in new Encoding[] { new UTF32Encoding(false,true,true), new UTF32Encoding(true,true,true),
+                         new UnicodeEncoding(false,true,true), new UnicodeEncoding(true,true,true), new UTF8Encoding(true,true) })
+            {
+                if (!bytes.AsSpan().StartsWith(candidate.GetPreamble())) continue;
+                encoding = candidate;
+                offset = candidate.GetPreamble().Length;
+                break;
+            }
+            string text = encoding.GetString(bytes, offset, bytes.Length - offset);
+            if (text.Contains('\0')) throw new IOException("无法确定原文件编码");
+            string nl = text.Contains('\n') && !text.Contains("\r\n") ? "\n" : "\r\n";
             int start = text.IndexOf(StartMarker, StringComparison.Ordinal);
-            if (start < 0) return text;
-            int end = text.IndexOf(EndMarker, start, StringComparison.Ordinal);
-            if (end < 0) return text;
-            int removeStart = start;
-            while (removeStart > 0 && (text[removeStart - 1] == '\r' || text[removeStart - 1] == '\n'))
+            int end = text.IndexOf(EndMarker, StringComparison.Ordinal);
+            if (start >= 0 || end >= 0)
             {
-                removeStart--;
-                if (start - removeStart >= 2) break;
+                if (start < 0 || end < start || start != text.LastIndexOf(StartMarker, StringComparison.Ordinal)
+                    || end != text.LastIndexOf(EndMarker, StringComparison.Ordinal))
+                    throw new IOException("已有配置标记不完整");
+                if (text[start..end].Contains(insertedNewline) && start > 0 && text[start - 1] == '\n')
+                {
+                    start--;
+                    if (start > 0 && text[start - 1] == '\r') start--;
+                }
+                end += EndMarker.Length;
+                if (end < text.Length && text[end] == '\r') end++;
+                if (end < text.Length && text[end] == '\n') end++;
+                text = text.Remove(start, end - start);
             }
-            int removeEnd = end + EndMarker.Length;
-            while (removeEnd < text.Length && (text[removeEnd] == '\r' || text[removeEnd] == '\n'))
+            if (install)
             {
-                removeEnd++;
+                string block = BuildWrapperBlock().ReplaceLineEndings(nl);
+                if (text.Length > 0 && !text.EndsWith('\n'))
+                {
+                    text += nl;
+                    block = block.Replace(StartMarker, StartMarker + nl + insertedNewline);
+                }
+                text += block + nl;
             }
-            return text.Remove(removeStart, removeEnd - removeStart);
+            byte[] updated = encoding.GetPreamble().Concat(encoding.GetBytes(text)).ToArray();
+            if (updated.SequenceEqual(bytes)) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string temp = path + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllBytes(temp, updated);
+                if (raw == null) File.Move(temp, path);
+                else
+                {
+                    if (!File.ReadAllBytes(path).SequenceEqual(raw)) throw new IOException("配置已变化，请重试");
+                    File.Replace(temp, path, path + $".lingyu-{Guid.NewGuid():N}.bak");
+                }
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
     }
 }

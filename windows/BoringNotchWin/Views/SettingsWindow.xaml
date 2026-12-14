@@ -217,6 +217,7 @@
                 <!-- 1. GENERAL -->
                 <StackPanel x:Name="SectionGeneral" Visibility="Visible">
                     <TextBlock Text="通用" Style="{StaticResource SectionHeading}"/>
+                    <TextBlock Text="剪贴板历史保存在本机，跨机键鼠可在会话内同步文字。两项可分别关闭。AI 额度和编程助手监控可在对应设置中开启。" Style="{StaticResource RowSubtitle}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
                     <TextBlock Text="启动与停靠" Style="{StaticResource GroupCaption}"/>
                     <Border Style="{StaticResource SettingsCard}">
@@ -675,6 +676,12 @@
                 <StackPanel x:Name="SectionTranslation" Visibility="Collapsed">
                     <TextBlock Text="翻译" Style="{StaticResource SectionHeading}"/>
 
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <CheckBox x:Name="SaveTranslationsToggle" Style="{StaticResource NotchToggleSwitch}" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                        <TextBlock Text="保存翻译历史（关闭将清空已存记录）" Style="{StaticResource RowSubtitle}" Margin="6,0,12,0"/>
+                        <Button Content="清空历史和当前内容" Style="{StaticResource NotchPillButton}" Click="OnClearTranslationsClick"/>
+                    </StackPanel>
+                    <TextBlock x:Name="TranslationKeyWarning" Text="无法读写系统保护的翻译密钥，原配置已保留，请检查当前 Windows 账户。" Visibility="Collapsed" Foreground="Orange" TextWrapping="Wrap"/>
                     <TextBlock Text="引擎与行为" Style="{StaticResource GroupCaption}"/>
                     <Border Style="{StaticResource SettingsCard}">
                         <StackPanel>
@@ -758,7 +765,7 @@
                             <Grid>
                                 <StackPanel Margin="0,0,48,0">
                                     <TextBlock Text="自动记录剪贴板历史" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="采用 Win32 事件监听（零后台轮询），支持文字与图片记录" Style="{StaticResource RowSubtitle}"/>
+                                    <TextBlock Text="本机文字与图片历史。跨机键鼠会话内的文字同步、AI 账户读取与助手监控分别设置。" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <CheckBox x:Name="EnableClipboardToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
                                           Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
@@ -1285,7 +1292,7 @@
                             <Grid>
                                 <StackPanel Margin="0,0,48,0">
                                     <TextBlock Text="启用 Antigravity / Codex 实时状态监听" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="轻量尾行检测（仅读最新 6KB），锁屏休眠自动暂停，点击胶囊切回窗口" Style="{StaticResource RowSubtitle}"/>
+                                    <TextBlock Text="读取日志末尾最多 128 KiB，按整轮计时。旧版 Claude 请点「更新 Hooks」。" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <CheckBox x:Name="CodingAgentEnabledToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
                                           Checked="OnCodingAgentToggleChanged" Unchecked="OnCodingAgentToggleChanged"/>

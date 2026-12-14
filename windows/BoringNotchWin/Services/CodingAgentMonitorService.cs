@@ -133,12 +133,12 @@ $rawIn = [Console]::In.ReadToEnd()
 $data = $null
 if ($rawIn -and $rawIn.Trim().Length -gt 0) { $data = $rawIn | ConvertFrom-Json }
 $tool = if ($data.tool_name) { [string]$data.tool_name } elseif ($data.tool) { [string]$data.tool } else { '' }
-$sid = if ($data.session_id) { ([string]$data.session_id).Substring(0, [Math]::Min(10, ([string]$data.session_id).Length)) } else { 'default' }
+$sid = if ($data.session_id) { ([string]$data.session_id).Substring(0, [Math]::Min(64, ([string]$data.session_id).Length)) } else { 'default' }
 $actId = ""agent.claude.$sid""
 $hdrs = @{ Authorization = ""Bearer $($cfg.token)"" }
 if ($EventName -eq 'PermissionRequest') {
     $body = @{ id = ""approval.claude.$sid""; title = ""Claude 待确认：$(if ($tool) { $tool } else { '执行操作' })""; compactText = '待审批'; timeoutSeconds = 55 } | ConvertTo-Json -Compress
-    $res = Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/approvals"" -Headers $hdrs -ContentType 'application/json' -Body $body -TimeoutSec 58
+    $res = Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/approvals"" -Headers $hdrs -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 58
     if ($res.decision -eq 'allow' -or $res.decision -eq 'deny') {
         @{ hookSpecificOutput = @{ hookEventName = 'PermissionRequest'; decision = @{ behavior = $res.decision } } } | ConvertTo-Json -Depth 4 -Compress
     }
@@ -147,33 +147,38 @@ if ($EventName -eq 'PermissionRequest') {
     $msg = ($msg -replace '\r?\n',' ').Trim()
     if ($msg.Length -gt 18) { $msg = $msg.Substring(0, 18) }
     $body = @{ id = $actId; source = 'ai_agent'; priority = 64; status = 'success'; title = ""Claude 完成 · $msg""; compactText = '✓'; icon = 'claude'; accentHex = '#22C55E'; ttlSeconds = 6; dismissible = $true } | ConvertTo-Json -Compress
-    Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/activities"" -Headers $hdrs -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
+    Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/activities"" -Headers $hdrs -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 3 | Out-Null
 } elseif ($EventName -eq 'Notification') {
     $msg = if ($data.message) { [string]$data.message } else { '需要你的注意' }
     $msg = ($msg -replace '\r?\n',' ').Trim()
     if ($msg.Length -gt 24) { $msg = $msg.Substring(0, 24) }
     $body = @{ id = $actId; source = 'ai_agent'; priority = 96; status = 'waiting'; title = ""Claude · $msg""; compactText = '待确认'; icon = 'claude'; accentHex = '#F59E0B'; ttlSeconds = 45; dismissible = $true } | ConvertTo-Json -Compress
-    Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/activities"" -Headers $hdrs -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
+    Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/activities"" -Headers $hdrs -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 3 | Out-Null
 } else {
     $label = if ($tool) { ""使用 $tool"" } else { '处理任务中' }
     $shortTool = if ($tool.Length -gt 10) { $tool.Substring(0, 10) } else { $tool }
-    $body = @{ id = $actId; source = 'ai_agent'; priority = 60; status = 'running'; isIndeterminate = $true; title = ""Claude · $label""; compactText = $(if ($shortTool) { $shortTool } else { '运行中' }); icon = 'claude'; accentHex = '#A855F7'; ttlSeconds = 90; dismissible = $true } | ConvertTo-Json -Compress
-    Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/activities"" -Headers $hdrs -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null
+    $running = @{ id = $actId; source = 'ai_agent'; priority = 60; status = 'running'; isIndeterminate = $true; title = ""Claude · $label""; compactText = $(if ($shortTool) { $shortTool } else { '运行中' }); icon = 'claude'; accentHex = '#A855F7'; ttlSeconds = 90; dismissible = $true }
+    if ($EventName -eq 'UserPromptSubmit') { $running.startedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+    $body = $running | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri ""http://127.0.0.1:$($cfg.port)/v1/activities"" -Headers $hdrs -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 3 | Out-Null
 }
 ";
-                File.WriteAllText(scriptPath, scriptBody, new UTF8Encoding(false));
 
                 string settingsPath = Path.Combine(claudeDir, "settings.json");
                 JsonObject root = File.Exists(settingsPath)
-                    ? (JsonNode.Parse(File.ReadAllText(settingsPath, Encoding.UTF8)) as JsonObject ?? new JsonObject())
+                    ? (JsonNode.Parse(File.ReadAllText(settingsPath, Encoding.UTF8)) as JsonObject ?? throw new InvalidDataException("Claude 配置无法解析，已保留原文件"))
                     : new JsonObject();
 
+                if (root["hooks"] != null && root["hooks"] is not JsonObject)
+                    throw new InvalidDataException("Claude Hooks 配置格式异常，已保留原文件");
                 var hooks = root["hooks"] as JsonObject ?? new JsonObject();
                 root["hooks"] = hooks;
 
-                string[] allEvents = { "PreToolUse", "PostToolUse", "Notification", "Stop", "PermissionRequest" };
+                string[] allEvents = { "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "PermissionRequest" };
                 foreach (string ev in allEvents)
                 {
+                    if (hooks[ev] != null && hooks[ev] is not JsonArray)
+                        throw new InvalidDataException($"Claude {ev} 配置格式异常，已保留原文件");
                     if (hooks[ev] is JsonArray existing)
                     {
                         var kept = new JsonArray();
@@ -190,7 +195,7 @@ if ($EventName -eq 'PermissionRequest') {
 
                 string[] targetEvents = includePermissionHook
                     ? allEvents
-                    : new[] { "PreToolUse", "PostToolUse", "Notification", "Stop" };
+                    : new[] { "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop" };
 
                 foreach (string ev in targetEvents)
                 {
@@ -210,7 +215,14 @@ if ($EventName -eq 'PermissionRequest') {
                     hooks[ev] = arr;
                 }
 
-                File.WriteAllText(settingsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+                string temp = settingsPath + $".{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    File.WriteAllText(temp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+                    File.WriteAllText(scriptPath, scriptBody, new UTF8Encoding(true));
+                    File.Move(temp, settingsPath, true);
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
                 LastHookMessage = includePermissionHook
                     ? "已安装 Claude Code Hooks（含胶囊内允许/拒绝审批）"
                     : "已安装 Claude Code Hooks（实时状态提示）";
@@ -295,6 +307,7 @@ if ($EventName -eq 'PermissionRequest') {
                     string summary = "";
                     DateTimeOffset? turnStartedAt = null;
                     string? lastToolAction = null;
+                    DateTimeOffset? explicitFallback = null;
 
                     for (int i = lines.Count - 1; i >= 0; i--)
                     {
@@ -313,7 +326,10 @@ if ($EventName -eq 'PermissionRequest') {
                                 if (first.TryGetProperty("name", out var fn) && fn.ValueKind == JsonValueKind.String)
                                     lastToolAction = MapToolAction(fn.GetString() ?? "");
                             }
-                            if (t == "USER_INPUT" || src == "USER_EXPLICIT")
+                            if (t.Length == 0 && src == "USER_EXPLICIT" && !explicitFallback.HasValue &&
+                                r.TryGetProperty("created_at", out var stamp) && DateTimeOffset.TryParse(stamp.GetString(), out var fallback))
+                                explicitFallback = fallback.ToUniversalTime();
+                            if (t == "USER_INPUT")
                             {
                                 if (r.TryGetProperty("created_at", out var ca) &&
                                     ca.ValueKind == JsonValueKind.String &&
@@ -327,6 +343,7 @@ if ($EventName -eq 'PermissionRequest') {
                         catch { }
                     }
 
+                    turnStartedAt ??= explicitFallback;
                     if (lines.Count > 0)
                     {
                         try
@@ -343,7 +360,7 @@ if ($EventName -eq 'PermissionRequest') {
                                 status = "running";
                                 action = lastToolAction ?? "调用工具中";
                             }
-                            else if (typeStr == "PLANNER_RESPONSE" && !stStr.Equals("RUNNING", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(content))
+                            else if (typeStr == "PLANNER_RESPONSE" && !stStr.Equals("RUNNING", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(content) && age >= 4)
                             {
                                 status = "success";
                                 action = "已完成回复";
@@ -474,11 +491,9 @@ if ($EventName -eq 'PermissionRequest') {
                 foreach (string id in stale)
                 {
                     _managedIds.Remove(id);
-                    if (_activeTurnsById.TryGetValue(id, out var prev) && (now - prev.LastSeenAt).TotalSeconds > 25)
-                    {
-                        _activeTurnsById.Remove(id);
-                    }
                 }
+                foreach (var key in _activeTurnsById.Where(p => (now - p.Value.LastSeenAt).TotalHours >= 24).Select(p => p.Key).ToArray())
+                    _activeTurnsById.Remove(key);
                 foreach (string id in currentIds) _managedIds.Add(id);
             }
             foreach (string id in stale) LiveActivityHub.Shared.RemoveExternal(id);
@@ -498,6 +513,7 @@ if ($EventName -eq 'PermissionRequest') {
             DateTimeOffset now)
         {
             bool isSuccess = status == "success";
+            string key = id + ":" + sessionKey;
             DateTimeOffset start;
             lock (_lock)
             {
@@ -505,9 +521,7 @@ if ($EventName -eq 'PermissionRequest') {
                 {
                     start = turnStartedAt.Value;
                 }
-                else if (_activeTurnsById.TryGetValue(id, out var prev) &&
-                         string.Equals(prev.SessionKey, sessionKey, StringComparison.Ordinal) &&
-                         (now - prev.LastSeenAt).TotalSeconds <= 25)
+                else if (_activeTurnsById.TryGetValue(key, out var prev))
                 {
                     start = prev.StartedAt;
                 }
@@ -516,9 +530,9 @@ if ($EventName -eq 'PermissionRequest') {
                     start = now;
                 }
 
-                if (!isSuccess)
+                if (!isSuccess || icon == "antigravity")
                 {
-                    _activeTurnsById[id] = new TrackedTurn
+                    _activeTurnsById[key] = new TrackedTurn
                     {
                         SessionKey = sessionKey,
                         StartedAt = start,
@@ -554,9 +568,9 @@ if ($EventName -eq 'PermissionRequest') {
                 Dismissible = true
             });
 
-            if (isSuccess)
+            if (isSuccess && icon != "antigravity")
             {
-                lock (_lock) { _activeTurnsById.Remove(id); }
+                lock (_lock) { _activeTurnsById.Remove(key); }
             }
         }
 

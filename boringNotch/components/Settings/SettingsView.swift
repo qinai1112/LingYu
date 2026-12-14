@@ -997,7 +997,18 @@ struct TranslationSettings: View {
     @Default(.translationDirection) var direction
     @Default(.translationAIBaseURL) var apiBaseURL
     @Default(.translationAIModel) var apiModel
-    @Default(.translationAIAPIKey) var apiKey
+    @Default(.saveTranslationHistory) var saveHistory
+    @State private var apiKey = ""
+    @State private var keyError = false
+    @State private var savedKey = ""
+
+    private func persistKey() -> Bool {
+        if apiKey != savedKey {
+            keyError = !AiQuotaManager.shared.saveTranslationKey(apiKey)
+            if !keyError { savedKey = apiKey }
+        }
+        return !keyError
+    }
     @State private var accessibilityAuthorized = false
     @State private var isTestingAPI = false
     @State private var apiTestResult: String? = nil
@@ -1082,9 +1093,20 @@ struct TranslationSettings: View {
                     .textFieldStyle(.roundedBorder)
                 SecureField("API Key（本地 Ollama 可留空）", text: $apiKey)
                     .textFieldStyle(.roundedBorder)
-
+                    .onAppear {
+                        if let key = AiQuotaManager.shared.translationKey() {
+                            apiKey = key
+                            savedKey = key
+                            keyError = false
+                        } else { keyError = true }
+                    }
+                    .onSubmit { _ = persistKey() }
+                    .onDisappear { _ = persistKey() }
+                if keyError { Text("无法读写钥匙串，请检查授权后重试").foregroundStyle(.red) }
                 HStack {
+                    Button("保存密钥") { _ = persistKey() }.disabled(apiKey == savedKey)
                     Button("测试接口连接") {
+                        guard persistKey() else { return }
                         isTestingAPI = true
                         apiTestResult = nil
                         Task {
@@ -1120,6 +1142,19 @@ struct TranslationSettings: View {
                 Text("支持任意 OpenAI 兼容格式接口。将上方「翻译引擎」切换为「自定义 AI 接口」即可启用。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("保存翻译历史和当前内容", isOn: $saveHistory)
+                    .onChange(of: saveHistory) { _, enabled in
+                        if !enabled { manager.clearSavedTranslations() }
+                    }
+                Button("清空历史和当前内容") {
+                    manager.clearAll()
+                    manager.clearSavedTranslations()
+                }
+            } footer: {
+                Text("关闭保存会清除本机已存的翻译，当前内容仅保留在本次会话。翻译面板的清空历史仅删除列表。")
             }
 
             Section {
@@ -1207,7 +1242,7 @@ struct ClipboardSettings: View {
             } header: {
                 Text("剪贴板记录设置")
             } footer: {
-                Text("自动记录你复制的文字、链接和图片，点击灵动岛「剪贴板」卡片即可重新复制；置顶收藏的条目不受数量上限影响，并会自动跳过密码管理器产生的敏感内容。")
+                Text("历史记录保存在本机。关闭记录不会关闭跨机键鼠会话内的文字同步，请在「跨机键鼠」中单独设置。AI 账户读取和编程助手监控也有独立开关。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

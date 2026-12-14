@@ -26,7 +26,6 @@ namespace BoringNotchWin.Services
     /// </summary>
     public sealed class TranslationService : IDisposable
     {
-        public static TranslationService Shared { get; } = new TranslationService();
 
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(18) };
         private static readonly CookieContainer BingCookies = new CookieContainer();
@@ -43,6 +42,8 @@ namespace BoringNotchWin.Services
         private static readonly Regex BingIgRegex = new(@"IG:""([^""]+)""", RegexOptions.Compiled);
         private static readonly Regex BingIidRegex = new(@"data-iid=""([^""]+)""", RegexOptions.Compiled);
         private static readonly Regex BingParamsRegex = new(@"params_AbusePreventionHelper\s*=\s*\[(\d+),""([^""]+)""", RegexOptions.Compiled);
+
+        public static TranslationService Shared { get; } = new TranslationService();
         private const string BrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
 
         private static string? _bingIg;
@@ -81,7 +82,7 @@ namespace BoringNotchWin.Services
             string appData = AppPaths.LocalDataDir;
             Directory.CreateDirectory(appData);
             _historyPath = Path.Combine(appData, "translation_history.json");
-            LoadHistory();
+            if (SettingsService.Shared.Current.SaveTranslationHistory) LoadHistory();
         }
 
         public void CycleDirection()
@@ -677,6 +678,7 @@ namespace BoringNotchWin.Services
 
         private void AddHistoryEntry(string src, string dst, string pair)
         {
+            if (!SettingsService.Shared.Current.SaveTranslationHistory) return;
             _history.RemoveAll(h => string.Equals(h.SourceText, src, StringComparison.Ordinal));
             _history.Insert(0, new TranslationHistoryItem
             {

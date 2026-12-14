@@ -218,7 +218,7 @@ namespace BoringNotchWin.Views
 
             PdfEmptyPanel.Visibility = hasFiles ? Visibility.Collapsed : Visibility.Visible;
             PdfLoadedPanel.Visibility = hasFiles ? Visibility.Visible : Visibility.Collapsed;
-            PdfOpenPageMgrBtn.IsEnabled = svc.Pages.Count > 0;
+            PdfOpenPageMgrBtn.IsEnabled = !busy && svc.Pages.Count > 0;
             PdfMergeBtn.Content = $"合并 PDF ({svc.InputPaths.Count})";
             PdfMergeBtn.IsEnabled = svc.InputPaths.Count >= 2 && !busy;
             PdfStatusNoteText.Text = svc.BlankScanMessage;
@@ -903,10 +903,10 @@ namespace BoringNotchWin.Views
         {
             string s = (raw ?? "").Trim();
             if (s.EndsWith("kb", StringComparison.OrdinalIgnoreCase) &&
-                double.TryParse(s[..^2].Trim(), out double kb) && kb > 10)
+                double.TryParse(s[..^2].Trim(), out double kb) && kb > 10 && kb <= 1073741824)
                 return (long)(kb * 1024);
             string mbStr = s.Replace("MB", "", StringComparison.OrdinalIgnoreCase).Trim();
-            if (double.TryParse(mbStr, out double mb) && mb > 0.05)
+            if (double.TryParse(mbStr, out double mb) && mb > 0.05 && mb <= 1048576)
                 return (long)(mb * 1024 * 1024);
             return null;
         }
@@ -924,7 +924,13 @@ namespace BoringNotchWin.Views
 
         private void OnSmartRunClick(object sender, RoutedEventArgs e)
         {
-            SmartFileProcessorService.Shared.RunAsync(BuildSmartOptions());
+            var options = BuildSmartOptions();
+            if (_smartSizePreset == "Custom" && options.TargetMaxBytes == null)
+            {
+                SmartPreviewText.Text = "请填写有效体积，例如 1.5 MB 或 128 KB";
+                return;
+            }
+            SmartFileProcessorService.Shared.RunAsync(options);
         }
 
         private void OnSmartRevealClick(object sender, RoutedEventArgs e)
@@ -976,6 +982,14 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private async void OnPdfPasswordLostFocus(object sender, RoutedEventArgs e)
+        {
+            var svc = PdfToolboxService.Shared;
+            if (svc.IsBusy || svc.Password == PdfPwdBox.Password) return;
+            svc.Password = PdfPwdBox.Password;
+            if (svc.IsEncrypted) await svc.InspectPrimaryAsync();
+        }
+
         private void OnPdfOpenPageManagerClick(object sender, RoutedEventArgs e)
         {
             PdfToolboxService.Shared.Password = PdfPwdBox.Password;
@@ -995,7 +1009,17 @@ namespace BoringNotchWin.Views
         private void OnPdfCompressClick(object sender, RoutedEventArgs e)
         {
             PdfToolboxService.Shared.Password = PdfPwdBox.Password;
-            PdfToolboxService.Shared.RunCompress(_pdfCompressLevel);
+            long? limit = null;
+            if (!string.IsNullOrWhiteSpace(PdfTargetMB.Text))
+            {
+                if (!double.TryParse(PdfTargetMB.Text, out var mb) || !double.IsFinite(mb) || mb < 0.1 || mb > 1048576)
+                {
+                    System.Windows.MessageBox.Show("请填写至少 0.1 MB 的目标体积，留空表示不限");
+                    return;
+                }
+                limit = (long)(mb * 1024 * 1024);
+            }
+            PdfToolboxService.Shared.RunCompress(_pdfCompressLevel, limit);
         }
 
         private void OnPdfMergeClick(object sender, RoutedEventArgs e)

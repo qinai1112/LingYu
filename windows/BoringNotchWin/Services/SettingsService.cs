@@ -16,6 +16,11 @@ namespace BoringNotchWin.Services
         private const string LegacyRunValueName = "BoringNotchWin";
 
         private readonly string _settingsPath;
+        private readonly object _saveLock = new();
+        private string SecretPath => Path.Combine(Path.GetDirectoryName(_settingsPath)!, "translation-key.dpapi");
+        private string? _savedKey;
+        private bool _unreadableSettings;
+        public bool TranslationKeyError { get; private set; }
         private bool _lastAppliedStartWithWindows;
         private readonly JsonSerializerOptions _jsonOptions = new JsonSerializerOptions
         {
@@ -38,16 +43,22 @@ namespace BoringNotchWin.Services
         private AppSettings LoadOrCreate()
         {
             AppSettings? loaded = null;
+            string? legacy = null;
             try
             {
                 if (File.Exists(_settingsPath))
                 {
                     string json = File.ReadAllText(_settingsPath);
                     loaded = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions);
+                    using var doc = JsonDocument.Parse(json);
+                    foreach (var prop in doc.RootElement.EnumerateObject())
+                        if (prop.Name.Equals("TranslationAIApiKey", StringComparison.OrdinalIgnoreCase))
+                            legacy = prop.Value.GetString() ?? "";
                 }
             }
             catch
             {
+                _unreadableSettings = true;
                 loaded = null;
             }
 
@@ -89,10 +100,25 @@ namespace BoringNotchWin.Services
                 settings.TranslationAIModel = "deepseek-chat";
                 dirty = true;
             }
-            if (settings.TranslationAIApiKey == null)
+            try
             {
-                settings.TranslationAIApiKey = "";
-                dirty = true;
+                if (File.Exists(SecretPath))
+                {
+                    _savedKey = UserSecrets.UnprotectDpapi(File.ReadAllText(SecretPath));
+                    if (string.IsNullOrEmpty(_savedKey)) throw new IOException();
+                }
+                else _savedKey = "";
+                if (!string.IsNullOrEmpty(legacy) && _savedKey.Length > 0 && legacy != _savedKey)
+                    throw new IOException("检测到不同的旧版翻译密钥，已保留原设置");
+                settings.TranslationAIApiKey = _savedKey.Length > 0 ? _savedKey : legacy ?? "";
+                dirty |= legacy != null;
+            }
+            catch
+            {
+                _savedKey = null;
+                TranslationKeyError = true;
+                settings.TranslationAIApiKey = legacy ?? "";
+                if (!string.IsNullOrEmpty(legacy)) _unreadableSettings = true;
             }
             if (string.IsNullOrWhiteSpace(settings.HotkeyToggleNotch)) { settings.HotkeyToggleNotch = "Alt+Space"; dirty = true; }
             if (string.IsNullOrWhiteSpace(settings.HotkeyScreenshot)) { settings.HotkeyScreenshot = "Alt+A"; dirty = true; }
@@ -191,19 +217,34 @@ namespace BoringNotchWin.Services
 
         private void SaveInternal(AppSettings settings)
         {
-            try
+            lock (_saveLock)
             {
-                string? parent = Path.GetDirectoryName(_settingsPath);
-                if (!string.IsNullOrEmpty(parent))
+                if (_unreadableSettings) return;
+                var temp = _settingsPath + $".{Guid.NewGuid():N}.tmp";
+                try
                 {
-                    Directory.CreateDirectory(parent);
+                    string key = settings.TranslationAIApiKey;
+                    if (_savedKey != null && _savedKey != key)
+                    {
+                        TranslationKeyError = true;
+                        if (key.Length == 0) File.Delete(SecretPath);
+                        else
+                        {
+                            string blob = UserSecrets.ProtectDpapi(key);
+                            if (blob.Length == 0) return;
+                            File.WriteAllText(temp, blob);
+                            if (UserSecrets.UnprotectDpapi(File.ReadAllText(temp)) != key) return;
+                            File.Move(temp, SecretPath, true);
+                            if (UserSecrets.UnprotectDpapi(File.ReadAllText(SecretPath)) != key) return;
+                        }
+                        _savedKey = key;
+                        TranslationKeyError = false;
+                    }
+                    File.WriteAllText(temp, JsonSerializer.Serialize(settings, _jsonOptions));
+                    File.Move(temp, _settingsPath, true);
                 }
-                string json = JsonSerializer.Serialize(settings, _jsonOptions);
-                File.WriteAllText(_settingsPath, json);
-            }
-            catch
-            {
-                // Non-fatal
+                catch { /* Keep the last complete settings file for retry. */ }
+                finally { try { File.Delete(temp); } catch { } }
             }
         }
 

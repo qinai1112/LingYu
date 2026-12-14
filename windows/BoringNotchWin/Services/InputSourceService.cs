@@ -26,12 +26,13 @@ namespace BoringNotchWin.Services
     /// </summary>
     public sealed class InputSourceService
     {
-        public static InputSourceService Shared { get; } = new InputSourceService();
 
         private static readonly HashSet<string> BrowserProcessNames = new(StringComparer.OrdinalIgnoreCase)
         {
             "chrome", "msedge", "brave", "firefox", "arc", "vivaldi", "opera", "360chrome", "360se", "qqbrowser"
         };
+
+        public static InputSourceService Shared { get; } = new InputSourceService();
 
         private readonly FullscreenMonitorService _fullscreenMonitor = new();
         private readonly Dictionary<string, InputTargetLanguage> _rememberedByProcess = new(StringComparer.OrdinalIgnoreCase);

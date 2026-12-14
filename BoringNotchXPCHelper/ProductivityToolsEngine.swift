@@ -159,48 +159,76 @@ enum LongTaskZshWrapperEngine {
         """
     }
 
+    private static let editLock = NSLock()
+
     static func install() -> String? {
-        let existing = (try? String(contentsOf: zshrcURL, encoding: .utf8)) ?? ""
-        let stripped = stripExistingBlock(from: existing)
-        let sep = stripped.isEmpty || stripped.hasSuffix("\n") ? "" : "\n"
-        let updated = stripped + sep + "\n" + wrapperBlock() + "\n"
-        do {
-            try updated.write(to: zshrcURL, atomically: true, encoding: .utf8)
-            return nil
-        } catch {
-            return "写入 ~/.zshrc 失败：\(error.localizedDescription)"
-        }
+        do { try updateProfile(install: true); return nil }
+        catch { return "未能更新 ~/.zshrc：\(error.localizedDescription)" }
     }
 
     static func uninstall() -> Bool {
-        guard let existing = try? String(contentsOf: zshrcURL, encoding: .utf8) else { return true }
-        let updated = stripExistingBlock(from: existing)
-        do {
-            try updated.write(to: zshrcURL, atomically: true, encoding: .utf8)
-            return true
-        } catch {
-            return false
-        }
+        do { try updateProfile(install: false); return true }
+        catch { return false }
     }
 
-    private static func stripExistingBlock(from text: String) -> String {
-        guard let startRange = text.range(of: startMarker),
-              let endRange = text.range(of: endMarker, range: startRange.lowerBound..<text.endIndex)
-        else {
-            return text
+    private static func updateProfile(install: Bool) throws {
+        editLock.lock()
+        defer { editLock.unlock() }
+        let url = zshrcURL
+        let fm = FileManager.default
+        let attrs: [FileAttributeKey: Any]?
+        do { attrs = try fm.attributesOfItem(atPath: url.path) }
+        catch CocoaError.fileReadNoSuchFile { attrs = nil }
+        catch CocoaError.fileNoSuchFile { attrs = nil }
+        if let attrs {
+            guard attrs[.type] as? FileAttributeType == .typeRegular, fm.isWritableFile(atPath: url.path)
+            else { throw CocoaError(.fileWriteNoPermission) }
+        } else if !install { return }
+
+        let data = attrs == nil ? Data() : try Data(contentsOf: url)
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        let prefix = data.starts(with: bom) ? bom : Data()
+        guard var text = String(data: data.dropFirst(prefix.count), encoding: .utf8), !text.contains("\0") else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
         }
-        var lower = startRange.lowerBound
-        while lower > text.startIndex, text[text.index(before: lower)] == "\n" {
-            lower = text.index(before: lower)
-            break
+        let insertedNewline = "# LingYu: inserted newline"
+        if text.contains(startMarker) || text.contains(endMarker) {
+            guard text.components(separatedBy: startMarker).count == 2,
+                  text.components(separatedBy: endMarker).count == 2,
+                  let start = text.range(of: startMarker),
+                  let end = text.range(of: endMarker, range: start.upperBound..<text.endIndex)
+            else { throw CocoaError(.fileReadCorruptFile) }
+            var lower = start.lowerBound
+            if text[start.upperBound...].hasPrefix("\n" + insertedNewline + "\n"),
+               lower > text.startIndex, text[text.index(before: lower)] == "\n" {
+                lower = text.index(before: lower)
+            }
+            var upper = end.upperBound
+            if upper < text.endIndex, text[upper].isNewline { upper = text.index(after: upper) }
+            text.removeSubrange(lower..<upper)
         }
-        var upper = endRange.upperBound
-        while upper < text.endIndex, text[upper] == "\n" {
-            upper = text.index(after: upper)
+        if install {
+            var block = wrapperBlock()
+            if !text.isEmpty && text.last?.isNewline != true {
+                text += "\n"
+                block = block.replacingOccurrences(of: startMarker, with: startMarker + "\n" + insertedNewline)
+            }
+            text += block + "\n"
         }
-        var copy = text
-        copy.removeSubrange(lower..<upper)
-        return copy
+        let updated = prefix + Data(text.utf8)
+        guard updated != data else { return }
+        if let attrs {
+            let backup = url.appendingPathExtension("lingyu-\(UUID().uuidString).bak")
+            try fm.copyItem(at: url, to: backup)
+            let temp = url.appendingPathExtension("lingyu-\(UUID().uuidString).tmp")
+            defer { try? fm.removeItem(at: temp) }
+            try updated.write(to: temp, options: .withoutOverwriting)
+            try fm.setAttributes([.posixPermissions: attrs[.posixPermissions] ?? 0o600], ofItemAtPath: temp.path)
+            guard try Data(contentsOf: url) == data else { throw CocoaError(.fileWriteUnknown) }
+            _ = try fm.replaceItemAt(url, withItemAt: temp)
+        } else {
+            try updated.write(to: url, options: .withoutOverwriting)
+        }
     }
 }
 
@@ -240,6 +268,7 @@ final class SmartFileProcessEngine {
         var inputBytes: Int64
         var outputBytes: Int64
         var error: String
+        var committing = false
         var cancelled: Bool
     }
 
@@ -262,6 +291,7 @@ final class SmartFileProcessEngine {
         }
 
         lock.lock()
+        guard jobs[jobId] == nil else { lock.unlock(); return false }
         jobs[jobId] = JobState(
             state: "running",
             progress: 0.02,
@@ -278,6 +308,12 @@ final class SmartFileProcessEngine {
 
         workerQueue.async { [weak self] in
             self?.executeJob(jobId: jobId, options: options)
+            self?.workerQueue.asyncAfter(deadline: .now() + 300) { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.jobs.removeValue(forKey: jobId)
+                self.lock.unlock()
+            }
         }
         return true
     }
@@ -302,7 +338,7 @@ final class SmartFileProcessEngine {
     func cancelJob(jobId: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard var job = jobs[jobId] else { return false }
+        guard var job = jobs[jobId], job.state == "running", !job.committing else { return false }
         job.cancelled = true
         job.state = "cancelled"
         job.stage = "已取消"
@@ -319,7 +355,7 @@ final class SmartFileProcessEngine {
     private func updateJob(_ jobId: String, _ mutate: (inout JobState) -> Void) {
         lock.lock()
         defer { lock.unlock() }
-        guard var job = jobs[jobId] else { return }
+        guard var job = jobs[jobId], !job.cancelled else { return }
         mutate(&job)
         jobs[jobId] = job
     }
@@ -330,6 +366,25 @@ final class SmartFileProcessEngine {
         var totalInputBytes: Int64 = 0
         var totalOutputBytes: Int64 = 0
         var generatedPaths: [String] = []
+        var pending: [(temp: URL, target: URL, original: [FileAttributeKey: Any]?)] = []
+        var reserved = Set<String>()
+        var sources = Set<String>()
+        defer { for file in pending { try? fm.removeItem(at: file.temp) } }
+
+        func reserve(_ target: URL) -> URL {
+            var dest = target
+            var n = 0
+            while fm.fileExists(atPath: dest.path) || reserved.contains(dest.path.lowercased()) {
+                n += 1
+                let suffix = target.pathExtension.isEmpty ? "" : "." + target.pathExtension
+                dest = target.deletingLastPathComponent().appendingPathComponent(target.deletingPathExtension().lastPathComponent + "_\(n)" + suffix)
+            }
+            reserved.insert(dest.path.lowercased())
+            return dest
+        }
+        func temporary(_ target: URL) -> URL {
+            target.deletingLastPathComponent().appendingPathComponent(".lingyu-\(UUID().uuidString).tmp")
+        }
 
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyyMMdd"
@@ -352,7 +407,12 @@ final class SmartFileProcessEngine {
         for (index, rawPath) in options.inputPaths.enumerated() {
             if isCancelled(jobId) { return }
             let srcURL = URL(fileURLWithPath: rawPath)
-            guard fm.fileExists(atPath: srcURL.path) else { continue }
+            guard let attrs = try? fm.attributesOfItem(atPath: srcURL.path),
+                  attrs[.type] as? FileAttributeType == .typeRegular,
+                  sources.insert(srcURL.standardizedFileURL.path).inserted else {
+                updateJob(jobId) { $0.state = "failed"; $0.error = "输入重复、不可读或不是普通文件：\(srcURL.lastPathComponent)" }
+                return
+            }
 
             let srcSize = (try? fm.attributesOfItem(atPath: srcURL.path)[.size] as? NSNumber)?.int64Value ?? 0
             totalInputBytes += srcSize
@@ -363,7 +423,8 @@ final class SmartFileProcessEngine {
             }
 
             let srcExt = srcURL.pathExtension.lowercased()
-            let targetExt = resolveOutputExtension(srcExt: srcExt, requestedFormat: options.outputFormat)
+            let isImage = Self.imageExtensions.contains(srcExt)
+            let targetExt = isImage ? resolveOutputExtension(srcExt: srcExt, requestedFormat: options.outputFormat) : srcURL.pathExtension
             let newBaseName = computeOutputBaseName(
                 originalBase: srcURL.deletingPathExtension().lastPathComponent,
                 index: index + 1,
@@ -378,55 +439,34 @@ final class SmartFileProcessEngine {
                 return fm.urls(for: .desktopDirectory, in: .userDomainMask).first ?? parent
             }()
 
-            let desiredURL: URL = {
-                if options.overwriteOriginal && stagingDir == nil && targetExt == srcExt && !options.renameEnabled {
-                    return srcURL
-                }
-                let candidate = destDir.appendingPathComponent("\(newBaseName).\(targetExt)")
-                if options.overwriteOriginal && stagingDir == nil {
-                    return candidate
-                }
-                return uniqueURL(for: candidate)
-            }()
-
-            if Self.imageExtensions.contains(srcExt) {
-                do {
-                    let outData = try processImage(at: srcURL, targetExt: targetExt, options: options)
-                    try outData.write(to: desiredURL, options: .atomic)
-                    if options.overwriteOriginal && stagingDir == nil && desiredURL.path != srcURL.path {
-                        try? fm.removeItem(at: srcURL)
+            let replace = isImage && options.overwriteOriginal && stagingDir == nil && targetExt == srcExt && !options.renameEnabled
+            let suffix = targetExt.isEmpty ? "" : "." + targetExt
+            let desiredURL = replace ? srcURL : reserve(destDir.appendingPathComponent(newBaseName + suffix))
+            let temp = stagingDir == nil ? temporary(desiredURL) : desiredURL
+            if stagingDir == nil { pending.append((temp, desiredURL, replace ? attrs : nil)) }
+            do {
+                if isImage {
+                    let data = try processImage(at: srcURL, targetExt: targetExt, options: options, jobId: jobId)
+                    if isCancelled(jobId) { return }
+                    if let limit = options.targetMaxBytes, data.count > limit {
+                        throw toolError("结果为 \(data.count) 字节，超过目标 \(limit) 字节。请减小尺寸或更换格式")
                     }
-                    totalOutputBytes += Int64(outData.count)
-                    generatedPaths.append(desiredURL.path)
-                } catch {
-                    updateJob(jobId) {
-                        $0.state = "failed"
-                        $0.error = "处理 \(srcURL.lastPathComponent) 失败：\(error.localizedDescription)"
-                    }
-                    return
+                    guard let check = CGImageSourceCreateWithData(data as CFData, nil),
+                          CGImageSourceGetStatus(check) == .statusComplete,
+                          let type = CGImageSourceGetType(check) as String?,
+                          let actual = UTType(type),
+                          actual == UTType(filenameExtension: targetExt) || (targetExt == "heif" && actual == .heic)
+                    else { throw toolError("输出格式校验失败，请更换格式") }
+                    try data.write(to: temp, options: .withoutOverwriting)
+                    totalOutputBytes += Int64(data.count)
+                } else {
+                    try fm.copyItem(at: srcURL, to: temp)
+                    totalOutputBytes += srcSize
                 }
-            } else {
-                // Non-image file: support batch rename & clean ZIP packaging
-                do {
-                    if desiredURL.path != srcURL.path {
-                        if fm.fileExists(atPath: desiredURL.path) {
-                            try? fm.removeItem(at: desiredURL)
-                        }
-                        try fm.copyItem(at: srcURL, to: desiredURL)
-                        if options.overwriteOriginal && stagingDir == nil {
-                            try? fm.removeItem(at: srcURL)
-                        }
-                    }
-                    let outSize = (try? fm.attributesOfItem(atPath: desiredURL.path)[.size] as? NSNumber)?.int64Value ?? srcSize
-                    totalOutputBytes += outSize
-                    generatedPaths.append(desiredURL.path)
-                } catch {
-                    updateJob(jobId) {
-                        $0.state = "failed"
-                        $0.error = "处理 \(srcURL.lastPathComponent) 失败：\(error.localizedDescription)"
-                    }
-                    return
-                }
+                generatedPaths.append(desiredURL.path)
+            } catch {
+                updateJob(jobId) { $0.state = "failed"; $0.error = "处理 \(srcURL.lastPathComponent) 失败：\(error.localizedDescription)" }
+                return
             }
         }
 
@@ -459,16 +499,18 @@ final class SmartFileProcessEngine {
                 : "灵屿批处理_\(total)个文件_\(todayStr)"
             let zipURL = uniqueURL(for: outDir.appendingPathComponent("\(zipBase).zip"))
 
+            let zipTemp = temporary(zipURL).appendingPathExtension("zip")
+            pending.append((zipTemp, zipURL, nil))
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-            proc.arguments = ["-j", "-q", "-X", zipURL.path] + generatedPaths
+            proc.arguments = ["-j", "-q", "-X", zipTemp.path] + generatedPaths
             do {
                 try proc.run()
                 proc.waitUntilExit()
-                if proc.terminationStatus == 0 && fm.fileExists(atPath: zipURL.path) {
+                if proc.terminationStatus == 0 && fm.fileExists(atPath: zipTemp.path) {
                     finalPrimaryPath = zipURL.path
                     finalPaths = [zipURL.path]
-                    finalOutputBytes = (try? fm.attributesOfItem(atPath: zipURL.path)[.size] as? NSNumber)?.int64Value ?? totalOutputBytes
+                    finalOutputBytes = (try? fm.attributesOfItem(atPath: zipTemp.path)[.size] as? NSNumber)?.int64Value ?? totalOutputBytes
                 } else {
                     updateJob(jobId) {
                         $0.state = "failed"
@@ -483,6 +525,32 @@ final class SmartFileProcessEngine {
                 }
                 return
             }
+        }
+
+        // The same lock arbitrates cancellation and the transition to committing.
+        updateJob(jobId) { $0.committing = true; $0.stage = "正在保存…" }
+        if isCancelled(jobId) { return }
+        var written = 0
+        do {
+            for file in pending {
+                if let original = file.original {
+                    let now = try fm.attributesOfItem(atPath: file.target.path)
+                    for field in [FileAttributeKey.systemFileNumber, .systemNumber, .modificationDate, .size] {
+                        guard let before = original[field] as? NSObject, before.isEqual(now[field]) else {
+                            throw toolError("原文件已变化，请重新选择")
+                        }
+                    }
+                    if let mode = now[.posixPermissions] { try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: file.temp.path) }
+                }
+                let flags = file.original == nil ? UInt32(RENAME_EXCL) : 0
+                guard renamex_np(file.temp.path, file.target.path, flags) == 0 else {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+                written += 1
+            }
+        } catch {
+            updateJob(jobId) { $0.state = "failed"; $0.error = "已保存 \(written) 项，后续保存失败：\(error.localizedDescription)" }
+            return
         }
 
         let summary = formatSavingsSummary(inputBytes: totalInputBytes, outputBytes: finalOutputBytes, count: total, zipped: options.packageAsZip)
@@ -502,10 +570,18 @@ final class SmartFileProcessEngine {
 
     // MARK: - Core Clop-Style Resolution-First Binary-Search Image Processor
 
-    private func processImage(at url: URL, targetExt: String, options: SmartFileProcessOptions) throws -> Data {
+    private func toolError(_ message: String) -> NSError {
+        NSError(domain: "SmartFile", code: 5, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    private func processImage(at url: URL, targetExt: String, options: SmartFileProcessOptions, jobId: String) throws -> Data {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
             throw NSError(domain: "SmartFile", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法解码图片"])
         }
+
+        guard CGImageSourceGetCount(source) == 1 else { throw toolError("暂不支持多帧图片，请先拆分") }
+        guard ["jpg", "jpeg", "png", "heic", "heif", "webp", "tiff", "tif", "bmp", "gif"].contains(targetExt)
+        else { throw toolError("无法保留该格式，请选择 PNG 或 JPEG") }
 
         // Load upright pixel-normalized CGImage (automatically applies EXIF orientation so rotated photos stay upright!)
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -551,6 +627,7 @@ final class SmartFileProcessEngine {
                 var hi = 0.92
                 var best = floorData
                 for _ in 0..<7 {
+                    if isCancelled(jobId) { throw CancellationError() }
                     let mid = (lo + hi) * 0.5
                     let candidate = try encodeImage(workingImage, ext: effectiveExt, quality: mid, metadata: preservedMetadata)
                     if candidate.count <= targetMax {
@@ -567,8 +644,9 @@ final class SmartFileProcessEngine {
             var scale = 0.86
             var bestData = floorData
             for _ in 0..<9 {
-                let nextW = max(160, Int(round(Double(workingImage.width) * scale)))
-                let nextH = max(160, Int(round(Double(workingImage.height) * scale)))
+                if isCancelled(jobId) { throw CancellationError() }
+                let nextW = max(1, Int(round(Double(workingImage.width) * scale)))
+                let nextH = max(1, Int(round(Double(workingImage.height) * scale)))
                 if let scaled = resizeCGImage(workingImage, targetWidth: nextW, targetHeight: nextH, cropToFill: false) {
                     let qTry = options.preferOriginalResolution ? 0.58 : 0.72
                     let candidate = try encodeImage(scaled, ext: effectiveExt, quality: qTry, metadata: preservedMetadata)
@@ -592,12 +670,13 @@ final class SmartFileProcessEngine {
             if directPng.count <= targetMax {
                 return directPng
             }
-            // If user explicitly kept PNG, gently downscale until within target (max 8 steps)
+            // Preserve aspect ratio while reducing lossless output.
             var current = workingImage
             var best = directPng
-            for _ in 0..<8 {
-                let nextW = max(160, Int(round(Double(current.width) * 0.82)))
-                let nextH = max(160, Int(round(Double(current.height) * 0.82)))
+            for _ in 0..<20 {
+                if isCancelled(jobId) { throw CancellationError() }
+                let nextW = max(1, Int(round(Double(current.width) * 0.82)))
+                let nextH = max(1, Int(round(Double(current.height) * 0.82)))
                 guard let scaled = resizeCGImage(current, targetWidth: nextW, targetHeight: nextH, cropToFill: false) else { break }
                 let candidate = try encodeImage(scaled, ext: effectiveExt, quality: 0.9, metadata: preservedMetadata)
                 best = candidate
@@ -678,6 +757,9 @@ final class SmartFileProcessEngine {
         let uti: CFString = {
             switch lower {
             case "png": return UTType.png.identifier as CFString
+            case "tiff", "tif": return UTType.tiff.identifier as CFString
+            case "gif": return UTType.gif.identifier as CFString
+            case "bmp": return UTType.bmp.identifier as CFString
             case "heic", "heif": return UTType.heic.identifier as CFString
             default: return UTType.jpeg.identifier as CFString
             }
@@ -742,8 +824,7 @@ final class SmartFileProcessEngine {
             }
         }
 
-        // Graceful fallback to JPEG if WebP encoder is missing
-        return try encodeImage(image, ext: "jpg", quality: quality, metadata: metadata)
+        throw toolError("无法编码 WebP，请安装支持 WebP 的 FFmpeg 或更换格式")
     }
 
     private func filteredNonOrientationMetadata(from raw: [CFString: Any]?) -> [CFString: Any]? {
@@ -836,6 +917,7 @@ struct PdfToolboxOptions: Decodable {
     let action: String            // merge | applyPages | compress | watermark | decrypt
     let inputPaths: [String]
     let password: String?
+    let previewVersion: String?
     let pageOps: [PdfPageOpDTO]?
     let compressLevel: String?    // light | balanced | extreme
     let targetMaxBytes: Int?
@@ -861,8 +943,17 @@ final class PdfToolboxEngine {
 
     private init() {}
 
+    private func version(of url: URL) -> String? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let inode = attrs[.systemFileNumber] as? NSNumber,
+              let size = attrs[.size] as? NSNumber,
+              let date = attrs[.modificationDate] as? Date else { return nil }
+        return "\(inode)-\(size)-\(date.timeIntervalSince1970)"
+    }
+
     func inspectDocument(path: String, password: String) -> String? {
         let url = URL(fileURLWithPath: path)
+        guard let stamp = version(of: url) else { return nil }
         guard let doc = PDFDocument(url: url) else { return nil }
         let wasEncrypted = doc.isEncrypted
         var unlocked = !doc.isLocked
@@ -873,33 +964,24 @@ final class PdfToolboxEngine {
 
         var pages: [[String: Any]] = []
         if unlocked {
-            let thumbDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-                .appendingPathComponent("LingYuPdfThumbs_\(abs(path.hashValue))", isDirectory: true)
-            try? FileManager.default.createDirectory(at: thumbDir, withIntermediateDirectories: true)
-
             let maxThumbPages = min(doc.pageCount, 80)
             for i in 0..<doc.pageCount {
                 guard let page = doc.page(at: i) else { continue }
                 let bounds = page.bounds(for: .mediaBox)
-                var thumbPath = ""
-                if i < maxThumbPages {
-                    let thumbURL = thumbDir.appendingPathComponent("p_\(i).jpg")
-                    if let thumbData = renderPageThumbnailJPEG(page: page, maxDimension: 180) {
-                        try? thumbData.write(to: thumbURL, options: .atomic)
-                        thumbPath = thumbURL.path
-                    }
-                }
+                let thumbnail = i < maxThumbPages ? renderPageThumbnailJPEG(page: page, maxDimension: 180) : nil
                 pages.append([
                     "index": i,
                     "rotation": page.rotation,
                     "width": Int(bounds.width),
                     "height": Int(bounds.height),
-                    "thumbPath": thumbPath
+                    "thumbnail": thumbnail?.base64EncodedString() ?? ""
                 ])
             }
         }
 
+        guard stamp == version(of: url) else { return nil }
         let payload: [String: Any] = [
+            "previewVersion": stamp,
             "path": path,
             "fileName": url.lastPathComponent,
             "fileSize": fileSize,
@@ -941,11 +1023,18 @@ final class PdfToolboxEngine {
         else { return false }
 
         lock.lock()
+        guard jobs[jobId] == nil else { lock.unlock(); return false }
         jobs[jobId] = JobState(state: "running", progress: 0.05, stage: "正在处理 PDF…", outputPath: "", summary: "", error: "")
         lock.unlock()
 
         workerQueue.async { [weak self] in
             self?.executeJob(jobId: jobId, options: options)
+            self?.workerQueue.asyncAfter(deadline: .now() + 300) { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.jobs.removeValue(forKey: jobId)
+                self.lock.unlock()
+            }
         }
         return true
     }
@@ -987,13 +1076,22 @@ final class PdfToolboxEngine {
                     $0.progress = Double(idx) / Double(max(1, options.inputPaths.count)) * 0.9
                     $0.stage = "合并第 \(idx + 1)/\(options.inputPaths.count) 个文档…"
                 }
-                guard let doc = PDFDocument(url: URL(fileURLWithPath: p)) else { continue }
+                guard let doc = PDFDocument(url: URL(fileURLWithPath: p)) else {
+                    updateJob(jobId) { $0.state = "failed"; $0.error = "无法打开第 \(idx + 1) 个文档，已停止合并" }
+                    return
+                }
                 if doc.isLocked && !pwd.isEmpty { _ = doc.unlock(withPassword: pwd) }
-                if doc.isLocked { continue }
+                guard !doc.isLocked, doc.pageCount > 0 else {
+                    updateJob(jobId) { $0.state = "failed"; $0.error = "第 \(idx + 1) 个文档未解锁或没有页面" }
+                    return
+                }
                 for pi in 0..<doc.pageCount {
                     if let page = doc.page(at: pi)?.copy() as? PDFPage {
                         merged.insert(page, at: outIndex)
                         outIndex += 1
+                    } else {
+                        updateJob(jobId) { $0.state = "failed"; $0.error = "第 \(idx + 1) 个文档第 \(pi + 1) 页读取失败" }
+                        return
                     }
                 }
             }
@@ -1002,7 +1100,8 @@ final class PdfToolboxEngine {
                 return
             }
             let outURL = uniquePdfURL(dir: outDir, base: "\(baseName)_合并")
-            if merged.write(to: outURL) {
+            if let data = merged.dataRepresentation(), PDFDocument(data: data)?.pageCount == outIndex,
+               (try? data.write(to: outURL, options: .withoutOverwriting)) != nil {
                 updateJob(jobId) {
                     $0.state = "completed"; $0.progress = 1.0; $0.outputPath = outURL.path
                     $0.summary = "已合并 \(options.inputPaths.count) 个文档（共 \(outIndex) 页）"
@@ -1012,6 +1111,10 @@ final class PdfToolboxEngine {
             }
 
         case "applyPages":
+            guard let stamp = options.previewVersion, stamp == version(of: firstURL) else {
+                updateJob(jobId) { $0.state = "failed"; $0.error = "原文档已变化，请重新载入后编辑" }
+                return
+            }
             guard let srcDoc = PDFDocument(url: firstURL) else {
                 updateJob(jobId) { $0.state = "failed"; $0.error = "无法打开源 PDF" }
                 return
@@ -1032,13 +1135,17 @@ final class PdfToolboxEngine {
                 updateJob(jobId) { $0.progress = Double(i) / Double(ops.count) * 0.9 }
                 guard op.index >= 0, op.index < srcDoc.pageCount,
                       let copied = srcDoc.page(at: op.index)?.copy() as? PDFPage
-                else { continue }
+                else {
+                    updateJob(jobId) { $0.state = "failed"; $0.error = "页面已更改，请重新载入 PDF" }
+                    return
+                }
                 copied.rotation = ((op.rotation % 360) + 360) % 360
                 outDoc.insert(copied, at: outIdx)
                 outIdx += 1
             }
             let outURL = uniquePdfURL(dir: outDir, base: "\(baseName)_整理")
-            if outDoc.write(to: outURL) {
+            if stamp == version(of: firstURL), let data = outDoc.dataRepresentation(), PDFDocument(data: data)?.pageCount == ops.count,
+               (try? data.write(to: outURL, options: .withoutOverwriting)) != nil {
                 updateJob(jobId) {
                     $0.state = "completed"; $0.progress = 1.0; $0.outputPath = outURL.path
                     $0.summary = "已导出 \(outIdx) 页（原 \(srcDoc.pageCount) 页）"
@@ -1067,9 +1174,24 @@ final class PdfToolboxEngine {
                 }
             }()
             let outURL = uniquePdfURL(dir: outDir, base: "\(baseName)_压缩")
-            let ok = writeCompressedPdf(srcDoc: srcDoc, to: outURL, dpi: dpi, quality: quality, targetMaxBytes: options.targetMaxBytes, jobId: jobId)
+            let temp = outDir.appendingPathComponent(".lingyu-\(UUID().uuidString).pdf")
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let hasText = !(srcDoc.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let ok: Bool
+            if hasText {
+                ok = srcDoc.write(to: temp, withOptions: [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: level != "light"])
+            } else {
+                ok = writeCompressedPdf(srcDoc: srcDoc, to: temp, dpi: dpi, quality: quality, targetMaxBytes: options.targetMaxBytes, jobId: jobId)
+            }
             if ok {
-                let outBytes = (try? FileManager.default.attributesOfItem(atPath: outURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+                let outBytes = (try? FileManager.default.attributesOfItem(atPath: temp.path)[.size] as? NSNumber)?.int64Value ?? 0
+                guard outBytes > 0, outBytes < inBytes, outBytes <= Int64(options.targetMaxBytes ?? Int.max),
+                      let result = PDFDocument(url: temp), result.pageCount == srcDoc.pageCount,
+                      !hasText || result.string == srcDoc.string,
+                      renamex_np(temp.path, outURL.path, UInt32(RENAME_EXCL)) == 0 else {
+                    updateJob(jobId) { $0.state = "failed"; $0.error = "无法在保留页面及文字的前提下减小到目标体积，已保留原稿" }
+                    return
+                }
                 let inStr = ByteCountFormatter.string(fromByteCount: inBytes, countStyle: .file)
                 let outStr = ByteCountFormatter.string(fromByteCount: outBytes, countStyle: .file)
                 let pct = inBytes > 0 ? Int(round(Double(outBytes - inBytes) / Double(inBytes) * 100.0)) : 0
@@ -1148,7 +1270,7 @@ final class PdfToolboxEngine {
                     $0.progress = Double(i) / Double(total) * 0.92
                     $0.stage = "离线压缩第 \(i + 1)/\(total) 页…"
                 }
-                guard let page = srcDoc.page(at: i) else { continue }
+                guard let page = srcDoc.page(at: i) else { return false }
                 var box = page.bounds(for: .mediaBox)
                 let pxW = max(120, Int(round(box.width * scale)))
                 let pxH = max(120, Int(round(box.height * scale)))
@@ -1161,7 +1283,7 @@ final class PdfToolboxEngine {
                     bytesPerRow: 0,
                     space: CGColorSpaceCreateDeviceRGB(),
                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-                ) else { continue }
+                ) else { return false }
 
                 bitmapCtx.setFillColor(NSColor.white.cgColor)
                 bitmapCtx.fill(CGRect(x: 0, y: 0, width: pxW, height: pxH))
@@ -1172,7 +1294,7 @@ final class PdfToolboxEngine {
                       let jpegData = jpegEncode(rawImg, quality: curQ),
                       let jpegProvider = CGDataProvider(data: jpegData as CFData),
                       let jpegImg = CGImage(jpegDataProviderSource: jpegProvider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-                else { continue }
+                else { return false }
 
                 let pageInfo: [CFString: Any] = [kCGPDFContextMediaBox: Data(bytes: &box, count: MemoryLayout<CGRect>.size)]
                 ctx.beginPDFPage(pageInfo as CFDictionary)
@@ -1190,7 +1312,7 @@ final class PdfToolboxEngine {
                 let ratio = sqrt(Double(limit) / Double(max(1, size1)))
                 let nextDpi = max(72.0, min(dpi * 0.85, dpi * CGFloat(ratio) * 0.92))
                 let nextQ = max(0.35, quality * 0.78)
-                _ = renderPass(curDpi: nextDpi, curQ: nextQ)
+                return renderPass(curDpi: nextDpi, curQ: nextQ)
             }
         }
         return true

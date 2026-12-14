@@ -186,7 +186,7 @@ namespace BoringNotchWin
                 if (_settingsWindow == null || !_settingsWindow.IsLoaded)
                     throw new InvalidOperationException("SettingsWindow failed to load after ShowSettings(null).");
 
-                Log("Step 2: Sweep all 12 SettingsWindow sections");
+                Log("Step 2: Sweep all SettingsWindow sections");
                 _settingsWindow.SmokeTestSweepAllSections();
 
                 await Task.Delay(200);

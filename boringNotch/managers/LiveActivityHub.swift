@@ -183,6 +183,8 @@ enum LiveActivityPriority {
 final class LiveActivityHub: ObservableObject {
     static let shared = LiveActivityHub()
 
+    // Claude hooks describe individual tools. The clock outlives the visible pill.
+    private var claudeStarts: [String: Date] = [:]
     static let maxExternalActivities = 10
     static let defaultExternalTtlSeconds: TimeInterval = 300
     static let maxExternalTtlSeconds: TimeInterval = 3600
@@ -307,6 +309,21 @@ final class LiveActivityHub: ObservableObject {
 
         let existing = externalActivities.first(where: { $0.id == item.id })
         let resolvedStartedAt: Date? = {
+            if item.source == .aiAgent && item.id.hasPrefix("agent.claude.") {
+                claudeStarts = claudeStarts.filter { now.timeIntervalSince($0.value) < 86_400 }
+                if item.status == .success || item.status == .error {
+                    claudeStarts.removeValue(forKey: item.id)
+                    return nil
+                }
+                if item.status == .waiting { return claudeStarts[item.id] }
+                let start = item.startedAt ?? claudeStarts[item.id] ?? now
+                if claudeStarts.count >= 128, claudeStarts[item.id] == nil,
+                   let oldest = claudeStarts.min(by: { $0.value < $1.value })?.key {
+                    claudeStarts.removeValue(forKey: oldest)
+                }
+                claudeStarts[item.id] = start
+                return start
+            }
             if item.status != .running { return nil }
             if let explicit = item.startedAt { return explicit }
             if let prev = existing, prev.status == .running, let prevStart = prev.startedAt {

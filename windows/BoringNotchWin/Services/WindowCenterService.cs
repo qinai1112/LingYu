@@ -32,7 +32,6 @@ namespace BoringNotchWin.Services
     /// </summary>
     public sealed class WindowCenterService
     {
-        public static WindowCenterService Shared { get; } = new WindowCenterService();
 
         private static readonly HashSet<string> ExcludedClasses = new(StringComparer.Ordinal)
         {
@@ -47,6 +46,8 @@ namespace BoringNotchWin.Services
             "ForegroundStaging",
             "Shell_InputSwitchTopLevelWindow"
         };
+
+        public static WindowCenterService Shared { get; } = new WindowCenterService();
 
         private WindowCenterOverlayWindow? _overlay;
         private readonly HashSet<IntPtr> _pinnedHwnds = new();

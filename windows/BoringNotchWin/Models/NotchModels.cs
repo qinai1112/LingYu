@@ -205,6 +205,8 @@ namespace BoringNotchWin.Models
         public TranslationDirection TranslationDirection { get; set; } = TranslationDirection.Auto;
         public string TranslationAIBaseUrl { get; set; } = "https://api.deepseek.com/v1";
         public string TranslationAIModel { get; set; } = "deepseek-chat";
+        public bool SaveTranslationHistory { get; set; } = true;
+        [System.Text.Json.Serialization.JsonIgnore]
         public string TranslationAIApiKey { get; set; } = "";
         public bool KeepNotchOpenInTranslation { get; set; } = true;
 

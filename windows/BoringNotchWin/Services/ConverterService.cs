@@ -34,7 +34,6 @@ namespace BoringNotchWin.Services
     /// </summary>
     public sealed class ConverterService
     {
-        public static ConverterService Shared { get; } = new ConverterService();
 
         private static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase)
             { ".png", ".jpg", ".jpeg", ".jfif", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".avif", ".ico" };
@@ -47,6 +46,8 @@ namespace BoringNotchWin.Services
 
         private static readonly Regex DurationRegex = new(@"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", RegexOptions.Compiled);
         private static readonly Regex TimeRegex = new(@"time=(\d+):(\d+):(\d+(?:\.\d+)?)", RegexOptions.Compiled);
+
+        public static ConverterService Shared { get; } = new ConverterService();
 
         private readonly string _toolsDir;
         private readonly string _managedFfmpegPath;

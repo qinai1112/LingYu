@@ -1526,6 +1526,7 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                     var summary = ""
                     var taskStartedAt: Double = 0
                     var lastToolAction: String? = nil
+                    var explicitFallback: Double?
 
                     // Walk backwards to anchor the overall turn start (most recent USER_INPUT) and latest tool call
                     for rawLine in lines.reversed() {
@@ -1541,13 +1542,19 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                            let name = first["name"] as? String {
                             lastToolAction = self.mapCodingToolAction(name)
                         }
-                        if t == "USER_INPUT" || src == "USER_EXPLICIT" {
+                        // Tool approvals can also carry USER_EXPLICIT. Prefer a real user turn.
+                        if t.isEmpty && src == "USER_EXPLICIT" && explicitFallback == nil {
+                            explicitFallback = self.parseISO8601Date(obj["created_at"] as? String)?.timeIntervalSince1970
+                        }
+                        if t == "USER_INPUT" {
                             if let ts = self.parseISO8601Date(obj["created_at"] as? String) {
                                 taskStartedAt = ts.timeIntervalSince1970
                             }
                             break
                         }
                     }
+
+                    if taskStartedAt == 0 { taskStartedAt = explicitFallback ?? 0 }
 
                     if let last = lines.last,
                        let data = last.data(using: .utf8),
@@ -1564,7 +1571,7 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                             } else {
                                 action = "调用工具中"
                             }
-                        } else if typeStr == "PLANNER_RESPONSE" && stepStatus.uppercased() != "RUNNING" && !content.isEmpty {
+                        } else if typeStr == "PLANNER_RESPONSE" && stepStatus.uppercased() != "RUNNING" && !content.isEmpty && age >= 4 {
                             status = "success"
                             action = "已完成回复"
                             let cleaned = content.replacingOccurrences(of: "\n", with: " ")
@@ -1718,11 +1725,10 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                 EVENT="${1:-PreToolUse}"
                 CFG="$HOME/.lingyu/api.json"
                 [ -f "$CFG" ] || exit 0
-                INPUT="$(cat)"
-                python3 - "$EVENT" "$CFG" "$INPUT" <<'PYEOF'
-                import json, sys, urllib.request
+                python3 - "$EVENT" "$CFG" 3<&0 <<'PYEOF'
+                import json, os, sys, time, urllib.request
 
-                event, cfg_path, raw_in = sys.argv[1], sys.argv[2], sys.argv[3]
+                event, cfg_path = sys.argv[1:3]
                 try:
                     cfg = json.load(open(cfg_path))
                     port, tok = cfg["port"], cfg["token"]
@@ -1730,12 +1736,13 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                     sys.exit(0)
 
                 try:
-                    data = json.loads(raw_in) if raw_in.strip() else {}
+                    with os.fdopen(3, encoding="utf-8") as stream:
+                        data = json.load(stream)
                 except Exception:
                     data = {}
 
                 tool = str(data.get("tool_name") or data.get("tool") or "")
-                session = str(data.get("session_id") or "default")[:10]
+                session = str(data.get("session_id") or "default")[:64]
                 act_id = f"agent.claude.{session}"
 
                 def post(path, body, timeout=2.5):
@@ -1783,7 +1790,7 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                         label = f"使用 {tool}" if tool else "处理任务中"
                         post("/v1/activities", {
                             "id": act_id, "source": "ai_agent", "priority": 60, "status": "running",
-                            "isIndeterminate": True,
+                            "isIndeterminate": True, **({"startedAt": time.time()} if event == "UserPromptSubmit" else {}),
                             "title": f"Claude · {label}", "compactText": tool[:10] if tool else "运行中",
                             "icon": "claude", "accentHex": "#A855F7", "ttlSeconds": 90, "dismissible": True
                         })
@@ -1791,22 +1798,24 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                     pass
                 PYEOF
                 """
-                try scriptContent.write(to: hookScriptURL, atomically: true, encoding: .utf8)
-                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hookScriptURL.path)
-
                 var rootObj: [String: Any] = [:]
-                if let existingData = try? Data(contentsOf: settingsURL),
-                   let parsed = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] {
+                if fm.fileExists(atPath: settingsURL.path) {
+                    let data = try Data(contentsOf: settingsURL)
+                    guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          parsed["hooks"] == nil || parsed["hooks"] is [String: Any] else {
+                        reply("Claude 配置无法解析，已保留原文件")
+                        return
+                    }
                     rootObj = parsed
                 }
 
                 var hooksObj = (rootObj["hooks"] as? [String: Any]) ?? [:]
                 let events = includePermissionHook
-                    ? ["PreToolUse", "PostToolUse", "Notification", "Stop", "PermissionRequest"]
-                    : ["PreToolUse", "PostToolUse", "Notification", "Stop"]
+                    ? ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "PermissionRequest"]
+                    : ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop"]
 
                 // Remove any prior LingYu hooks cleanly first
-                for evName in ["PreToolUse", "PostToolUse", "Notification", "Stop", "PermissionRequest"] {
+                for evName in ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "PermissionRequest"] {
                     if let arr = hooksObj[evName] as? [[String: Any]] {
                         let filtered = arr.filter { entry in
                             guard let data = try? JSONSerialization.data(withJSONObject: entry),
@@ -1818,6 +1827,10 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                 }
 
                 for evName in events {
+                    guard hooksObj[evName] == nil || hooksObj[evName] is [[String: Any]] else {
+                        reply("Claude Hooks 配置格式异常，已保留原文件")
+                        return
+                    }
                     var arr = (hooksObj[evName] as? [[String: Any]]) ?? []
                     let hookEntry: [String: Any] = [
                         "matcher": "",
@@ -1834,6 +1847,9 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
 
                 rootObj["hooks"] = hooksObj
                 let outData = try JSONSerialization.data(withJSONObject: rootObj, options: [.prettyPrinted, .sortedKeys])
+                try scriptContent.write(to: hookScriptURL, atomically: true, encoding: .utf8)
+                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hookScriptURL.path)
+
                 try outData.write(to: settingsURL, options: .atomic)
                 reply(nil)
             } catch {

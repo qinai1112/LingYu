@@ -25,7 +25,7 @@ struct OnboardingFinishView: View {
                 .font(.largeTitle)
                 .fontWeight(.bold)
 
-            Text("You can now enjoy the app. If you want to tweak things further, you can always visit the settings.")
+            Text("剪贴板历史会保存在本机。跨机键鼠可在会话中同步文字。AI 额度、本地活动接口和编程助手监控也可在设置中分别关闭。")
                 .font(.body)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)

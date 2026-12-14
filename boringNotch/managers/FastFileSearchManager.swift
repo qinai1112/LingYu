@@ -3,13 +3,14 @@
 //  boringNotch
 //
 //  Hotkey-free, zero-idle global file search powered by macOS native Spotlight (via unsandboxed XPC helper).
-//  Results support direct drag-out (sandbox-staged on hover/load), one-click Shelf stashing, and Finder reveal.
+//  Results support direct drag-out (staged on demand), one-click Shelf stashing, and Finder reveal.
 //
 
 import AppKit
 import Combine
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum FileSearchCategory: String, CaseIterable, Identifiable {
     case all = "all"
@@ -69,7 +70,6 @@ final class FastFileSearchManager: ObservableObject {
     @Published var wantsKeyboardFocus: Bool = false
 
     private var searchTask: Task<Void, Never>?
-    private var stagedDragMap: [String: URL] = [:]
     private var iconCache: [String: NSImage] = [:]
 
     func icon(forPath path: String) -> NSImage {
@@ -113,26 +113,29 @@ final class FastFileSearchManager: ObservableObject {
         wantsKeyboardFocus = false
     }
 
-    func dragURL(for item: FastFileSearchResult) -> URL {
-        if let staged = stagedDragMap[item.path], FileManager.default.fileExists(atPath: staged.path) {
-            return staged
-        }
-        return URL(fileURLWithPath: item.path)
+    private func stagedURL(_ path: String) async -> URL? {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LingYuSearchDrag", isDirectory: true)
+        guard let staged = await XPCHelperClient.shared.prepareArchiveDragPath(sourcePath: path, destDir: dir.path) else { return nil }
+        return URL(fileURLWithPath: staged)
     }
 
-    func prestageForDrag(_ item: FastFileSearchResult) {
-        if let existing = stagedDragMap[item.path], FileManager.default.fileExists(atPath: existing.path) {
-            return
-        }
-        let destDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LingYuSearchDrag", isDirectory: true)
-        try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+    func dragProvider(for item: FastFileSearchResult) -> NSItemProvider {
         let path = item.path
-        Task {
-            if let staged = await XPCHelperClient.shared.prepareArchiveDragPath(sourcePath: path, destDir: destDir.path) {
-                stagedDragMap[path] = URL(fileURLWithPath: staged)
+        let provider = NSItemProvider()
+        provider.suggestedName = URL(fileURLWithPath: path).lastPathComponent
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier, visibility: .all) { completion in
+            let progress = Progress(totalUnitCount: 1)
+            Task { @MainActor in
+                guard !progress.isCancelled, let url = await self.stagedURL(path), !progress.isCancelled else {
+                    completion(nil, CocoaError(.fileReadUnknown))
+                    return
+                }
+                progress.completedUnitCount = 1
+                completion(url.dataRepresentation, nil)
             }
+            return progress
         }
+        return provider
     }
 
     func revealInFinder(_ item: FastFileSearchResult) {
@@ -144,9 +147,10 @@ final class FastFileSearchManager: ObservableObject {
     }
 
     func addToShelf(_ item: FastFileSearchResult) {
-        let url = dragURL(for: item)
-        let provider = NSItemProvider(object: url as NSURL)
-        ShelfStateViewModel.shared.load([provider])
+        Task {
+            guard let url = await stagedURL(item.path) else { return }
+            ShelfStateViewModel.shared.load([NSItemProvider(object: url as NSURL)])
+        }
     }
 
     private func scheduleSearch(immediate: Bool = false) {
@@ -195,10 +199,6 @@ final class FastFileSearchManager: ObservableObject {
             self.results = parsed
             self.isSearching = false
 
-            // Pre-stage top 6 items for instant sandbox-safe drag-out
-            for item in parsed.prefix(6) {
-                self.prestageForDrag(item)
-            }
         }
     }
 }

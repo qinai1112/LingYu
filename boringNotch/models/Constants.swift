@@ -385,6 +385,8 @@ extension Defaults.Keys {
     static let translationDirection = Key<TranslationDirection>("translationDirection", default: .auto)
     static let translationAIBaseURL = Key<String>("translationAIBaseURL", default: "https://api.deepseek.com/v1")
     static let translationAIModel = Key<String>("translationAIModel", default: "deepseek-chat")
+    static let saveTranslationHistory = Key<Bool>("saveTranslationHistory", default: true)
+    // Legacy key, read only for migration into Keychain.
     static let translationAIAPIKey = Key<String>("translationAIAPIKey", default: "")
     static let translationLastSourceText = Key<String>("translationLastSourceText", default: "")
     static let translationLastTranslatedText = Key<String>("translationLastTranslatedText", default: "")
