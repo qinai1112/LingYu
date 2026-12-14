@@ -788,83 +788,91 @@ private struct PdfPageManagerWindowContent: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(Array(pdf.pages.enumerated()), id: \.element.id) { idx, entry in
-                        VStack(spacing: 5) {
-                            ZStack(alignment: .topTrailing) {
-                                Group {
-                                    if let nsImg = cachedThumbnail(for: entry.thumbPath) {
-                                        Image(nsImage: nsImg)
-                                            .resizable()
-                                            .aspectRatio(contentMode: .fit)
-                                            .rotationEffect(.degrees(Double(entry.rotation)))
-                                            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: entry.rotation)
-                                    } else {
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(Color.white.opacity(0.08))
-                                            .overlay(Text("P\(entry.originalIndex + 1)").foregroundStyle(.gray))
-                                            .task(id: entry.thumbPath) {
-                                                let path = entry.thumbPath
-                                                guard !path.isEmpty, thumbCache[path] == nil else { return }
-                                                let loaded = await Task.detached(priority: .userInitiated) {
-                                                    NSImage(contentsOfFile: path)
-                                                }.value
-                                                if let loaded {
-                                                    thumbCache[path] = loaded
-                                                }
-                                            }
-                                    }
-                                }
-                                .frame(width: 96, height: 124)
-                                .background(Color.white.opacity(0.06))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                                if entry.isBlank {
-                                    Text("空白")
-                                        .font(.system(size: 8.5, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.red.opacity(0.85)))
-                                        .padding(4)
-                                }
-                            }
-
-                            HStack(spacing: 4) {
-                                Text("#\(idx + 1)")
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.85))
-                                Spacer()
-                                Button {
-                                    if idx > 0 { pdf.pages.swapAt(idx, idx - 1) }
-                                } label: { Image(systemName: "arrow.left").font(.system(size: 9.5)) }
-                                .buttonStyle(.plain)
-                                .disabled(idx == 0)
-
-                                Button {
-                                    if idx + 1 < pdf.pages.count { pdf.pages.swapAt(idx, idx + 1) }
-                                } label: { Image(systemName: "arrow.right").font(.system(size: 9.5)) }
-                                .buttonStyle(.plain)
-                                .disabled(idx + 1 >= pdf.pages.count)
-
-                                Button {
-                                    pdf.pages[idx].rotation = (pdf.pages[idx].rotation + 90) % 360
-                                } label: { Image(systemName: "rotate.right").font(.system(size: 9.5)) }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    if pdf.pages.count > 1 { pdf.pages.remove(at: idx) }
-                                } label: { Image(systemName: "trash").font(.system(size: 9.5)).foregroundStyle(.red.opacity(0.85)) }
-                                .buttonStyle(.plain)
-                            }
-                            .foregroundStyle(.white.opacity(0.78))
-                            .padding(.horizontal, 4)
-                        }
-                        .padding(7)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+                        pageCard(idx: idx, entry: entry)
                     }
                 }
                 .padding(14)
             }
         }
         .frame(minWidth: 640, minHeight: 460)
+    }
+
+    @ViewBuilder
+    private func pageCard(idx: Int, entry: PdfPageEntry) -> some View {
+        VStack(spacing: 5) {
+            ZStack(alignment: .topTrailing) {
+                pageThumbnail(entry: entry)
+                    .frame(width: 96, height: 124)
+                    .background(Color.white.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                if entry.isBlank {
+                    Text("空白")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.red.opacity(0.85)))
+                        .padding(4)
+                }
+            }
+
+            HStack(spacing: 4) {
+                Text("#\(idx + 1)")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                Button {
+                    if idx > 0 { pdf.pages.swapAt(idx, idx - 1) }
+                } label: { Image(systemName: "arrow.left").font(.system(size: 9.5)) }
+                .buttonStyle(.plain)
+                .disabled(idx == 0)
+
+                Button {
+                    if idx + 1 < pdf.pages.count { pdf.pages.swapAt(idx, idx + 1) }
+                } label: { Image(systemName: "arrow.right").font(.system(size: 9.5)) }
+                .buttonStyle(.plain)
+                .disabled(idx + 1 >= pdf.pages.count)
+
+                Button {
+                    pdf.pages[idx].rotation = (pdf.pages[idx].rotation + 90) % 360
+                } label: { Image(systemName: "rotate.right").font(.system(size: 9.5)) }
+                .buttonStyle(.plain)
+
+                Button {
+                    if pdf.pages.count > 1 { pdf.pages.remove(at: idx) }
+                } label: { Image(systemName: "trash").font(.system(size: 9.5)).foregroundStyle(.red.opacity(0.85)) }
+                .buttonStyle(.plain)
+            }
+            .foregroundStyle(.white.opacity(0.78))
+            .padding(.horizontal, 4)
+        }
+        .padding(7)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
+    }
+
+    @ViewBuilder
+    private func pageThumbnail(entry: PdfPageEntry) -> some View {
+        if let nsImg = cachedThumbnail(for: entry.thumbPath) {
+            Image(nsImage: nsImg)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .rotationEffect(.degrees(Double(entry.rotation)))
+                .animation(.spring(response: 0.25, dampingFraction: 0.8), value: entry.rotation)
+        } else {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.white.opacity(0.08))
+                .overlay(Text("P\(entry.originalIndex + 1)").foregroundStyle(.gray))
+                .task(id: entry.thumbPath) {
+                    let path = entry.thumbPath
+                    guard !path.isEmpty, thumbCache[path] == nil else { return }
+                    let loaded = await Task.detached(priority: .userInitiated) {
+                        NSImage(contentsOfFile: path)
+                    }.value
+                    if let loaded {
+                        thumbCache[path] = loaded
+                    }
+                }
+        }
     }
 }

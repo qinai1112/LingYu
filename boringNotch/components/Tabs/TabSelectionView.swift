@@ -39,53 +39,68 @@ struct TabSelectionView: View {
     var body: some View {
         HStack(spacing: showLabels ? 1.5 : 0) {
             ForEach(tabs) { tab in
-                    TabButton(
-                        label: tab.label,
-                        icon: tab.icon,
-                        selected: coordinator.currentView == tab.view,
-                        showLabel: showLabels,
-                        badgeCount: tab.view == .screenshots ? (screenshotManager.items.count + recorderManager.items.count) : 0,
-                        isLiveIndicator: (tab.view == .transfer && transferManager.isRunning)
-                            || (tab.view == .screenshots && recorderManager.isActiveRecording)
-                            || (tab.view == .converter && archiveManager.isBusy)
-                            || (tab.view == .calculator && timerManager.hasActiveTimer),
-                        liveIndicatorColor: tab.view == .screenshots
-                            ? .red
-                            : (tab.view == .converter
-                                ? .cyan
-                                : (tab.view == .calculator ? timerManager.tabIndicatorColor : .green))
-                    ) {
-                        if tab.view != .converter {
-                            archiveManager.releaseKeyboardFocus()
-                        }
-                        if tab.view != .calculator {
-                            TimerManager.shared.releaseKeyboardFocus()
-                        }
-                        if tab.view != .clipboard {
-                            QuickNotesManager.shared.releaseKeyboardFocus()
-                        }
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                            coordinator.currentView = tab.view
-                        }
-                    }
-                    .frame(height: 26)
-                    .foregroundStyle(tab.view == coordinator.currentView ? .white : .gray)
-                    .background {
-                        if tab.view == coordinator.currentView {
-                            Capsule()
-                                .fill(Color(nsColor: .secondarySystemFill))
-                                .matchedGeometryEffect(id: "capsule", in: animation)
-                        }
-                    }
-                    .conditionalModifier(tab.view == .shelf || tab.view == .converter || tab.view == .transfer) { view in
-                        view.onDrop(
-                            of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
-                            delegate: TabSpringLoadDropDelegate(targetView: tab.view, vm: vm)
-                        )
-                    }
+                tabItemView(for: tab)
             }
         }
         .clipShape(Capsule())
+    }
+
+    private func isLive(for tab: TabModel) -> Bool {
+        (tab.view == .transfer && transferManager.isRunning)
+            || (tab.view == .screenshots && recorderManager.isActiveRecording)
+            || (tab.view == .converter && archiveManager.isBusy)
+            || (tab.view == .calculator && timerManager.hasActiveTimer)
+    }
+
+    private func liveColor(for tab: TabModel) -> Color {
+        if tab.view == .screenshots { return .red }
+        if tab.view == .converter { return .cyan }
+        if tab.view == .calculator { return timerManager.tabIndicatorColor }
+        return .green
+    }
+
+    @ViewBuilder
+    private func tabItemView(for tab: TabModel) -> some View {
+        let isSelected = coordinator.currentView == tab.view
+        let badge = tab.view == .screenshots ? (screenshotManager.items.count + recorderManager.items.count) : 0
+
+        TabButton(
+            label: tab.label,
+            icon: tab.icon,
+            selected: isSelected,
+            showLabel: showLabels,
+            badgeCount: badge,
+            isLiveIndicator: isLive(for: tab),
+            liveIndicatorColor: liveColor(for: tab)
+        ) {
+            if tab.view != .converter {
+                archiveManager.releaseKeyboardFocus()
+            }
+            if tab.view != .calculator {
+                TimerManager.shared.releaseKeyboardFocus()
+            }
+            if tab.view != .clipboard {
+                QuickNotesManager.shared.wantsKeyboardFocus = false
+            }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                coordinator.currentView = tab.view
+            }
+        }
+        .frame(height: 26)
+        .foregroundStyle(isSelected ? .white : .gray)
+        .background {
+            if isSelected {
+                Capsule()
+                    .fill(Color(nsColor: .secondarySystemFill))
+                    .matchedGeometryEffect(id: "capsule", in: animation)
+            }
+        }
+        .conditionalModifier(tab.view == .shelf || tab.view == .converter || tab.view == .transfer) { view in
+            view.onDrop(
+                of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
+                delegate: TabSpringLoadDropDelegate(targetView: tab.view, vm: vm)
+            )
+        }
     }
 }
 

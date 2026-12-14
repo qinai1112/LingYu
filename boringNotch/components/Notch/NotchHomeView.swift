@@ -80,8 +80,8 @@ struct AlbumArtView: View {
                 : MusicPlayerImageSizes.cornerRadiusInset.closed,
             style: .continuous
         )
-        .aspectRatio(1, contentMode: .fit)
         .fill(Color.black.opacity(musicManager.isPlaying ? 0 : 0.42))
+        .aspectRatio(1, contentMode: .fit)
         .scaleEffect(musicManager.isPlaying ? 1 : 0.88)
         .animation(.spring(response: 0.34, dampingFraction: 0.82), value: musicManager.isPlaying)
         .allowsHitTesting(false)

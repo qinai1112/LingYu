@@ -107,7 +107,7 @@ struct BoringHeader: View {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()
                             TimerManager.shared.releaseKeyboardFocus()
-                            QuickNotesManager.shared.releaseKeyboardFocus()
+                            QuickNotesManager.shared.wantsKeyboardFocus = false
                             QuickTransferManager.shared.releaseKeyboardFocus()
                             ArchiveManager.shared.releaseKeyboardFocus()
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.98, blendDuration: 0)) {
@@ -127,7 +127,7 @@ struct BoringHeader: View {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()
                             TimerManager.shared.releaseKeyboardFocus()
-                            QuickNotesManager.shared.releaseKeyboardFocus()
+                            QuickNotesManager.shared.wantsKeyboardFocus = false
                             QuickTransferManager.shared.releaseKeyboardFocus()
                             ArchiveManager.shared.releaseKeyboardFocus()
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
@@ -144,7 +144,7 @@ struct BoringHeader: View {
                             TranslationManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             CalculatorManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             TimerManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
-                            QuickNotesManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
+                            QuickNotesManager.shared.wantsKeyboardFocus = false
                             QuickTransferManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             ArchiveManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.98, blendDuration: 0)) {
@@ -162,7 +162,7 @@ struct BoringHeader: View {
                                 TranslationManager.shared.releaseKeyboardFocus()
                                 CalculatorManager.shared.releaseKeyboardFocus()
                                 TimerManager.shared.releaseKeyboardFocus()
-                                QuickNotesManager.shared.releaseKeyboardFocus()
+                                QuickNotesManager.shared.wantsKeyboardFocus = false
                                 QuickTransferManager.shared.releaseKeyboardFocus()
                                 ArchiveManager.shared.releaseKeyboardFocus()
                                 DispatchQueue.main.async {
