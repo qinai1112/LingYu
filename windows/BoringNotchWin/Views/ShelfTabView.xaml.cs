@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -512,7 +511,7 @@ namespace BoringNotchWin.Views
                     if ((ev.GetPosition(this) - _dragStartPoint).Length < 5) return;
                     string dragPath = _dragCandidatePath;
                     _dragCandidatePath = null;
-                    if (File.Exists(dragPath) || Directory.Exists(dragPath))
+                    if (System.IO.File.Exists(dragPath) || System.IO.Directory.Exists(dragPath))
                     {
                         DragDrop.DoDragDrop(card, new DataObject(DataFormats.FileDrop, new[] { dragPath }), DragDropEffects.Copy);
                     }

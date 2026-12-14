@@ -531,8 +531,13 @@ namespace BoringNotchWin.Services
 
         private static string? FindFfmpeg()
         {
-            string bundled = IOPath.Combine(AppPaths.ToolsDir, "ffmpeg.exe");
-            if (File.Exists(bundled)) return bundled;
+            string[] candidates =
+            {
+                IOPath.Combine(AppPaths.LocalDataDir, "tools", "ffmpeg.exe"),
+                IOPath.Combine(AppPaths.LocalDataDir, "bin", "ffmpeg.exe"),
+                IOPath.Combine(AppPaths.LocalDataDir, "ffmpeg", "ffmpeg.exe")
+            };
+            foreach (var c in candidates) if (File.Exists(c)) return c;
             return null;
         }
 
