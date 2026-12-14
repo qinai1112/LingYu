@@ -27,6 +27,7 @@ namespace BoringNotchWin.Views
         private const double PeekHeight = 8;
 
         private readonly FullscreenMonitorService _fullscreenMonitor = new();
+        private readonly SystemScreenshotImport _systemShots = new();
         private readonly GlobalHotkeyService _hotkeys = new();
         private readonly SpringAnimator _spring = new();
         private readonly RectangleGeometry _contentClipGeometry = new();
@@ -402,6 +403,7 @@ namespace BoringNotchWin.Views
             {
                 LiveActivityHub.Shared.StateChanged -= _liveActivityChangedHandler;
             }
+            _systemShots.Dispose();
             _hotkeys.UnregisterAll();
             if (_hwnd != IntPtr.Zero)
             {
@@ -418,6 +420,7 @@ namespace BoringNotchWin.Views
             {
                 if (msg == Win32Native.WM_CLIPBOARDUPDATE)
                 {
+                    _systemShots.ClipboardChanged();
                     ClipboardService.Shared.OnClipboardUpdated();
                     KvmService.Shared.OnLocalClipboardUpdated();
                     return IntPtr.Zero;
@@ -546,6 +549,7 @@ namespace BoringNotchWin.Views
         private void ApplySettingsFromCurrent()
         {
             var s = SettingsService.Shared.Current;
+            _systemShots.Enable(!App.IsSmokeTestMode && s.ImportSystemScreenshots);
             var accent = ResolveAccentColor();
             Application.Current.Resources["NotchAccentBrush"] = new SolidColorBrush(accent);
 

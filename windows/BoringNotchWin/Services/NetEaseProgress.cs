@@ -20,7 +20,9 @@ namespace BoringNotchWin.Services
         private long _lastMotion;
         internal string FailureHint { get; private set; } = "网易云未确认跳转";
         private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly NetEaseWindowBar _visibleBar = new();
         private long _nextPoll;
+        private string _pollKey = "";
         private string _key = "";
         private Target? _target;
         private long _retryDiscovery;
@@ -295,6 +297,13 @@ namespace BoringNotchWin.Services
         internal Sample? Poll(string key, string title, bool playing, bool hasSystemPosition)
         {
             long now = Environment.TickCount64;
+            if (_pollKey != key)
+            {
+                _pollKey = key;
+                _nextPoll = now + 800;
+            }
+            var visible = _visibleBar.Poll(key, title);
+            if (visible.HasValue) return visible;
             if (now >= _nextPoll && _gate.Wait(0))
             {
                 _nextPoll = now + 650;
@@ -317,8 +326,15 @@ namespace BoringNotchWin.Services
 
         internal async Task<bool> SeekAsync(string key, string title, double fraction, double duration, Func<bool> current)
         {
-            FailureHint = "网易云进度控件忙，请重试";
-            if (!await _gate.WaitAsync(600).ConfigureAwait(false)) return false;
+            // Never queue a user seek behind an accessibility tree walk.
+            FailureHint = "请显示网易云底部进度条";
+            try
+            {
+                if (await Task.Run(() => _visibleBar.SeekAsync(key, title, fraction, duration, current))
+                    .ConfigureAwait(false)) return true;
+            }
+            catch { /* Continue with semantic controls if the window closed or moved. */ }
+            if (!current() || !_gate.Wait(0)) return false;
             try
             {
                 return await Task.Run(async () =>

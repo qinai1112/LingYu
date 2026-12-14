@@ -95,6 +95,27 @@ namespace BoringNotchWin.Services
             }
         }
 
+        // System snips are already on the clipboard. Never publish another clipboard update.
+        internal bool ImportSystemPng(byte[] png)
+        {
+            try
+            {
+                Directory.CreateDirectory(ScreenshotsDirectory);
+                string path = ImageToolsService.MakeUniqueOutputPath(ScreenshotsDirectory,
+                    $"系统截图 {DateTime.Now:yyyy-MM-dd HH.mm.ss.fff}", "png");
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    stream.Write(png);
+                var item = BuildItem(path);
+                if (item == null) { File.Delete(path); return false; }
+                _items.Insert(0, item);
+                EnforceMaxCount();
+                ItemsChanged?.Invoke();
+                StatusToast?.Invoke($"系统截图已收入截录 ({item.PixelWidth}×{item.PixelHeight})");
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
         public ScreenshotItem? ImportExistingImage(string sourcePath)
         {
             if (!File.Exists(sourcePath)) return null;

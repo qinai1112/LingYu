@@ -245,6 +245,7 @@ namespace BoringNotchWin.Views
                 SaveDirText.Text = SettingsService.Shared.EnsureTransferSaveDirectory();
 
                 // Capture
+                ImportSystemScreenshotsToggle.IsChecked = s.ImportSystemScreenshots;
                 ScreenshotAutoCopyToggle.IsChecked = s.ScreenshotAutoCopy;
                 ScreenshotRemoveAfterDragToggle.IsChecked = s.ScreenshotRemoveAfterDrag;
                 SelectComboByTag(ScreenshotMaxCombo, s.ScreenshotMaxCount.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
@@ -496,6 +497,7 @@ namespace BoringNotchWin.Views
                 s.TransferPreferredPort = port;
 
             // Capture
+            s.ImportSystemScreenshots = ImportSystemScreenshotsToggle.IsChecked == true;
             s.ScreenshotAutoCopy = ScreenshotAutoCopyToggle.IsChecked == true;
             s.ScreenshotRemoveAfterDrag = ScreenshotRemoveAfterDragToggle.IsChecked == true;
             s.ScreenshotMaxCount = ReadIntTag(ScreenshotMaxCombo, 50);

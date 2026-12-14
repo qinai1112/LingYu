@@ -596,6 +596,15 @@
                         <StackPanel>
                             <Grid>
                                 <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="自动收录 Windows 系统截图" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="收录截图工具复制的图片和系统截图目录中新保存的截图，保留原文件" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ImportSystemScreenshotsToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
                                     <TextBlock Text="框选截屏后自动复制到剪贴板" Style="{StaticResource RowTitle}"/>
                                     <TextBlock Text="截完立刻可 Ctrl+V 粘贴到微信 / QQ，且绝不污染桌面" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>

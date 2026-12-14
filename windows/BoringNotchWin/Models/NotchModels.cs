@@ -192,6 +192,7 @@ namespace BoringNotchWin.Models
         public long LastUpdateCheckUnix { get; set; } = 0;
 
         // Capture / Screenshots / Recording (1:1 macOS ScreenshotsSettings)
+        public bool ImportSystemScreenshots { get; set; } = true;
         public bool ScreenshotAutoCopy { get; set; } = true;
         public bool ScreenshotRemoveAfterDrag { get; set; } = false;
         public int ScreenshotMaxCount { get; set; } = 50;

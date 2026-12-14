@@ -1025,7 +1025,7 @@ namespace BoringNotchWin.Services
 
             if (!sent && StillCurrent() && IsNetEase(track))
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
                 try
                 {
                     sent = await _netease.SeekAsync(track.PlaybackKey, track.Title, fraction, duration,

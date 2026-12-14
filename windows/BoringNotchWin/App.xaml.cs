@@ -180,6 +180,8 @@ namespace BoringNotchWin
                 Log("Smoke test starting...");
                 await MusicControlSmokeTests.RunAsync();
                 Log("Music controls passed");
+                await SystemScreenshotSmokeTests.RunAsync();
+                Log("System screenshot import passed");
                 await Task.Delay(350);
 
                 Log("Step 1: ShowSettings(null)");

@@ -72,7 +72,42 @@ namespace BoringNotchWin.Services
                 NetEaseProgress.ParseTimes("04:11 / 03:00") != null)
                 throw new InvalidOperationException("Clock pair validation failed");
 
+            CheckTransportStrip();
             await CheckPlayerWindowAsync();
+        }
+
+        private static void CheckTransportStrip()
+        {
+            foreach (int scale in new[] { 1, 2 })
+            {
+                int w = 1059 * scale, h = 120 * scale, stride = w * 4;
+                byte[] bgra = new byte[stride * h];
+                void Draw(int x, int y, int red, int green, int blue)
+                {
+                    int i = y * stride + x * 4;
+                    bgra[i] = (byte)blue;
+                    bgra[i + 1] = (byte)green;
+                    bgra[i + 2] = (byte)red;
+                }
+                for (int x = w / 2 - 18 * scale; x <= w / 2 + 18 * scale; x++)
+                    for (int y = 75 * scale; y < 86 * scale; y++) Draw(x, y, 252, 60, 80);
+                foreach (int edge in new[] { 218, 418, 123 })
+                {
+                    for (int x = 0; x < w; x++)
+                        for (int y = 38 * scale; y < 41 * scale; y++)
+                        {
+                            if (x / scale is >= 43 and <= 46) Draw(x, y, 255, 255, 255);
+                            else if (x < edge * scale) Draw(x, y, 196, 61, 85);
+                            else Draw(x, y, 64, 64, 73);
+                        }
+                    var bar = NetEaseBarDetector.Find(bgra, w, h, stride, scale);
+                    if (bar == null || Math.Abs(bar.Value.Fraction * w - edge * scale) > 1)
+                        throw new InvalidOperationException("Transport strip edge mismatch");
+                }
+                Array.Clear(bgra, stride * 70 * scale, stride * 20 * scale);
+                if (NetEaseBarDetector.Find(bgra, w, h, stride, scale) != null)
+                    throw new InvalidOperationException("Accepted unrelated horizontal line");
+            }
         }
 
         private static async Task CheckPlayerWindowAsync()
