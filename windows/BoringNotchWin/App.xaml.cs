@@ -137,6 +137,10 @@ namespace BoringNotchWin
                 try { CodingAgentMonitorService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("CodingAgentStart", ex); }
             }
             try { QuickNotesService.Shared.Start(); } catch (Exception ex) { WriteCrashLog("QuickNotesStart", ex); }
+            if (!IsSmokeTestMode)
+            {
+                try { DownloadCenter.Shared.Start(); } catch (Exception ex) { WriteCrashLog("Downloads", ex); }
+            }
             try { SystemAnomalyMonitorService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("AnomalyMonitorStart", ex); }
 
             // Subscribe system lifecycle events (sleep/wake, lock screen, display DPI/resolution changes)
@@ -180,6 +184,8 @@ namespace BoringNotchWin
                 Log("Smoke test starting...");
                 await MusicControlSmokeTests.RunAsync();
                 Log("Music controls passed");
+                await WorkspaceSmokeTests.RunAsync();
+                Log("Downloads, batch chain and diagnostics passed");
                 await SystemScreenshotSmokeTests.RunAsync();
                 Log("System screenshot import passed");
                 await Task.Delay(350);
@@ -465,6 +471,7 @@ namespace BoringNotchWin
                 try { GitHubCiMonitorService.Shared.Dispose(); } catch { }
                 try { CodingAgentMonitorService.Shared.Dispose(); } catch { }
                 try { QuickNotesService.Shared.Dispose(); } catch { }
+                try { DownloadCenter.Shared.Dispose(); } catch { }
                 try { SystemAnomalyMonitorService.Shared.Dispose(); } catch { }
                 try { LocalLiveActivityServer.Shared.Dispose(); } catch { }
                 try { InputSourceService.Shared.Stop(); } catch { }

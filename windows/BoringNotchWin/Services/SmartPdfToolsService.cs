@@ -68,7 +68,7 @@ namespace BoringNotchWin.Services
         private readonly object _commitLock = new();
         private bool _committing;
 
-        private SmartFileProcessorService() { }
+        internal SmartFileProcessorService() { }
 
         public bool IsBusy => Phase == SmartFilePhase.Running;
 
@@ -738,7 +738,7 @@ namespace BoringNotchWin.Services
             var file = new FileInfo(path);
             return (file.Length, file.LastWriteTimeUtc, file.CreationTimeUtc);
         }
-        private PdfToolboxService() { }
+        internal PdfToolboxService() { }
 
         public bool IsBusy => Phase == SmartFilePhase.Running;
 

@@ -44,7 +44,7 @@ namespace BoringNotchWin.Services
         private UpdateCheckerService()
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
-            CurrentVersion = v != null ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "5.0.0";
+            CurrentVersion = v != null ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "5.1.0";
             Http.DefaultRequestHeaders.UserAgent.ParseAdd($"LingYu-Windows/{CurrentVersion}");
             Http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         }

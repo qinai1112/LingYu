@@ -539,32 +539,27 @@ namespace BoringNotchWin.Services
                     .ToList();
                 if (artifacts == null || artifacts.Count == 0) return;
 
-                string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                string downloads = DownloadCenter.DownloadsFolder();
                 string shortRepo = repo.Contains('/') ? repo[(repo.IndexOf('/') + 1)..] : repo;
                 string targetDir = Path.Combine(downloads, "LingYu-CI", $"{shortRepo}-{runId}");
                 Directory.CreateDirectory(targetDir);
 
-                bool anySaved = false;
+                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() => Views.WorkspaceWindow.Open());
                 foreach (var art in artifacts)
                 {
-                    using var probeReq = new HttpRequestMessage(HttpMethod.Get, art.ArchiveDownloadUrl);
-                    probeReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                    using var probeResp = await RedirectProbeHttp.SendAsync(probeReq).ConfigureAwait(false);
-                    Uri? finalUri = probeResp.Headers.Location;
-                    if (finalUri == null) continue;
-
-                    using var dlResp = await ApiHttp.GetAsync(finalUri).ConfigureAwait(false);
-                    if (!dlResp.IsSuccessStatusCode) continue;
                     string safeName = string.Join("_", (art.Name ?? "artifact").Split(Path.GetInvalidFileNameChars())) + ".zip";
                     string dest = Path.Combine(targetDir, safeName);
-                    await using var fs = File.Create(dest);
-                    await dlResp.Content.CopyToAsync(fs).ConfigureAwait(false);
-                    anySaved = true;
-                }
-
-                if (anySaved)
-                {
-                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{targetDir}\"") { UseShellExecute = true });
+                    async Task<HttpResponseMessage> Request(CancellationToken ct)
+                    {
+                        using var probe = new HttpRequestMessage(HttpMethod.Get, art.ArchiveDownloadUrl);
+                        probe.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                        using var redirect = await RedirectProbeHttp.SendAsync(probe, ct).ConfigureAwait(false);
+                        if (redirect.Headers.Location is not { IsAbsoluteUri: true, Scheme: "https" } finalUri)
+                            throw new IOException("未获得有效的构建包地址");
+                        return await ApiHttp.GetAsync(finalUri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    }
+                    await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                        DownloadCenter.Shared.DownloadAsync(dest, Request)).Task.Unwrap().ConfigureAwait(false);
                 }
             }
             catch { }

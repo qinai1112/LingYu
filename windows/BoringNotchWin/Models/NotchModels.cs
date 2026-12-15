@@ -222,6 +222,13 @@ namespace BoringNotchWin.Models
         public string HotkeyQuickNote { get; set; } = "Alt+N";
 
         // Phase 5: Anomaly-aware network speed & high-load monitor (Windows high-load default OFF for gaming!)
+        public bool WatchDownloads { get; set; } = true;
+        public bool DownloadAlerts { get; set; } = true;
+        public string DownloadFolder { get; set; } = "";
+        public bool DownloadMigrationDone { get; set; }
+        public int ChainPdfPreset { get; set; } = 1;
+        public int ChainSharePreset { get; set; }
+        public int ChainBatchPreset { get; set; } = 1;
         public bool AnomalyNetMonitorEnabled { get; set; } = true;
         public double AnomalyNetThresholdMBps { get; set; } = 3.0;
         public bool AnomalyHighLoadEnabled { get; set; } = false;

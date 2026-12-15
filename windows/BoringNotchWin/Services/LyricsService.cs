@@ -81,6 +81,15 @@ namespace BoringNotchWin.Services
 
         private LyricsService() { }
 
+        internal int DerivedCacheCount => _cache.Count + _coverCache.Count + _durationCache.Count;
+        internal void ClearDerivedCaches()
+        {
+            _cache.Clear();
+            _coverCache.Clear();
+            _durationCache.Clear();
+            _metadataAttempts.Clear();
+        }
+
         public ImageSource? GetCachedFallbackCover(string trackKey)
         {
             return _coverCache.TryGetValue(trackKey, out var bmp) ? bmp : null;

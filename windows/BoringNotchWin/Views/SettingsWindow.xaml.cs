@@ -41,6 +41,8 @@ namespace BoringNotchWin.Views
 
         public event Action? QuitAppRequested;
 
+        private void OnOpenPerformance(object sender, RoutedEventArgs e) => WorkspaceWindow.Open(2);
+
         public SettingsWindow()
         {
             InitializeComponent();

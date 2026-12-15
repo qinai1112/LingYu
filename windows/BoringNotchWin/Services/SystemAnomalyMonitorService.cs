@@ -274,7 +274,7 @@ namespace BoringNotchWin.Services
                             _highMemSinceUtc = null;
 
                             string title = triggerCpu
-                                ? $"{procName} 负载过高 ({(int)Math.Round(cpuPct)}% CPU)"
+                                ? $"系统 CPU {(int)Math.Round(cpuPct)}% · {procName}"
                                 : $"内存吃紧 {(int)Math.Round(memPct)}% · {procName}";
                             string compact = triggerCpu
                                 ? $"{(int)Math.Round(cpuPct)}%"

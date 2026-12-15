@@ -73,7 +73,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <TextBlock x:Name="VersionSidebarText" DockPanel.Dock="Bottom" Text="v5.0.0 · 灵屿" FontFamily="{StaticResource NotchFont}"
+                <TextBlock x:Name="VersionSidebarText" DockPanel.Dock="Bottom" Text="v5.1.0 · 灵屿" FontFamily="{StaticResource NotchFont}"
                            FontSize="9.5" Foreground="#66FFFFFF" Margin="8,8,0,0"/>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -195,6 +195,7 @@
                             </StackPanel>
                         </Button>
 
+                        <Button Style="{StaticResource NotchSidebarButton}" Content="性能与诊断 ↗" Click="OnOpenPerformance"/>
                         <Button x:Name="NavAbout" Style="{StaticResource NotchSidebarButton}" Tag="About" Click="OnNavClick">
                             <StackPanel Orientation="Horizontal">
                                 <Border Width="20" Height="20" CornerRadius="5.5" Background="#FF0EA5E9" Margin="0,0,9,0">
@@ -1353,8 +1354,8 @@
                         <StackPanel>
                             <Grid>
                                 <StackPanel Margin="0,0,48,0">
-                                    <TextBlock Text="大流量实时网速感知（默认开启，空闲完全隐藏）" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="下行/上行连续 3 秒超过阈值才露头显示实时速率，回落 5 秒后自动收回" Style="{StaticResource RowSubtitle}"/>
+                                    <TextBlock Text="额外显示整机网速（包含视频和音乐缓冲）" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="默认仅提示文件下载。此开关会额外显示整机上下行高速流量" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <CheckBox x:Name="AnomalyNetToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
                                           Checked="OnAnomalyMonitorSettingChanged" Unchecked="OnAnomalyMonitorSettingChanged"/>
@@ -1400,7 +1401,7 @@
                         <StackPanel HorizontalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="64" Height="64" Margin="0,4,0,10"/>
                             <TextBlock Text="灵屿 · LingYu" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="AboutVersionText" Text="Windows 桌面灵动岛 · v5.0.0" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                            <TextBlock x:Name="AboutVersionText" Text="Windows 桌面灵动岛 · v5.1.0" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
                                        Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                             <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;端到端 AES-256-GCM 跨机键鼠 · 局域网快传 · 点选窗口居中 · 硬件加速录屏"
                                        FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#A0FFFFFF"

@@ -280,6 +280,9 @@ namespace BoringNotchWin.Views
             var pinMenu = new MenuItem { Header = "钉在屏幕上（悬浮贴图）" };
             pinMenu.Click += (_, _) => ScreenshotService.Shared.PinImageToScreen(captured.FilePath);
             ctxMenu.Items.Add(pinMenu);
+            var chainMenu = new MenuItem { Header = "文件操作链…" };
+            chainMenu.Click += (_, _) => WorkspaceWindow.Open(1, new[] { captured.FilePath });
+            ctxMenu.Items.Add(chainMenu);
             var copyMenu = new MenuItem { Header = "复制图片" };
             copyMenu.Click += (_, _) =>
             {

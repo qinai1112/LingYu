@@ -326,6 +326,10 @@ namespace BoringNotchWin.Views
             SwitchToArchiveRequested?.Invoke();
         }
 
+        private void OnDownloads(object sender, RoutedEventArgs e) => WorkspaceWindow.Open();
+        private void OnChains(object sender, RoutedEventArgs e) => WorkspaceWindow.Open(1,
+            ShelfService.Shared.Items.Where(i => !i.IsDirectory).Select(i => i.FilePath).ToArray());
+
         private void OnSmartProcessClick(object sender, RoutedEventArgs e)
         {
             var files = ShelfService.Shared.Items.Where(i => !i.IsDirectory).Select(i => i.FilePath).ToList();

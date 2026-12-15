@@ -340,6 +340,7 @@ namespace BoringNotchWin.Services
         public void DismissActivity(LiveActivityItem item)
         {
             if (!item.Dismissible) return;
+            if (item.Id == "local.downloads") System.Windows.Application.Current.Dispatcher.InvokeAsync(() => DownloadCenter.Shared.Mute());
             if (item.Source != LiveActivitySource.Builtin)
             {
                 RemoveExternal(item.Id);

@@ -52,6 +52,8 @@
                     <Button x:Name="CatArcBtn" Content="压缩包" Style="{StaticResource NotchPillButton}" Height="20" Padding="6,0" FontSize="9" Tag="archive" Click="OnFastSearchCatClick"/>
                 </StackPanel>
 
+                <Button Style="{StaticResource NotchPillButton}" Content="↓" Padding="6,0" Height="22" ToolTip="下载中心" Click="OnDownloads"/>
+                <Button Style="{StaticResource NotchPillButton}" Content="链" Padding="6,0" Height="22" ToolTip="文件操作链" Click="OnChains"/>
                 <TextBlock x:Name="CountText" Text="暂存架" FontFamily="{StaticResource NotchFont}" FontSize="10"
                            Foreground="{StaticResource NotchTextSecondaryBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                 <TextBlock x:Name="StatusHintText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="9.8"

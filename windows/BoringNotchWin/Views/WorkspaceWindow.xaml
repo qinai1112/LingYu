@@ -1,0 +1,77 @@
+<Window x:Class="BoringNotchWin.Views.WorkspaceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="灵屿 · 文件与诊断" Width="602" Height="466" MinWidth="550" MinHeight="410"
+        Background="#101115" Foreground="White" FontFamily="{StaticResource NotchFont}"
+        WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <Style TargetType="Button" BasedOn="{StaticResource NotchPillButton}">
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Padding" Value="12,0"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style TargetType="ComboBox" BasedOn="{StaticResource NotchComboBox}">
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="Height" Value="30"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="18">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,14">
+            <Button x:Name="DownloadsTab" Content="下载中心" Click="Navigate" Tag="0"/>
+            <Button x:Name="ChainsTab" Content="文件操作链" Click="Navigate" Tag="1"/>
+            <Button x:Name="MetricsTab" Content="性能与诊断" Click="Navigate" Tag="2"/>
+        </StackPanel>
+        <Grid>
+            <DockPanel x:Name="DownloadsPane">
+                <StackPanel DockPanel.Dock="Top">
+                    <WrapPanel>
+                        <CheckBox x:Name="Watch" VerticalAlignment="Center" Margin="4,0,12,0" Content="监听下载目录" Foreground="White" Click="ToggleWatch"/>
+                        <CheckBox x:Name="Alerts" VerticalAlignment="Center" Margin="0,0,12,0" Content="胶囊提醒" Foreground="White" Click="ToggleAlerts"/>
+                        <Button Content="选择目录" Click="ChooseFolder"/>
+                        <Button Content="系统下载目录" Click="RestoreFolder"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="Folder" TextTrimming="CharacterEllipsis" Foreground="#AAB6C5" Margin="4,6"/>
+                </StackPanel>
+                <WrapPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
+                    <Button Content="忽略本批提醒" Click="Mute"/>
+                    <Button Content="清除已结束记录" Click="ClearDownloads" ToolTip="保留磁盘上的文件"/>
+                    <TextBlock x:Name="Notice" VerticalAlignment="Center" Foreground="#84EDC2" Margin="8,0"/>
+                </WrapPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="DownloadRows"/></ScrollViewer>
+            </DockPanel>
+            <DockPanel x:Name="ChainsPane" Visibility="Collapsed">
+                <StackPanel DockPanel.Dock="Top">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Left" Content="选择文件…" Click="PickFiles"/>
+                        <TextBlock x:Name="FilesLabel" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="6,0"/>
+                    </DockPanel>
+                    <WrapPanel Margin="0,6,0,4">
+                        <ComboBox x:Name="Recipes" Width="135" SelectionChanged="PickRecipe"/>
+                        <ComboBox x:Name="Options" Width="120"/>
+                        <Button x:Name="SavePreset" Content="保存默认参数" Click="SaveOption"/>
+                        <Button x:Name="QueueButton" Content="加入队列" Click="Enqueue"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="Steps" Foreground="#89D8FA" Margin="4,2" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="JobNotice" Margin="4,4,4,9" Foreground="#C9CAD2" TextWrapping="Wrap"/>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Jobs"/></ScrollViewer>
+            </DockPanel>
+            <ScrollViewer x:Name="MetricsPane" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Text="灵屿进程 · 单核 100% · 工作集含共享页" Foreground="#B5C0D0" Margin="5,4"/>
+                    <TextBlock x:Name="Metrics" FontSize="15" LineHeight="26" Margin="5,3"/>
+                    <StackPanel x:Name="Bars" Orientation="Horizontal" Height="38" Margin="5,8" ToolTip="近一分钟 CPU"/>
+                    <TextBlock x:Name="ServicesLabel" TextWrapping="Wrap" Margin="5,4" Foreground="#89D8FA" LineHeight="22"/>
+                    <WrapPanel Margin="0,8">
+                        <Button x:Name="Sample" Content="开始 120 秒采样" Click="ToggleSample"/>
+                        <Button x:Name="Copy" Content="复制报告" IsEnabled="False" Click="CopyReport"/>
+                        <Button x:Name="Purge" Content="释放歌词与封面缓存" Click="ClearCaches"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="Report" TextWrapping="Wrap" Foreground="#84EDC2" Margin="5,4"/>
+                    <TextBlock Text="仅统计可读取的灵屿进程。切换页面、最小化、锁屏或关闭后停止采样。" Margin="5,5" Foreground="#AAB6C5" TextWrapping="Wrap"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </DockPanel>
+</Window>
