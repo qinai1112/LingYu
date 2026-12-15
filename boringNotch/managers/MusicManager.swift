@@ -59,6 +59,8 @@ class MusicManager: ObservableObject {
         let plain: String
         let synced: [(time: Double, text: String)]
     }
+    var cachedItemCount: Int { lyricsCache.count }
+    func purgeDerivedCache() { lyricsCache.removeAll() }
     private var lyricsCache: [String: CachedLyrics] = [:]
     private var lyricsFetchTask: Task<Void, Never>?
     private var lastFetchedLyricsKey: String = ""

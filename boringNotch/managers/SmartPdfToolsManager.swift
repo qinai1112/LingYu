@@ -128,7 +128,7 @@ final class SmartFileManager: ObservableObject {
     private var activeJobId: String?
     private var pollTask: Task<Void, Never>?
 
-    private init() {}
+    init() {}
 
     var totalInputBytes: Int64 {
         inputURLs.reduce(Int64(0)) { sum, url in
@@ -484,7 +484,7 @@ final class PdfToolboxManager: ObservableObject {
     private var activeJobId: String?
     private var pollTask: Task<Void, Never>?
 
-    private init() {}
+    init() {}
 
     var isBusy: Bool {
         if case .running = phase { return true }

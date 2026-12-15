@@ -110,6 +110,8 @@ final class ScreenRecorderManager: ObservableObject {
     private var hasSleepAssertion: Bool = false
     private var countdownTask: Task<Void, Never>?
     private var savedBannerTask: Task<Void, Never>?
+    var cachedItemCount: Int { thumbnailCache.count }
+    func purgeDerivedCache() { thumbnailCache.removeAll() }
     private var thumbnailCache: [URL: NSImage] = [:]
 
     private var regionPicker: RegionSelectionOverlayController?

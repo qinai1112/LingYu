@@ -64,6 +64,9 @@ struct SettingsView: View {
                 NavigationLink(value: "LiveActivity") {
                     Label("实时动态", systemImage: "bolt.horizontal.circle")
                 }
+                NavigationLink(value: "Performance") {
+                    Label("性能与诊断", systemImage: "waveform.path.ecg")
+                }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
@@ -110,6 +113,8 @@ struct SettingsView: View {
                     AiQuotaSettingsView()
                 case "LiveActivity":
                     LiveActivitySettingsView()
+                case "Performance":
+                    PerformancePanel()
                 case "Shortcuts":
                     Shortcuts()
                 case "Extensions":

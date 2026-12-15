@@ -492,24 +492,15 @@ final class GitHubCiMonitorManager: ObservableObject {
             let targetDir = downloadsDir.appendingPathComponent("LingYu-CI/\(shortRepo)-\(runId)", isDirectory: true)
             try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
 
-            var savedFiles: [URL] = []
+
             for art in valid {
                 guard let dlUrl = URL(string: art.archiveDownloadUrl) else { continue }
                 var dlReq = URLRequest(url: dlUrl)
                 applyGitHubHeaders(&dlReq, token: token, etag: nil)
-                let (tmpUrl, dlResp) = try await URLSession.shared.download(for: dlReq)
-                if let dlHttp = dlResp as? HTTPURLResponse, (200...299).contains(dlHttp.statusCode) {
-                    let safeName = art.name.replacingOccurrences(of: "/", with: "_") + ".zip"
-                    let dest = targetDir.appendingPathComponent(safeName)
-                    try? FileManager.default.removeItem(at: dest)
-                    try FileManager.default.moveItem(at: tmpUrl, to: dest)
-                    savedFiles.append(dest)
-                }
+                let safeName = art.name.replacingOccurrences(of: "/", with: "_") + ".zip"
+                DownloadCenter.shared.download(dlReq, to: targetDir.appendingPathComponent(safeName))
             }
-
-            if !savedFiles.isEmpty {
-                NSWorkspace.shared.activateFileViewerSelecting(savedFiles)
-            }
+            FileWorkspace.show()
         } catch {
             // Best-effort download
         }

@@ -111,6 +111,15 @@ struct ShelfView: View {
                         .overlay(Capsule().strokeBorder(searchFocused ? Color.effectiveAccent.opacity(0.75) : Color.white.opacity(0.12), lineWidth: 0.8))
                 )
 
+                if !isSearchingQuery {
+                    Button { FileWorkspace.show() } label: { Image(systemName: "arrow.down.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.cyan).help("下载中心")
+                    Button {
+                        let urls = selection.selectedIDs.isEmpty ? shelfURLs : selection.selectedItems(in: tvm.items).compactMap(\.fileURL)
+                        FileWorkspace.show(urls)
+                    } label: { Image(systemName: "link") }
+                    .buttonStyle(.plain).foregroundStyle(.mint).help("文件操作链 · 优先使用选中项")
+                }
                 if isSearchingQuery {
                     HStack(spacing: 2.5) {
                         ForEach(FileSearchCategory.allCases) { cat in

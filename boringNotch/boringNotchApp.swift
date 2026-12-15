@@ -673,6 +673,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         GitHubCiMonitorManager.shared.startIfEnabled()
         CodingAgentMonitorManager.shared.startIfEnabled()
         QuickNotesManager.shared.start()
+        DownloadCenter.shared.start()
         SystemAnomalyMonitorManager.shared.startIfEnabled()
         LingYuUpdateManager.shared.checkOnLaunchIfNeeded()
 

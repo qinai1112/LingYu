@@ -267,7 +267,7 @@ struct LiveActivitySettingsView: View {
             }
 
             Section {
-                Toggle("大流量实时网速感知（平时完全隐藏，满速时露头）", isOn: $anomalyNetEnabled)
+                Toggle("额外显示整机网速（包含视频和音乐缓冲）", isOn: $anomalyNetEnabled)
 
                 if anomalyNetEnabled {
                     Picker("触发网速阈值", selection: $anomalyNetThreshold) {

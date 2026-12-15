@@ -165,7 +165,7 @@ final class SystemAnomalyMonitorManager: ObservableObject {
         if Defaults[.anomalyNetMonitorEnabled] {
             if let lastRx = prevRxBytes, let lastTx = prevTxBytes, let lastDate = prevSampleDate {
                 let dt = now.timeIntervalSince(lastDate)
-                if dt >= 0.5 && dt <= 10.0 && m.rxBytes >= lastRx && m.txBytes >= lastTx {
+                if lastRx + lastTx > 0 && dt >= 0.5 && dt <= 10.0 && m.rxBytes >= lastRx && m.txBytes >= lastTx {
                     let downMBps = Double(m.rxBytes - lastRx) / dt / (1024.0 * 1024.0)
                     let upMBps = Double(m.txBytes - lastTx) / dt / (1024.0 * 1024.0)
                     let peak = max(downMBps, upMBps)
@@ -271,7 +271,7 @@ final class SystemAnomalyMonitorManager: ObservableObject {
                     let compact: String
                     if triggerCpu {
                         let normProcCpu = min(100, Int(round(detail.topCpuRaw / Double(max(1, m.cpuCores)))))
-                        let shown = max(normProcCpu, Int(round(sysCpuPct)))
+                        let shown = normProcCpu
                         title = "\(detail.topName) 负载过高 (\(shown)% CPU)"
                         compact = "\(shown)%"
                     } else {

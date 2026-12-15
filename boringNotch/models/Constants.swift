@@ -252,7 +252,7 @@ extension Defaults.Keys {
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
     static let multiDisplayMode = Key<MultiDisplayMode>("multiDisplayMode", default: .primary)
-    static let anomalyNetMonitorEnabled = Key<Bool>("anomalyNetMonitorEnabled", default: true)
+    static let anomalyNetMonitorEnabled = Key<Bool>("anomalyNetMonitorEnabled", default: false)
     static let anomalyNetThresholdMBps = Key<Double>("anomalyNetThresholdMBps", default: 3.0)
     static let anomalyHighLoadEnabled = Key<Bool>("anomalyHighLoadEnabled", default: true)
     static let anomalyWhitelistProcesses = Key<String>("anomalyWhitelistProcesses", default: "xcodebuild,swift-frontend,clang,cargo,rustc,node,ffmpeg,obs,blender,Final Cut Pro,DaVinci Resolve")

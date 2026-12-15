@@ -422,6 +422,7 @@ final class LiveActivityHub: ObservableObject {
 
     func dismissActivity(_ item: LiveActivityItem) {
         guard item.dismissible else { return }
+        if item.id == "local.downloads" { DownloadCenter.shared.mute() }
         if item.source != .builtin {
             removeExternal(id: item.id)
         }

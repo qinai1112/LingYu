@@ -104,6 +104,9 @@
 		A1B2C3D42F00006000AA0001 /* QuickNotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00005900AA0001 /* QuickNotesView.swift */; };
 		A1B2C3D42F00006200AA0001 /* SystemAnomalyMonitorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00006100AA0001 /* SystemAnomalyMonitorManager.swift */; };
 		A1B2C3D42F00006400AA0001 /* SmartPdfToolsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00006300AA0001 /* SmartPdfToolsManager.swift */; };
+		A1B2C3D42F00AB2400AA0001 /* FileChains.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00AB2300AA0001 /* FileChains.swift */; };
+		A1B2C3D42F00AB1400AA0001 /* DownloadCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00AB1300AA0001 /* DownloadCenter.swift */; };
+		A1B2C3D42F00AB0400AA0001 /* PerformancePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00AB0300AA0001 /* PerformancePanel.swift */; };
 		A1B2C3D42F00006600AA0001 /* SmartPdfToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00006500AA0001 /* SmartPdfToolsView.swift */; };
 		A1B2C3D42F00006800AA0001 /* FastFileSearchManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00006700AA0001 /* FastFileSearchManager.swift */; };
 		A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */; };
@@ -337,6 +340,9 @@
 		A1B2C3D42F00005900AA0001 /* QuickNotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickNotesView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00006100AA0001 /* SystemAnomalyMonitorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemAnomalyMonitorManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00006300AA0001 /* SmartPdfToolsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartPdfToolsManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00AB2300AA0001 /* FileChains.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileChains.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00AB1300AA0001 /* DownloadCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadCenter.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00AB0300AA0001 /* PerformancePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformancePanel.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00006500AA0001 /* SmartPdfToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartPdfToolsView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00006700AA0001 /* FastFileSearchManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastFileSearchManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageToolsManager.swift; sourceTree = "<group>"; };
@@ -656,6 +662,9 @@
 				A1B2C3D42F00005700AA0001 /* QuickNotesManager.swift */,
 				A1B2C3D42F00006100AA0001 /* SystemAnomalyMonitorManager.swift */,
 				A1B2C3D42F00006300AA0001 /* SmartPdfToolsManager.swift */,
+				A1B2C3D42F00AB2300AA0001 /* FileChains.swift */,
+				A1B2C3D42F00AB1300AA0001 /* DownloadCenter.swift */,
+				A1B2C3D42F00AB0300AA0001 /* PerformancePanel.swift */,
 				A1B2C3D42F00006700AA0001 /* FastFileSearchManager.swift */,
 				A1B2C3D42F00001300AA0001 /* ImageToolsManager.swift */,
 				A1B2C3D42F00001500AA0001 /* FileConverterManager.swift */,
@@ -1184,6 +1193,9 @@
 				A1B2C3D42F00006000AA0001 /* QuickNotesView.swift in Sources */,
 				A1B2C3D42F00006200AA0001 /* SystemAnomalyMonitorManager.swift in Sources */,
 				A1B2C3D42F00006400AA0001 /* SmartPdfToolsManager.swift in Sources */,
+				A1B2C3D42F00AB2400AA0001 /* FileChains.swift in Sources */,
+				A1B2C3D42F00AB1400AA0001 /* DownloadCenter.swift in Sources */,
+				A1B2C3D42F00AB0400AA0001 /* PerformancePanel.swift in Sources */,
 				A1B2C3D42F00006600AA0001 /* SmartPdfToolsView.swift in Sources */,
 				A1B2C3D42F00006800AA0001 /* FastFileSearchManager.swift in Sources */,
 				A1B2C3D42F00001400AA0001 /* ImageToolsManager.swift in Sources */,
@@ -1308,14 +1320,14 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 50000;
+				CURRENT_PROJECT_VERSION = 50100;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = BoringNotchXPCHelper/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = BoringNotchXPCHelper;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 5.0.0;
+				MARKETING_VERSION = 5.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch.BoringNotchXPCHelper;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -1333,14 +1345,14 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 50000;
+				CURRENT_PROJECT_VERSION = 50100;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = BoringNotchXPCHelper/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = BoringNotchXPCHelper;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 5.0.0;
+				MARKETING_VERSION = 5.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch.BoringNotchXPCHelper;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -1487,7 +1499,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 50000;
+				CURRENT_PROJECT_VERSION = 50100;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_ASSET_PATHS = "\"boringNotch/Preview Content\"";
 				DEVELOPMENT_TEAM = "";
@@ -1515,7 +1527,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 5.0.0;
+				MARKETING_VERSION = 5.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch;
 				PRODUCT_NAME = LingYu;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1542,7 +1554,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 50000;
+				CURRENT_PROJECT_VERSION = 50100;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_ASSET_PATHS = "\"boringNotch/Preview Content\"";
 				DEVELOPMENT_TEAM = "";
@@ -1569,7 +1581,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 5.0.0;
+				MARKETING_VERSION = 5.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch;
 				PRODUCT_NAME = LingYu;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1591,7 +1603,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 50000;
+				CURRENT_PROJECT_VERSION = 50100;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LingYuWidgetExtension/Info.plist;
@@ -1603,7 +1615,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 5.0.0;
+				MARKETING_VERSION = 5.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch.WidgetExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1620,7 +1632,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 50000;
+				CURRENT_PROJECT_VERSION = 50100;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LingYuWidgetExtension/Info.plist;
@@ -1632,7 +1644,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 5.0.0;
+				MARKETING_VERSION = 5.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = theboringteam.boringnotch.WidgetExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

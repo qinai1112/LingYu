@@ -42,6 +42,8 @@ final class ScreenshotManager: ObservableObject {
     @Published var latestIngestedThumbnail: NSImage?
     @Published var ingestionPhase: ScreenshotIngestionPhase = .idle
 
+    var cachedItemCount: Int { thumbnailCache.count }
+    func purgeDerivedCache() { thumbnailCache.removeAll() }
     private var thumbnailCache: [URL: NSImage] = [:]
     private var pollingTask: Task<Void, Never>?
     private var ingestionTask: Task<Void, Never>?

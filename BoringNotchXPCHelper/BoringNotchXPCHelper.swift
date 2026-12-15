@@ -2017,34 +2017,13 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         "lingyu", "boringnotchxpchelper", "lingyuwidgetextension"
     ]
 
+    @objc func sampleLingYuProcesses(with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async { reply(ProcessFootprint.snapshot()) }
+    }
+
     @objc func sampleSystemAnomalyMetrics(includeProcesses: Bool, with reply: @escaping (String?) -> Void) {
         DispatchQueue.global(qos: .utility).async {
-            // 1. Cumulative NIC RX/TX bytes via getifaddrs (en* physical interfaces, zero external commands)
-            var rxBytes: UInt64 = 0
-            var txBytes: UInt64 = 0
-            var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
-            if getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr {
-                defer { freeifaddrs(first) }
-                var ptr: UnsafeMutablePointer<ifaddrs>? = first
-                while let cur = ptr {
-                    let flags = Int32(cur.pointee.ifa_flags)
-                    let isUp = (flags & IFF_UP) != 0
-                    let isLoopback = (flags & IFF_LOOPBACK) != 0
-                    if isUp && !isLoopback,
-                       let namePtr = cur.pointee.ifa_name,
-                       let addr = cur.pointee.ifa_addr,
-                       addr.pointee.sa_family == UInt8(AF_LINK),
-                       let dataPtr = cur.pointee.ifa_data {
-                        let name = String(cString: namePtr)
-                        if name.hasPrefix("en") || name.hasPrefix("pdp_ip") {
-                            let ifData = dataPtr.assumingMemoryBound(to: if_data.self).pointee
-                            rxBytes &+= UInt64(ifData.ifi_ibytes)
-                            txBytes &+= UInt64(ifData.ifi_obytes)
-                        }
-                    }
-                    ptr = cur.pointee.ifa_next
-                }
-            }
+            let (rxBytes, txBytes) = ProcessFootprint.networkTotals() ?? (0, 0)
 
             // 2. Host normalized CPU tick counters (host_statistics)
             var cpuActive: UInt64 = 0

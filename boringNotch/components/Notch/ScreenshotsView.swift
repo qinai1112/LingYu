@@ -599,6 +599,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
             menu.addItem(NSMenuItem.separator())
             menu.addItem(makeItem(title: "一键抠图（去背景）", action: #selector(handleRemoveBackground)))
             menu.addItem(makeItem(title: "识别二维码", action: #selector(handleDetectQR)))
+            menu.addItem(makeItem(title: "文件操作链…", action: #selector(handleChain)))
             menu.addItem(makeItem(title: "智能压缩为 JPG", action: #selector(handleCompressJPEG)))
             menu.addItem(makeItem(title: "导出单页 PDF 到桌面", action: #selector(handleExportPDF)))
             menu.addItem(NSMenuItem.separator())
@@ -626,6 +627,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
             return menuItem
         }
 
+        @objc private func handleChain() { if let item { FileWorkspace.show([item.url]) } }
         @objc private func handleAnnotate() { onAnnotate?() }
         @objc private func handlePin() { onPin?() }
         @objc private func handleExtractText() { onExtractText?() }
