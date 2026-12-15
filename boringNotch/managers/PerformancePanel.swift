@@ -14,6 +14,8 @@ private struct ProcessReading: Decodable, Identifiable {
 struct PerformancePanel: View {
     @Environment(\.scenePhase) private var phase
     @State private var awake = true
+    @State private var unlocked = true
+    @State private var visible = false
     @State private var rows = [ProcessReading]()
     @State private var trend = [Double]()
     @State private var started: Double?
@@ -22,7 +24,7 @@ struct PerformancePanel: View {
     @State private var report = ""
     @State private var cacheCount = 0
     @State private var status = "正在读取进程…"
-    private var enabled: Bool { awake && phase != .background }
+    private var enabled: Bool { awake && unlocked && visible && phase != .background }
     private var total: Double { rows.reduce(0) { $0 + ($1.cpu ?? 0) } }
     private var memory: Double { Double(rows.reduce(UInt64(0)) { $0 + $1.bytes }) / 1048576 }
     var body: some View {
@@ -79,11 +81,16 @@ struct PerformancePanel: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { visible = SettingsWindowController.shared.window?.isVisible == true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: SettingsWindowController.shared.window)) { _ in visible = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification, object: SettingsWindowController.shared.window)) { _ in visible = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification, object: SettingsWindowController.shared.window)) { _ in visible = false }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: SettingsWindowController.shared.window)) { _ in visible = false }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in awake = false }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidWakeNotification)) { _ in awake = true }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked"))) { _ in awake = false }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsUnlocked"))) { _ in awake = true }
-        .onDisappear { started = nil }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked"))) { _ in unlocked = false }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsUnlocked"))) { _ in unlocked = true }
+        .onDisappear { started = nil; visible = false }
         .task(id: enabled) { if enabled { await sample() } else { started = nil } }
     }
 
@@ -93,7 +100,7 @@ struct PerformancePanel: View {
         trend.removeAll()
         while !Task.isCancelled {
             let raw = await XPCHelperClient.shared.sampleLingYuProcesses()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, enabled else { return }
             let now = ProcessInfo.processInfo.systemUptime
             let dt = now-last
             var current = raw.flatMap { try? JSONDecoder().decode([ProcessReading].self, from: Data($0.utf8)) } ?? []

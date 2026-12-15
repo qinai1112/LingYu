@@ -226,6 +226,7 @@ namespace BoringNotchWin.Models
         public bool DownloadAlerts { get; set; } = true;
         public string DownloadFolder { get; set; } = "";
         public bool DownloadMigrationDone { get; set; }
+        public Dictionary<string, int[]> ChainPresets { get; set; } = new();
         public int ChainPdfPreset { get; set; } = 1;
         public int ChainSharePreset { get; set; }
         public int ChainBatchPreset { get; set; } = 1;

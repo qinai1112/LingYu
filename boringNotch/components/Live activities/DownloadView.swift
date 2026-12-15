@@ -6,6 +6,7 @@ struct DownloadArea: View {
     @ObservedObject private var chains = FileChains.shared
     @ObservedObject private var transfer = QuickTransferManager.shared
     @State private var info = ""
+    @State private var templateName = ""
 
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
@@ -44,7 +45,12 @@ struct DownloadArea: View {
                             if let p = item.progress { ProgressView(value:p) }
                         }
                         Spacer()
-                        if item.ready {
+                        if item.ready && !FileManager.default.fileExists(atPath:item.url.path) {
+                            Text("文件已移动").font(.caption)
+                        } else if item.ready {
+                            if item.url.pathExtension.lowercased() == "zip" {
+                                Button("预览") { ArchivePreviewManager.shared.openPreview(archivePath:item.url.path) }
+                            }
                             Button("定位") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
                             Button("暂存") {
                                 do { try chains.shelve(item.url); info = "已加入暂存架" }
@@ -79,7 +85,34 @@ struct DownloadArea: View {
             Picker("模板",selection:Binding(get:{chains.recipe},set:{chains.choose($0)})) {
                 ForEach(ChainRecipe.allCases) { r in Text(r.rawValue).tag(r).disabled(!r.accepts(chains.inputs)) }
             }.pickerStyle(.segmented).labelsHidden()
-            Text(chains.recipe.steps).foregroundStyle(.cyan)
+            HStack {
+                Menu("我的模板") {
+                    if chains.saved.isEmpty { Text("尚无个人模板") }
+                    ForEach(chains.saved) { preset in
+                        Button(preset.name) { chains.apply(preset) }.disabled(!preset.recipe.accepts(chains.inputs))
+                    }
+                    if !chains.saved.isEmpty {
+                        Menu("移除模板") {
+                            ForEach(chains.saved) { preset in
+                                Button(preset.name) {
+                                    chains.saved.removeAll { $0.id == preset.id }
+                                    chains.persist()
+                                }
+                            }
+                        }
+                    }
+                }.fixedSize()
+                if chains.recipe != .send {
+                    TextField("模板名称",text:$templateName).textFieldStyle(.roundedBorder).onChange(of:templateName) { _, name in templateName = String(name.prefix(32)) }
+                    Button(chains.saved.contains(where:{ $0.name == templateName.trimmingCharacters(in:.whitespacesAndNewlines) }) ? "更新模板" : "存为模板") {
+                        chains.store(name:templateName); templateName = ""
+                    }.disabled(templateName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }
+            }
+            if chains.recipe == .send { Text(chains.recipe.steps).foregroundStyle(.cyan) }
+            else {
+                Toggle(chains.recipe == .pdf ? "压缩后加入暂存架" : (chains.recipe == .share ? "压缩后复制图片并替换剪贴板" : "打包前按 图片_001 顺序重命名"),isOn:$chains.followUp)
+            }
             if chains.recipe == .send {
                 HStack {
                     Button("刷新附近设备") { transfer.probePeers() }
@@ -100,10 +133,10 @@ struct DownloadArea: View {
                     }
                     Spacer()
                     Button("加入队列") {
-                        chains.enqueue(ChainJob(files:chains.inputs,recipe:chains.recipe,option:chains.option))
+                        chains.enqueue(ChainJob(files:chains.inputs,recipe:chains.recipe,option:chains.option,followUp:chains.followUp))
                     }.buttonStyle(.borderedProminent).disabled(!chains.recipe.accepts(chains.inputs))
                 }
-                Text(chains.recipe == .pdf ? "输出 *_压缩.pdf · 保留原件" : (chains.recipe == .share ? "输出 *_分享 · 保留原件并替换剪贴板" : "输出 ZIP · 保留原件")).font(.caption)
+                Text(chains.recipe == .pdf ? "输出 *_压缩.pdf · 保留原件" : (chains.recipe == .share ? "移除 EXIF · 输出 *_分享 · 保留原件" : "输出 ZIP · 保留原件")).font(.caption)
             }
             if !chains.notice.isEmpty { Text(chains.notice).foregroundStyle(.mint) }
             List(chains.history) { job in
@@ -114,10 +147,14 @@ struct DownloadArea: View {
                     }
                     Spacer()
                     if !job.finished { Button("取消") { chains.stop(job) } }
-                    if job.canRetry { Button("重试") { chains.enqueue(ChainJob(files:job.files,recipe:job.recipe,option:job.option)) } }
+                    if job.canRetry { Button("重试") { chains.enqueue(ChainJob(files:job.files,recipe:job.recipe,option:job.option,followUp:job.followUp)) } }
                     if let url = job.output {
-                        Button("定位") { NSWorkspace.shared.activateFileViewerSelecting([url]) }.onDrag { NSItemProvider(object:url as NSURL) }
-                        Button("继续处理") { chains.select([url]) }
+                        Button("定位") { SmartFileManager.shared.revealOutput(url.path) }
+                            .onDrag { NSItemProvider(object:(job.accessibleOutput ?? url) as NSURL) }
+                        if url.pathExtension.lowercased() == "zip" {
+                            Button("预览") { ArchivePreviewManager.shared.openPreview(archivePath:url.path) }
+                        }
+                        Button("继续处理") { chains.select([job.accessibleOutput ?? url]) }
                     }
                 }
             }.buttonStyle(.bordered)

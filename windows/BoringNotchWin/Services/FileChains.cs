@@ -10,11 +10,12 @@ namespace BoringNotchWin.Services;
 
 internal enum Recipe { Pdf, Share, Batch, Send }
 
-internal sealed class ChainJob(string[] files, Recipe recipe, int option)
+internal sealed class ChainJob(string[] files, Recipe recipe, int option, bool followUp = true)
 {
     internal string[] Files { get; } = files;
     internal Recipe Recipe { get; } = recipe;
     internal int Option { get; } = option;
+    internal bool FollowUp { get; } = followUp;
     internal string Status = "等待执行";
     internal string? Output;
     internal bool Finished, Stopping;
@@ -57,7 +58,7 @@ internal sealed class FileChains
     internal bool Enqueue(ChainJob job)
     {
         if (!Accepts(job.Files, job.Recipe) || job.Recipe == Recipe.Send || job.Option is < 0 or > 2 ||
-            History.Any(x => !x.Finished && x.Recipe == job.Recipe && x.Option == job.Option &&
+            History.Any(x => !x.Finished && x.Recipe == job.Recipe && x.Option == job.Option && x.FollowUp == job.FollowUp &&
               x.Files.SequenceEqual(job.Files, StringComparer.OrdinalIgnoreCase))) return false;
         History.Insert(0, job);
         while (History.Count > 30 && History[^1].Finished) History.RemoveAt(History.Count-1);
@@ -89,8 +90,8 @@ internal sealed class FileChains
                     if (pdf.Phase != SmartFilePhase.Completed) throw new IOException(pdf.ErrorMessage);
                     job.Output = pdf.OutputPath;
                     if (job.Stopping) throw new OperationCanceledException();
-                    ShelfService.Shared.AddPaths(new[] { job.Output });
-                    job.Status = pdf.SummaryText + " · 已加入暂存架";
+                    if (job.FollowUp) ShelfService.Shared.AddPaths(new[] { job.Output });
+                    job.Status = pdf.SummaryText + (job.FollowUp ? " · 已加入暂存架" : "");
                 }
                 else
                 {
@@ -102,6 +103,7 @@ internal sealed class FileChains
                     {
                         options.ResizeMode = "maxEdge";
                         options.ResizeMaxEdge = new[] {1280,1920,2560}[job.Option];
+                        options.RenameEnabled = job.FollowUp;
                         options.RenameTemplate = "图片_{001}";
                         options.PackageAsZip = true;
                     }
@@ -117,7 +119,7 @@ internal sealed class FileChains
                     job.Output = _worker.OutputPath;
                     if (job.Stopping) throw new OperationCanceledException();
                     job.Status = _worker.SummaryText;
-                    if (job.Recipe == Recipe.Share)
+                    if (job.Recipe == Recipe.Share && job.FollowUp)
                     {
                         using var file = File.OpenRead(job.Output);
                         var bitmap = BitmapFrame.Create(file, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);

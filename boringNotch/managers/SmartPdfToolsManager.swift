@@ -385,7 +385,7 @@ final class SmartFileManager: ObservableObject {
                         accentHex: "#22C55E",
                         expiresAt: Date().addingTimeInterval(6)
                     ))
-                    await self.prepareDragStage(for: outPath)
+                    if self === SmartFileManager.shared { await self.prepareDragStage(for: outPath) }
                     return
                 } else if st == "failed" {
                     self.activeJobId = nil
@@ -824,6 +824,7 @@ final class PdfToolboxManager: ObservableObject {
                         accentHex: "#22C55E",
                         expiresAt: Date().addingTimeInterval(6)
                     ))
+                    guard self === PdfToolboxManager.shared else { return }
                     let destDir = FileManager.default.temporaryDirectory
                         .appendingPathComponent("LingYuPdfDrag", isDirectory: true)
                     try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)

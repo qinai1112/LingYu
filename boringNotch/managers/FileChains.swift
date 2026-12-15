@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-enum ChainRecipe: String, CaseIterable, Identifiable {
+enum ChainRecipe: String, CaseIterable, Identifiable, Codable {
     case pdf = "论文瘦身", share = "截图分享", batch = "批量整理", send = "双端交付"
     var id: String { rawValue }
     var choices: [String] {
@@ -32,13 +32,23 @@ enum ChainRecipe: String, CaseIterable, Identifiable {
     }
 }
 
+struct SavedChain: Codable, Identifiable {
+    let id: UUID
+    let name: String
+    let recipe: ChainRecipe
+    let option: Int
+    let followUp: Bool
+}
+
 struct ChainJob: Identifiable {
     let id = UUID()
     let files: [URL]
     let recipe: ChainRecipe
     let option: Int
+    var followUp = true
     var message = "等待执行"
     var output: URL?
+    var accessibleOutput: URL?
     var canRetry = false
     var finished = false
 }
@@ -50,7 +60,24 @@ final class FileChains: ObservableObject {
     @Published var inputs = [URL]()
     @Published var recipe = ChainRecipe.pdf
     @Published var option = 1
+    @Published var followUp = true
+    @Published var saved = (try? JSONDecoder().decode([SavedChain].self, from: UserDefaults.standard.data(forKey:"lySavedChains") ?? Data()))?.filter { $0.recipe != .send && (0...2).contains($0.option) } ?? []
     @Published var history = [ChainJob]()
+    func store(name: String) {
+        let title = String(name.trimmingCharacters(in:.whitespacesAndNewlines).prefix(32))
+        guard !title.isEmpty, recipe != .send else { return }
+        saved.removeAll { $0.name == title }
+        saved.insert(SavedChain(id:UUID(),name:title,recipe:recipe,option:option,followUp:followUp),at:0)
+        persist()
+        notice = "已保存模板「\(title)」"
+    }
+    func persist() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(saved),forKey:"lySavedChains")
+    }
+    func apply(_ item: SavedChain) {
+        recipe = item.recipe; option = item.option; followUp = item.followUp
+        notice = "已应用「\(item.name)」"
+    }
     @Published var notice = ""
     private var running: UUID?
     private var smart: SmartFileManager?
@@ -63,12 +90,12 @@ final class FileChains: ObservableObject {
         notice = ""
     }
     func choose(_ value: ChainRecipe) {
-        recipe = value
+        recipe = value; followUp = true
         let saved = UserDefaults.standard.object(forKey: "chain."+recipe.rawValue) as? Int
         option = min(2,max(0,saved ?? (recipe == .share ? 0 : 1)))
     }
     func enqueue(_ job: ChainJob) {
-        guard !history.contains(where: { !$0.finished && $0.files == job.files && $0.recipe == job.recipe && $0.option == job.option }) else {
+        guard !history.contains(where: { !$0.finished && $0.files == job.files && $0.recipe == job.recipe && $0.option == job.option && $0.followUp == job.followUp }) else {
             notice = "相同任务已在队列中"; return
         }
         notice = ""
@@ -89,9 +116,9 @@ final class FileChains: ObservableObject {
         }
     }
 
-    func shelve(_ url: URL) throws {
+    func shelve(_ url: URL, temporary: Bool = false) throws {
         let mark = try Bookmark(url: url)
-        ShelfStateViewModel.shared.add([ShelfItem(kind: .file(bookmark: mark.data))])
+        ShelfStateViewModel.shared.add([ShelfItem(kind: .file(bookmark: mark.data), isTemporary: temporary)])
     }
     private func advance() {
         guard running == nil, let job = history.last(where: { !$0.finished }) else { return }
@@ -133,7 +160,7 @@ final class FileChains: ObservableObject {
                 } else {
                     let image = SmartFileManager()
                     smart = image; image.inputURLs = job.files
-                    image.renameEnabled = true
+                    image.renameEnabled = job.recipe != .batch || job.followUp
                     if job.recipe == .batch {
                         image.targetSizePreset = .unlimited
                         image.resizeMode = .maxEdge
@@ -158,10 +185,28 @@ final class FileChains: ObservableObject {
                 guard let i = history.firstIndex(where: { $0.id == job.id }) else { return }
                 history[i].output = output
                 if cancelRequested { update(job.id,"已停止后续操作，已生成副本"); return }
-                if job.recipe == .pdf { try shelve(output); summary += " · 已加入暂存架" }
-                if job.recipe == .share {
-                    guard let image = NSImage(contentsOf:output), image.isValid else { throw CocoaError(.fileReadCorruptFile) }
-                    let bytes = (try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                var readable = output
+                if !FileManager.default.isReadableFile(atPath:output.path) {
+                    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LingYuChainDrag",isDirectory:true)
+                    guard let path = await XPCHelperClient.shared.prepareArchiveDragPath(sourcePath:output.path,destDir:dir.path) else {
+                        update(job.id,"副本已生成，请在访达中查看"); return
+                    }
+                    readable = URL(fileURLWithPath:path)
+                }
+                if let index = history.firstIndex(where: { $0.id == job.id }) { history[index].accessibleOutput = readable }
+                if cancelRequested { update(job.id,"已停止后续操作，已生成副本"); return }
+                if job.recipe == .pdf && job.followUp {
+                    if readable != output {
+                        guard let copy = await Task.detached(priority:.utility,operation: { [readable] in
+                            TemporaryFileStorageService.shared.copyItemToTempSync(from:readable)
+                        }).value else { throw CocoaError(.fileWriteUnknown) }
+                        try shelve(copy, temporary:true)
+                    } else { try shelve(output) }
+                    summary += " · 已加入暂存架"
+                }
+                if job.recipe == .share && job.followUp {
+                    guard let image = NSImage(contentsOf:readable), image.isValid else { throw CocoaError(.fileReadCorruptFile) }
+                    let bytes = (try? readable.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                     if bytes > [1,2,5][job.option]*1048576 { summary += " · 未达目标" }
                     NSPasteboard.general.clearContents()
                     summary += NSPasteboard.general.writeObjects([image]) ? " · 已复制" : " · 复制失败"
@@ -184,7 +229,7 @@ enum FileWorkspace {
         if let files { FileChains.shared.select(files) } else { FileChains.shared.tab = 0 }
         DownloadCenter.shared.prune()
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x:0,y:0,width:550,height:420), styleMask:[.titled,.closable,.miniaturizable,.resizable], backing:.buffered, defer:false)
+            let w = NSWindow(contentRect: NSRect(x:0,y:0,width:590,height:465), styleMask:[.titled,.closable,.miniaturizable,.resizable], backing:.buffered, defer:false)
             w.title = "灵屿 · 文件"; w.minSize = NSSize(width:480,height:380)
             w.contentView = NSHostingView(rootView: DownloadArea().preferredColorScheme(.dark))
             w.isReleasedWhenClosed = false; w.center()

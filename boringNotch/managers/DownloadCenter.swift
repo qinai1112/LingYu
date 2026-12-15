@@ -16,17 +16,46 @@ struct FileDownload: Identifiable {
 }
 
 enum DownloadMatch {
+    // Directory records already include inode and file type. Avoid hundreds of per-file stat
+    // calls on every rename, and normalize Safari .download bundles to a file-shaped key.
+    static func entries(in root: URL) -> [URL: UInt64]? {
+        guard let handle = opendir(root.path) else { return nil }
+        defer { closedir(handle) }
+        var result = [URL: UInt64]()
+        while true {
+            errno = 0
+            guard let p = readdir(handle) else { return errno == 0 ? result : nil }
+            let entry = p.pointee
+            guard entry.d_type == DT_REG || entry.d_type == DT_DIR || entry.d_type == DT_UNKNOWN else { continue }
+            let name = withUnsafePointer(to:&p.pointee.d_name) {
+                $0.withMemoryRebound(to:CChar.self, capacity:Int(entry.d_namlen) + 1) { String(validatingUTF8:$0) }
+            }
+            guard let name, !name.hasPrefix(".") else { continue }
+            let safari = name.lowercased().hasSuffix(".download")
+            if entry.d_type == DT_DIR && !safari { continue }
+            let url = root.appendingPathComponent(name,isDirectory:false)
+            if entry.d_type == DT_UNKNOWN {
+                guard let v = try? url.resourceValues(forKeys:[.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey]),
+                      v.isSymbolicLink != true, v.isRegularFile == true || (safari && v.isDirectory == true) else { continue }
+            }
+            result[url] = entry.d_ino
+        }
+    }
+
     static func target(_ url: URL) -> URL? {
         let ext = url.pathExtension.lowercased()
         guard ["crdownload","part","download"].contains(ext),
               !url.lastPathComponent.hasPrefix(".") else { return nil }
-        return url.deletingPathExtension()
+        return url.deletingLastPathComponent().appendingPathComponent((url.lastPathComponent as NSString).deletingPathExtension, isDirectory:false)
     }
 
     static func finished(_ temporary: URL, identity: UInt64, added: [URL: UInt64]) -> URL? {
         guard let target = target(temporary) else { return nil }
-        let candidates = added.filter { self.target($0.key) == nil }
+        let candidates = added.filter {
+            self.target($0.key) == nil && !["tmp","partial"].contains($0.key.pathExtension.lowercased())
+        }
         if candidates[target] != nil { return target }
+        guard identity > 0 else { return nil }
         let matches = candidates.filter { $0.value == identity }
         return matches.count == 1 ? matches.first?.key : nil
     }
@@ -67,7 +96,8 @@ final class DownloadCenter: ObservableObject {
         LiveActivityHub.shared.registerCallbackHandler(prefix: "downloads:") { _,_ in FileWorkspace.show() }
         // Migrate the old default once. Users who opted out of monitoring stay opted out.
         if UserDefaults.standard.object(forKey: "lyWatchDownloads") == nil {
-            enabled = UserDefaults.standard.object(forKey: "anomalyNetMonitorEnabled") as? Bool ?? true
+            let old = Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName:$0) }
+            enabled = old?["anomalyNetMonitorEnabled"] as? Bool ?? true
             Defaults[.anomalyNetMonitorEnabled] = false
         } else { restart() }
     }
@@ -123,15 +153,7 @@ final class DownloadCenter: ObservableObject {
                 if snapshot != nil { try? await Task.sleep(for: .milliseconds(180)) }
                 guard !Task.isCancelled else { return }
                 let files = await Task.detached(priority: .utility) { () -> [URL: UInt64]? in
-                    guard let urls = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey,.fileResourceIdentifierKey], options: .skipsHiddenFiles) else { return nil }
-                    var result = [URL: UInt64]()
-                    for url in urls {
-                        guard let v = try? url.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey,.isDirectoryKey]),
-                              v.isSymbolicLink != true, v.isRegularFile == true || url.pathExtension.lowercased() == "download",
-                              let n = (try? FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber]) as? NSNumber else { continue }
-                        result[url] = n.uint64Value
-                    }
-                    return result
+                    DownloadMatch.entries(in: dir)
                 }.value
                 guard !Task.isCancelled else { return }
                 if let files {

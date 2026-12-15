@@ -166,6 +166,8 @@ public partial class WorkspaceWindow : Window
             var buttons = AddRow(DownloadRows, Path.GetFileName(item.Path), detail, available ? item.Path : null);
             if (available)
             {
+                if (item.Path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    AddAction(buttons, "预览", () => new ArchivePreviewWindow(item.Path).Show());
                 AddAction(buttons, "定位", () => ShelfService.RevealInExplorer(item.Path));
                 AddAction(buttons, "暂存", () => { ShelfService.Shared.AddPaths(new[] { item.Path }); Notice.Text = "已加入暂存架"; });
                 AddAction(buttons, "处理", () => { SelectFiles(new[] { item.Path }); Display(1); });
@@ -192,7 +194,17 @@ public partial class WorkspaceWindow : Window
     private void UpdateRecipe()
     {
         var recipe = Selected;
-        Options.Visibility = SavePreset.Visibility = recipe == Recipe.Send ? Visibility.Collapsed : Visibility.Visible;
+        Options.Visibility = SavePreset.Visibility = FollowUp.Visibility = TemplateName.Visibility = StorePreset.Visibility =
+            recipe == Recipe.Send ? Visibility.Collapsed : Visibility.Visible;
+        FollowUp.IsChecked = true;
+        FollowUp.Content = recipe switch
+        {
+            Recipe.Pdf => "压缩后加入暂存架",
+            Recipe.Share => "压缩后复制图片并替换剪贴板",
+            _ => "打包前按 图片_001 顺序重命名"
+        };
+        Preview.Visibility = _files.Length == 1 && _files[0].EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ?
+            Visibility.Visible : Visibility.Collapsed;
         Options.ItemsSource = recipe switch
         {
             Recipe.Pdf => new[] { "轻度","均衡","极限" },
@@ -207,9 +219,9 @@ public partial class WorkspaceWindow : Window
         }, 0, 2);
         Steps.Text = recipe switch
         {
-            Recipe.Pdf => "压缩 PDF → 生成 *_压缩.pdf 副本 → 加入暂存架",
-            Recipe.Share => "移除 EXIF → 尝试压至目标体积 → 复制 *_分享 图片（替换剪贴板）",
-            Recipe.Batch => "限制长边 → 图片_001 顺序命名 → 打包 ZIP",
+            Recipe.Pdf => "压缩 PDF → 生成 *_压缩.pdf 副本",
+            Recipe.Share => "移除 EXIF → 尝试压至目标体积 → 生成 *_分享 图片",
+            Recipe.Batch => "限制长边 → 打包 ZIP",
             _ => "核对文件 → 选择已配对设备 → 确认发送"
         };
         QueueButton.Content = recipe == Recipe.Send ? "选择设备…" : "加入队列";
@@ -217,6 +229,49 @@ public partial class WorkspaceWindow : Window
         JobNotice.Text = QueueButton.IsEnabled ? "保留原件 · 同名自动编号" :
             "请选择单份 PDF、单张或多张 PNG / JPG，其他文件可选择双端交付";
     }
+    private void PreviewZip(object sender, RoutedEventArgs e)
+    {
+        if (_files.Length == 1 && File.Exists(_files[0])) new ArchivePreviewWindow(_files[0]).Show();
+    }
+    private void SaveTemplate(object sender, RoutedEventArgs e)
+    {
+        string name = TemplateName.Text.Trim();
+        if (name.Length == 0) { JobNotice.Text = "请输入模板名称"; return; }
+        Settings.ChainPresets ??= new();
+        if (Settings.ChainPresets.ContainsKey(name) && MessageBox.Show(this, $"更新模板「{name}」？", "我的模板",
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        Settings.ChainPresets[name] = new[] { (int)Selected, Options.SelectedIndex, FollowUp.IsChecked == true ? 1 : 0 };
+        SettingsService.Shared.SaveSilent();
+        JobNotice.Text = $"已保存「{name}」";
+        TemplateName.Clear();
+    }
+    private void LoadTemplate(object sender, RoutedEventArgs e)
+    {
+        Settings.ChainPresets ??= new();
+        var menu = new ContextMenu();
+        var remove = new MenuItem { Header = "移除模板" };
+        foreach (var (name, values) in Settings.ChainPresets)
+        {
+            if (values is not { Length: 3 } || values[0] is < 0 or > 2 || values[1] is < 0 or > 2) continue;
+            var action = new MenuItem { Header = name, IsEnabled = FileChains.Accepts(_files,(Recipe)values[0]) };
+            action.Click += (_, _) =>
+            {
+                Recipes.SelectedIndex = values[0];
+                Options.SelectedIndex = values[1];
+                FollowUp.IsChecked = values[2] == 1;
+                JobNotice.Text = $"已应用「{name}」";
+            };
+            menu.Items.Add(action);
+            var delete = new MenuItem { Header = name };
+            delete.Click += (_, _) => { Settings.ChainPresets.Remove(name); SettingsService.Shared.SaveSilent(); };
+            remove.Items.Add(delete);
+        }
+        if (menu.Items.Count == 0) { JobNotice.Text = "尚无个人模板"; return; }
+        menu.Items.Add(remove);
+        menu.PlacementTarget = (Button)sender;
+        menu.IsOpen = true;
+    }
+
     private void SaveOption(object sender, RoutedEventArgs e)
     {
         if (Selected == Recipe.Pdf) Settings.ChainPdfPreset = Options.SelectedIndex;
@@ -229,7 +284,7 @@ public partial class WorkspaceWindow : Window
     {
         if (Selected != Recipe.Send)
         {
-            JobNotice.Text = Chains.Enqueue(new ChainJob(_files, Selected, Options.SelectedIndex)) ? "已加入队列" : "相同任务已在队列中";
+            JobNotice.Text = Chains.Enqueue(new ChainJob(_files, Selected, Options.SelectedIndex, FollowUp.IsChecked == true)) ? "已加入队列" : "相同任务已在队列中";
             return;
         }
         var menu = new ContextMenu();
@@ -266,9 +321,11 @@ public partial class WorkspaceWindow : Window
         {
             var row = AddRow(Jobs, _names[(int)job.Recipe] + " · " + Path.GetFileName(job.Files[0]), job.Status, job.Output);
             if (!job.Finished) AddAction(row, "取消", () => Chains.Stop(job));
-            else if (job.Output == null) AddAction(row, "重试", () => Chains.Enqueue(new ChainJob(job.Files, job.Recipe, job.Option)));
+            else if (job.Output == null) AddAction(row, "重试", () => Chains.Enqueue(new ChainJob(job.Files, job.Recipe, job.Option, job.FollowUp)));
             else
             {
+                if (job.Output.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))
+                    AddAction(row, "预览", () => new ArchivePreviewWindow(job.Output).Show());
                 AddAction(row, "定位", () => ShelfService.RevealInExplorer(job.Output));
                 AddAction(row, "继续处理", () => SelectFiles(new[] { job.Output }));
             }
@@ -296,7 +353,7 @@ public partial class WorkspaceWindow : Window
     {
         if (_start != null) { _start = null; Sample.Content = "开始 120 秒采样"; return; }
         _start = Now; _duration = _cpuTime = 0;
-        Sample.Content = "停止采样"; Report.Text = _report = ""; Copy.IsEnabled = false;
+        Sample.Content = "停止采样"; Report.Text = _report = ""; Copy.IsEnabled = false; Copy.Content = "复制报告";
     }
     private void Measure()
     {

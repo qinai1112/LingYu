@@ -51,12 +51,19 @@ internal static class WorkspaceSmokeTests
             if (center.Items.Count() != 1 || DownloadCenter.IsPartial(".bn_upload_1.part"))
                 throw new InvalidDataException("False completion");
             view.Display(1);
+            if (FileChains.Accepts(new[] { path }, Recipe.Pdf) || FileChains.Accepts(new[] {path,path}, Recipe.Share))
+                throw new InvalidDataException("Unexpected template match");
             var job = new ChainJob(new[] { path }, Recipe.Batch, 1);
             if (!FileChains.Shared.Enqueue(job)) throw new InvalidOperationException("Batch not accepted");
             await Until(() => job.Finished);
             if (job.Output == null || !File.ReadAllBytes(path).SequenceEqual(data)) throw new InvalidDataException(job.Status);
             using (var zip = ZipFile.OpenRead(job.Output))
-                if (zip.Entries.Count != 1) throw new InvalidDataException("Unexpected ZIP contents");
+                if (zip.Entries.Count != 1 || zip.Entries[0].Name != "图片_001.png") throw new InvalidDataException("Unexpected ZIP contents");
+            var plain = new ChainJob(new[] { path }, Recipe.Share, 1, false);
+            if (!FileChains.Shared.Enqueue(plain)) throw new InvalidOperationException("Share not accepted");
+            await Until(() => plain.Finished);
+            if (plain.Output == null || !File.Exists(plain.Output) || !File.ReadAllBytes(path).SequenceEqual(data))
+                throw new InvalidDataException(plain.Status);
             view.Display(2);
             await Task.Delay(150);
             view.Display(0);

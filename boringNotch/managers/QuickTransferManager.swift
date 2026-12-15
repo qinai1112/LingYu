@@ -344,7 +344,7 @@ final class QuickTransferManager: ObservableObject {
             qrImage = ImageToolsManager.generateQRCodeImage(from: snapshot.url)
         }
 
-        activeTransfer = snapshot.activeTransfer
+        if activeTransfer != snapshot.activeTransfer { activeTransfer = snapshot.activeTransfer }
 
         // Detect newly arrived items to trigger closed-notch banner toast
         if hasSeededSeenIds {

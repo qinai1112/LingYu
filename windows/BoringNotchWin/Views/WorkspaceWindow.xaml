@@ -52,6 +52,13 @@
                         <Button x:Name="SavePreset" Content="保存默认参数" Click="SaveOption"/>
                         <Button x:Name="QueueButton" Content="加入队列" Click="Enqueue"/>
                     </WrapPanel>
+                    <WrapPanel Margin="0,0,0,5">
+                        <Button Content="我的模板" Click="LoadTemplate"/>
+                        <TextBox x:Name="TemplateName" Width="160" MaxLength="32" Height="27" Padding="6,3" Margin="3" Background="#242631" Foreground="White" CaretBrush="White" BorderThickness="0" ToolTip="模板名称"/>
+                        <Button x:Name="StorePreset" Content="存为模板" Click="SaveTemplate"/>
+                        <Button x:Name="Preview" Content="预览 ZIP" Click="PreviewZip" Visibility="Collapsed"/>
+                    </WrapPanel>
+                    <CheckBox x:Name="FollowUp" IsChecked="True" Margin="5,4" Foreground="White"/>
                     <TextBlock x:Name="Steps" Foreground="#89D8FA" Margin="4,2" TextWrapping="Wrap"/>
                     <TextBlock x:Name="JobNotice" Margin="4,4,4,9" Foreground="#C9CAD2" TextWrapping="Wrap"/>
                 </StackPanel>
