@@ -45,7 +45,7 @@ struct QuickNotesPanelView: View {
     @ObservedObject var manager = QuickNotesManager.shared
     @State private var draftText: String = ""
     @State private var selectedReminder: QuickReminderPreset = .none
-    @FocusState private var isInputFocused: Bool
+    @State private var isInputFocused: Bool = false
 
     var body: some View {
         VStack(spacing: 7) {
@@ -54,7 +54,7 @@ struct QuickNotesPanelView: View {
             if manager.sortedNotes.isEmpty {
                 emptyState
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(manager.sortedNotes) { note in
                             QuickNoteCardView(note: note)
@@ -64,6 +64,7 @@ struct QuickNotesPanelView: View {
                     .padding(.horizontal, 2)
                     .padding(.vertical, 1)
                 }
+                .scrollIndicators(.never)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -75,19 +76,15 @@ struct QuickNotesPanelView: View {
         .onChange(of: manager.focusInputTrigger) { _, _ in
             activateAndFocusInput()
         }
-        .onChange(of: isInputFocused) { _, focused in
-            manager.wantsKeyboardFocus = focused
-        }
         .onDisappear {
-            manager.wantsKeyboardFocus = false
+            isInputFocused = false
+            manager.releaseKeyboardFocus()
         }
     }
 
     private func activateAndFocusInput() {
-        NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-            isInputFocused = true
-        }
+        manager.acquireKeyboardFocus()
+        isInputFocused = true
     }
 
     private func submitDraft() {
@@ -107,14 +104,25 @@ struct QuickNotesPanelView: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(Color.effectiveAccent.opacity(0.9))
 
-                TextField("随手记一点想法或待办… 回车立即保存", text: $draftText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.white)
-                    .focused($isInputFocused)
-                    .onSubmit {
-                        submitDraft()
+                QuickNoteFocusableField(
+                    text: $draftText,
+                    placeholder: "随手记一点想法或待办… 回车立即保存",
+                    focusTrigger: manager.focusInputTrigger,
+                    onFocusChange: { focused in
+                        isInputFocused = focused
+                        if focused {
+                            manager.wantsKeyboardFocus = true
+                        } else if manager.wantsKeyboardFocus {
+                            manager.wantsKeyboardFocus = false
+                        }
+                    },
+                    onSubmit: submitDraft,
+                    onEscape: {
+                        isInputFocused = false
+                        manager.releaseKeyboardFocus(reactivateFrontmostApp: true)
                     }
+                )
+                .frame(height: 18)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
@@ -128,6 +136,7 @@ struct QuickNotesPanelView: View {
             )
             .onTapGesture {
                 activateAndFocusInput()
+                manager.focusInputTrigger &+= 1
             }
 
             // Quick reminder preset picker
@@ -334,7 +343,7 @@ private struct QuickNoteCardView: View {
                         )
                 )
         )
-        .onHover { hovering in
+        .preciseHover { hovering in
             withAnimation(.easeOut(duration: 0.14)) {
                 isHovering = hovering
             }
@@ -344,6 +353,136 @@ private struct QuickNoteCardView: View {
             withAnimation(.easeInOut(duration: 0.15)) { copied = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 withAnimation(.easeInOut(duration: 0.15)) { copied = false }
+            }
+        }
+    }
+}
+
+// MARK: - AppKit Single-Line TextField with Non-Activating Panel Focus & Chinese IME Support
+
+private struct QuickNoteFocusableField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let focusTrigger: Int
+    let onFocusChange: (Bool) -> Void
+    let onSubmit: () -> Void
+    let onEscape: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> QuickNoteNSTextField {
+        let field = QuickNoteNSTextField()
+        field.delegate = context.coordinator
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.backgroundColor = .clear
+        field.focusRingType = .none
+        field.textColor = .white
+        field.font = NSFont.systemFont(ofSize: 11.5)
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.placeholderAttributedString = NSAttributedString(
+            string: placeholder,
+            attributes: [
+                .foregroundColor: NSColor.white.withAlphaComponent(0.38),
+                .font: NSFont.systemFont(ofSize: 11.5)
+            ]
+        )
+        field.stringValue = text
+        field.onRequestFocus = { onFocusChange(true) }
+        return field
+    }
+
+    func updateNSView(_ nsView: QuickNoteNSTextField, context: Context) {
+        context.coordinator.parent = self
+        nsView.onRequestFocus = { onFocusChange(true) }
+
+        let editor = nsView.currentEditor() as? NSTextView
+        let isComposing = editor?.hasMarkedText() ?? false
+        if !isComposing && nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+
+        if context.coordinator.lastFocusTrigger != focusTrigger {
+            context.coordinator.lastFocusTrigger = focusTrigger
+            DispatchQueue.main.async {
+                nsView.focusNow()
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: QuickNoteFocusableField
+        var lastFocusTrigger: Int = -1
+
+        init(_ parent: QuickNoteFocusableField) {
+            self.parent = parent
+            self.lastFocusTrigger = parent.focusTrigger
+        }
+
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            parent.onFocusChange(true)
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            parent.onFocusChange(false)
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            if let tv = field.currentEditor() as? NSTextView, tv.hasMarkedText() {
+                return
+            }
+            if parent.text != field.stringValue {
+                parent.text = field.stringValue
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                if textView.hasMarkedText() { return false }
+                parent.onSubmit()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                parent.onEscape()
+                return true
+            }
+            return false
+        }
+    }
+
+    final class QuickNoteNSTextField: NSTextField {
+        var onRequestFocus: (() -> Void)?
+
+        override var acceptsFirstResponder: Bool { true }
+
+        func focusNow() {
+            QuickNotesManager.shared.acquireKeyboardFocus()
+            onRequestFocus?()
+            if let window = self.window {
+                window.makeKey()
+                window.makeFirstResponder(self)
+                if let editor = currentEditor() as? NSTextView {
+                    editor.insertionPointColor = .white
+                }
+            }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            QuickNotesManager.shared.acquireKeyboardFocus()
+            onRequestFocus?()
+            if let window = self.window {
+                window.makeKey()
+                window.makeFirstResponder(self)
+            }
+            super.mouseDown(with: event)
+            if let editor = currentEditor() as? NSTextView {
+                editor.insertionPointColor = .white
             }
         }
     }

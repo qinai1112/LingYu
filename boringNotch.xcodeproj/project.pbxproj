@@ -94,6 +94,7 @@
 		A1B2C3D42F00004600AA0001 /* TimerContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004500AA0001 /* TimerContentView.swift */; };
 		A1B2C3D42F00004800AA0001 /* AiQuotaManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004700AA0001 /* AiQuotaManager.swift */; };
 		A1B2C3D42F00004A00AA0001 /* AiQuotaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004900AA0001 /* AiQuotaView.swift */; };
+		A1B2C3D42F00AD0200AA0001 /* AiEdgeHudWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00AD0100AA0001 /* AiEdgeHudWindow.swift */; };
 		A1B2C3D42F00004C00AA0001 /* LiveActivityHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004B00AA0001 /* LiveActivityHub.swift */; };
 		A1B2C3D42F00004E00AA0001 /* LiveActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004D00AA0001 /* LiveActivityViews.swift */; };
 		A1B2C3D42F00005000AA0001 /* LocalLiveActivityServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00004F00AA0001 /* LocalLiveActivityServer.swift */; };
@@ -330,6 +331,7 @@
 		A1B2C3D42F00004500AA0001 /* TimerContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerContentView.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004700AA0001 /* AiQuotaManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AiQuotaManager.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004900AA0001 /* AiQuotaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AiQuotaView.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00AD0100AA0001 /* AiEdgeHudWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AiEdgeHudWindow.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004B00AA0001 /* LiveActivityHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityHub.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004D00AA0001 /* LiveActivityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityViews.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00004F00AA0001 /* LocalLiveActivityServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLiveActivityServer.swift; sourceTree = "<group>"; };
@@ -880,6 +882,7 @@
 				A1B2C3D42F00001100AA0001 /* CalculatorView.swift */,
 				A1B2C3D42F00004500AA0001 /* TimerContentView.swift */,
 				A1B2C3D42F00004900AA0001 /* AiQuotaView.swift */,
+				A1B2C3D42F00AD0100AA0001 /* AiEdgeHudWindow.swift */,
 				A1B2C3D42F00004D00AA0001 /* LiveActivityViews.swift */,
 				A1B2C3D42F00005300AA0001 /* LiveActivitySettingsView.swift */,
 				A1B2C3D42F00005900AA0001 /* QuickNotesView.swift */,
@@ -1183,6 +1186,7 @@
 				A1B2C3D42F00004600AA0001 /* TimerContentView.swift in Sources */,
 				A1B2C3D42F00004800AA0001 /* AiQuotaManager.swift in Sources */,
 				A1B2C3D42F00004A00AA0001 /* AiQuotaView.swift in Sources */,
+				A1B2C3D42F00AD0200AA0001 /* AiEdgeHudWindow.swift in Sources */,
 				A1B2C3D42F00004C00AA0001 /* LiveActivityHub.swift in Sources */,
 				A1B2C3D42F00004E00AA0001 /* LiveActivityViews.swift in Sources */,
 				A1B2C3D42F00005000AA0001 /* LocalLiveActivityServer.swift in Sources */,

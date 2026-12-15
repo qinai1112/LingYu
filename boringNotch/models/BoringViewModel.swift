@@ -213,6 +213,10 @@ class BoringViewModel: NSObject, ObservableObject {
         TranslationManager.shared.releaseKeyboardFocus()
         TranslationManager.shared.stopSpeaking()
         CalculatorManager.shared.releaseKeyboardFocus()
+        TimerManager.shared.releaseKeyboardFocus()
+        QuickNotesManager.shared.releaseKeyboardFocus()
+        FastFileSearchManager.shared.wantsKeyboardFocus = false
+        QuickTransferManager.shared.releaseKeyboardFocus()
         ArchiveManager.shared.releaseKeyboardFocus()
         ShelfSelectionModel.shared.endDrag()
 

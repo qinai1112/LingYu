@@ -517,10 +517,15 @@ final class ScreenRecorderManager: ObservableObject {
         display: SCDisplay,
         includeOverlayWindowIDs: Set<CGWindowID>
     ) -> SCContentFilter {
-        let myBundleID = Bundle.main.bundleIdentifier
-        let excludedApps = content.applications.filter { $0.bundleIdentifier == myBundleID }
-        let exceptedWindows = content.windows.filter { includeOverlayWindowIDs.contains($0.windowID) }
-        return SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: exceptedWindows)
+        if Defaults[.hideFromScreenRecording] {
+            let myBundleID = Bundle.main.bundleIdentifier
+            let excludedApps = content.applications.filter { $0.bundleIdentifier == myBundleID }
+            let exceptedWindows = content.windows.filter { includeOverlayWindowIDs.contains($0.windowID) }
+            return SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: exceptedWindows)
+        } else {
+            // Respect user preference: keep LingYu visible in recordings when hideFromScreenRecording is off
+            return SCContentFilter(display: display, excludingWindows: [])
+        }
     }
 
     private func prepareClickHighlightIfNeeded(on screen: NSScreen) async -> Set<CGWindowID> {

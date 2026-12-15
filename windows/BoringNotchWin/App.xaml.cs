@@ -140,6 +140,7 @@ namespace BoringNotchWin
             if (!IsSmokeTestMode)
             {
                 try { DownloadCenter.Shared.Start(); } catch (Exception ex) { WriteCrashLog("Downloads", ex); }
+                try { AiEdgeHudManager.Start(); } catch (Exception ex) { WriteCrashLog("AiEdgeHudStart", ex); }
             }
             try { SystemAnomalyMonitorService.Shared.StartIfEnabled(); } catch (Exception ex) { WriteCrashLog("AnomalyMonitorStart", ex); }
 
@@ -467,6 +468,7 @@ namespace BoringNotchWin
                 try { _activateCts?.Dispose(); } catch { }
 
                 try { WindowCenterService.Shared.CancelPicker(); } catch { }
+                try { AiEdgeHudManager.Shutdown(); } catch { }
                 try { AiQuotaService.Shared.Dispose(); } catch { }
                 try { GitHubCiMonitorService.Shared.Dispose(); } catch { }
                 try { CodingAgentMonitorService.Shared.Dispose(); } catch { }

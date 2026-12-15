@@ -79,6 +79,7 @@ class BoringNotchSkyLightWindow: NSPanel {
     private func setupObservers() {
         // Listen for changes to the hideFromScreenRecording setting
         Defaults.publisher(.hideFromScreenRecording)
+            .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.updateSharingType()
             }
@@ -89,7 +90,7 @@ class BoringNotchSkyLightWindow: NSPanel {
         if Defaults[.hideFromScreenRecording] {
             sharingType = .none
         } else {
-            sharingType = .readWrite
+            sharingType = .readOnly
         }
     }
     
@@ -112,6 +113,9 @@ class BoringNotchSkyLightWindow: NSPanel {
     override var canBecomeKey: Bool {
         TranslationManager.shared.wantsKeyboardFocus
             || CalculatorManager.shared.wantsKeyboardFocus
+            || TimerManager.shared.wantsKeyboardFocus
+            || QuickNotesManager.shared.wantsKeyboardFocus
+            || FastFileSearchManager.shared.wantsKeyboardFocus
             || QuickTransferManager.shared.wantsKeyboardFocus
             || ArchiveManager.shared.wantsKeyboardFocus
     }
@@ -124,6 +128,9 @@ class BoringNotchSkyLightWindow: NSPanel {
         }
         TranslationManager.shared.releaseKeyboardFocus()
         CalculatorManager.shared.releaseKeyboardFocus()
+        TimerManager.shared.releaseKeyboardFocus()
+        QuickNotesManager.shared.releaseKeyboardFocus()
+        FastFileSearchManager.shared.wantsKeyboardFocus = false
         QuickTransferManager.shared.releaseKeyboardFocus()
         ArchiveManager.shared.releaseKeyboardFocus()
     }

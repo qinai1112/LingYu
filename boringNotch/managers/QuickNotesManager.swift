@@ -109,8 +109,39 @@ final class QuickNotesManager: ObservableObject {
     func requestQuickEntry() {
         activeClipboardSubTab = .notes
         BoringViewCoordinator.shared.currentView = .clipboard
-        wantsKeyboardFocus = true
+        acquireKeyboardFocus()
         focusInputTrigger &+= 1
+    }
+
+    func acquireKeyboardFocus() {
+        wantsKeyboardFocus = true
+        NSApp.activate(ignoringOtherApps: true)
+        for window in NSApp.windows where window is BoringNotchSkyLightWindow || window is BoringNotchWindow {
+            if window.isVisible {
+                window.makeKey()
+            }
+        }
+    }
+
+    func releaseKeyboardFocus(reactivateFrontmostApp: Bool = false) {
+        var notchWasKey = false
+        for window in NSApp.windows where window is BoringNotchSkyLightWindow || window is BoringNotchWindow {
+            if window.isKeyWindow {
+                notchWasKey = true
+            }
+            if window.firstResponder is NSTextView || window.firstResponder is NSTextField {
+                window.makeFirstResponder(nil)
+            }
+        }
+        if wantsKeyboardFocus {
+            wantsKeyboardFocus = false
+        }
+        if reactivateFrontmostApp && notchWasKey {
+            if let frontApp = NSWorkspace.shared.frontmostApplication,
+               frontApp.bundleIdentifier != Bundle.main.bundleIdentifier {
+                frontApp.activate()
+            }
+        }
     }
 
     func addNote(text rawText: String, reminderAt: Date? = nil) {

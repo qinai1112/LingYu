@@ -464,6 +464,15 @@ extension Defaults.Keys {
     static let aiQuotaShowIdleMiniRings = Key<Bool>("aiQuotaShowIdleMiniRings", default: false)
     static let aiQuotaRefreshIntervalMinutes = Key<Int>("aiQuotaRefreshIntervalMinutes", default: 3)
 
+    // MARK: AI Edge HUD (Agent-HUD-style Screen-Edge Dock)
+    static let aiEdgeHudEnabled = Key<Bool>("aiEdgeHudEnabled", default: true)
+    static let aiEdgeHudStyle = Key<String>("aiEdgeHudStyle", default: "glowBar") // "glowBar" | "iconRail"
+    static let aiEdgeHudSide = Key<String>("aiEdgeHudSide", default: "left")      // "left" | "right"
+    static let aiEdgeHudVerticalRatio = Key<Double>("aiEdgeHudVerticalRatio", default: 0.46)
+    static let aiEdgeHudShowPercent = Key<Bool>("aiEdgeHudShowPercent", default: false)
+    static let aiEdgeHudShowAgents = Key<Bool>("aiEdgeHudShowAgents", default: true)
+    static let aiEdgeHudHideInFullscreen = Key<Bool>("aiEdgeHudHideInFullscreen", default: true)
+
     // MARK: Live Activity Local HTTP API & GitHub CI Monitor (Phase 2)
     static let liveActivityApiEnabled = Key<Bool>("liveActivityApiEnabled", default: true)
     static let liveActivityApiPort = Key<Int>("liveActivityApiPort", default: 19388)

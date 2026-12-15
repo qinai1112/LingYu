@@ -482,7 +482,7 @@ struct LiveActivityDeckPanelView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(items) { item in
                         liveCard(for: item)
@@ -490,6 +490,7 @@ struct LiveActivityDeckPanelView: View {
                 }
                 .padding(.vertical, 2)
             }
+            .scrollIndicators(.never)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

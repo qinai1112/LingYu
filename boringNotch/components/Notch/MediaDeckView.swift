@@ -82,7 +82,7 @@ struct MediaDeckView: View {
     }
 
     var body: some View {
-        VStack(spacing: aiQuotaEnabled ? 5 : 0) {
+        VStack(spacing: aiQuotaEnabled ? 7 : 0) {
             if aiQuotaEnabled {
                 deckSubModeBar
             }
@@ -94,13 +94,13 @@ struct MediaDeckView: View {
             } else {
                 HStack(spacing: 10) {
                     displayPane
-                        .frame(width: 244)
+                        .frame(width: 248)
                         .frame(maxHeight: .infinity)
 
                     Rectangle()
                         .fill(Color.white.opacity(0.10))
                         .frame(width: 1)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 2)
 
                     audioPane
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -109,10 +109,9 @@ struct MediaDeckView: View {
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 4)
         .padding(.top, 2)
-        .padding(.bottom, 2)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
             if !aiQuotaEnabled || aiQuota.activeDeckSubMode == .controls {
                 manager.startLiveRefresh()
@@ -132,7 +131,7 @@ struct MediaDeckView: View {
 
     private var deckSubModeBar: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 2) {
+            HStack(spacing: 1) {
                 ForEach(MediaDeckSubMode.allCases, id: \.self) { mode in
                     let selected = (aiQuota.activeDeckSubMode == mode)
                     Button {
@@ -146,9 +145,9 @@ struct MediaDeckView: View {
                             Text(mode.title)
                                 .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
                         }
-                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.65))
-                        .padding(.horizontal, 8)
-                        .frame(height: 19)
+                        .foregroundStyle(selected ? Color.white : Color.gray)
+                        .padding(.horizontal, 7.5)
+                        .frame(height: 18)
                         .background {
                             if selected {
                                 Capsule()
@@ -167,7 +166,7 @@ struct MediaDeckView: View {
             Spacer(minLength: 4)
 
             if aiQuota.activeDeckSubMode == .aiQuota {
-                // 3-segment switcher: 额度 | 总账单 | 实时动态 (fits cleanly in 640pt without touching top 8 tabs)
+                // 3-segment switcher: 额度 | 总账单 | 实时动态 (fits cleanly without touching top 8 tabs)
                 HStack(spacing: 2) {
                     aiSubSegmentButton(mode: .rings, title: "额度", icon: "circle.circle")
                     aiSubSegmentButton(mode: .billing, title: aiQuota.billingPillLabel, icon: "chart.bar.xaxis")
@@ -181,7 +180,11 @@ struct MediaDeckView: View {
                 .padding(2)
                 .background(Capsule().fill(Color.white.opacity(0.08)))
 
-                Button {
+                let spinning = aiQuota.deckViewMode == .billing
+                    ? aiQuota.isRefreshingBilling
+                    : (aiQuota.deckViewMode == .rings ? aiQuota.isRefreshing : false)
+
+                AiQuotaRefreshButton(isSpinning: spinning) {
                     Task {
                         switch aiQuota.deckViewMode {
                         case .billing:
@@ -192,23 +195,7 @@ struct MediaDeckView: View {
                             await aiQuota.refreshNow(force: true)
                         }
                     }
-                } label: {
-                    HStack(spacing: 3) {
-                        let spinning = aiQuota.deckViewMode == .billing ? aiQuota.isRefreshingBilling : (aiQuota.deckViewMode == .rings ? aiQuota.isRefreshing : false)
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .rotationEffect(.degrees(spinning ? 360 : 0))
-                            .animation(spinning ? .linear(duration: 0.85).repeatForever(autoreverses: false) : .default, value: spinning)
-                        Text(spinning ? "刷新中" : "刷新")
-                            .font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(Color.white.opacity(0.86))
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
-                    .background(Capsule().fill(Color.white.opacity(0.10)))
                 }
-                .buttonStyle(.plain)
-                .disabled(aiQuota.deckViewMode == .billing ? aiQuota.isRefreshingBilling : (aiQuota.deckViewMode == .rings ? aiQuota.isRefreshing : false))
 
                 Button {
                     SettingsWindowController.shared.showWindow(tab: aiQuota.deckViewMode == .live ? "LiveActivity" : "AiQuota")
@@ -268,7 +255,7 @@ struct MediaDeckView: View {
     // MARK: - Left Pane: External Display DDC / Gamma / Keep-Awake
 
     private var displayPane: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 3.5) {
             // Header: Display Name + DDC/Soft badge + Night + KeepAwake
             HStack(spacing: 5) {
                 Image(systemName: "display")
@@ -401,7 +388,7 @@ struct MediaDeckView: View {
                 let entries = allKvmPeerEntries
                 let selected = activeKvmSelection
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2.5) {
                     if !kvm.isActiveSession && entries.count >= 2 {
                         ScrollView(.horizontal) {
                             HStack(spacing: 4) {
@@ -446,7 +433,7 @@ struct MediaDeckView: View {
                             }
                         }
                         .scrollIndicators(.never)
-                        .frame(height: 18)
+                        .frame(height: 16)
                     }
 
                     HStack(spacing: 5) {
@@ -568,13 +555,13 @@ struct MediaDeckView: View {
             }
             .opacity(manager.displayState.supportsDDC ? 1.0 : 0.45)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 1)
     }
 
     // MARK: - Right Pane: Output Devices + Master Volume + Zero-Idle Per-App Volume
 
     private var audioPane: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4.5) {
             // Row 1: 1-Click Output Device Pills (zero hover-stealing popup menus!)
             ScrollView(.horizontal) {
                 HStack(spacing: 5) {
@@ -712,11 +699,11 @@ struct MediaDeckView: View {
                     }
                     .padding(.trailing, 2)
                 }
-                .scrollIndicators(.hidden)
+                .scrollIndicators(.never)
                 .frame(maxHeight: .infinity)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 1)
     }
 
     private func kvmStatusShortLabel(selected: DeckKvmPeerEntry?) -> String {
@@ -861,5 +848,44 @@ private struct DeckSlimSlider: View {
             )
             .animation(.easeOut(duration: 0.1), value: isDragging)
         }
+    }
+}
+
+/// Fixed-width AI Quota refresh button whose spinning icon rotates strictly in-place without
+/// shifting layout width or pushing adjacent controls.
+private struct AiQuotaRefreshButton: View {
+    let isSpinning: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                ZStack {
+                    if isSpinning {
+                        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+                            let angle = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.85) / 0.85 * 360.0
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .rotationEffect(.degrees(angle))
+                        }
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                }
+                .frame(width: 11, height: 11)
+
+                Text("刷新")
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Color.white.opacity(isSpinning ? 0.65 : 0.86))
+            .frame(width: 48, height: 20)
+            .background(Capsule().fill(Color.white.opacity(0.10)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isSpinning)
+        .help(isSpinning ? "正在刷新…" : "立即刷新")
     }
 }

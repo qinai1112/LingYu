@@ -1188,9 +1188,78 @@
                                 <Border Style="{StaticResource RowDivider}"/>
                                 <Grid>
                                     <TextBlock x:Name="AiQuotaSettingsStatusText" Text="尚未刷新" Style="{StaticResource RowSubtitle}" VerticalAlignment="Center"/>
-                                    <Button x:Name="AiQuotaRefreshAllBtn" Content="立即刷新全部" Style="{StaticResource NotchPillButton}" Height="24" Padding="11,0"
-                                            HorizontalAlignment="Right" Click="OnAiQuotaRefreshAllSettingsClick"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Content="打开统计大窗" Style="{StaticResource NotchPillButton}" Height="24" Padding="10,0" Margin="0,0,6,0"
+                                                Click="OnOpenAiStatisticsClick"/>
+                                        <Button x:Name="AiQuotaRefreshAllBtn" Content="立即刷新全部" Style="{StaticResource NotchPillButton}" Height="24" Padding="11,0"
+                                                Click="OnAiQuotaRefreshAllSettingsClick"/>
+                                    </StackPanel>
                                 </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="屏幕贴边 AI HUD（借鉴 Agent HUD 简约形态，Windows 默认关闭零打扰）" Style="{StaticResource GroupCaption}"/>
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel>
+                                <Grid>
+                                    <StackPanel Margin="0,0,48,0">
+                                        <TextBlock Text="启用屏幕贴边 AI HUD（独立悬浮条）" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock Text="无需切桌面或层层打开灵动岛，碰边即看各平台额度、消耗速率、趋势柱与 Agent 审批提醒" Style="{StaticResource RowSubtitle}"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="AiEdgeHudEnabledToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                              Checked="OnAiEdgeHudToggleChanged" Unchecked="OnAiEdgeHudToggleChanged"/>
+                                </Grid>
+                                <StackPanel x:Name="AiEdgeHudOptionsGroup" Visibility="Collapsed">
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid>
+                                        <StackPanel Margin="0,0,180,0">
+                                            <TextBlock Text="平时停靠形态" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="默认收缩为极细光晕条，鼠标碰边滑出图标列；也可切为常驻圆环列" Style="{StaticResource RowSubtitle}"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="AiEdgeHudStyleCombo" Style="{StaticResource NotchComboBox}" Width="172" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                            <ComboBoxItem Content="光晕细条（碰边滑出）" Tag="glowBar"/>
+                                            <ComboBoxItem Content="常驻圆环图标列" Tag="iconRail"/>
+                                        </ComboBox>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid>
+                                        <StackPanel Margin="0,0,150,0">
+                                            <TextBlock Text="停靠屏幕边缘" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="也可直接按住悬浮条顶部把手拖过屏幕中线自动吸附" Style="{StaticResource RowSubtitle}"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="AiEdgeHudSideCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                            <ComboBoxItem Content="屏幕左侧边缘" Tag="left"/>
+                                            <ComboBoxItem Content="屏幕右侧边缘" Tag="right"/>
+                                        </ComboBox>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid>
+                                        <StackPanel Margin="0,0,48,0">
+                                            <TextBlock Text="图标列优先显示百分比 / 余额数字" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="开启后直接显示数字，关闭则显示同心双圆环" Style="{StaticResource RowSubtitle}"/>
+                                        </StackPanel>
+                                        <CheckBox x:Name="AiEdgeHudShowPercentToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                                  Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid>
+                                        <StackPanel Margin="0,0,48,0">
+                                            <TextBlock Text="贴边同步显示 AI Agent 实时动态与审批卡片" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Agent 等待审批或完成回复时，在贴边条旁弹出快捷操作卡" Style="{StaticResource RowSubtitle}"/>
+                                        </StackPanel>
+                                        <CheckBox x:Name="AiEdgeHudShowAgentsToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                                  Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid>
+                                        <StackPanel Margin="0,0,48,0">
+                                            <TextBlock Text="全屏游戏 / 视频时自动隐藏贴边 HUD" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="检测到全屏独占/无边框全屏应用时自动隐藏" Style="{StaticResource RowSubtitle}"/>
+                                        </StackPanel>
+                                        <CheckBox x:Name="AiEdgeHudHideFullscreenToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                                  Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                                    </Grid>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 

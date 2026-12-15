@@ -1674,6 +1674,9 @@ struct Appearance: View {
                 Defaults.Toggle(key: .settingsIconInNotch) {
                     Text("Show settings icon in notch")
                 }
+                Defaults.Toggle(key: .enableShadow) {
+                    Text("灵动岛窗口阴影")
+                }
 
             } header: {
                 Text("General")
@@ -2025,7 +2028,7 @@ struct Advanced: View {
             
             Section {
                 Defaults.Toggle(key: .enableShadow) {
-                    Text("Enable window shadow")
+                    Text("灵动岛窗口阴影")
                 }
                 Defaults.Toggle(key: .cornerRadiusScaling) {
                     Text("Corner radius scaling")
@@ -2045,7 +2048,12 @@ struct Advanced: View {
                     Text("Show notch on lock screen")
                 }
                 Defaults.Toggle(key: .hideFromScreenRecording) {
-                    Text("Hide from screen recording")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("录屏时隐藏灵动岛")
+                        Text("关闭后，系统录屏与灵屿内置录屏均可录制到灵动岛画面")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             } header: {
                 Text("Window Behavior")

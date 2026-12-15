@@ -40,7 +40,7 @@ struct AiQuotaBatteryRing: View {
     let isSecondaryLow: Bool
     let isAvailable: Bool
     let centerText: String
-    var size: CGFloat = 52
+    var size: CGFloat = 58
 
     @State private var pulse: Bool = false
 
@@ -62,7 +62,7 @@ struct AiQuotaBatteryRing: View {
 
     var body: some View {
         let clampedPrimary = min(1.0, max(0.0, primaryProgress))
-        let innerSize = size - 13.5
+        let innerSize = size - 14.5
 
         ZStack {
             if anyLowWarning {
@@ -75,13 +75,13 @@ struct AiQuotaBatteryRing: View {
 
             // Outer track (5-hour session window)
             Circle()
-                .stroke(Color.white.opacity(0.12), lineWidth: 4.6)
+                .stroke(Color.white.opacity(0.12), lineWidth: 5.0)
 
             // Outer primary arc (ALWAYS 5h / primary)
             if isAvailable && clampedPrimary > 0.005 {
                 Circle()
                     .trim(from: 0, to: CGFloat(clampedPrimary))
-                    .stroke(outerRingColor, style: StrokeStyle(lineWidth: 4.6, lineCap: .round))
+                    .stroke(outerRingColor, style: StrokeStyle(lineWidth: 5.0, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .shadow(color: outerRingColor.opacity(0.45), radius: 3)
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: clampedPrimary)
@@ -91,13 +91,13 @@ struct AiQuotaBatteryRing: View {
             if let sec = secondaryProgress {
                 let clampedSec = min(1.0, max(0.0, sec))
                 Circle()
-                    .stroke(Color.white.opacity(0.09), lineWidth: 2.6)
+                    .stroke(Color.white.opacity(0.09), lineWidth: 2.8)
                     .frame(width: innerSize, height: innerSize)
 
                 if isAvailable && clampedSec > 0.005 {
                     Circle()
                         .trim(from: 0, to: CGFloat(clampedSec))
-                        .stroke(innerRingColor, style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                        .stroke(innerRingColor, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: innerSize, height: innerSize)
                         .shadow(color: isSecondaryLow ? coral.opacity(0.45) : .clear, radius: 2)
@@ -106,7 +106,7 @@ struct AiQuotaBatteryRing: View {
             }
 
             Text(centerText)
-                .font(.system(size: centerText.count >= 5 ? 10.0 : 11.5, weight: .bold, design: .rounded))
+                .font(.system(size: centerText.count >= 5 ? 10.5 : 12.0, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(isAvailable ? (isPrimaryLow ? coral : Color.white) : Color.white.opacity(0.45))
                 .lineLimit(1)
@@ -219,7 +219,7 @@ struct AiQuotaCardView: View {
             return header
         }()
 
-        VStack(spacing: 5) {
+        VStack(spacing: 3.5) {
             HStack(spacing: 4) {
                 if let p = provider {
                     AiProviderIconView(provider: p, size: 12.5)
@@ -246,7 +246,7 @@ struct AiQuotaCardView: View {
                 isSecondaryLow: secLowWarning,
                 isAvailable: item.available,
                 centerText: item.formattedCenterText(showRemaining: showRemaining),
-                size: 52
+                size: 58
             )
 
             Text(resetSubtitle)
@@ -256,8 +256,8 @@ struct AiQuotaCardView: View {
                 .truncationMode(.tail)
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .frame(width: 144, height: 108)
+        .padding(.vertical, 6)
+        .frame(width: 148, height: 104)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.white.opacity(0.06))
@@ -314,7 +314,7 @@ struct AiQuotaPanelView: View {
                     }
                     .padding(.horizontal, 2)
                 }
-                .scrollIndicators(.hidden)
+                .scrollIndicators(.never)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -448,15 +448,22 @@ struct AiBillingPanelView: View {
                         Text("\(manager.formatTokenCount(totals.tokens)) tokens")
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(Color.cyan.opacity(0.88))
-                        Text("· API 估算")
-                            .font(.system(size: 9))
-                            .foregroundStyle(Color.white.opacity(0.45))
+                        Spacer(minLength: 2)
+                        Button {
+                            AiUsageStatisticsWindowController.shared.showWindow()
+                        } label: {
+                            Text("统计大窗 ↗")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Color.cyan)
+                        }
+                        .buttonStyle(.plain)
+                        .help("打开完整 30 日热力图与用量统计窗口")
                     }
                     .lineLimit(1)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(width: 196, height: 108)
+                .padding(.vertical, 7)
+                .frame(width: 196, height: 104)
                 .background(cardBg)
 
                 // Middle: 30-Day Trend Bar Chart
@@ -492,7 +499,7 @@ struct AiBillingPanelView: View {
                                     .frame(maxWidth: .infinity)
                                     .frame(height: max(2.5, barH * ratio))
                                     .contentShape(Rectangle())
-                                    .onHover { over in
+                                    .preciseHover { over in
                                         hoveredDay = over ? bucket : (hoveredDay?.id == bucket.id ? nil : hoveredDay)
                                     }
                             }
@@ -501,9 +508,9 @@ struct AiBillingPanelView: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, 7)
                 .frame(maxWidth: .infinity)
-                .frame(height: 108)
+                .frame(height: 104)
                 .background(cardBg)
 
                 // Right: Provider Breakdown
@@ -551,8 +558,8 @@ struct AiBillingPanelView: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(width: 176, height: 108)
+                .padding(.vertical, 7)
+                .frame(width: 176, height: 104)
                 .background(cardBg)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -822,6 +829,12 @@ struct AiQuotaSettingsView: View {
     @Default(.aiQuotaAlertThreshold) var alertThreshold
     @Default(.aiQuotaShowIdleMiniRings) var showIdleMiniRings
     @Default(.aiQuotaRefreshIntervalMinutes) var refreshInterval
+    @Default(.aiEdgeHudEnabled) var edgeHudEnabled
+    @Default(.aiEdgeHudStyle) var edgeHudStyle
+    @Default(.aiEdgeHudSide) var edgeHudSide
+    @Default(.aiEdgeHudShowPercent) var edgeHudShowPercent
+    @Default(.aiEdgeHudShowAgents) var edgeHudShowAgents
+    @Default(.aiEdgeHudHideInFullscreen) var edgeHudHideInFullscreen
 
     @State private var draftKeys: [String: String] = [:]
     @State private var draftBaseUrls: [String: String] = [:]
@@ -878,6 +891,9 @@ struct AiQuotaSettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
+                        Button("打开统计大窗") {
+                            AiUsageStatisticsWindowController.shared.showWindow()
+                        }
                         Button(manager.isRefreshing ? "刷新中…" : "立即刷新全部") {
                             Task { await manager.refreshNow(force: true) }
                         }
@@ -885,6 +901,33 @@ struct AiQuotaSettingsView: View {
                     }
                 } header: {
                     Text("显示与预警")
+                }
+
+                Section {
+                    Toggle("启用屏幕贴边 AI HUD（独立悬浮条）", isOn: $edgeHudEnabled)
+                    Text("借鉴 Agent HUD 简约形态：无需切桌面或层层打开灵动岛，碰边即看各平台 5h / 7d 额度、消耗速率、趋势柱与 Agent 审批提醒。关闭后彻底销毁窗口，0 额外开销。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if edgeHudEnabled {
+                        Picker("平时停靠形态", selection: $edgeHudStyle) {
+                            ForEach(AiEdgeHudDisplayStyle.allCases) { style in
+                                Text(style.title).tag(style.rawValue)
+                            }
+                        }
+
+                        Picker("停靠屏幕边缘", selection: $edgeHudSide) {
+                            ForEach(AiEdgeHudDockSide.allCases) { side in
+                                Text(side.title).tag(side.rawValue)
+                            }
+                        }
+
+                        Toggle("图标列优先显示百分比 / 余额数字", isOn: $edgeHudShowPercent)
+                        Toggle("贴边同步显示 AI Agent 实时动态与审批卡片", isOn: $edgeHudShowAgents)
+                        Toggle("全屏应用 / 视频时自动隐藏贴边 HUD", isOn: $edgeHudHideInFullscreen)
+                    }
+                } header: {
+                    Text("屏幕贴边 AI HUD")
                 }
 
                 Section {

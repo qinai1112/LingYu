@@ -286,6 +286,15 @@ namespace BoringNotchWin.Views
                 AiQuotaIdleRingsToggle.IsChecked = s.AiQuotaShowIdleMiniRings;
                 AiQuotaOptionsGroup.Visibility = s.AiQuotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
+                // AI Edge HUD
+                AiEdgeHudEnabledToggle.IsChecked = s.AiEdgeHudEnabled;
+                AiEdgeHudOptionsGroup.Visibility = s.AiEdgeHudEnabled ? Visibility.Visible : Visibility.Collapsed;
+                SelectComboByTag(AiEdgeHudStyleCombo, s.AiEdgeHudStyle, fallbackIndex: 0);
+                SelectComboByTag(AiEdgeHudSideCombo, s.AiEdgeHudSide, fallbackIndex: 0);
+                AiEdgeHudShowPercentToggle.IsChecked = s.AiEdgeHudShowPercent;
+                AiEdgeHudShowAgentsToggle.IsChecked = s.AiEdgeHudShowAgents;
+                AiEdgeHudHideFullscreenToggle.IsChecked = s.AiEdgeHudHideInFullscreen;
+
                 // Live Activity Local API & GitHub CI Monitor (Default OFF on Windows)
                 LiveActivityApiEnabledToggle.IsChecked = s.LiveActivityApiEnabled;
                 LiveActivityApiOptionsGroup.Visibility = s.LiveActivityApiEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -537,6 +546,16 @@ namespace BoringNotchWin.Views
             s.AiQuotaAlertEnabled = AiQuotaAlertToggle.IsChecked == true;
             s.AiQuotaAlertThreshold = ReadIntTag(AiQuotaThresholdCombo, 20);
             s.AiQuotaShowIdleMiniRings = AiQuotaIdleRingsToggle.IsChecked == true;
+
+            // AI Edge HUD
+            s.AiEdgeHudEnabled = AiEdgeHudEnabledToggle.IsChecked == true;
+            if (AiEdgeHudStyleCombo.SelectedItem is ComboBoxItem styleItem && styleItem.Tag is string styleTag)
+                s.AiEdgeHudStyle = styleTag;
+            if (AiEdgeHudSideCombo.SelectedItem is ComboBoxItem sideItem && sideItem.Tag is string sideTag)
+                s.AiEdgeHudSide = sideTag;
+            s.AiEdgeHudShowPercent = AiEdgeHudShowPercentToggle.IsChecked == true;
+            s.AiEdgeHudShowAgents = AiEdgeHudShowAgentsToggle.IsChecked == true;
+            s.AiEdgeHudHideInFullscreen = AiEdgeHudHideFullscreenToggle.IsChecked == true;
 
             // Live Activity Local API & GitHub CI Monitor
             s.LiveActivityApiEnabled = LiveActivityApiEnabledToggle.IsChecked == true;
@@ -1299,6 +1318,18 @@ namespace BoringNotchWin.Views
             {
                 RefreshAiQuotaSection();
             }
+        }
+
+        private void OnAiEdgeHudToggleChanged(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            AiEdgeHudOptionsGroup.Visibility = AiEdgeHudEnabledToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            SaveSettingsFromUi();
+        }
+
+        private void OnOpenAiStatisticsClick(object sender, RoutedEventArgs e)
+        {
+            AiUsageStatisticsWindow.ShowOrActivate();
         }
 
         private async void OnAiQuotaRefreshAllSettingsClick(object sender, RoutedEventArgs e)

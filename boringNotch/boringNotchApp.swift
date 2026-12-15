@@ -131,6 +131,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         FileConverterManager.shared.cancelConversion()
         QuickTransferManager.shared.stopServerSynchronously()
         LocalLiveActivityServer.shared.stopSynchronously()
+        AiEdgeHudController.shared.stop()
         GitHubCiMonitorManager.shared.stop()
         CodingAgentMonitorManager.shared.stop()
         SystemAnomalyMonitorManager.shared.stop()
@@ -351,10 +352,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             window.disableSkyLight()
         }
 
-        window.contentView = NSHostingView(
+        let hostingView = NSHostingView(
             rootView: ContentView()
                 .environmentObject(viewModel)
         )
+        hostingView.sizingOptions = []
+        window.contentView = hostingView
 
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
@@ -672,6 +675,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         LocalLiveActivityServer.shared.startIfEnabled()
         GitHubCiMonitorManager.shared.startIfEnabled()
         CodingAgentMonitorManager.shared.startIfEnabled()
+        AiEdgeHudController.shared.start()
         QuickNotesManager.shared.start()
         DownloadCenter.shared.start()
         SystemAnomalyMonitorManager.shared.startIfEnabled()

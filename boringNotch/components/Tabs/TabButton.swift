@@ -41,7 +41,7 @@ struct TabButton: View {
                         .foregroundStyle(selected ? .white.opacity(0.9) : .gray)
                 }
             }
-            .padding(.horizontal, showLabel ? 5.5 : 10)
+            .padding(.horizontal, showLabel ? 5.0 : 10)
             .frame(height: 26)
             .background {
                 if isHovered && !selected {
@@ -51,7 +51,7 @@ struct TabButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
-        .onHover { hovering in
+        .preciseHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovering
             }

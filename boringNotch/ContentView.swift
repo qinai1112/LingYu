@@ -58,6 +58,7 @@ struct ContentView: View {
     @Default(.lyricsTimeOffset) var lyricsTimeOffset
     @Default(.enableAlbumAmbientGlow) var enableAlbumAmbientGlow
     @Default(.enableLyricsMarquee) var enableLyricsMarquee
+    @Default(.enableShadow) var enableShadow
 
     // Unified Phase 1 interactive spring parameters: snappy micro-bounce on open, crisp zero-overshoot on close
     private let openSpring = Animation.spring(response: 0.34, dampingFraction: 0.80, blendDuration: 0)
@@ -344,19 +345,19 @@ struct ContentView: View {
                 startRadius: 2,
                 endRadius: isOpen ? 220 : 120
             )
-            // Hairline inner rim stroke along bottom & sides
+            // Hairline inner rim stroke along bottom & sides (1.5pt clipped -> crisp 0.75pt inner rim on 1x & 2x displays)
             currentNotchShape
                 .stroke(
                     LinearGradient(
                         colors: [
-                            glowColor.opacity(0.06),
-                            glowColor.opacity(isOpen ? 0.34 : 0.44),
-                            glowColor.opacity(isOpen ? 0.46 : 0.56)
+                            glowColor.opacity(0.18),
+                            glowColor.opacity(isOpen ? 0.42 : 0.48),
+                            glowColor.opacity(isOpen ? 0.54 : 0.62)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 1.0
+                    lineWidth: 1.5
                 )
         }
         .opacity(shouldShowAlbumAmbientGlow ? 1.0 : 0.0)
@@ -467,16 +468,23 @@ struct ContentView: View {
                 }
 
                 VStack(spacing: 0) {
+                    let openHorizontalInset = topCornerRadius + 12
                     let mainLayout = NotchLayout(slots: slots)
-                        .frame(alignment: .top)
+                        .frame(
+                            maxWidth: vm.notchState == .open ? .infinity : nil,
+                            maxHeight: vm.notchState == .open ? .infinity : nil,
+                            alignment: .top
+                        )
                         .padding(
                             .horizontal,
-                            vm.notchState == .open
-                            ? Defaults[.cornerRadiusScaling]
-                            ? (cornerRadiusInsets.opened.top) : (cornerRadiusInsets.opened.bottom)
-                            : cornerRadiusInsets.closed.bottom
+                            vm.notchState == .open ? openHorizontalInset : cornerRadiusInsets.closed.bottom
                         )
-                        .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
+                        .padding(.bottom, vm.notchState == .open ? 12 : 0)
+                        .frame(
+                            width: vm.notchState == .open ? vm.notchSize.width : nil,
+                            height: vm.notchState == .open ? vm.notchSize.height : nil,
+                            alignment: .top
+                        )
                         .background(.black)
                         .overlay {
                             albumAmbientGlowOverlay
@@ -487,14 +495,14 @@ struct ContentView: View {
                                     .stroke(
                                         LinearGradient(
                                             colors: [
-                                                Color.white.opacity(0.03),
-                                                Color.white.opacity(vm.notchState == .open ? 0.10 : 0.08),
-                                                Color.white.opacity(vm.notchState == .open ? 0.13 : 0.10)
+                                                Color.white.opacity(0.08),
+                                                Color.white.opacity(vm.notchState == .open ? 0.16 : 0.12),
+                                                Color.white.opacity(vm.notchState == .open ? 0.20 : 0.14)
                                             ],
                                             startPoint: .top,
                                             endPoint: .bottom
                                         ),
-                                        lineWidth: 0.6
+                                        lineWidth: 1.4
                                     )
                             }
                         }
@@ -502,12 +510,15 @@ struct ContentView: View {
                         .overlay(alignment: .top) {
                             Rectangle()
                                 .fill(.black)
-                                .frame(height: 1)
+                                .frame(height: 1.5)
                                 .padding(.horizontal, topCornerRadius)
                         }
                         .shadow(
-                            color: ((vm.notchState == .open || isHovering) && Defaults[.enableShadow])
-                                ? .black.opacity(0.7) : .clear, radius: Defaults[.cornerRadiusScaling] ? 6 : 4
+                            color: ((vm.notchState == .open || isHovering) && enableShadow)
+                                ? .black.opacity(0.68) : .clear,
+                            radius: Defaults[.cornerRadiusScaling] ? 8 : 5,
+                            x: 0,
+                            y: 4
                         )
                         .padding(
                             .bottom,
@@ -515,7 +526,6 @@ struct ContentView: View {
                         )
                     
                     mainLayout
-                        .frame(height: vm.notchState == .open ? vm.notchSize.height : nil)
                         .animation(vm.notchState == .open ? openSpring : closeSpring, value: vm.notchState)
                         .animation(.spring(response: 0.34, dampingFraction: 0.84), value: gestureProgress)
                         .contentShape(Rectangle())
@@ -638,13 +648,14 @@ struct ContentView: View {
             }
         }
         .padding(.bottom, 8)
-        .frame(maxWidth: windowSize.width, maxHeight: windowSize.height, alignment: .top)
-        .compositingGroup()
-        .scaleEffect(
-            x: gestureScale,
-            y: gestureScale,
-            anchor: .top
-        )
+        .frame(width: windowSize.width, height: windowSize.height, alignment: .top)
+        .conditionalModifier(gestureProgress != 0) { view in
+            view.scaleEffect(
+                x: gestureScale,
+                y: gestureScale,
+                anchor: .top
+            )
+        }
         .background(dragDetector)
         .preferredColorScheme(.dark)
         .environmentObject(vm)
@@ -939,6 +950,7 @@ struct ContentView: View {
                         BoringFaceAnimation()
                     } else if vm.notchState == .open {
                         BoringHeader()
+                            .frame(maxWidth: .infinity)
                             .frame(height: max(24, vm.effectiveClosedNotchHeight))
                             .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
                     } else {
@@ -1010,14 +1022,10 @@ struct ContentView: View {
                         MediaDeckView()
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .id(coordinator.currentView)
                 .transition(.opacity)
                 .animation(.easeOut(duration: 0.16), value: coordinator.currentView)
-                .transition(
-                    .scale(scale: 0.95, anchor: .top)
-                    .combined(with: .opacity)
-                    .animation(.spring(response: 0.32, dampingFraction: 0.86))
-                )
                 .zIndex(1)
                 .allowsHitTesting(vm.notchState == .open)
                 .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
@@ -1380,7 +1388,7 @@ struct ContentView: View {
             
             guard vm.notchState == .closed,
                   !coordinator.sneakPeek.show,
-                  !recorderManager.isActiveRecording,
+                  !(recorderManager.isActiveRecording && Defaults[.hideFromScreenRecording]),
                   !isHoveringClosedActionButton,
                   Date() >= suppressHoverOpenUntil,
                   Defaults[.openNotchOnHover] else { return }

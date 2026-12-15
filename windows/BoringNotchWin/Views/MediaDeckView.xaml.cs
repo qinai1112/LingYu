@@ -767,7 +767,8 @@ namespace BoringNotchWin.Views
 
             bool spinning = isBilling ? svc.IsRefreshingBilling : (isRings && svc.IsRefreshing);
             AiQuotaRefreshBtn.IsEnabled = !spinning;
-            AiQuotaRefreshLabel.Text = spinning ? "刷新中" : "刷新";
+            AiQuotaRefreshBtn.Opacity = spinning ? 0.65 : 1.0;
+            AiQuotaRefreshLabel.Text = "刷新";
             AiQuotaUpdatedText.Text = (isRings && svc.LastUpdatedUtc.HasValue)
                 ? svc.LastUpdatedUtc.Value.ToLocalTime().ToString("HH:mm")
                 : "";
@@ -919,15 +920,31 @@ namespace BoringNotchWin.Views
             Grid.SetRow(costText, 1);
             leftGrid.Children.Add(costText);
 
-            var tokText = new TextBlock
+            var footerRow = new Grid();
+            footerRow.Children.Add(new TextBlock
             {
-                Text = $"{AiQuotaService.FormatTokenCount(totals.Tokens)} tokens · API 估算",
+                Text = $"{AiQuotaService.FormatTokenCount(totals.Tokens)} tokens",
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
                 FontSize = 9.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252))
+                Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var statsLink = new TextBlock
+            {
+                Text = "统计大窗 ↗",
+                FontFamily = (FontFamily)FindResource("NotchFont"),
+                FontSize = 9,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ToolTip = "打开完整 30 日热力图与用量统计窗口"
             };
-            Grid.SetRow(tokText, 2);
-            leftGrid.Children.Add(tokText);
+            statsLink.MouseLeftButtonUp += (_, _) => AiUsageStatisticsWindow.ShowOrActivate();
+            footerRow.Children.Add(statsLink);
+            Grid.SetRow(footerRow, 2);
+            leftGrid.Children.Add(footerRow);
             leftCard.Child = leftGrid;
             Grid.SetColumn(leftCard, 0);
             AiBillingPanelGrid.Children.Add(leftCard);
@@ -1103,7 +1120,7 @@ namespace BoringNotchWin.Views
             var root = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 
             // Header row: CodexBar-style brand vector icon + name + optional secondary badge
-            var header = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 3) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -1140,15 +1157,15 @@ namespace BoringNotchWin.Views
             }
             root.Children.Add(header);
 
-            // Fixed Concentric Dual Battery Ring (52x52): Outer = 5h, Inner = 7d
-            var ringHost = new Grid { Width = 52, Height = 52, HorizontalAlignment = HorizontalAlignment.Center };
-            var canvas = new Canvas { Width = 52, Height = 52 };
+            // Fixed Concentric Dual Battery Ring (58x58): Outer = 5h, Inner = 7d
+            var ringHost = new Grid { Width = 58, Height = 58, HorizontalAlignment = HorizontalAlignment.Center };
+            var canvas = new Canvas { Width = 58, Height = 58 };
             canvas.Children.Add(new Ellipse
             {
-                Width = 44,
-                Height = 44,
+                Width = 50,
+                Height = 50,
                 Stroke = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
-                StrokeThickness = 4.5
+                StrokeThickness = 5.0
             });
             Canvas.SetLeft(canvas.Children[0], 4);
             Canvas.SetTop(canvas.Children[0], 4);
@@ -1158,10 +1175,10 @@ namespace BoringNotchWin.Views
                 canvas.Children.Add(new Path
                 {
                     Stroke = new SolidColorBrush(outerRingColor),
-                    StrokeThickness = 4.5,
+                    StrokeThickness = 5.0,
                     StrokeStartLineCap = PenLineCap.Round,
                     StrokeEndLineCap = PenLineCap.Round,
-                    Data = CalculatorTabView.BuildArcGeometry(26, 26, 22, 0, Math.Min(0.9999, primaryPct / 100.0))
+                    Data = CalculatorTabView.BuildArcGeometry(29, 29, 25, 0, Math.Min(0.9999, primaryPct / 100.0))
                 });
             }
 
@@ -1169,13 +1186,13 @@ namespace BoringNotchWin.Views
             {
                 var innerTrack = new Ellipse
                 {
-                    Width = 31,
-                    Height = 31,
+                    Width = 35.5,
+                    Height = 35.5,
                     Stroke = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
-                    StrokeThickness = 2.6
+                    StrokeThickness = 2.8
                 };
-                Canvas.SetLeft(innerTrack, 10.5);
-                Canvas.SetTop(innerTrack, 10.5);
+                Canvas.SetLeft(innerTrack, 11.25);
+                Canvas.SetTop(innerTrack, 11.25);
                 canvas.Children.Add(innerTrack);
 
                 if (item.Available && secPct.Value > 0.5)
@@ -1183,10 +1200,10 @@ namespace BoringNotchWin.Views
                     canvas.Children.Add(new Path
                     {
                         Stroke = new SolidColorBrush(innerRingColor),
-                        StrokeThickness = 2.6,
+                        StrokeThickness = 2.8,
                         StrokeStartLineCap = PenLineCap.Round,
                         StrokeEndLineCap = PenLineCap.Round,
-                        Data = CalculatorTabView.BuildArcGeometry(26, 26, 15.5, 0, Math.Min(0.9999, secPct.Value / 100.0))
+                        Data = CalculatorTabView.BuildArcGeometry(29, 29, 17.75, 0, Math.Min(0.9999, secPct.Value / 100.0))
                     });
                 }
             }
@@ -1196,7 +1213,7 @@ namespace BoringNotchWin.Views
             {
                 Text = centerText,
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
-                FontSize = centerText.Length >= 5 ? 10 : 11.5,
+                FontSize = centerText.Length >= 5 ? 10.5 : 12.0,
                 FontWeight = FontWeights.Bold,
                 Foreground = new SolidColorBrush(!item.Available ? Color.FromArgb(115, 255, 255, 255) : (primaryLow ? coral : Colors.White)),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -1212,7 +1229,7 @@ namespace BoringNotchWin.Views
                 Foreground = new SolidColorBrush(lowWarn ? Color.FromRgb(248, 113, 113) : Color.FromArgb(152, 255, 255, 255)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 5, 0, 0)
+                Margin = new Thickness(0, 3, 0, 0)
             });
 
             return new Border
@@ -1314,9 +1331,10 @@ namespace BoringNotchWin.Views
 
             var scroll = new ScrollViewer
             {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
+            scroll.PreviewMouseWheel += OnHorizontalCardsMouseWheel;
             var strip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             foreach (var item in items)
             {
@@ -1529,6 +1547,16 @@ namespace BoringNotchWin.Views
         private void OnAiQuotaSettingsClick(object sender, RoutedEventArgs e)
         {
             OpenSettingsRequested?.Invoke(AiQuotaService.Shared.DeckViewMode == AiQuotaDeckViewMode.Live ? "LiveActivity" : "AiQuota");
+        }
+
+        private void OnHorizontalCardsMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            if (sender is ScrollViewer sv && sv.ScrollableWidth > 0)
+            {
+                double next = Math.Clamp(sv.HorizontalOffset - e.Delta * 0.75, 0, sv.ScrollableWidth);
+                sv.ScrollToHorizontalOffset(next);
+                e.Handled = true;
+            }
         }
     }
 }

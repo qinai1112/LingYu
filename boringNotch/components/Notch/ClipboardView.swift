@@ -409,7 +409,7 @@ private struct ClipboardCardView: View {
         .onTapGesture {
             performCopy()
         }
-        .onHover { hovering in
+        .preciseHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovering = hovering
             }

@@ -47,7 +47,7 @@ struct BoringHeader: View {
                 }
             }
 
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 if vm.notchState == .open {
                     if isHUDType(coordinator.sneakPeek.type) && coordinator.sneakPeek.show && Defaults[.showOpenNotchHUD] {
                         OpenNotchHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon)
@@ -68,7 +68,7 @@ struct BoringHeader: View {
                                 Button(action: {
                                     kvm.releaseControlOnly()
                                 }) {
-                                    HStack(spacing: 4) {
+                                    HStack(spacing: 3) {
                                         Circle()
                                             .fill(kvm.isControllingRemote ? Color.green : Color.effectiveAccent)
                                             .frame(width: 6, height: 6)
@@ -107,7 +107,7 @@ struct BoringHeader: View {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()
                             TimerManager.shared.releaseKeyboardFocus()
-                            QuickNotesManager.shared.wantsKeyboardFocus = false
+                            QuickNotesManager.shared.releaseKeyboardFocus()
                             QuickTransferManager.shared.releaseKeyboardFocus()
                             ArchiveManager.shared.releaseKeyboardFocus()
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.98, blendDuration: 0)) {
@@ -127,7 +127,7 @@ struct BoringHeader: View {
                             TranslationManager.shared.releaseKeyboardFocus()
                             CalculatorManager.shared.releaseKeyboardFocus()
                             TimerManager.shared.releaseKeyboardFocus()
-                            QuickNotesManager.shared.wantsKeyboardFocus = false
+                            QuickNotesManager.shared.releaseKeyboardFocus()
                             QuickTransferManager.shared.releaseKeyboardFocus()
                             ArchiveManager.shared.releaseKeyboardFocus()
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
@@ -144,7 +144,7 @@ struct BoringHeader: View {
                             TranslationManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             CalculatorManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             TimerManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
-                            QuickNotesManager.shared.wantsKeyboardFocus = false
+                            QuickNotesManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             QuickTransferManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             ArchiveManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.98, blendDuration: 0)) {

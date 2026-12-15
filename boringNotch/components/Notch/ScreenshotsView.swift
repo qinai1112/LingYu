@@ -378,7 +378,7 @@ private struct ScreenshotCardView: View {
         .frame(width: cardWidth, height: cardHeight)
         .scaleEffect(isHovering ? 1.02 : 1.0)
         .animation(.easeOut(duration: 0.14), value: isHovering)
-        .onHover { hovering in
+        .preciseHover { hovering in
             isHovering = hovering
         }
         .task(id: "\(item.url.path)#\(manager.thumbnailRevision)") {

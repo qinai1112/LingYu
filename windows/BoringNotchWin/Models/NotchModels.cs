@@ -255,6 +255,15 @@ namespace BoringNotchWin.Models
         public bool AiQuotaShowIdleMiniRings { get; set; } = false;
         public int AiQuotaRefreshIntervalMinutes { get; set; } = 3;
 
+        // AI Edge HUD (Agent-HUD-style Screen-Edge Dock — default OFF on Windows so gaming stays distraction-free)
+        public bool AiEdgeHudEnabled { get; set; } = false;
+        public string AiEdgeHudStyle { get; set; } = "glowBar"; // "glowBar" | "iconRail"
+        public string AiEdgeHudSide { get; set; } = "left";     // "left" | "right"
+        public double AiEdgeHudVerticalRatio { get; set; } = 0.46;
+        public bool AiEdgeHudShowPercent { get; set; } = false;
+        public bool AiEdgeHudShowAgents { get; set; } = true;
+        public bool AiEdgeHudHideInFullscreen { get; set; } = true;
+
         // Live Activity Local HTTP API & GitHub CI Monitor (Default OFF on Windows for zero overhead)
         public bool LiveActivityApiEnabled { get; set; } = false;
         public int LiveActivityApiPort { get; set; } = 19388;

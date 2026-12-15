@@ -10,11 +10,11 @@
         </Grid.RowDefinitions>
 
         <!-- Sub-Mode Switch Bar (Collapsed when AiQuotaEnabled = false, zero visual clutter) -->
-        <Grid x:Name="DeckSubModeBar" Grid.Row="0" Margin="0,0,0,5" Visibility="Collapsed">
+        <Grid x:Name="DeckSubModeBar" Grid.Row="0" Margin="0,0,0,7" Visibility="Collapsed">
             <Border HorizontalAlignment="Left" Background="#12FFFFFF" CornerRadius="10" Padding="2" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal">
-                    <Button x:Name="DeckModeControlsBtn" Content="视听控制" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Click="OnDeckModeControlsClick"/>
-                    <Button x:Name="DeckModeAiQuotaBtn" Style="{StaticResource NotchSegmentButton}" Height="19" Padding="8,0" Margin="1,0,0,0" Click="OnDeckModeAiQuotaClick">
+                    <Button x:Name="DeckModeControlsBtn" Content="视听控制" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Click="OnDeckModeControlsClick"/>
+                    <Button x:Name="DeckModeAiQuotaBtn" Style="{StaticResource NotchSegmentButton}" Height="20" Padding="8,0" Margin="1,0,0,0" Click="OnDeckModeAiQuotaClick">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Data="{StaticResource IconGauge}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                   StrokeThickness="1.7" Stretch="Uniform" Width="10" Height="10" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
@@ -37,8 +37,8 @@
                     </StackPanel>
                 </Border>
                 <TextBlock x:Name="AiQuotaUpdatedText" Text="" FontFamily="Consolas" FontSize="9.5" Foreground="#7AFFFFFF" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                <Button x:Name="AiQuotaRefreshBtn" Style="{StaticResource NotchPillButton}" Height="20" Padding="8,0" FontSize="10" Click="OnAiQuotaRefreshClick" ToolTip="立即刷新">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="AiQuotaRefreshBtn" Style="{StaticResource NotchPillButton}" Width="52" Height="20" Padding="0" FontSize="10" Click="OnAiQuotaRefreshClick" ToolTip="立即刷新">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
                         <Path Data="{StaticResource IconRefresh}" Stroke="#E8FFFFFF" StrokeThickness="1.9" Stretch="Uniform" Width="9.5" Height="9.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="AiQuotaRefreshLabel" Text="刷新" VerticalAlignment="Center"/>
                     </StackPanel>
@@ -272,8 +272,9 @@
                 </Grid>
             </Border>
 
-            <!-- Cards Strip -->
-            <ScrollViewer x:Name="AiQuotaCardsScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
+            <!-- Cards Strip (scrollbar hidden; mouse wheel / Shift+wheel scrolls horizontally) -->
+            <ScrollViewer x:Name="AiQuotaCardsScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                          PreviewMouseWheel="OnHorizontalCardsMouseWheel" Visibility="Collapsed">
                 <StackPanel x:Name="AiQuotaCardsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
             </ScrollViewer>
 
