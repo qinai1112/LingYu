@@ -1322,9 +1322,9 @@ namespace BoringNotchWin.Views
 
         private void OnAiEdgeHudToggleChanged(object sender, RoutedEventArgs e)
         {
-            if (_loading) return;
+            if (_isLoading || !IsLoaded) return;
             AiEdgeHudOptionsGroup.Visibility = AiEdgeHudEnabledToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            SaveSettingsFromUi();
+            CommitAllSettings();
         }
 
         private void OnOpenAiStatisticsClick(object sender, RoutedEventArgs e)
