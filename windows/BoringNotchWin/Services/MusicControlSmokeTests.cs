@@ -142,7 +142,6 @@ namespace BoringNotchWin.Services
                 new AiQuotaSnapshotItem
                 {
                     ProviderId = "codex",
-                    ProviderName = "Codex",
                     Available = true,
                     Primary = new AiQuotaWindowInfo { Label = "5小时", RemainingPercent = 18 },
                     Secondary = new AiQuotaWindowInfo { Label = "7天", RemainingPercent = 60 }
@@ -156,7 +155,6 @@ namespace BoringNotchWin.Services
                 new AiQuotaSnapshotItem
                 {
                     ProviderId = "codex",
-                    ProviderName = "Codex",
                     Available = true,
                     Primary = new AiQuotaWindowInfo { Label = "5小时", RemainingPercent = 8 },
                     Secondary = new AiQuotaWindowInfo { Label = "7天", RemainingPercent = 58 }
@@ -171,7 +169,6 @@ namespace BoringNotchWin.Services
                 new AiQuotaSnapshotItem
                 {
                     ProviderId = "codex",
-                    ProviderName = "Codex",
                     Available = true,
                     Primary = new AiQuotaWindowInfo { Label = "5小时", RemainingPercent = 100 },
                     Secondary = new AiQuotaWindowInfo { Label = "7天", RemainingPercent = 58 }

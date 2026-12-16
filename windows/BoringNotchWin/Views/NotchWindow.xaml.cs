@@ -1690,7 +1690,7 @@ namespace BoringNotchWin.Views
                     Source = LiveActivitySource.Builtin,
                     BuiltinKind = LiveActivityBuiltinKind.AiLowQuota,
                     Priority = LiveActivityPriority.AiLowQuota,
-                    Status = isRestored ? LiveActivityStatus.Completed : LiveActivityStatus.Error,
+                    Status = isRestored ? LiveActivityStatus.Success : LiveActivityStatus.Error,
                     Progress = Math.Clamp(_activeAiLowAlert.RemainingPercent / 100.0, 0.0, 1.0),
                     Title = isRestored
                         ? $"{_activeAiLowAlert.ProviderName} {winPrefix}额度已回满 100%"
