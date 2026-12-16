@@ -41,6 +41,62 @@ namespace BoringNotchWin.Views
 
         public event Action? QuitAppRequested;
 
+        private void ArrangeNavigation()
+        {
+            var metrics=NavigationList.Children.OfType<Button>().First(b=>b.Content is string label && label.Contains("诊断"));
+            NavigationList.Children.Clear();
+            var list=new List<(TextBlock title,List<(Button button,string words)> rows)>();
+            void Group(string label)
+            {
+                var title=new TextBlock{Text=label,FontSize=10.5,Foreground=Brushes.DarkGray,Margin=new Thickness(9,10,0,5)};
+                NavigationList.Children.Add(title);list.Add((title,new()));
+            }
+            void Add(Button button,string words)
+            {
+                NavigationList.Children.Add(button);list[^1].rows.Add((button,words));
+            }
+            void Open(string text,string words,Action launch)
+            {
+                var b=new Button{Content=text+" ↗",Style=(Style)FindResource("NotchSidebarButton")};
+                b.Click+=(_,_)=>launch();Add(b,text+" "+words);
+            }
+            Group("灵动岛");
+            Add(NavGeneral,"通用 常规 启动 悬停 自动 开机 托盘");
+            Add(NavAppearance,"外观 样式 颜色 动画 位置 显示器");
+            Open("顶部功能","排序 默认 隐藏 标签 页签",()=>IslandPreferences.Edit(this));
+            Add(NavShortcuts,"快捷键 热键");
+            Group("媒体与文件");
+            Add(NavMedia,"音乐 媒体 歌词 播放器 网易云");
+            Add(NavCapture,"截图 截屏 录屏 截录 捕捉 录制");
+            Open("智能素材库","恢复 删除 收藏 文字 OCR 对比 查重 标签",LibraryWindow.Open);
+            Add(NavShelf,"暂存架 文件 快传 局域网");
+            Add(NavClipboard,"剪贴板 剪切板 历史");
+            Open("下载与操作链","下载中心 文件 操作链",()=>WorkspaceWindow.Open(0));
+            Group("工具与设备");
+            Add(NavKvm,"KVM 跨机 键鼠 设备 延迟 备注 剪贴板");
+            Add(NavCalendar,"日历 日期 月历");Add(NavTranslation,"翻译 划词");
+            Add(NavInputSource,"输入法 切换 输入源 HUD");
+            Group("AI 与系统");
+            Add(NavAiQuota,"AI 额度 Token HUD 模型 悬浮");
+            Add(NavLiveActivity,"实时动态 Agent 监控 CI");
+            Open("Agent 收件箱","历史 消息 完成",InboxWindow.Open);
+            Add(metrics,"性能 诊断 内存 CPU 清理缓存 采样");
+            Add(NavAbout,"版本 关于 更新");
+            SettingsSearch.TextChanged+=(_,_)=>{
+                string q=SettingsSearch.Text.Trim();
+                foreach(var group in list)
+                {
+                    bool show=false;
+                    foreach(var row in group.rows)
+                    {
+                        bool hit=(group.title.Text+" "+row.words).Contains(q,StringComparison.OrdinalIgnoreCase);
+                        row.button.Visibility=hit?Visibility.Visible:Visibility.Collapsed;show|=hit;
+                    }
+                    group.title.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+                }
+            };
+        }
+
         private void OnOpenPerformance(object sender, RoutedEventArgs e) => WorkspaceWindow.Open(2);
 
         public SettingsWindow()
@@ -48,6 +104,11 @@ namespace BoringNotchWin.Views
             InitializeComponent();
             SourceInitialized += OnSourceInitialized;
 
+            ArrangeNavigation();
+            var diagnostics=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+            diagnostics.Tick+=(_,_)=>KvmDiagnostics.Text=KvmService.Shared.Diagnostics;
+            SectionKvm.IsVisibleChanged+=(_,_)=>diagnostics.IsEnabled=SectionKvm.IsVisible;
+            Closed+=(_,_)=>diagnostics.Stop();
             PopulateHotkeyCombos();
             LoadFromSettings();
             SelectSection("General");
@@ -825,6 +886,7 @@ namespace BoringNotchWin.Views
             {
                 var kvm = KvmService.Shared;
                 var cfg = kvm.Config;
+                KvmDiagnostics.Text=kvm.Diagnostics;
                 KvmEnabledCheck.IsChecked = cfg.Enabled;
                 KvmOnlyPairedCheck.IsChecked = cfg.OnlyPairedMode;
                 KvmLinkDisplayCheck.IsChecked = cfg.LinkDisplaySwitch;
@@ -890,7 +952,17 @@ namespace BoringNotchWin.Views
                     var left = new StackPanel { Margin = new Thickness(0, 0, 120, 0) };
                     var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
                     titleRow.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94)), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
-                    titleRow.Children.Add(new TextBlock { Text = $"{peer.DeviceName}  ({peer.Platform})", Style = (Style)FindResource("RowTitle") });
+                    string alias=SettingsService.Shared.Current.PeerAliases.GetValueOrDefault(peer.PeerId,peer.DeviceName);
+                    titleRow.Children.Add(new TextBlock { Text = $"{alias}  ({peer.Platform})", ToolTip=peer.DeviceName,MaxWidth=184,TextTrimming=TextTrimming.CharacterEllipsis,Style = (Style)FindResource("RowTitle") });
+                    var rename=new Button{Content="备注",Margin=new Thickness(7,0,0,0),Style=(Style)FindResource("NotchPillButton")};
+                    rename.Click+=(_,_)=>{
+                        string text=Microsoft.VisualBasic.Interaction.InputBox("仅保存到本机，输入 - 恢复原名","灵屿 · 设备备注",alias).Trim();
+                        if(text.Length==0)return;
+                        var names=SettingsService.Shared.Current.PeerAliases;
+                        if(text=="-")names.Remove(peer.PeerId);else names[peer.PeerId]=text[..Math.Min(32,text.Length)];
+                        SettingsService.Shared.SaveSilent();RefreshKvmSection();
+                    };
+                    titleRow.Children.Add(rename);
                     left.Children.Add(titleRow);
                     left.Children.Add(new TextBlock { Text = $"在线 · {peer.Ip}", Style = (Style)FindResource("RowSubtitle") });
                     row.Children.Add(left);

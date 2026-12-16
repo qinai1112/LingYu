@@ -45,7 +45,7 @@ struct TabButton: View {
             .frame(height: 26)
             .background {
                 if isHovered && !selected {
-                    Capsule().fill(Color.white.opacity(0.08))
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.08))
                 }
             }
             .contentShape(Capsule())

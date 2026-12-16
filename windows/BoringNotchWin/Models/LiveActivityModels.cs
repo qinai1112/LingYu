@@ -66,6 +66,7 @@ namespace BoringNotchWin.Models
         public string Icon { get; init; } = "bolt";
         public string AccentHex { get; init; } = "#38BDF8";
         public IReadOnlyList<LiveActivityAction> Actions { get; init; } = Array.Empty<LiveActivityAction>();
+        public string? TurnKey {get;init;}
         public DateTimeOffset? StartedAt { get; init; }
         public DateTimeOffset UpdatedAt { get; init; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? ExpiresAt { get; init; }

@@ -45,19 +45,12 @@ struct FileShareView: View {
     private var dropArea: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(
-                    LinearGradient(colors: [Color.black.opacity(0.35), Color.black.opacity(0.20)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                )
+                .fill(vm.dropZoneTargeting ? IslandStyle.cyan.opacity(0.12) : IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(
-                            vm.dropZoneTargeting
-                                ? Color.effectiveAccent.opacity(0.9)
-                                : Color.white.opacity(0.1),
-                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [10])
-                        )
+                        .strokeBorder(vm.dropZoneTargeting ? IslandStyle.cyan : IslandStyle.hairline,
+                                      lineWidth: vm.dropZoneTargeting ? 1.5 : IslandStyle.stroke)
                 )
-                .shadow(color: Color.black.opacity(0.6), radius: 6, x: 0, y: 2)
 
             // Content
             VStack(spacing: 5) {
@@ -66,7 +59,7 @@ struct FileShareView: View {
                         .fill(Color.white.opacity(
                             vm.dropZoneTargeting ? 0.14 : 0.09
                         ))
-                        .frame(width: 55, height: 55)
+                        .frame(width: 40, height: 40)
                     Group {
                         if let imgData = selectedProvider.imageData, let nsImg = NSImage(data: imgData) {
                             Image(nsImage: nsImg)
@@ -77,9 +70,9 @@ struct FileShareView: View {
                                 .font(.system(size: 20, weight: .semibold))
                         }
                     }
-                    .frame(width: 34, height: 34)
+                    .frame(width: 24, height: 24)
                     .foregroundStyle(
-                        vm.dropZoneTargeting ? Color.effectiveAccent : Color.gray
+                        vm.dropZoneTargeting ? IslandStyle.cyan : IslandStyle.secondary
                     )
                     .scaleEffect(
                         vm.dropZoneTargeting ? 1.06 : 1.0
@@ -87,12 +80,14 @@ struct FileShareView: View {
                     .animation(.spring(response: 0.34, dampingFraction: 0.78), value: vm.dropZoneTargeting)
                 }
 
-                Text(selectedProvider.id == "AirDrop" ? "隔空投送" : selectedProvider.id)
-                    .font(.system(.headline, design: .rounded))
+                Text(selectedProvider.id == "AirDrop" ? "隔空投送" : (selectedProvider.id == "System Share Menu" ? "系统分享" : selectedProvider.id))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
                     .foregroundColor(.white.opacity(0.8))
 
             }
-            .padding(18)
+            .padding(6)
             
             // Loading overlay
             if isProcessing || quickShare.isPickerOpen {

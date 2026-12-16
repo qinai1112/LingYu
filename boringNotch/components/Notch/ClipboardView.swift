@@ -21,6 +21,7 @@ struct ClipboardView: View {
     @ObservedObject var manager = ClipboardManager.shared
     @ObservedObject var quickNotes = QuickNotesManager.shared
     @State private var filter: ClipboardFilter = .all
+    @State private var scrolledClipboardId: UUID? = nil
     @Namespace private var subTabNamespace
     @Namespace private var filterNamespace
 
@@ -53,17 +54,33 @@ struct ClipboardView: View {
                     HStack(spacing: 9) {
                         ForEach(filteredItems) { item in
                             ClipboardCardView(item: item)
+                                .id(item.id)
                                 .transition(.asymmetric(
                                     insertion: .scale(scale: 0.85).combined(with: .opacity),
                                     removal: .scale(scale: 0.85).combined(with: .opacity)
                                 ))
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, 2)
                     .padding(.vertical, 2)
                 }
+                .scrollPosition(id: $scrolledClipboardId)
                 .scrollIndicators(.never)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onAppear {
+                    if scrolledClipboardId == nil,
+                       let saved = NotchInteractionCoordinator.shared.rememberedScrollItem(forPage: "clipboard"),
+                       let uuid = UUID(uuidString: saved),
+                       filteredItems.contains(where: { $0.id == uuid }) {
+                        scrolledClipboardId = uuid
+                    }
+                }
+                .onChange(of: scrolledClipboardId) { _, newId in
+                    if let newId {
+                        NotchInteractionCoordinator.shared.rememberScrollItem(newId.uuidString, forPage: "clipboard")
+                    }
+                }
             }
         }
         .padding(.horizontal, 4)
@@ -102,7 +119,7 @@ struct ClipboardView: View {
                         .background {
                             if isSelected {
                                 Capsule()
-                                    .fill(Color.white.opacity(0.18))
+                                    .fill(IslandStyle.selected)
                                     .matchedGeometryEffect(id: "clipSubTab", in: subTabNamespace)
                             }
                         }
@@ -111,7 +128,7 @@ struct ClipboardView: View {
                 }
             }
             .padding(1)
-            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .islandSurface(IslandStyle.raised, radius: 7)
 
             if quickNotes.activeClipboardSubTab == .history {
                 // Filter pills with smooth sliding capsule
@@ -178,7 +195,7 @@ struct ClipboardView: View {
                     .foregroundStyle(.white.opacity(0.88))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                    .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
                 .help("将当前剪贴板文字/链接生成二维码，方便手机扫码打开")
@@ -204,14 +221,8 @@ struct ClipboardView: View {
                     .help("清空未收藏的剪贴板记录（保留已收藏项）")
                 }
             } else {
-                if !quickNotes.statusMessage.isEmpty {
-                    Text(quickNotes.statusMessage)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.green)
-                        .transition(.opacity)
-                }
-
-                Spacer()
+                QuickNotesInlineComposer()
+                    .frame(maxWidth: .infinity)
 
                 if quickNotes.completedCount > 0 {
                     Button {
@@ -221,20 +232,21 @@ struct ClipboardView: View {
                     } label: {
                         HStack(spacing: 3) {
                             Image(systemName: "checkmark.circle")
-                                .font(.system(size: 10))
+                                .font(.system(size: 9.5))
                             Text("清理已完成 (\(quickNotes.completedCount))")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.system(size: 10, weight: .medium))
                         }
                         .foregroundStyle(.white.opacity(0.82))
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 6.5)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                     }
                     .buttonStyle(.plain)
+                    .fixedSize()
                 }
             }
         }
-        .frame(height: 22)
+        .frame(height: 24)
     }
 
     private var emptyState: some View {
@@ -284,13 +296,13 @@ private struct ClipboardCardView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(isHovering ? 0.095 : 0.06))
+                .fill(isHovering ? IslandStyle.raised : IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
                             copiedFeedback
                                 ? Color.green.opacity(0.85)
-                                : (item.isPinned ? Color.yellow.opacity(0.45) : (isHovering ? Color.white.opacity(0.35) : Color.white.opacity(0.12))),
+                                : (item.isPinned ? Color.yellow.opacity(0.45) : (isHovering ? IslandStyle.cyan.opacity(0.72) : IslandStyle.hairline)),
                             lineWidth: (copiedFeedback || isHovering) ? 1.35 : 1
                         )
                 )

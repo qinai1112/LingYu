@@ -29,9 +29,9 @@ namespace BoringNotchWin.Views
             Height = SystemParameters.VirtualScreenHeight;
 
             SourceInitialized += OnSourceInitialized;
-            Closed += (_, _) => _pollTimer.Stop();
 
             _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            Closed += (_, _) => _pollTimer.Stop();
             _pollTimer.Tick += OnPollTick;
             _pollTimer.Start();
         }

@@ -436,6 +436,7 @@ final class FileConverterManager: ObservableObject {
 
         pollTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            let jobStart = ProcessInfo.processInfo.systemUptime
             let started = await XPCHelperClient.shared.startFileConversion(
                 jobId: jobId,
                 inputPaths: paths,
@@ -476,26 +477,64 @@ final class FileConverterManager: ObservableObject {
                 if !stage.isEmpty {
                     self.stageText = stage
                 }
+                if status == "running" {
+                    ActionFeedbackCenter.shared.reportProgress(
+                        id: "convert.\(jobId)",
+                        title: "转换 \(option.title)：\(stage.isEmpty ? "处理中…" : stage)",
+                        progress: self.progress
+                    )
+                }
 
                 switch status {
                 case "completed":
+                    let elapsedMs = (ProcessInfo.processInfo.systemUptime - jobStart) * 1000.0
+                    RuntimeDiagnostics.shared.recordModuleExecution(
+                        id: "convert.job",
+                        displayName: "文件格式转换",
+                        localMs: nil, // Only end-to-end latency is measured here.
+                        totalMs: elapsedMs,
+                        includesExternalWait: true
+                    )
                     let outPath = snapshot["outputPath"] ?? ""
                     withAnimation(.easeInOut(duration: 0.18)) {
                         self.progress = 1.0
                         self.phase = .completed(outputPath: outPath)
                     }
                     self.activeJobId = nil
+                    if !outPath.isEmpty {
+                        let outURL = URL(fileURLWithPath: outPath)
+                        ActionFeedbackCenter.shared.reportSuccess(
+                            id: "convert.\(jobId)",
+                            title: "转换完成 · \(outURL.lastPathComponent)",
+                            primaryAction: ActionFeedbackAction(label: "查看", accessibilityLabel: "在访达中查看转换结果") {
+                                NSWorkspace.shared.activateFileViewerSelecting([outURL])
+                            }
+                        )
+                    }
                     return
 
                 case "failed":
+                    let elapsedMs = (ProcessInfo.processInfo.systemUptime - jobStart) * 1000.0
+                    RuntimeDiagnostics.shared.recordModuleExecution(
+                        id: "convert.job",
+                        displayName: "文件格式转换",
+                        localMs: nil, // Only end-to-end latency is measured here.
+                        totalMs: elapsedMs,
+                        includesExternalWait: true
+                    )
                     let errMsg = snapshot["error"] ?? "转换失败"
                     withAnimation(.easeInOut(duration: 0.18)) {
                         self.phase = .failed(message: errMsg.isEmpty ? "转换失败" : errMsg)
                     }
                     self.activeJobId = nil
+                    ActionFeedbackCenter.shared.reportError(
+                        id: "convert.\(jobId)",
+                        title: errMsg.isEmpty ? "文件转换失败" : errMsg
+                    )
                     return
 
                 case "cancelled":
+                    ActionFeedbackCenter.shared.dismiss(id: "convert.\(jobId)")
                     withAnimation(.easeInOut(duration: 0.18)) {
                         self.progress = 0.0
                         self.stageText = ""

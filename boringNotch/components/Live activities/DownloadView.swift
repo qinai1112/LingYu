@@ -7,6 +7,7 @@ struct DownloadArea: View {
     @ObservedObject private var transfer = QuickTransferManager.shared
     @State private var info = ""
     @State private var templateName = ""
+    @State private var scrolledDownloadId: UUID? = nil
 
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
@@ -24,6 +25,7 @@ struct DownloadArea: View {
                 Toggle("监听下载目录",isOn:$downloads.enabled)
                 Toggle("胶囊提醒",isOn:$downloads.notify)
                 Spacer()
+                ActionFeedbackHistoryButton()
                 Menu("管理") {
                     Button("选择监听目录…") { downloads.choose() }
                     Button("恢复系统下载目录") { downloads.choose(true) }
@@ -36,31 +38,56 @@ struct DownloadArea: View {
             if downloads.items.isEmpty {
                 ContentUnavailableView("暂无下载", systemImage:"arrow.down.circle", description:Text("只记录新任务，视频和音乐缓冲不会触发下载提示。"))
             } else {
-                List(downloads.items.sorted { $0.running && !$1.running }) { item in
-                    HStack {
-                        Image(systemName:item.ready ? "checkmark.circle.fill" : "arrow.down.circle").foregroundStyle(.cyan)
-                        VStack(alignment:.leading) {
-                            Text(DownloadMatch.target(item.url)?.lastPathComponent ?? item.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                            Text(item.detail).font(.caption).foregroundStyle(.secondary)
-                            if let p = item.progress { ProgressView(value:p) }
+                let ordered = downloads.items.sorted { $0.running && !$1.running }
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 6) {
+                        ForEach(ordered) { item in
+                            HStack {
+                                Image(systemName:item.ready ? "checkmark.circle.fill" : "arrow.down.circle").foregroundStyle(.cyan)
+                                VStack(alignment:.leading) {
+                                    Text(DownloadMatch.target(item.url)?.lastPathComponent ?? item.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                                    Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                                    if let p = item.progress { ProgressView(value:p) }
+                                }
+                                Spacer()
+                                if item.ready && !FileManager.default.fileExists(atPath:item.url.path) {
+                                    Text("文件已移动").font(.caption)
+                                } else if item.ready {
+                                    if item.url.pathExtension.lowercased() == "zip" {
+                                        Button("预览") { ArchivePreviewManager.shared.openPreview(archivePath:item.url.path) }
+                                    }
+                                    Button("定位") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                                    Button("暂存") {
+                                        do { try chains.shelve(item.url); info = "已加入暂存架" }
+                                        catch { info = error.localizedDescription }
+                                    }
+                                    Button("处理") { chains.select([item.url]) }.tint(.cyan).onDrag { NSItemProvider(object:item.url as NSURL) }
+                                } else if let retry = item.retry { Button("重试",action:retry) }
+                                else if item.owned && item.running { Button("取消") { downloads.cancel(item.id) } }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+                            .id(item.id)
                         }
-                        Spacer()
-                        if item.ready && !FileManager.default.fileExists(atPath:item.url.path) {
-                            Text("文件已移动").font(.caption)
-                        } else if item.ready {
-                            if item.url.pathExtension.lowercased() == "zip" {
-                                Button("预览") { ArchivePreviewManager.shared.openPreview(archivePath:item.url.path) }
-                            }
-                            Button("定位") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
-                            Button("暂存") {
-                                do { try chains.shelve(item.url); info = "已加入暂存架" }
-                                catch { info = error.localizedDescription }
-                            }
-                            Button("处理") { chains.select([item.url]) }.tint(.cyan).onDrag { NSItemProvider(object:item.url as NSURL) }
-                        } else if let retry = item.retry { Button("重试",action:retry) }
-                        else if item.owned && item.running { Button("取消") { downloads.cancel(item.id) } }
-                    }.padding(.vertical,5)
-                }.buttonStyle(.bordered)
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollPosition(id: $scrolledDownloadId)
+                .onChange(of: scrolledDownloadId) { _, newId in
+                    if let newId {
+                        NotchInteractionCoordinator.shared.rememberScrollItem(newId.uuidString, forPage: "downloads")
+                    }
+                }
+                .onAppear {
+                    if scrolledDownloadId == nil,
+                       let saved = NotchInteractionCoordinator.shared.rememberedScrollItem(forPage: "downloads"),
+                       let uid = UUID(uuidString: saved),
+                       downloads.items.contains(where: { $0.id == uid }) {
+                        scrolledDownloadId = uid
+                    }
+                }
+                .buttonStyle(.bordered)
             }
         }
     }

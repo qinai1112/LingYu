@@ -32,6 +32,12 @@ extension SkyLightOperator {
 }
 
 class BoringNotchSkyLightWindow: NSPanel {
+    private let cardPointer = NotchCardPointer()
+
+    override func sendEvent(_ event: NSEvent) {
+        if !cardPointer.route(event, in: self) { super.sendEvent(event) }
+    }
+
     private var isSkyLightEnabled: Bool = false
     
     override init(
@@ -110,12 +116,20 @@ class BoringNotchSkyLightWindow: NSPanel {
     
     private var observers: Set<AnyCancellable> = []
     
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if NotchInteractionCoordinator.shared.undoPanel === self,
+           !NotchInteractionCoordinator.shared.hasAnyLock, handleMediaUndo(event) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override var canBecomeKey: Bool {
-        TranslationManager.shared.wantsKeyboardFocus
+        NotchInteractionCoordinator.shared.undoPanel === self
+            || TranslationManager.shared.wantsKeyboardFocus
             || CalculatorManager.shared.wantsKeyboardFocus
             || TimerManager.shared.wantsKeyboardFocus
             || QuickNotesManager.shared.wantsKeyboardFocus
             || FastFileSearchManager.shared.wantsKeyboardFocus
+            || SmartFileManager.shared.wantsKeyboardFocus
             || QuickTransferManager.shared.wantsKeyboardFocus
             || ArchiveManager.shared.wantsKeyboardFocus
     }
@@ -123,6 +137,9 @@ class BoringNotchSkyLightWindow: NSPanel {
 
     override func resignKey() {
         super.resignKey()
+        if NotchInteractionCoordinator.shared.undoPanel === self {
+            NotchInteractionCoordinator.shared.undoPanel = nil
+        }
         if firstResponder is NSTextView || firstResponder is NSTextField {
             makeFirstResponder(nil)
         }
@@ -131,6 +148,7 @@ class BoringNotchSkyLightWindow: NSPanel {
         TimerManager.shared.releaseKeyboardFocus()
         QuickNotesManager.shared.releaseKeyboardFocus()
         FastFileSearchManager.shared.wantsKeyboardFocus = false
+        SmartFileManager.shared.releaseKeyboardFocus()
         QuickTransferManager.shared.releaseKeyboardFocus()
         ArchiveManager.shared.releaseKeyboardFocus()
     }

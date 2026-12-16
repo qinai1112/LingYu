@@ -152,6 +152,10 @@ namespace BoringNotchWin.Models
         public bool AutoHideInFullscreen { get; set; } = true;
         public bool HoverToOpen { get; set; } = true;
         public double HoverDelaySeconds { get; set; } = 0.14;
+        public Dictionary<string,string> PeerAliases {get;set;}=new();
+        public int[] IslandOrder {get;set;} = System.Array.Empty<int>();
+        public int IslandHidden {get;set;}
+        public int IslandDefault {get;set;}
         public bool RememberLastTab { get; set; } = false;
         public int LastTabIndex { get; set; } = 0;
         public bool StartWithWindows { get; set; } = false;

@@ -41,46 +41,14 @@ private enum QuickReminderPreset: String, CaseIterable {
     }
 }
 
-struct QuickNotesPanelView: View {
+/// Compact inline quick-note composer embedded directly into `ClipboardView.topBar`
+/// (between the `剪贴板 | 便签` switcher and `清理已完成`), giving note cards the exact same
+/// vertical height and alignment as clipboard cards.
+struct QuickNotesInlineComposer: View {
     @ObservedObject var manager = QuickNotesManager.shared
     @State private var draftText: String = ""
     @State private var selectedReminder: QuickReminderPreset = .none
     @State private var isInputFocused: Bool = false
-
-    var body: some View {
-        VStack(spacing: 7) {
-            inputComposer
-
-            if manager.sortedNotes.isEmpty {
-                emptyState
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(manager.sortedNotes) { note in
-                            QuickNoteCardView(note: note)
-                                .transition(.scale(scale: 0.90).combined(with: .opacity))
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                    .padding(.vertical, 1)
-                }
-                .scrollIndicators(.never)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .onAppear {
-            if manager.wantsKeyboardFocus {
-                activateAndFocusInput()
-            }
-        }
-        .onChange(of: manager.focusInputTrigger) { _, _ in
-            activateAndFocusInput()
-        }
-        .onDisappear {
-            isInputFocused = false
-            manager.releaseKeyboardFocus()
-        }
-    }
 
     private func activateAndFocusInput() {
         manager.acquireKeyboardFocus()
@@ -97,16 +65,16 @@ struct QuickNotesPanelView: View {
         }
     }
 
-    private var inputComposer: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 5) {
+    var body: some View {
+        HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: "square.and.pencil")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(Color.effectiveAccent.opacity(0.9))
 
                 QuickNoteFocusableField(
                     text: $draftText,
-                    placeholder: "随手记一点想法或待办… 回车立即保存",
+                    placeholder: "随手记… 回车立即保存",
                     focusTrigger: manager.focusInputTrigger,
                     onFocusChange: { focused in
                         isInputFocused = focused
@@ -122,16 +90,17 @@ struct QuickNotesPanelView: View {
                         manager.releaseKeyboardFocus(reactivateFrontmostApp: true)
                     }
                 )
-                .frame(height: 18)
+                .frame(height: 16)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .frame(maxWidth: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(0.08))
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(IslandStyle.inset)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(isInputFocused ? Color.cyan.opacity(0.65) : Color.white.opacity(0.12), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(isInputFocused ? Color.cyan.opacity(0.65) : Color.white.opacity(0.12), lineWidth: 0.9)
                     )
             )
             .onTapGesture {
@@ -139,7 +108,6 @@ struct QuickNotesPanelView: View {
                 manager.focusInputTrigger &+= 1
             }
 
-            // Quick reminder preset picker
             Menu {
                 ForEach(QuickReminderPreset.allCases, id: \.self) { preset in
                     Button {
@@ -154,15 +122,15 @@ struct QuickNotesPanelView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 3) {
+                HStack(spacing: 2.5) {
                     Image(systemName: selectedReminder == .none ? "bell" : "bell.badge.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                     Text(selectedReminder == .none ? "提醒" : selectedReminder.rawValue)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                 }
-                .foregroundStyle(selectedReminder == .none ? .white.opacity(0.75) : Color.orange)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
+                .foregroundStyle(selectedReminder == .none ? .white.opacity(0.78) : Color.orange)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 3)
                 .background(
                     Capsule().fill(selectedReminder == .none ? Color.white.opacity(0.08) : Color.orange.opacity(0.18))
                 )
@@ -175,38 +143,71 @@ struct QuickNotesPanelView: View {
                 submitDraft()
             } label: {
                 Text("记录")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 3)
                     .background(Capsule().fill(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.white.opacity(0.28) : Color.cyan))
             }
             .buttonStyle(.plain)
             .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+        .onAppear {
+            if manager.wantsKeyboardFocus {
+                activateAndFocusInput()
+            }
+        }
+        .onChange(of: manager.focusInputTrigger) { _, _ in
+            activateAndFocusInput()
+        }
+        .onDisappear {
+            isInputFocused = false
+            manager.releaseKeyboardFocus()
+        }
+    }
+}
+
+struct QuickNotesPanelView: View {
+    @ObservedObject var manager = QuickNotesManager.shared
+
+    var body: some View {
+        Group {
+            if manager.sortedNotes.isEmpty {
+                emptyState
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 9) {
+                        ForEach(manager.sortedNotes) { note in
+                            QuickNoteCardView(note: note)
+                                .transition(.scale(scale: 0.90).combined(with: .opacity))
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.never)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
     }
 
     private var emptyState: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 5) {
             Image(systemName: "note.text")
-                .font(.system(size: 19, weight: .light))
-                .foregroundStyle(.white.opacity(0.72))
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(.white.opacity(0.75))
             Text("还没有速记便签")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.84))
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.85))
             Text("上方直接打字回车即存 · 可设 +15m / +1h 到期提醒胶囊 · 剪贴板记录也可一键转存")
-                .font(.system(size: 10))
+                .font(.system(size: 10.5))
                 .foregroundStyle(.gray)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.03))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                )
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white.opacity(0.1), style: StrokeStyle(lineWidth: 1.5, dash: [6]))
         )
     }
 }
@@ -269,6 +270,16 @@ private struct QuickNoteCardView: View {
                     .background(Capsule().fill((note.reminderFired ? Color.red : Color.orange).opacity(0.18)))
                 }
 
+                if copied {
+                    Text("已复制 ✓")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(Color.green)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.green.opacity(0.16)))
+                        .transition(.opacity)
+                }
+
                 Spacer(minLength: 2)
 
                 if isHovering {
@@ -312,37 +323,32 @@ private struct QuickNoteCardView: View {
                     }
                 }
             }
+            .frame(height: 15)
 
             Text(note.text)
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(note.isCompleted ? Color.white.opacity(0.40) : Color.white.opacity(0.92))
                 .strikethrough(note.isCompleted, color: .white.opacity(0.45))
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 0)
-
-            HStack {
-                Text(copied ? "已复制 ✓" : "点击复制")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(copied ? Color.green : Color.white.opacity(0.38))
-                Spacer()
-            }
+                .lineLimit(4)
+                .truncationMode(.tail)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .frame(width: 170, height: 84, alignment: .topLeading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(width: 166, height: 96, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.white.opacity(note.isCompleted ? 0.03 : 0.07))
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(note.isCompleted ? IslandStyle.inset : IslandStyle.card)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
-                            copied ? Color.green.opacity(0.75) : (note.isPinned ? Color.yellow.opacity(0.38) : Color.white.opacity(isHovering ? 0.28 : 0.10)),
-                            lineWidth: 1
+                            copied ? Color.green.opacity(0.85) : (note.isPinned ? Color.yellow.opacity(0.45) : (isHovering ? IslandStyle.cyan.opacity(0.72) : IslandStyle.hairline)),
+                            lineWidth: (copied || isHovering) ? 1.35 : 1
                         )
                 )
         )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .preciseHover { hovering in
             withAnimation(.easeOut(duration: 0.14)) {
                 isHovering = hovering

@@ -188,6 +188,30 @@ class BoringViewModel: NSObject, ObservableObject {
         return false
     }
 
+    func isMouseInsideOpenNotch(position: NSPoint = NSEvent.mouseLocation, margin: CGFloat = 14) -> Bool {
+        guard let frame = getScreenFrame(screenUUID) else { return false }
+        let width = max(notchSize.width, openNotchSize.width)
+        let height = max(notchSize.height, openNotchSize.height)
+        let baseY = frame.maxY - height - margin
+        let baseX = frame.midX - width / 2 - margin
+        return position.y >= baseY
+            && position.y <= frame.maxY + 4
+            && position.x >= baseX
+            && position.x <= baseX + width + margin * 2
+    }
+
+    @MainActor
+    func releaseAllKeyboardFocus() {
+        TranslationManager.shared.releaseKeyboardFocus()
+        CalculatorManager.shared.releaseKeyboardFocus()
+        TimerManager.shared.releaseKeyboardFocus()
+        QuickNotesManager.shared.releaseKeyboardFocus()
+        FastFileSearchManager.shared.wantsKeyboardFocus = false
+        SmartFileManager.shared.releaseKeyboardFocus()
+        QuickTransferManager.shared.releaseKeyboardFocus()
+        ArchiveManager.shared.releaseKeyboardFocus()
+    }
+
     func open() {
         self.notchSize = openNotchSize
         self.notchState = .open
@@ -210,14 +234,8 @@ class BoringViewModel: NSObject, ObservableObject {
         self.dragDetectorTargeting = false
         self.generalDropTargeting = false
         self.dropZoneTargeting = false
-        TranslationManager.shared.releaseKeyboardFocus()
         TranslationManager.shared.stopSpeaking()
-        CalculatorManager.shared.releaseKeyboardFocus()
-        TimerManager.shared.releaseKeyboardFocus()
-        QuickNotesManager.shared.releaseKeyboardFocus()
-        FastFileSearchManager.shared.wantsKeyboardFocus = false
-        QuickTransferManager.shared.releaseKeyboardFocus()
-        ArchiveManager.shared.releaseKeyboardFocus()
+        releaseAllKeyboardFocus()
         ShelfSelectionModel.shared.endDrag()
 
         // Priority 1: keep the page active before closing when openLastTabByDefault is enabled
@@ -226,7 +244,7 @@ class BoringViewModel: NSObject, ObservableObject {
         } else if !ShelfStateViewModel.shared.isEmpty && Defaults[.openShelfByDefault] {
             coordinator.currentView = .shelf
         } else {
-            coordinator.currentView = .home
+            coordinator.currentView = IslandTabs.defaultPage
         }
     }
 

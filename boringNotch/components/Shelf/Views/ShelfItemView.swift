@@ -10,6 +10,7 @@ import SwiftUI
 import Defaults
 
 import QuickLook
+import UniformTypeIdentifiers
 
 struct ShelfItemView: View {
     let item: ShelfItem
@@ -21,6 +22,10 @@ struct ShelfItemView: View {
     @State private var cachedPreviewImage: NSImage?
     @State private var debouncedDropTarget = false
 
+    // Four cards and three 8pt gaps fit beside the sharing target at 668pt.
+    private let cardWidth: CGFloat = 118
+    private let cardHeight: CGFloat = 94
+    private let captionHeight: CGFloat = 25
     private var isSelected: Bool { viewModel.isSelected }
     private var shouldHideDuringDrag: Bool { selection.isDragging && selection.isSelected(item.id) && false }
     
@@ -32,14 +37,14 @@ struct ShelfItemView: View {
     var body: some View {
         ZStack {
             if !shouldHideDuringDrag {
-                VStack(alignment: .center, spacing: 2) {
+                VStack(spacing: 0) {
                     iconView
                     textView
                 }
-                .frame(width: 105)
-                .padding(.vertical, 10)
-                .padding(.horizontal, 5)
-                .background(backgroundView)
+                .frame(width: cardWidth, height: cardHeight)
+                .background(IslandStyle.card)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay { selectionOverlay.allowsHitTesting(false) }
                 .contentShape(Rectangle())
                 .animation(.easeInOut(duration: 0.1), value: debouncedDropTarget)
                 .animation(.easeInOut(duration: 0.1), value: isSelected)
@@ -56,11 +61,10 @@ struct ShelfItemView: View {
                         viewModel.handleClick(event: event, view: nsview)
                     }
                 )
+                .frame(width: cardWidth, height: cardHeight)
             } else {
                 Color.clear
-                    .frame(width: 105)
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 5)
+                    .frame(width: cardWidth, height: cardHeight)
             }
         }
         .onChange(of: viewModel.isDropTargeted) { _, targeted in
@@ -94,67 +98,66 @@ struct ShelfItemView: View {
 
     // MARK: - View Components
 
+    private var mediaType: UTType? {
+        guard let url = item.fileURL else { return nil }
+        return UTType(filenameExtension: url.pathExtension)
+    }
+
     private var iconView: some View {
-        Image(nsImage: viewModel.thumbnail ?? item.icon)
-            .resizable()
-            .aspectRatio(contentMode: .fit)
-            .frame(width: 56, height: 56)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .shadow(color: .black.opacity(0.15), radius: 3, x: 0, y: 2)
+        let type = mediaType
+        let movie = type?.conforms(to: .movie) == true
+        return ZStack {
+            if let preview = viewModel.thumbnail, movie || type?.conforms(to: .image) == true {
+                Image(nsImage: preview)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: cardWidth, height: cardHeight - captionHeight)
+                    .clipped()
+                if movie {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(.black.opacity(0.6)))
+                }
+            } else {
+                Image(nsImage: viewModel.thumbnail ?? item.icon)
+                    .resizable().scaledToFit()
+                    .frame(width: 52, height: 52)
+            }
+        }
+        .frame(width: cardWidth, height: cardHeight - captionHeight)
+        .allowsHitTesting(false)
     }
 
     private var textView: some View {
         Text(item.displayName)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.primary)
-            .lineLimit(2)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.92))
+            .lineLimit(1)
             .truncationMode(.middle)
-            .multilineTextAlignment(.center)
-            .frame(height: 30, alignment: .top)
+            .padding(.horizontal, 9)
+            .frame(width: cardWidth, height: captionHeight, alignment: .leading)
+            .background(IslandStyle.inset)
+            .overlay(alignment: .top) { Rectangle().fill(IslandStyle.hairline).frame(height: 0.5) }
     }
 
-    private var backgroundView: some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(backgroundColor)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        strokeColor,
-                        lineWidth: strokeWidth
-                    )
-            )
+    private var selectionOverlay: some View {
+        RoundedRectangle(cornerRadius: 11, style: .continuous)
+            .strokeBorder(isSelected || debouncedDropTarget ? IslandStyle.cyan : IslandStyle.hairline,
+                          lineWidth: isSelected || debouncedDropTarget ? 1.6 : IslandStyle.stroke)
+            .overlay(alignment: .topTrailing) {
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(.black)
+                        .frame(width: 17, height: 17)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(IslandStyle.cyan))
+                        .padding(6)
+                }
+            }
     }
 
-    private var backgroundColor: Color {
-        if debouncedDropTarget {
-            return Color.accentColor.opacity(0.25)
-        } else if isSelected {
-            return Color.accentColor.opacity(0.15)
-        } else {
-            return Color.clear
-        }
-    }
-
-    private var strokeColor: Color {
-        if debouncedDropTarget {
-            return Color.accentColor.opacity(0.9)
-        } else if isSelected {
-            return Color.accentColor.opacity(0.8)
-        } else {
-            return Color.clear
-        }
-    }
-
-    private var strokeWidth: CGFloat {
-        if debouncedDropTarget {
-            return 3
-        } else if isSelected {
-            return 2
-        } else {
-            return 1
-        }
-    }
-    
     // MARK: - Drag Preview Rendering
     
     @MainActor
@@ -211,7 +214,7 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
         return viewModel.thumbnail ?? item.icon
     }
     
-    final class DraggableClickView: NSView, NSDraggingSource {
+    final class DraggableClickView: NotchDragCardView, NSDraggingSource {
         var item: ShelfItem!
         weak var viewModel: ShelfItemViewModel?
         var dragPreviewImage: NSImage?
@@ -222,6 +225,7 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
         private let dragThreshold: CGFloat = 3.0
         private var draggedURLs: [URL] = []
         private var draggedItems: [ShelfItem] = []
+
         
         override func rightMouseDown(with event: NSEvent) {
             onRightClick?(event, self)
@@ -288,6 +292,7 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
 
             guard !draggingItems.isEmpty else { return }
 
+            SharingStateManager.shared.beginInternalFileDrag(from: .shelf)
             beginDraggingSession(with: draggingItems, event: event, source: self)
         }
         
@@ -343,10 +348,19 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
         func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
             ShelfSelectionModel.shared.beginDrag()
         }
+
+        func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+            let cursor = NSEvent.mouseLocation
+            Task { @MainActor in
+                TabDragSpringRouter.shared.handleDragMoved(to: cursor)
+            }
+        }
         
         
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            let consumedInternally = SharingStateManager.internalDropConsumedInternally
             ShelfSelectionModel.shared.endDrag()
+            SharingStateManager.shared.endInternalFileDrag()
 
             // Stop accessing security-scoped resources after drag completes
             for url in draggedURLs {
@@ -355,8 +369,8 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
             }
             draggedURLs.removeAll()
 
-            // Auto-remove items from shelf if enabled and drag succeeded
-            if Defaults[.autoRemoveShelfItems] && !operation.isEmpty {
+            // Auto-remove items from shelf if enabled and dragged out to an external app
+            if Defaults[.autoRemoveShelfItems] && !operation.isEmpty && !consumedInternally {
                 for item in draggedItems {
                     ShelfStateViewModel.shared.remove(item)
                 }

@@ -124,11 +124,24 @@ final class SmartFileManager: ObservableObject {
     @Published private(set) var progress: Double = 0
     @Published private(set) var stageText: String = ""
     @Published private(set) var stagedDragURL: URL? = nil
+    @Published var wantsKeyboardFocus: Bool = false
 
     private var activeJobId: String?
     private var pollTask: Task<Void, Never>?
 
     init() {}
+
+    func activateNotchKeyboardFocus() {
+        wantsKeyboardFocus = true
+        NSApp.activate(ignoringOtherApps: true)
+        if let win = NSApp.windows.first(where: { $0 is BoringNotchSkyLightWindow || $0 is BoringNotchWindow }) {
+            win.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func releaseKeyboardFocus() {
+        wantsKeyboardFocus = false
+    }
 
     var totalInputBytes: Int64 {
         inputURLs.reduce(Int64(0)) { sum, url in
@@ -373,24 +386,29 @@ final class SmartFileManager: ObservableObject {
                     self.activeJobId = nil
                     self.progress = 1.0
                     self.phase = .completed(outputPath: outPath, outputPaths: paths, summary: summary)
-                    LiveActivityHub.shared.upsertExternal(LiveActivityItem(
-                        id: "local.smartfile",
-                        source: .localApi,
-                        priority: 72,
-                        status: .success,
-                        progress: 1.0,
-                        title: "✓ 智能处理完成",
-                        compactText: summary,
-                        icon: "check",
-                        accentHex: "#22C55E",
-                        expiresAt: Date().addingTimeInterval(6)
-                    ))
-                    if self === SmartFileManager.shared { await self.prepareDragStage(for: outPath) }
+                    if self === SmartFileManager.shared {
+                        LiveActivityHub.shared.removeExternal(id: "local.smartfile")
+                        ActionFeedbackCenter.shared.reportSuccess(
+                            id: "smartfile.\(jobId)",
+                            title: "智能处理完成 · \(summary)",
+                            primaryAction: outPath.isEmpty ? nil : ActionFeedbackAction(label: "查看", accessibilityLabel: "在访达中查看处理结果") {
+                                _ = await XPCHelperClient.shared.lanTransferOpenPath(outPath, revealInFinder: true)
+                            }
+                        )
+                        await self.prepareDragStage(for: outPath)
+                    }
                     return
                 } else if st == "failed" {
                     self.activeJobId = nil
-                    self.phase = .failed(message: status["error"] ?? "处理失败")
+                    let errMsg = status["error"] ?? "处理失败"
+                    self.phase = .failed(message: errMsg)
                     LiveActivityHub.shared.removeExternal(id: "local.smartfile")
+                    if self === SmartFileManager.shared {
+                        ActionFeedbackCenter.shared.reportError(
+                            id: "smartfile.\(jobId)",
+                            title: "智能处理失败：\(errMsg)"
+                        )
+                    }
                     return
                 } else if st == "cancelled" {
                     self.activeJobId = nil
@@ -480,11 +498,24 @@ final class PdfToolboxManager: ObservableObject {
     @Published private(set) var stageText: String = ""
     @Published private(set) var isInspecting: Bool = false
     @Published private(set) var stagedDragURL: URL? = nil
+    @Published var wantsKeyboardFocus: Bool = false
 
     private var activeJobId: String?
     private var pollTask: Task<Void, Never>?
 
     init() {}
+
+    func activateNotchKeyboardFocus() {
+        wantsKeyboardFocus = true
+        NSApp.activate(ignoringOtherApps: true)
+        if let win = NSApp.windows.first(where: { $0 is BoringNotchSkyLightWindow || $0 is BoringNotchWindow }) {
+            win.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func releaseKeyboardFocus() {
+        wantsKeyboardFocus = false
+    }
 
     var isBusy: Bool {
         if case .running = phase { return true }
@@ -812,19 +843,15 @@ final class PdfToolboxManager: ObservableObject {
                     self.activeJobId = nil
                     self.progress = 1.0
                     self.phase = .completed(outputPath: outPath, summary: summary)
-                    LiveActivityHub.shared.upsertExternal(LiveActivityItem(
-                        id: "local.pdftool",
-                        source: .localApi,
-                        priority: 72,
-                        status: .success,
-                        progress: 1.0,
-                        title: "✓ PDF 处理完成",
-                        compactText: summary,
-                        icon: "check",
-                        accentHex: "#22C55E",
-                        expiresAt: Date().addingTimeInterval(6)
-                    ))
                     guard self === PdfToolboxManager.shared else { return }
+                    LiveActivityHub.shared.removeExternal(id: "local.pdftool")
+                    ActionFeedbackCenter.shared.reportSuccess(
+                        id: "pdftool.\(jobId)",
+                        title: "PDF 处理完成 · \(summary)",
+                        primaryAction: outPath.isEmpty ? nil : ActionFeedbackAction(label: "查看", accessibilityLabel: "在访达中查看 PDF 结果") {
+                            _ = await XPCHelperClient.shared.lanTransferOpenPath(outPath, revealInFinder: true)
+                        }
+                    )
                     let destDir = FileManager.default.temporaryDirectory
                         .appendingPathComponent("LingYuPdfDrag", isDirectory: true)
                     try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
@@ -835,8 +862,15 @@ final class PdfToolboxManager: ObservableObject {
                     return
                 } else if st == "failed" {
                     self.activeJobId = nil
-                    self.phase = .failed(message: status["error"] ?? "PDF 处理失败")
+                    let errMsg = status["error"] ?? "PDF 处理失败"
+                    self.phase = .failed(message: errMsg)
                     LiveActivityHub.shared.removeExternal(id: "local.pdftool")
+                    if self === PdfToolboxManager.shared {
+                        ActionFeedbackCenter.shared.reportError(
+                            id: "pdftool.\(jobId)",
+                            title: "PDF 处理失败：\(errMsg)"
+                        )
+                    }
                     return
                 }
             }

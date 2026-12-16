@@ -28,12 +28,12 @@
                 </Border>
             </Border>
 
-            <!-- L0/L1 Concentric Dual-Ring Icon Rail -->
-            <Border x:Name="IconRailShell" Background="#F50A0A0D" BorderBrush="#26FFFFFF" BorderThickness="0.8"
-                    CornerRadius="0,15,15,0" Padding="5,8,5,8" VerticalAlignment="Center" Visibility="Collapsed"
+            <!-- L0/L1 Floating Rounded Dual-Ring Icon Capsule (agent-hud-open style) -->
+            <Border x:Name="IconRailShell" Background="#F50D0D10" BorderBrush="#26FFFFFF" BorderThickness="0.9"
+                    CornerRadius="23" Padding="5,8,5,8" Margin="6,6,6,6" VerticalAlignment="Center" Visibility="Collapsed"
                     MouseEnter="OnRailAreaMouseEnter">
                 <Border.Effect>
-                    <DropShadowEffect Color="Black" BlurRadius="14" ShadowDepth="2" Opacity="0.62"/>
+                    <DropShadowEffect Color="Black" BlurRadius="6" ShadowDepth="2" Opacity="0.22"/>
                 </Border.Effect>
                 <StackPanel HorizontalAlignment="Center">
                     <!-- Drag Handle -->
@@ -74,30 +74,30 @@
             </Border>
 
             <!-- L1 / L2 / L3 Inward Overlay Container -->
-            <Grid x:Name="InwardHost" VerticalAlignment="Center" Margin="8,0,8,0">
+            <Grid x:Name="InwardHost" VerticalAlignment="Center" Margin="8,8,8,8">
                 <!-- L1 Hover Quick Pill -->
-                <Border x:Name="HoverQuickPill" Background="#F50A0A0D" BorderBrush="#5538BDF8" BorderThickness="0.9"
-                        CornerRadius="12" Padding="10,6,10,6" Visibility="Collapsed" IsHitTestVisible="False">
+                <Border x:Name="HoverQuickPill" Background="#F50F0F12" BorderBrush="#24FFFFFF" BorderThickness="0.85"
+                        CornerRadius="10" Padding="10,6,10,6" Visibility="Collapsed" IsHitTestVisible="False">
                     <Border.Effect>
-                        <DropShadowEffect Color="Black" BlurRadius="10" ShadowDepth="2" Opacity="0.55"/>
+                        <DropShadowEffect Color="Black" BlurRadius="5" ShadowDepth="2" Opacity="0.22"/>
                     </Border.Effect>
                     <StackPanel x:Name="HoverQuickPillContent" Orientation="Horizontal" VerticalAlignment="Center"/>
                 </Border>
 
                 <!-- L2 Click Detail Card -->
-                <Border x:Name="DetailCardShell" Width="274" Background="#F70A0A0D" BorderBrush="#26FFFFFF" BorderThickness="0.9"
-                        CornerRadius="14" Padding="11" Visibility="Collapsed">
+                <Border x:Name="DetailCardShell" Width="284" Background="#F70E0E11" BorderBrush="#26FFFFFF" BorderThickness="0.9"
+                        CornerRadius="14" Padding="12" Visibility="Collapsed">
                     <Border.Effect>
-                        <DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="4" Opacity="0.68"/>
+                        <DropShadowEffect Color="Black" BlurRadius="6" ShadowDepth="2" Opacity="0.24"/>
                     </Border.Effect>
                     <StackPanel x:Name="DetailCardContent"/>
                 </Border>
 
                 <!-- L3 Live Agents Drawer -->
-                <Border x:Name="AgentsDrawerShell" Width="274" Background="#F70A0A0D" BorderBrush="#28FFFFFF" BorderThickness="0.9"
-                        CornerRadius="14" Padding="11" Visibility="Collapsed">
+                <Border x:Name="AgentsDrawerShell" Width="284" Background="#F70E0E11" BorderBrush="#28FFFFFF" BorderThickness="0.9"
+                        CornerRadius="14" Padding="12" Visibility="Collapsed">
                     <Border.Effect>
-                        <DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="4" Opacity="0.68"/>
+                        <DropShadowEffect Color="Black" BlurRadius="6" ShadowDepth="2" Opacity="0.24"/>
                     </Border.Effect>
                     <StackPanel x:Name="AgentsDrawerContent"/>
                 </Border>

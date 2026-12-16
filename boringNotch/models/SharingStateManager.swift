@@ -17,6 +17,22 @@ extension Notification.Name {
 final class SharingStateManager: ObservableObject {
 	static let shared = SharingStateManager()
 
+	/// Nonisolated fast flags checked synchronously by SwiftUI `DropDelegate`s so cross-tab
+	/// drags (e.g. 截录 -> 快传/转换/暂存架, 暂存架 -> 快传/转换/隔空投送) work smoothly while
+	/// preventing self-drops back onto the source tab or hijacking outgoing drags to other apps.
+	nonisolated(unsafe) static var isInternalFileDragActive: Bool = false
+	nonisolated(unsafe) static var internalFileDragSource: NotchViews? = nil
+	nonisolated(unsafe) static var internalDropConsumedInternally: Bool = false
+	nonisolated(unsafe) static var activeNotchView: NotchViews = .home
+
+	nonisolated static func shouldAcceptDrop(forTarget target: NotchViews) -> Bool {
+		guard isInternalFileDragActive else { return true }
+		guard let source = internalFileDragSource else { return true }
+		return source != target
+	}
+
+	private var internalDragDepth: Int = 0
+
 	private var activeSessions: Int = 0 {
 		didSet {
 			let newValue = activeSessions > 0
@@ -47,6 +63,23 @@ final class SharingStateManager: ObservableObject {
 
 	func endInteraction() {
 		if activeSessions > 0 { activeSessions -= 1 }
+	}
+
+	func beginInternalFileDrag(from source: NotchViews? = nil) {
+		internalDragDepth += 1
+		Self.isInternalFileDragActive = true
+		Self.internalFileDragSource = source
+		Self.internalDropConsumedInternally = false
+		beginInteraction()
+	}
+
+	func endInternalFileDrag() {
+		if internalDragDepth > 0 { internalDragDepth -= 1 }
+		if internalDragDepth == 0 {
+			Self.isInternalFileDragActive = false
+			Self.internalFileDragSource = nil
+		}
+		endInteraction()
 	}
 
 	func makeDelegate(onEnd: (() -> Void)? = nil) -> SharingLifecycleDelegate {

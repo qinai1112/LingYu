@@ -88,7 +88,7 @@ struct CalculatorView: View {
                         .background {
                             if isSelected {
                                 Capsule()
-                                    .fill(Color.white.opacity(0.18))
+                                    .fill(IslandStyle.selected)
                                     .matchedGeometryEffect(id: "calcSubTabPill", in: subTabNamespace)
                             }
                         }
@@ -98,7 +98,7 @@ struct CalculatorView: View {
                 }
             }
             .padding(2)
-            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .islandSurface(IslandStyle.raised, radius: 7)
 
             // Contextual middle / right controls per sub-tab
             switch manager.activeSubTab {
@@ -131,7 +131,7 @@ struct CalculatorView: View {
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                    .islandSurface(IslandStyle.raised, radius: 7)
                 }
 
                 Spacer(minLength: 4)
@@ -162,7 +162,7 @@ struct CalculatorView: View {
                             .foregroundStyle(manager.isRefreshingRates ? Color.effectiveAccent : .gray)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.white.opacity(0.07)))
+                            .islandSurface(IslandStyle.raised, radius: 7)
                     }
                     .buttonStyle(.plain)
                     .disabled(manager.isRefreshingRates)
@@ -181,7 +181,7 @@ struct CalculatorView: View {
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                    .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
                 .help("粘贴剪贴板内容并立即计算或统计字数")
@@ -282,7 +282,7 @@ struct CalculatorView: View {
                             .background {
                                 if selected {
                                     Capsule()
-                                        .fill(Color.white.opacity(0.18))
+                                        .fill(IslandStyle.selected)
                                         .matchedGeometryEffect(id: "timerModePill", in: timerModeNamespace)
                                 }
                             }
@@ -292,7 +292,7 @@ struct CalculatorView: View {
                     }
                 }
                 .padding(2)
-                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .islandSurface(IslandStyle.raised, radius: 7)
             }
         }
         .frame(height: 24)
@@ -316,11 +316,11 @@ struct CalculatorView: View {
     private var inputPane: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(IslandStyle.inset)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
-                            manager.wantsKeyboardFocus ? Color.effectiveAccent.opacity(0.75) : Color.white.opacity(0.12),
+                            manager.wantsKeyboardFocus ? IslandStyle.cyan.opacity(0.75) : IslandStyle.hairline,
                             lineWidth: manager.wantsKeyboardFocus ? 1.25 : 1
                         )
                 )
@@ -360,7 +360,7 @@ struct CalculatorView: View {
     private var resultPane: some View {
         ZStack(alignment: .bottomTrailing) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(copiedMain ? Color.green.opacity(0.75) : Color.white.opacity(0.12), lineWidth: copiedMain ? 1.25 : 1)
@@ -518,7 +518,7 @@ struct CalculatorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.white.opacity(0.05))
+                        .fill(IslandStyle.card)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
@@ -590,7 +590,7 @@ struct CalculatorView: View {
                             .padding(.vertical, 6)
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color.white.opacity(0.06))
+                                    .fill(IslandStyle.card)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.8)

@@ -13,7 +13,10 @@ namespace BoringNotchWin.Services
 {
     public sealed class CodingAgentMonitorService : IDisposable
     {
-        private const int PollSeconds = 3;
+        public int PollSeconds {get;private set;}=8;
+        public long PollCount {get;private set;}
+        public double LastPollMs {get;private set;}
+        private int nextPoll;
 
         // Singleton Shared MUST be declared after all static readonly fields.
         public static readonly CodingAgentMonitorService Shared = new();
@@ -284,7 +287,12 @@ if ($EventName -eq 'PermissionRequest') {
             using var codex = new SessionIndex(Path.Combine(home, ".codex", "sessions"), "*.jsonl");
             while (!ct.IsCancellationRequested && SettingsService.Shared.Current.CodingAgentMonitorEnabled && !_isSuspended)
             {
+                nextPoll=8;
+                long begin=System.Diagnostics.Stopwatch.GetTimestamp();
                 try { PollOnce(ag, codex, ct); } catch { }
+                PollSeconds=nextPoll;
+                LastPollMs=System.Diagnostics.Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
+                PollCount++;
                 try { await Task.Delay(TimeSpan.FromSeconds(PollSeconds), ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
@@ -301,7 +309,7 @@ if ($EventName -eq 'PermissionRequest') {
             if (agFile != null)
             {
                 double age = (now - agFile.LastWriteTimeUtc).TotalSeconds;
-                if (age <= 34)
+                if (age <= 90)
                 {
                     var lines = ReadTailLines(agFile.FullName, 131_072);
                     string status = "running";
@@ -383,10 +391,11 @@ if ($EventName -eq 'PermissionRequest') {
                     }
 
                     string sessionKey = agFile.Directory?.Parent?.Parent?.Name ?? agFile.FullName;
+                    if (status=="idle" && age>28 && turnStartedAt.HasValue)status="running";
                     if (status == "running" || (status == "success" && age <= 12))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        PublishAgentSession("agent.antigravity", "antigravity", "Antigravity", status, action, summary, "#38BDF8", "Antigravity", sessionKey, turnStartedAt, now);
+                        PublishAgentSession("agent.antigravity", "antigravity", "Antigravity", status, action, summary, "#38BDF8", "Antigravity", sessionKey, turnStartedAt, now, agFile.LastWriteTimeUtc);
                         currentIds.Add("agent.antigravity");
                     }
                 }
@@ -398,7 +407,7 @@ if ($EventName -eq 'PermissionRequest') {
             if (cxFile != null)
             {
                 double age = (now - cxFile.LastWriteTimeUtc).TotalSeconds;
-                if (age <= 34)
+                if (age <= 90)
                 {
                     var lines = ReadTailLines(cxFile.FullName, 131_072);
                     string status = "running";
@@ -479,10 +488,11 @@ if ($EventName -eq 'PermissionRequest') {
                         catch { }
                     }
 
+                    if (status=="idle" && age>28 && turnStartedAt.HasValue)status="running";
                     if (status == "running" || (status == "success" && age <= 12))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        PublishAgentSession("agent.codex", "codex", "Codex", status, action, summary, "#A855F7", "WindowsTerminal", cxFile.Name, turnStartedAt, now);
+                        PublishAgentSession("agent.codex", "codex", "Codex", status, action, summary, "#A855F7", "WindowsTerminal", cxFile.Name, turnStartedAt, now, cxFile.LastWriteTimeUtc);
                         currentIds.Add("agent.codex");
                     }
                 }
@@ -515,8 +525,11 @@ if ($EventName -eq 'PermissionRequest') {
             string focusApp,
             string sessionKey,
             DateTimeOffset? turnStartedAt,
-            DateTimeOffset now)
+            DateTimeOffset now, DateTimeOffset progress)
         {
+            bool quiet=status=="running" && (now-progress).TotalSeconds>28;
+            if(status=="running") nextPoll=Math.Min(nextPoll,quiet?6:3);
+            if(quiet)action="等待新输出";
             bool isSuccess = status == "success";
             string key = id + ":" + sessionKey;
             DateTimeOffset start;
@@ -554,6 +567,7 @@ if ($EventName -eq 'PermissionRequest') {
             LiveActivityHub.Shared.UpsertExternal(new LiveActivityItem
             {
                 Id = id,
+                TurnKey=sessionKey+":"+(turnStartedAt??(isSuccess?progress:start)).ToUnixTimeMilliseconds(),
                 Source = LiveActivitySource.AiAgent,
                 Priority = isSuccess ? 64 : LiveActivityPriority.CodingAgent,
                 Status = isSuccess ? LiveActivityStatus.Success : LiveActivityStatus.Running,

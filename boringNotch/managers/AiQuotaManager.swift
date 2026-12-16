@@ -324,6 +324,7 @@ struct AiBillingSummary: Codable, Equatable {
     let last30Days: AiBillingPeriodTotals
     let allTime: AiBillingPeriodTotals
     let daily30: [AiBillingDailyBucket]
+    let daily30ByProvider: [String: [AiBillingDailyBucket]]?
     let scannedEpoch: Double
 
     func totals(for period: AiBillingPeriod) -> AiBillingPeriodTotals {
@@ -332,6 +333,20 @@ struct AiBillingSummary: Codable, Equatable {
         case .last30Days: return last30Days
         case .allTime: return allTime
         }
+    }
+
+    /// Returns this specific provider's own 30-day daily buckets (never conflated with other providers).
+    func daily30(forProvider providerId: String) -> [AiBillingDailyBucket]? {
+        let key = providerId.lowercased()
+        if let buckets = daily30ByProvider?[key], buckets.contains(where: { $0.tokens > 0 || $0.costUSD > 0 }) {
+            return buckets
+        }
+        return nil
+    }
+
+    func providerBreakdown(for providerId: String, period: AiBillingPeriod) -> AiBillingProviderItem? {
+        let key = providerId.lowercased()
+        return totals(for: period).byProvider.first(where: { $0.providerId.lowercased() == key })
     }
 }
 
@@ -397,6 +412,7 @@ struct AiQuotaSnapshotItem: Codable, Equatable, Identifiable {
     let statusMessage: String?
     let updatedEpoch: Double
     let updatedCredentialsJSON: String?
+    var isActiveAccount: Bool? = nil
 
     var id: String {
         if let aid = accountId, !aid.isEmpty {
@@ -652,7 +668,12 @@ final class AiQuotaManager: ObservableObject {
         guard isEnabled else { return [] }
         var ordered: [AiQuotaSnapshotItem] = []
         for cfg in providerConfigs where cfg.enabled {
-            let matching = snapshots.filter { $0.providerId == cfg.providerId }
+            var matching = snapshots.filter { $0.providerId == cfg.providerId }
+            if cfg.providerId == AiQuotaProviderId.antigravity.rawValue && !antigravityAccounts.isEmpty {
+                matching.sort { a, b in
+                    antigravitySortRank(for: a) < antigravitySortRank(for: b)
+                }
+            }
             for snap in matching {
                 if snap.available {
                     ordered.append(snap)
@@ -898,6 +919,7 @@ final class AiQuotaManager: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
 
+        let totalStart = ProcessInfo.processInfo.systemUptime
         let requestItems = enabledConfigs.map { buildRequestItem(for: $0) }
 
         guard let reqData = try? JSONEncoder().encode(AiQuotaBridgeRequest(items: requestItems)),
@@ -905,9 +927,19 @@ final class AiQuotaManager: ObservableObject {
               let respStr = await XPCHelperClient.shared.fetchAiQuotas(requestJSON: reqStr),
               let respData = respStr.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(AiQuotaBridgeResponse.self, from: respData) else {
+            let totalMs = (ProcessInfo.processInfo.systemUptime - totalStart) * 1000.0
+            RuntimeDiagnostics.shared.recordModuleExecution(
+                id: "ai.quota",
+                displayName: "AI 额度刷新",
+                localMs: nil, // Only end-to-end latency is measured here.
+                totalMs: totalMs,
+                includesExternalWait: true
+            )
+            RuntimeDiagnostics.shared.recordQuotaRefresh(succeeded: false, availableCount: 0, totalCount: enabledConfigs.count)
             return
         }
 
+        let localStart = ProcessInfo.processInfo.systemUptime
         persistRefreshedCredentialsIfNeeded(decoded.results)
 
         var merged: [AiQuotaSnapshotItem] = []
@@ -929,6 +961,21 @@ final class AiQuotaManager: ObservableObject {
         saveCacheToDisk()
         publishWidgetSnapshot()
         evaluateLowQuotaAlerts(from: merged)
+
+        let end = ProcessInfo.processInfo.systemUptime
+        let availCount = merged.filter(\.available).count
+        RuntimeDiagnostics.shared.recordModuleExecution(
+            id: "ai.quota",
+            displayName: "AI 额度刷新",
+            localMs: (end - localStart) * 1000.0,
+            totalMs: (end - totalStart) * 1000.0,
+            includesExternalWait: true
+        )
+        RuntimeDiagnostics.shared.recordQuotaRefresh(
+            succeeded: availCount > 0,
+            availableCount: availCount,
+            totalCount: merged.count
+        )
     }
 
     func testSingleProvider(_ providerId: String) async {
@@ -1078,6 +1125,28 @@ final class AiQuotaManager: ObservableObject {
         publishWidgetSnapshot()
     }
 
+    func moveAntigravityAccount(_ accountId: String, delta: Int) {
+        guard let idx = antigravityAccounts.firstIndex(where: { $0.id == accountId }) else { return }
+        let target = idx + delta
+        guard target >= 0 && target < antigravityAccounts.count else { return }
+        let item = antigravityAccounts.remove(at: idx)
+        antigravityAccounts.insert(item, at: target)
+        saveAntigravityAccountsToDisk()
+        publishWidgetSnapshot()
+    }
+
+    private func antigravitySortRank(for snap: AiQuotaSnapshotItem) -> Int {
+        if let aid = snap.accountId,
+           let idx = antigravityAccounts.firstIndex(where: { $0.id == aid }) {
+            return idx
+        }
+        if let email = snap.accountLabel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !email.isEmpty,
+           let idx = antigravityAccounts.firstIndex(where: { $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email }) {
+            return idx
+        }
+        return Int.max
+    }
+
     // MARK: - macOS Desktop WidgetKit Snapshot Publisher (App Group)
 
     private struct WidgetExportQuotaItem: Codable {
@@ -1213,15 +1282,7 @@ final class AiQuotaManager: ObservableObject {
                 try? data.write(to: fileURL, options: .atomic)
             }
 
-            // 2. Also mirror to App Group container & suite defaults
-            let appGroupId = "group.theboringteam.boringnotch"
-            if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
-                let fileURL = container.appendingPathComponent("ai_widget_snapshot.json")
-                try? data.write(to: fileURL, options: .atomic)
-            }
-            if let defaults = UserDefaults(suiteName: appGroupId) {
-                defaults.set(data, forKey: "ai_widget_snapshot_v1")
-            }
+            // Local signatures cannot access a protected App Group without a prompt.
             WidgetCenter.shared.reloadAllTimelines()
         }
     }

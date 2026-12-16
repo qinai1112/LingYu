@@ -47,7 +47,7 @@ struct MediaDeckView: View {
         for tp in sortedTrusted {
             list.append(DeckKvmPeerEntry(
                 id: tp.peerId,
-                deviceName: tp.deviceName,
+                deviceName: kvm.displayName(tp.peerId,tp.deviceName),
                 isPaired: true,
                 isOnline: kvm.isPeerOnline(tp.peerId),
                 trusted: tp,
@@ -151,7 +151,7 @@ struct MediaDeckView: View {
                         .background {
                             if selected {
                                 Capsule()
-                                    .fill(Color.white.opacity(0.18))
+                                    .fill(IslandStyle.selected)
                                     .matchedGeometryEffect(id: "mediaDeckSubPill", in: deckSubModeNamespace)
                             }
                         }
@@ -161,7 +161,7 @@ struct MediaDeckView: View {
                 }
             }
             .padding(2)
-            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .islandSurface(IslandStyle.raised, radius: 7)
 
             Spacer(minLength: 4)
 
@@ -178,7 +178,7 @@ struct MediaDeckView: View {
                     )
                 }
                 .padding(2)
-                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .islandSurface(IslandStyle.raised, radius: 7)
 
                 let spinning = aiQuota.deckViewMode == .billing
                     ? aiQuota.isRefreshingBilling
@@ -204,7 +204,7 @@ struct MediaDeckView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.78))
                         .frame(width: 21, height: 20)
-                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
                 .help(aiQuota.deckViewMode == .live ? "配置本地 API、GitHub CI 与 AI Agent" : "配置 AI 额度平台、密钥与预警阈值")
@@ -708,12 +708,12 @@ struct MediaDeckView: View {
 
     private func kvmStatusShortLabel(selected: DeckKvmPeerEntry?) -> String {
         switch kvm.phase {
-        case .controlling(_, let name):
-            return "正控 \(name)"
+        case .controlling(let id, let name):
+            return kvm.displayName(id,name) + (kvm.roundTrip.map { " · \($0) ms" } ?? " · 连接中")
         case .waitingBoot(let name):
             return "等待 \(name) 上线…"
-        case .controlledBy(_, let name):
-            return "\(name) 控中"
+        case .controlledBy(let id, let name):
+            return kvm.displayName(id,name) + " 控中"
         case .idle:
             guard let sel = selected else {
                 return "跨机键鼠 · 待发现"
@@ -836,6 +836,7 @@ private struct DeckSlimSlider: View {
                     .onChanged { drag in
                         if !isDragging {
                             isDragging = true
+                            NotchInteractionCoordinator.shared.setLock(.volumeDrag, active: true)
                             onEditingChanged?(true)
                         }
                         let ratio = max(0.0, min(1.0, drag.location.x / w))
@@ -843,9 +844,16 @@ private struct DeckSlimSlider: View {
                     }
                     .onEnded { _ in
                         isDragging = false
+                        NotchInteractionCoordinator.shared.setLock(.volumeDrag, active: false)
                         onEditingChanged?(false)
                     }
             )
+            .onDisappear {
+                if isDragging {
+                    isDragging = false
+                    NotchInteractionCoordinator.shared.setLock(.volumeDrag, active: false)
+                }
+            }
             .animation(.easeOut(duration: 0.1), value: isDragging)
         }
     }
@@ -881,7 +889,7 @@ private struct AiQuotaRefreshButton: View {
             }
             .foregroundStyle(Color.white.opacity(isSpinning ? 0.65 : 0.86))
             .frame(width: 48, height: 20)
-            .background(Capsule().fill(Color.white.opacity(0.10)))
+            .islandSurface(IslandStyle.raised, radius: 7)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

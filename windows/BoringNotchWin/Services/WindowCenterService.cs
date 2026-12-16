@@ -146,7 +146,7 @@ namespace BoringNotchWin.Services
                     title = tb.ToString().Trim();
                 }
 
-                if (!pidNames.TryGetValue(pid, out string procName))
+                if (!pidNames.TryGetValue(pid, out var procName))
                 {
                     procName = ResolveFriendlyProcessName(pid);
                     pidNames[pid] = procName;

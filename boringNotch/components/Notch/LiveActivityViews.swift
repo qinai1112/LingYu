@@ -105,6 +105,10 @@ struct LiveActivitySideBubbleView: View {
             return Color(red: 0.94, green: 0.27, blue: 0.27) // Coral Red
         case .success:
             return Color(red: 0.13, green: 0.77, blue: 0.37) // Emerald Green
+        case .quiet:
+            return Color.white.opacity(0.55)
+        case .unknown:
+            return Color(red: 0.66, green: 0.55, blue: 0.98)
         case .running:
             return liveActivityColor(hex: item.accentHex)
         }
@@ -118,6 +122,8 @@ struct LiveActivitySideBubbleView: View {
             return accentColor.opacity(0.85)
         case .success:
             return accentColor.opacity(0.80)
+        case .quiet, .unknown:
+            return Color.white.opacity(0.14)
         case .running:
             return isHovered ? Color.white.opacity(0.30) : Color.white.opacity(0.14)
         }
@@ -280,9 +286,17 @@ struct ExternalLiveActivityPillView: View {
             return Color(red: 0.94, green: 0.27, blue: 0.27)
         case .success:
             return Color(red: 0.13, green: 0.77, blue: 0.37)
+        case .quiet:
+            return Color.white.opacity(0.55)
+        case .unknown:
+            return Color(red: 0.66, green: 0.55, blue: 0.98)
         case .running:
             return liveActivityColor(hex: item.accentHex)
         }
+    }
+
+    private var showInlineProgressBar: Bool {
+        item.status == .running && (item.progress != nil || item.icon.lowercased() == "download")
     }
 
     var body: some View {
@@ -313,8 +327,14 @@ struct ExternalLiveActivityPillView: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(item.status == .error ? Color(red: 0.98, green: 0.55, blue: 0.55) : .white)
                 .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 220, alignment: .leading)
+                .truncationMode(.middle)
+                .frame(maxWidth: showInlineProgressBar ? 132 : 220, alignment: .leading)
+
+            // Volume-HUD-style sleek horizontal progress bar for downloads & determinate tasks
+            if showInlineProgressBar {
+                InlinePillProgressBar(progress: item.progress, tint: accentColor)
+                    .frame(width: 68, height: 5.5)
+            }
 
             // Optional compact progress badge (live 1s tick when running with startedAt, zero extra disk I/O)
             if item.status == .running, let startedAt = item.startedAt {
@@ -367,6 +387,53 @@ struct ExternalLiveActivityPillView: View {
         .padding(.horizontal, 10)
         .frame(height: pillHeight, alignment: .center)
 
+    }
+}
+
+/// Sleek Volume-HUD-style linear capsule progress bar for downloads and determinate live activities.
+private struct InlinePillProgressBar: View {
+    let progress: Double?
+    let tint: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.18))
+
+                if let progress {
+                    let clamped = min(1.0, max(0.02, progress))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [tint.opacity(0.88), tint, Color.white.opacity(0.92)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(6, geo.size.width * CGFloat(clamped)))
+                        .animation(.spring(response: 0.32, dampingFraction: 0.85), value: clamped)
+                } else {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tl in
+                        let phase = (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.35)) / 1.35
+                        let segW = geo.size.width * 0.38
+                        let travel = geo.size.width + segW
+                        let offsetX = CGFloat(phase) * travel - segW
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [tint.opacity(0.15), tint, tint.opacity(0.15)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: segW)
+                            .offset(x: offsetX)
+                    }
+                }
+            }
+            .clipShape(Capsule())
+        }
     }
 }
 
@@ -502,6 +569,8 @@ struct LiveActivityDeckPanelView: View {
             case .waiting: return Color(red: 0.96, green: 0.62, blue: 0.04)
             case .error: return Color(red: 0.94, green: 0.27, blue: 0.27)
             case .success: return Color(red: 0.13, green: 0.77, blue: 0.37)
+            case .quiet: return Color.white.opacity(0.55)
+            case .unknown: return Color(red: 0.66, green: 0.55, blue: 0.98)
             case .running: return liveActivityColor(hex: item.accentHex)
             }
         }()

@@ -54,7 +54,7 @@ struct FileConverterView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .onDrop(
                             of: DropInfo.lingyuAcceptedDropTypes,
-                            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+                            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, targetView: .converter, trackConvertSubModePills: true) { providers in
                                 vm.dropEvent = true
                                 let preferred = manager.preferredModeForDrop()
                                 manager.clearDragHoverState()
@@ -116,7 +116,7 @@ struct FileConverterView: View {
                 )
             }
             .padding(2)
-            .background(Capsule().fill(Color.white.opacity(0.09)))
+            .islandSurface(IslandStyle.raised, radius: 7)
 
             if manager.activeSubMode == .archive {
                 if case .running = archiveManager.phase {
@@ -184,7 +184,7 @@ struct FileConverterView: View {
                         }
                         .foregroundStyle(.white.opacity(0.88))
                         .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                     }
                     .buttonStyle(.plain)
                     if !smartManager.inputURLs.isEmpty {
@@ -203,7 +203,7 @@ struct FileConverterView: View {
                     }
                     .foregroundStyle(.white.opacity(0.88))
                     .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                    .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
                 if !pdfManager.inputURLs.isEmpty {
@@ -242,7 +242,7 @@ struct FileConverterView: View {
                         .foregroundStyle(.white.opacity(0.88))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                     }
                     .buttonStyle(.plain)
                     .help("选择要打包的文件/文件夹，或要解压的压缩包")
@@ -290,7 +290,7 @@ struct FileConverterView: View {
                         .foregroundStyle(.white.opacity(0.88))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                     }
                     .buttonStyle(.plain)
                     .help("选择文件或文件夹（自动识别格式转换 / 压缩 / 解压）")
@@ -373,7 +373,7 @@ struct FileConverterView: View {
     private var sourceDropPane: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isDropTargeted ? Color.effectiveAccent.opacity(0.16) : Color.white.opacity(0.06))
+                .fill(isDropTargeted ? IslandStyle.cyan.opacity(0.16) : IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
@@ -452,7 +452,7 @@ struct FileConverterView: View {
         }
         .onDrop(
             of: DropInfo.lingyuAcceptedDropTypes,
-            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, targetView: .converter, trackConvertSubModePills: true) { providers in
                 vm.dropEvent = true
                 let preferred = manager.preferredModeForDrop()
                 manager.clearDragHoverState()
@@ -466,7 +466,7 @@ struct FileConverterView: View {
     private var targetAndProgressPane: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(rightBorderColor, lineWidth: 1)
@@ -646,7 +646,7 @@ struct FileConverterView: View {
                                 .foregroundStyle(.gray)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 4)
-                                .background(Capsule().fill(Color.white.opacity(0.07)))
+                                .islandSurface(IslandStyle.raised, radius: 7)
                         }
                         .buttonStyle(.plain)
                     }
@@ -786,6 +786,9 @@ private struct ConvertSubModeSpringDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         let providers = info.lingyuPreferredItemProviders()
         guard !providers.isEmpty else { return false }
+        if SharingStateManager.isInternalFileDragActive {
+            SharingStateManager.internalDropConsumedInternally = true
+        }
         Task { @MainActor in
             let mgr = FileConverterManager.shared
             mgr.clearDragHoverState()

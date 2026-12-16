@@ -16,9 +16,7 @@ import WidgetKit
 // MARK: - Shared Snapshot Storage (Zero-TCC Application Support + App Group Fallback)
 
 private enum LingYuWidgetShared {
-    static let appGroupId = "group.theboringteam.boringnotch"
     static let fileName = "ai_widget_snapshot.json"
-    static let defaultsKey = "ai_widget_snapshot_v1"
 
     static func loadSnapshot() -> LingYuWidgetPayload? {
         // 1. Primary: real-home Application Support/LingYuWidget (zero TCC gating under Ad-hoc signing)
@@ -31,20 +29,6 @@ private enum LingYuWidgetShared {
                let decoded = try? JSONDecoder().decode(LingYuWidgetPayload.self, from: data) {
                 return decoded
             }
-        }
-        // 2. Fallback: App Group container
-        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) {
-            let fileURL = container.appendingPathComponent(fileName)
-            if let data = try? Data(contentsOf: fileURL),
-               let decoded = try? JSONDecoder().decode(LingYuWidgetPayload.self, from: data) {
-                return decoded
-            }
-        }
-        // 3. Fallback: App Group UserDefaults
-        if let defaults = UserDefaults(suiteName: appGroupId),
-           let data = defaults.data(forKey: defaultsKey),
-           let decoded = try? JSONDecoder().decode(LingYuWidgetPayload.self, from: data) {
-            return decoded
         }
         return nil
     }

@@ -489,6 +489,7 @@ class MusicManager: ObservableObject {
 
         lyricsFetchTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            let fetchStart = ProcessInfo.processInfo.systemUptime
             self.isFetchingLyrics = true
             self.currentLyrics = ""
             self.syncedLyrics = []
@@ -497,6 +498,14 @@ class MusicManager: ObservableObject {
                 title: trimmedTitle,
                 artist: trimmedArtist,
                 duration: effectiveDuration
+            )
+            let fetchEnd = ProcessInfo.processInfo.systemUptime
+            RuntimeDiagnostics.shared.recordModuleExecution(
+                id: "music.lyrics",
+                displayName: "音乐歌词匹配",
+                localMs: nil, // Only end-to-end latency is measured here.
+                totalMs: (fetchEnd - fetchStart) * 1000.0,
+                includesExternalWait: true
             )
 
             guard !Task.isCancelled, self.lastFetchedLyricsKey == trackKey else { return }
@@ -917,6 +926,39 @@ class MusicManager: ObservableObject {
         return syncedLyrics.first?.text ?? currentLyrics
     }
 
+    /// Wall-clock seconds until the next synced lyric line activates (event-driven scheduling, zero polling).
+    /// Returns nil when paused, playbackRate <= 0, no synced lyrics, or already on the final line.
+    func nextLyricBoundaryDelay(at date: Date = Date()) -> TimeInterval? {
+        guard isPlaying, playbackRate > 0.01, !syncedLyrics.isEmpty else { return nil }
+        let elapsed = estimatedPlaybackPosition(at: date)
+        let adjusted = elapsed + Defaults[.lyricsTimeOffset]
+
+        let nextTrackTime: Double?
+        if adjusted < syncedLyrics[0].time {
+            nextTrackTime = syncedLyrics[0].time
+        } else {
+            var low = 0
+            var high = syncedLyrics.count - 1
+            var idx = 0
+            while low <= high {
+                let mid = (low + high) / 2
+                if syncedLyrics[mid].time <= adjusted {
+                    idx = mid
+                    low = mid + 1
+                } else {
+                    high = mid - 1
+                }
+            }
+            nextTrackTime = (idx + 1 < syncedLyrics.count) ? syncedLyrics[idx + 1].time : nil
+        }
+
+        guard let target = nextTrackTime else { return nil }
+        let trackDelta = max(0.03, target - adjusted)
+        let wallDelta = trackDelta / max(0.25, playbackRate)
+        // Cap at 60s so clock drift or external jumps self-heal cleanly
+        return min(60.0, max(0.04, wallDelta + 0.02))
+    }
+
     private func triggerFlipAnimation() {
         // Cancel any existing animation
         flipWorkItem?.cancel()
@@ -979,11 +1021,17 @@ class MusicManager: ObservableObject {
 
     // MARK: - Playback Position Estimation
     public func estimatedPlaybackPosition(at date: Date = Date()) -> TimeInterval {
-        guard isPlaying else { return min(elapsedTime, songDuration) }
+        let maxDuration = max(0, songDuration)
+        guard isPlaying, playbackRate > 0 else {
+            return maxDuration > 0 ? min(max(0, elapsedTime), maxDuration) : max(0, elapsedTime)
+        }
 
-        let timeDifference = date.timeIntervalSince(timestampDate)
+        let timeDifference = max(0, date.timeIntervalSince(timestampDate))
         let estimated = elapsedTime + (timeDifference * playbackRate)
-        return min(max(0, estimated), songDuration)
+        if maxDuration > 0 {
+            return min(max(0, estimated), maxDuration)
+        }
+        return max(0, estimated)
     }
 
     func calculateAverageColor() {

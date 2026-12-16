@@ -218,28 +218,50 @@ namespace BoringNotchWin.Services
             }
         }
 
+        private int _scan;
+        private readonly Dictionary<string,(long stamp,long length, RecordingItem item)> _recent = new();
+        public void ClearPreviewCache(){ lock(_recent) _recent.Clear(); }
+        public void RefreshLibrary()
+        {
+            _items.RemoveAll(i=>!File.Exists(i.FilePath));
+            ItemsChanged?.Invoke();
+            if(_initialized) _=LoadSavedRecordingsAsync();
+        }
         public async Task LoadSavedRecordingsAsync()
         {
+            int generation=Interlocked.Increment(ref _scan);
             try
             {
-                Directory.CreateDirectory(RecordingsDirectory);
-                var files = Directory.GetFiles(RecordingsDirectory, "*.mp4")
-                    .OrderByDescending(File.GetCreationTimeUtc)
-                    .Take(30)
-                    .ToList();
-
-                var built = new List<RecordingItem>();
-                foreach (string f in files)
-                {
-                    var item = await BuildRecordingItemAsync(f);
-                    if (item != null) built.Add(item);
-                }
-
-                _items.Clear();
-                _items.AddRange(built);
-                ItemsChanged?.Invoke();
+                var built=await Task.Run(async ()=>{
+                    var result=new List<RecordingItem>();
+                    foreach(var path in Directory.GetFiles(RecordingsDirectory,"*.mp4").OrderByDescending(File.GetCreationTimeUtc).Take(30))
+                    {
+                        if(generation!=Volatile.Read(ref _scan))break;
+                        var info=new FileInfo(path);
+                        if(!info.Exists)continue;
+                        long stamp=info.LastWriteTimeUtc.Ticks,length=info.Length;
+                        RecordingItem? item=null;
+                        lock(_recent)
+                            if(_recent.TryGetValue(path,out var hit) && hit.stamp==stamp && hit.length==length)item=hit.item;
+                        item??=await BuildRecordingItemAsync(path);
+                        if(item==null)continue;
+                        result.Add(item);
+                        if(item.Thumbnail!=null)lock(_recent)
+                        {
+                            _recent[path]=(stamp,length,item);
+                            while(_recent.Count>30)_recent.Remove(_recent.Keys.First());
+                        }
+                    }
+                    return result;
+                });
+                await Application.Current.Dispatcher.InvokeAsync(()=>{
+                    if(generation!=_scan)return;
+                    _items.Clear();
+                    _items.AddRange(built.Where(i=>File.Exists(i.FilePath)));
+                    ItemsChanged?.Invoke();
+                });
             }
-            catch { }
+            catch(Exception ex){Debug.WriteLine(ex.Message);}
         }
 
         public async Task<bool> StartRecordingAsync(Drawing.Rectangle? regionPx = null)
@@ -496,6 +518,7 @@ namespace BoringNotchWin.Services
                 var item = await BuildRecordingItemAsync(finalPath);
                 if (item != null)
                 {
+                    Interlocked.Increment(ref _scan);
                     _items.Insert(0, item);
                     ItemsChanged?.Invoke();
                     StatusToast?.Invoke($"录屏已保存 ({item.FormattedDuration})");
@@ -962,6 +985,7 @@ namespace BoringNotchWin.Services
                 var item = await BuildRecordingItemAsync(outPath);
                 if (item != null)
                 {
+                    Interlocked.Increment(ref _scan);
                     _items.Insert(0, item);
                     ItemsChanged?.Invoke();
                 }
@@ -1059,28 +1083,13 @@ namespace BoringNotchWin.Services
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 string dest = ImageToolsService.MakeUniqueOutputPath(desktop, Path.GetFileNameWithoutExtension(item.FileName), "mp4");
                 File.Copy(item.FilePath, dest, overwrite: false);
-                StatusToast?.Invoke("已保存录屏到桌面");
-                ShelfService.RevealInExplorer(dest);
+                OperationFeedback.Saved("已保存录屏到桌面",dest);
             }
             catch { }
         }
 
-        public void Delete(RecordingItem item)
-        {
-            _items.RemoveAll(i => i.Id == item.Id);
-            try { if (File.Exists(item.FilePath)) File.Delete(item.FilePath); } catch { }
-            ItemsChanged?.Invoke();
-        }
-
-        public void ClearAll()
-        {
-            foreach (var item in _items.ToList())
-            {
-                try { if (File.Exists(item.FilePath)) File.Delete(item.FilePath); } catch { }
-            }
-            _items.Clear();
-            ItemsChanged?.Invoke();
-        }
+        public void Delete(RecordingItem item) => MediaActions.Delete(new[]{item.FilePath});
+        public void ClearAll() => MediaActions.Delete(_items.Select(i=>i.FilePath),true);
 
         public void OpenFolder()
         {

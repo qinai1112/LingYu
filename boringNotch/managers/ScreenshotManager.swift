@@ -43,8 +43,9 @@ final class ScreenshotManager: ObservableObject {
     @Published var ingestionPhase: ScreenshotIngestionPhase = .idle
 
     var cachedItemCount: Int { thumbnailCache.count }
+    var estimatedCacheBytes: UInt64 { UInt64(thumbnailCache.bytes) }
     func purgeDerivedCache() { thumbnailCache.removeAll() }
-    private var thumbnailCache: [URL: NSImage] = [:]
+    private let thumbnailCache = MediaThumbCache(megabytes: 18)
     private var pollingTask: Task<Void, Never>?
     private var ingestionTask: Task<Void, Never>?
     private var defaultsCancellable: AnyCancellable?
@@ -65,13 +66,29 @@ final class ScreenshotManager: ObservableObject {
         return dir
     }
 
+    var screenshotsTrashStagingDirectory: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = appSupport
+            .appendingPathComponent("boringNotch", isDirectory: true)
+            .appendingPathComponent("TrashStaging", isDirectory: true)
+            .appendingPathComponent("Screenshots", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
     var isShowingIngestion: Bool {
         ingestionPhase != .idle && latestIngestedItem != nil
     }
 
     private init() {
         loadSavedScreenshots()
+        SafeFileUndoManager.shared.retireOrphans(in: screenshotsTrashStagingDirectory)
     }
+
+
 
     // MARK: - Lifecycle
 
@@ -236,7 +253,9 @@ final class ScreenshotManager: ObservableObject {
                 if let self {
                     await self.pollOnce()
                 }
-                try? await Task.sleep(for: .milliseconds(900))
+                guard !Task.isCancelled else { return }
+                let observed = await XPCHelperClient.shared.waitForCaptureChange()
+                try? await Task.sleep(for: .milliseconds(observed ? 240 : 2000))
             }
         }
     }
@@ -248,7 +267,7 @@ final class ScreenshotManager: ObservableObject {
 
     private func pollOnce() async {
         let pendingNames = await XPCHelperClient.shared.listPendingScreenshots()
-        guard !pendingNames.isEmpty else { return }
+        guard !Task.isCancelled, !pendingNames.isEmpty else { return }
 
         for name in pendingNames {
             guard !inFlightFileNames.contains(name) else { continue }
@@ -349,12 +368,8 @@ final class ScreenshotManager: ObservableObject {
     private func enforceMaxCount() {
         let limit = max(5, Defaults[.screenshotMaxCount])
         guard items.count > limit else { return }
-        let overflow = items.suffix(from: limit)
-        for old in overflow {
-            try? FileManager.default.removeItem(at: old.url)
-            thumbnailCache.removeValue(forKey: old.url)
-        }
-        items = Array(items.prefix(limit))
+        let overflow = items.filter { !MediaCatalog.shared.isFavorite($0.url) }.dropFirst(limit)
+        removeMedia(overflow.map(\.url))
     }
 
     func loadSavedScreenshots() {
@@ -480,9 +495,43 @@ final class ScreenshotManager: ObservableObject {
     }
 
     func saveToDesktop(_ item: ScreenshotItem) async -> Bool {
-        guard let data = try? Data(contentsOf: item.url) else { return false }
+        let start = ProcessInfo.processInfo.systemUptime
+        guard let data = try? Data(contentsOf: item.url) else {
+            ActionFeedbackCenter.shared.reportError(
+                id: "screenshot.save.\(item.id)",
+                title: "保存截图失败：无法读取原文件"
+            )
+            return false
+        }
         let savedPath = await XPCHelperClient.shared.saveScreenshotToDesktop(fileName: item.fileName, data: data)
-        return savedPath != nil
+        let elapsedMs = (ProcessInfo.processInfo.systemUptime - start) * 1000.0
+        RuntimeDiagnostics.shared.recordModuleExecution(
+            id: "screenshot.save",
+            displayName: "截图处理",
+            localMs: elapsedMs,
+            totalMs: elapsedMs,
+            includesExternalWait: true
+        )
+        if let savedPath {
+            let destURL = URL(fileURLWithPath: savedPath)
+            ActionFeedbackCenter.shared.reportSuccess(
+                id: "screenshot.save.\(item.id)",
+                title: "已保存到桌面",
+                primaryAction: ActionFeedbackAction(label: "查看", accessibilityLabel: "在访达中查看截图") {
+                    NSWorkspace.shared.activateFileViewerSelecting([destURL])
+                }
+            )
+            return true
+        } else {
+            ActionFeedbackCenter.shared.reportError(
+                id: "screenshot.save.\(item.id)",
+                title: "保存到桌面失败",
+                retryAction: ActionFeedbackAction(label: "重试", accessibilityLabel: "重试保存截图到桌面") { [weak self] in
+                    _ = await self?.saveToDesktop(item)
+                }
+            )
+            return false
+        }
     }
 
     func revealInFinder(_ item: ScreenshotItem) {
@@ -504,7 +553,7 @@ final class ScreenshotManager: ObservableObject {
         do {
             try pngData.write(to: url, options: .atomic)
             thumbnailCache.removeValue(forKey: url)
-            thumbnailCache[url] = updatedImage
+            // Regenerate a downsampled image via thumbnailRevision; never cache the full edit.
             thumbnailRevision &+= 1
         } catch {
             NSLog("⚠️ ScreenshotManager: failed to replace annotated screenshot: \(error)")
@@ -512,20 +561,28 @@ final class ScreenshotManager: ObservableObject {
     }
 
     func delete(_ item: ScreenshotItem) {
-        try? FileManager.default.removeItem(at: item.url)
-        thumbnailCache.removeValue(forKey: item.url)
-        withAnimation(.smooth(duration: 0.22)) {
-            items.removeAll { $0.id == item.id }
-        }
+        NotchInteractionCoordinator.shared.requestUndoFocus(NSApp.currentEvent?.window)
+        removeMedia([item.url])
     }
 
     func clearAll() {
-        for item in items {
-            try? FileManager.default.removeItem(at: item.url)
-        }
-        thumbnailCache.removeAll()
-        withAnimation(.smooth(duration: 0.22)) {
-            items.removeAll()
-        }
+        removeMedia(items.map(\.url).filter { !MediaCatalog.shared.isFavorite($0) })
+    }
+
+    func removeMedia(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        guard let op = SafeFileUndoManager.shared.stageDeletions(urls, in: screenshotsTrashStagingDirectory, label: "删除截图") else { return }
+        let removed = Set(op.entries.map(\.sourceURL))
+        for url in removed { thumbnailCache.removeValue(forKey: url) }
+        items.removeAll { removed.contains($0.url) }
+        let failed = urls.count - removed.count
+        ActionFeedbackCenter.shared.reportUndoable(
+            id: "screenshots.delete.\(op.id)",
+            title: "已移入最近删除 · \(removed.count) 项" + (failed > 0 ? "，\(failed) 项未移动" : ""),
+            operation: op, onAfterUndo: { [weak self] in
+                self?.loadSavedScreenshots()
+                MediaCatalog.shared.reloadTrash()
+            })
+        MediaCatalog.shared.reloadTrash()
     }
 }

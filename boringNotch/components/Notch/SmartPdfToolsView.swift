@@ -30,7 +30,7 @@ struct SmartFileProcessorView: View {
         }
         .onDrop(
             of: DropInfo.lingyuAcceptedDropTypes,
-            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, targetView: .converter, trackConvertSubModePills: true) { providers in
                 vm.dropEvent = true
                 return onDropProviders(providers)
             }
@@ -38,7 +38,7 @@ struct SmartFileProcessorView: View {
     }
 
     private var leftFilesAndPresetsPane: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             if smart.inputURLs.isEmpty {
                 VStack(spacing: 5) {
                     Image(systemName: "wand.and.stars")
@@ -64,66 +64,72 @@ struct SmartFileProcessorView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { smart.openPicker() }
             } else {
-                // Header: file summary + total size
+                // Compact single-line file summary so Custom Size + Start Button never overflow 190pt notch
                 HStack(spacing: 6) {
                     Image(systemName: "photo.stack.fill")
-                        .font(.system(size: 12))
+                        .font(.system(size: 11))
                         .foregroundStyle(.cyan)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(smart.inputURLs.count == 1 ? smart.inputURLs[0].lastPathComponent : "\(smart.inputURLs.count) 个待处理文件")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text("原始总大小：\(smart.formattedTotalSize)")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.gray)
-                    }
-                    Spacer()
+                    Text(smart.inputURLs.count == 1 ? smart.inputURLs[0].lastPathComponent : "\(smart.inputURLs.count) 个待处理文件")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(smart.formattedTotalSize)
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.06)))
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 8).fill(IslandStyle.card))
 
-                // Clop-style target size pills: [1MB] [2MB] [5MB] [自定义] [不限]
-                HStack(spacing: 3.5) {
+                // Clop-style target size pills + inline custom input (zero extra row overflow!)
+                HStack(spacing: 3) {
                     ForEach(SmartTargetSizePreset.allCases) { preset in
                         let selected = smart.targetSizePreset == preset
                         Button {
                             smart.targetSizePreset = preset
+                            if preset == .custom {
+                                smart.activateNotchKeyboardFocus()
+                            }
                         } label: {
                             Text(preset.rawValue)
-                                .font(.system(size: 9.5, weight: selected ? .bold : .medium))
+                                .font(.system(size: 9.2, weight: selected ? .bold : .medium))
                                 .foregroundStyle(selected ? .white : .white.opacity(0.72))
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 3.5)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
                                 .background(
                                     Capsule().fill(selected ? Color.cyan.opacity(0.42) : Color.white.opacity(0.08))
                                 )
                         }
                         .buttonStyle(.plain)
                     }
-                }
-
-                if smart.targetSizePreset == .custom {
-                    HStack(spacing: 4) {
-                        Text("目标上限:")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.gray)
-                        TextField("如 1.5 或 500KB", text: $smart.customSizeText)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.1)))
-                        Text("MB")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.gray)
+                    if smart.targetSizePreset == .custom {
+                        HStack(spacing: 3) {
+                            TextField("1.5", text: $smart.customSizeText)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .frame(width: 42)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color.white.opacity(0.12))
+                                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.cyan.opacity(0.55), lineWidth: 0.7))
+                                )
+                                .onTapGesture { smart.activateNotchKeyboardFocus() }
+                            Text("MB")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.gray)
+                        }
                     }
+                    Spacer(minLength: 0)
                 }
 
                 // Core toggles: Resolution-first / Strip EXIF / Overwrite
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     compactToggleChip(title: "保原分辨率优先", isOn: $smart.preferOriginalResolution)
                     compactToggleChip(title: "去EXIF隐私", isOn: $smart.stripExif)
                     compactToggleChip(title: "仅同格式覆盖原图", isOn: $smart.overwriteOriginal, warnTint: true)
@@ -131,8 +137,9 @@ struct SmartFileProcessorView: View {
 
                 Spacer(minLength: 0)
 
-                // Start button
+                // Start button (guaranteed visible inside 190pt notch in all modes)
                 Button {
+                    smart.releaseKeyboardFocus()
                     smart.runProcess()
                 } label: {
                     HStack(spacing: 5) {
@@ -147,10 +154,10 @@ struct SmartFileProcessorView: View {
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5.5)
+                    .padding(.vertical, 5)
                     .background(
-                        RoundedRectangle(cornerRadius: 9)
-                            .fill(smart.isBusy ? Color.cyan.opacity(0.28) : Color.cyan.opacity(0.55))
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(smart.isBusy ? Color.cyan.opacity(0.28) : Color.cyan.opacity(0.58))
                     )
                 }
                 .buttonStyle(.plain)
@@ -207,7 +214,7 @@ struct SmartFileProcessorView: View {
 
                         // Batch uniform resize row (dark macOS capsule pills replacing raw Aqua Picker)
                         HStack(spacing: 3) {
-                            Text("尺寸")
+                            Text("尺寸:")
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(.gray)
                             ForEach(SmartResizeMode.allCases) { m in
@@ -250,6 +257,7 @@ struct SmartFileProcessorView: View {
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 2)
                                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.1)))
+                                        .onTapGesture { smart.activateNotchKeyboardFocus() }
                                     Text("px").font(.system(size: 9)).foregroundStyle(.gray)
                                 } else if smart.resizeMode == .exactFit || smart.resizeMode == .exactCrop {
                                     Text("目标:").font(.system(size: 9)).foregroundStyle(.gray)
@@ -298,6 +306,7 @@ struct SmartFileProcessorView: View {
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2.5)
                                     .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.1)))
+                                    .onTapGesture { smart.activateNotchKeyboardFocus() }
                             }
                         }
 
@@ -343,7 +352,7 @@ struct SmartFileProcessorView: View {
                     }
                     .padding(7)
                 }
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.05)))
+                .background(RoundedRectangle(cornerRadius: 10).fill(IslandStyle.card))
             }
         }
     }
@@ -393,7 +402,7 @@ struct PdfToolboxView: View {
         }
         .onDrop(
             of: DropInfo.lingyuAcceptedDropTypes,
-            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, targetView: .converter, trackConvertSubModePills: true) { providers in
                 vm.dropEvent = true
                 return onDropProviders(providers)
             }
@@ -458,7 +467,7 @@ struct PdfToolboxView: View {
                             }
                             .padding(.horizontal, 7)
                             .padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.06)))
+                            .background(RoundedRectangle(cornerRadius: 7).fill(IslandStyle.card))
                         }
                     }
                 }
@@ -472,7 +481,7 @@ struct PdfToolboxView: View {
                             .foregroundStyle(.white.opacity(0.85))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 4)
-                            .background(Capsule().fill(Color.white.opacity(0.1)))
+                            .islandSurface(IslandStyle.raised, radius: 7)
                     }
                     .buttonStyle(.plain)
 
@@ -618,7 +627,7 @@ struct PdfToolboxView: View {
                     }
                     .padding(7)
                 }
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.05)))
+                .background(RoundedRectangle(cornerRadius: 10).fill(IslandStyle.card))
             }
         }
     }

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -61,6 +62,7 @@ namespace BoringNotchWin
 
             if (!IsSmokeTestMode)
             {
+                MediaActions.Cleanup();
                 StartActivateListener();
             }
 
@@ -189,6 +191,16 @@ namespace BoringNotchWin
                 Log("Downloads, batch chain and diagnostics passed");
                 await SystemScreenshotSmokeTests.RunAsync();
                 Log("System screenshot import passed");
+                if(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LINGYU_DATA_DIR")))
+                {
+                    LibraryWindow.Open();InboxWindow.Open();
+                    await Task.Delay(450);
+                    foreach(var win in Windows.OfType<Window>().Where(w=>w is LibraryWindow or InboxWindow).ToArray())
+                    {
+                        win.UpdateLayout();win.Close();
+                    }
+                    Log("Media library and inbox windows opened and closed");
+                }
                 await Task.Delay(350);
 
                 Log("Step 1: ShowSettings(null)");
@@ -289,6 +301,7 @@ namespace BoringNotchWin
             {
                 try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
                 try { GitHubCiMonitorService.Shared.SetSuspended(true); } catch { }
+                AiEdgeHudManager.Pause(true,false);
                 try { CodingAgentMonitorService.Shared.SetSuspended(true); } catch { }
                 try { SystemAnomalyMonitorService.Shared.SetSuspended(true); } catch { }
                 try
@@ -308,6 +321,7 @@ namespace BoringNotchWin
                     try { LanTransferService.Shared.RefreshPeersNow(); } catch { }
                     try { KvmService.Shared.RefreshAfterWake(); } catch { }
                     try { GitHubCiMonitorService.Shared.SetSuspended(false); } catch { }
+                    AiEdgeHudManager.Pause(false,false);
                     try { CodingAgentMonitorService.Shared.SetSuspended(false); } catch { }
                     try { SystemAnomalyMonitorService.Shared.SetSuspended(false); } catch { }
                     try { DisplayControlService.Shared.RefreshInBackground(400); } catch { }
@@ -328,6 +342,7 @@ namespace BoringNotchWin
             {
                 try { KvmService.Shared.ReleaseForSystemSleepOrLock(); } catch { }
                 try { GitHubCiMonitorService.Shared.SetSuspended(true); } catch { }
+                AiEdgeHudManager.Pause(true,true);
                 try { CodingAgentMonitorService.Shared.SetSuspended(true); } catch { }
                 try { SystemAnomalyMonitorService.Shared.SetSuspended(true); } catch { }
                 try { InputSourceService.Shared.SetScreenLocked(true); } catch { }
@@ -337,6 +352,7 @@ namespace BoringNotchWin
                 try { KvmService.Shared.RefreshAfterWake(); } catch { }
                 try { InputSourceService.Shared.SetScreenLocked(false); } catch { }
                 try { GitHubCiMonitorService.Shared.SetSuspended(false); } catch { }
+                AiEdgeHudManager.Pause(false,true);
                 try { CodingAgentMonitorService.Shared.SetSuspended(false); } catch { }
                 try { SystemAnomalyMonitorService.Shared.SetSuspended(false); } catch { }
                 try { DisplayControlService.Shared.RefreshInBackground(1200); } catch { }

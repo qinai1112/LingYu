@@ -61,6 +61,12 @@
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="SelectAllBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="9.8"
+                        Margin="0,0,4,0" Visibility="Collapsed" Click="OnSelectAllClick"
+                        ToolTip="全选或取消全选暂存架项目">
+                    <TextBlock x:Name="SelectAllBtnText" Text="全选" VerticalAlignment="Center"/>
+                </Button>
+
                 <Button x:Name="SmartProcessBtn" Style="{StaticResource NotchPillButton}"
                         Padding="7,0" Height="22" FontSize="9.8" Margin="0,0,4,0" Visibility="Collapsed"
                         Background="#38A855F7" BorderBrush="#78A855F7" BorderThickness="0.7"

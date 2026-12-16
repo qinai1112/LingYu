@@ -7,6 +7,7 @@
 
 import AppKit
 import Defaults
+import ImageIO
 import QuickLook
 import SwiftUI
 
@@ -19,6 +20,7 @@ struct ScreenshotsView: View {
     @ObservedObject var scrollingManager = ScrollingCaptureManager.shared
     @Default(.captureTabSubMode) private var subModeRaw
     @State private var quickLookURL: URL?
+    @State private var scrolledScreenshotId: String? = nil
 
     private var allURLs: [URL] {
         manager.items.map(\.url)
@@ -48,17 +50,25 @@ struct ScreenshotsView: View {
                                     quickLookURL = item.url
                                 }
                             )
+                            .id(item.id)
                             .transition(.asymmetric(
                                 insertion: .scale(scale: 0.72, anchor: .top).combined(with: .opacity),
                                 removal: .scale(scale: 0.72).combined(with: .opacity)
                             ))
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, 2)
                     .padding(.vertical, 2)
                 }
+                .scrollPosition(id: $scrolledScreenshotId)
                 .scrollIndicators(.never)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onChange(of: scrolledScreenshotId) { _, newId in
+                    if let newId {
+                        NotchInteractionCoordinator.shared.rememberScrollItem(newId, forPage: "screenshots")
+                    }
+                }
             }
         }
         .padding(.horizontal, 4)
@@ -67,6 +77,11 @@ struct ScreenshotsView: View {
         .quickLookPreview($quickLookURL, in: allURLs)
         .onAppear {
             manager.loadSavedScreenshots()
+            if scrolledScreenshotId == nil,
+               let saved = NotchInteractionCoordinator.shared.rememberedScrollItem(forPage: "screenshots"),
+               manager.items.contains(where: { $0.id == saved }) {
+                scrolledScreenshotId = saved
+            }
         }
     }
 
@@ -105,6 +120,9 @@ struct ScreenshotsView: View {
 
             Spacer()
 
+            Button { MediaCatalog.shared.show() } label: { Image(systemName:"photo.stack").frame(width:20,height:20) }.buttonStyle(.plain).help("素材库 · 对比与最近删除")
+            ActionFeedbackHistoryButton()
+
             if pinnedManager.pinnedCount > 0 {
                 Button {
                     pinnedManager.closeAll()
@@ -140,7 +158,7 @@ struct ScreenshotsView: View {
                     .foregroundStyle(.white.opacity(0.88))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                    .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
                 .help("将当前全部截图按时间顺序合并为 1 个 PDF 并保存到桌面")
@@ -154,14 +172,14 @@ struct ScreenshotsView: View {
                     .foregroundStyle(.gray)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.07)))
+                    .islandSurface(IslandStyle.raised, radius: 7)
             }
             .buttonStyle(.plain)
             .help("在访达中打开截图目录")
 
             if !manager.items.isEmpty {
                 Button {
-                    manager.clearAll()
+                    MediaCatalog.shared.confirmClear(false)
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "trash")
@@ -261,7 +279,7 @@ private struct ScreenshotCardView: View {
         ZStack {
             // Card surface & thumbnail
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(IslandStyle.card)
                 .overlay {
                     if let img = thumbnail {
                         Image(nsImage: img)
@@ -278,30 +296,10 @@ private struct ScreenshotCardView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
-                            isHovering ? Color.white.opacity(0.45) : Color.white.opacity(0.14),
+                            isHovering ? IslandStyle.cyan.opacity(0.75) : IslandStyle.hairline,
                             lineWidth: isHovering ? 1.5 : 1
                         )
                 )
-
-            // AppKit drag & click handler underneath hover action buttons
-            ScreenshotDragInteractionView(
-                item: item,
-                thumbnail: thumbnail,
-                onTap: onQuickLook,
-                onAnnotate: performAnnotate,
-                onPin: performPinToScreen,
-                onExtractText: performExtractText,
-                onRemoveBackground: performRemoveBackground,
-                onDetectQR: performDetectQR,
-                onCompressJPEG: performCompressJPEG,
-                onExportPDF: performExportSinglePDF,
-                onTranslate: performOCRTranslate,
-                onCopy: performCopy,
-                onSaveToDesktop: performSaveToDesktop,
-                onRevealInFinder: { manager.revealInFinder(item) },
-                onOpen: { manager.openFile(item) },
-                onDelete: { manager.delete(item) }
-            )
 
             // Hover overlay controls (delete top-right, copy/save/reveal bottom bar)
             if isHovering || copiedFeedback || savedFeedback {
@@ -372,11 +370,34 @@ private struct ScreenshotCardView: View {
                     )
                     .padding(.bottom, 6)
                 }
+                .allowsHitTesting(false)
                 .transition(.opacity)
             }
+
+            // Topmost zero-dead-zone AppKit drag + button click dispatcher
+            ScreenshotDragInteractionView(
+                item: item,
+                thumbnail: thumbnail,
+                isHoverOverlayVisible: isHovering || copiedFeedback || savedFeedback,
+                onTap: onQuickLook,
+                onAnnotate: performAnnotate,
+                onPin: performPinToScreen,
+                onExtractText: performExtractText,
+                onRemoveBackground: performRemoveBackground,
+                onDetectQR: performDetectQR,
+                onCompressJPEG: performCompressJPEG,
+                onExportPDF: performExportSinglePDF,
+                onTranslate: performOCRTranslate,
+                onCopy: performCopy,
+                onSaveToDesktop: performSaveToDesktop,
+                onPresentToolsMenu: presentToolsMenu,
+                onRevealInFinder: { manager.revealInFinder(item) },
+                onOpen: { manager.openFile(item) },
+                onDelete: { manager.delete(item) }
+            )
+            .frame(width: cardWidth, height: cardHeight)
         }
         .frame(width: cardWidth, height: cardHeight)
-        .scaleEffect(isHovering ? 1.02 : 1.0)
         .animation(.easeOut(duration: 0.14), value: isHovering)
         .preciseHover { hovering in
             isHovering = hovering
@@ -495,6 +516,7 @@ private struct ScreenshotCardView: View {
 private struct ScreenshotDragInteractionView: NSViewRepresentable {
     let item: ScreenshotItem
     let thumbnail: NSImage?
+    let isHoverOverlayVisible: Bool
     let onTap: () -> Void
     let onAnnotate: () -> Void
     let onPin: () -> Void
@@ -506,12 +528,14 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
     let onTranslate: () -> Void
     let onCopy: () -> Void
     let onSaveToDesktop: () -> Void
+    let onPresentToolsMenu: () -> Void
     let onRevealInFinder: () -> Void
     let onOpen: () -> Void
     let onDelete: () -> Void
 
     func makeNSView(context: Context) -> DragNSView {
         let view = DragNSView()
+        view.autoresizingMask = [.width, .height]
         update(view)
         return view
     }
@@ -523,6 +547,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
     private func update(_ view: DragNSView) {
         view.item = item
         view.thumbnail = thumbnail
+        view.isHoverOverlayVisible = isHoverOverlayVisible
         view.onTap = onTap
         view.onAnnotate = onAnnotate
         view.onPin = onPin
@@ -534,14 +559,16 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         view.onTranslate = onTranslate
         view.onCopy = onCopy
         view.onSaveToDesktop = onSaveToDesktop
+        view.onPresentToolsMenu = onPresentToolsMenu
         view.onRevealInFinder = onRevealInFinder
         view.onOpen = onOpen
         view.onDelete = onDelete
     }
 
-    final class DragNSView: NSView, NSDraggingSource {
+    final class DragNSView: NotchDragCardView, NSDraggingSource {
         var item: ScreenshotItem!
         var thumbnail: NSImage?
+        var isHoverOverlayVisible: Bool = false
         var onTap: (() -> Void)?
         var onAnnotate: (() -> Void)?
         var onPin: (() -> Void)?
@@ -553,6 +580,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         var onTranslate: (() -> Void)?
         var onCopy: (() -> Void)?
         var onSaveToDesktop: (() -> Void)?
+        var onPresentToolsMenu: (() -> Void)?
         var onRevealInFinder: (() -> Void)?
         var onOpen: (() -> Void)?
         var onDelete: (() -> Void)?
@@ -561,17 +589,45 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         private var didStartDrag: Bool = false
         private let dragThreshold: CGFloat = 4.0
 
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let local = convert(point, from: superview)
+            return bounds.contains(local) ? self : nil
+        }
+
         override func mouseDown(with event: NSEvent) {
             mouseDownEvent = event
             didStartDrag = false
         }
 
         override func mouseUp(with event: NSEvent) {
-            if !didStartDrag, mouseDownEvent != nil {
-                onTap?()
+            defer {
+                mouseDownEvent = nil
+                didStartDrag = false
             }
-            mouseDownEvent = nil
-            didStartDrag = false
+            guard !didStartDrag, mouseDownEvent != nil else { return }
+            let local = convert(event.locationInWindow, from: nil)
+            guard bounds.contains(local) else { return }
+
+            if isHoverOverlayVisible {
+                if local.x >= bounds.width - 30 && local.y >= bounds.height - 30 {
+                    onDelete?()
+                    return
+                }
+                if local.y <= 34 && local.x >= 8 && local.x <= bounds.width - 8 {
+                    let slot = max(0, min(5, Int((local.x - 10) / 22)))
+                    switch slot {
+                    case 0: onAnnotate?()
+                    case 1: onPin?()
+                    case 2: onExtractText?()
+                    case 3: onTranslate?()
+                    case 4: onCopy?()
+                    default: onPresentToolsMenu?()
+                    }
+                    return
+                }
+            }
+            onTap?()
         }
 
         override func mouseDragged(with event: NSEvent) {
@@ -586,7 +642,7 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
             )
             if dist >= dragThreshold {
                 didStartDrag = true
-                startDrag(with: down)
+                startDrag(with: event)
             }
         }
 
@@ -643,13 +699,22 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
         @objc private func handleOpen() { onOpen?() }
         @objc private func handleDelete() { onDelete?() }
 
+        private var activePasteboardProvider: LazyScreenshotPasteboardDataProvider?
+
         private func startDrag(with event: NSEvent) {
             guard let item else { return }
 
             let pbItem = NSPasteboardItem()
             pbItem.setString(item.url.absoluteString, forType: .fileURL)
-            if let data = try? Data(contentsOf: item.url), item.url.pathExtension.lowercased() == "png" {
-                pbItem.setData(data, forType: .png)
+
+            // Provide PNG lazily on demand ONLY if the drop target requests raw image bytes
+            // (eliminates main-thread full-image disk I/O at drag start).
+            if item.url.pathExtension.lowercased() == "png" {
+                let provider = LazyScreenshotPasteboardDataProvider(url: item.url)
+                activePasteboardProvider = provider
+                pbItem.setDataProvider(provider, forTypes: [.png])
+            } else {
+                activePasteboardProvider = nil
             }
 
             let draggingItem = NSDraggingItem(pasteboardWriter: pbItem)
@@ -662,12 +727,20 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
             )
             draggingItem.setDraggingFrame(frame, contents: previewImage)
 
+            SharingStateManager.shared.beginInternalFileDrag(from: .screenshots)
+            NotchInteractionCoordinator.shared.setLock(.fileDrag, active: true)
             beginDraggingSession(with: [draggingItem], event: event, source: self)
         }
 
         private func makeDragPreviewImage() -> NSImage {
             let targetSize = NSSize(width: 120, height: 84)
-            let source = thumbnail ?? NSImage(contentsOf: item.url) ?? NSImage(systemSymbolName: "photo", accessibilityDescription: nil) ?? NSImage()
+            let source: NSImage = {
+                if let thumb = thumbnail { return thumb }
+                if let item, let quickThumb = Self.fastThumbnailImage(for: item.url, maxPixelSize: 240) {
+                    return quickThumb
+                }
+                return NSImage(systemSymbolName: "photo", accessibilityDescription: nil) ?? NSImage()
+            }()
             let result = NSImage(size: targetSize)
             result.lockFocus()
             let rect = NSRect(origin: .zero, size: targetSize)
@@ -692,21 +765,50 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
             return result
         }
 
+        private static func fastThumbnailImage(for url: URL, maxPixelSize: Int) -> NSImage? {
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceShouldCacheImmediately: false
+            ]
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        }
+
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-            [.copy, .move]
+            context == .outsideApplication ? [.copy, .move] : [.copy]
         }
 
         func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+            // Internal drag already started synchronously before beginDraggingSession
+        }
+
+        func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+            let cursor = NSEvent.mouseLocation
             Task { @MainActor in
-                SharingStateManager.shared.beginInteraction()
+                TabDragSpringRouter.shared.handleDragMoved(to: cursor)
             }
         }
 
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            mouseDownEvent = nil
+            didStartDrag = false
+            // Retain the on-demand PNG provider briefly after drop end so slower drop targets
+            // (e.g., chat apps / image editors) can finish reading promised PNG bytes cleanly.
+            let retainedProvider = activePasteboardProvider
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                if let self, self.activePasteboardProvider === retainedProvider {
+                    self.activePasteboardProvider = nil
+                }
+            }
             let draggedItem = item
+            let consumedInternally = SharingStateManager.internalDropConsumedInternally
             Task { @MainActor in
-                SharingStateManager.shared.endInteraction()
-                if Defaults[.screenshotRemoveAfterDrag], !operation.isEmpty, let draggedItem {
+                NotchInteractionCoordinator.shared.setLock(.fileDrag, active: false)
+                SharingStateManager.shared.endInternalFileDrag()
+                if Defaults[.screenshotRemoveAfterDrag], !operation.isEmpty, !consumedInternally, let draggedItem {
                     ScreenshotManager.shared.delete(draggedItem)
                 }
             }
@@ -714,6 +816,25 @@ private struct ScreenshotDragInteractionView: NSViewRepresentable {
 
         func ignoreModifierKeys(for session: NSDraggingSession) -> Bool {
             false
+        }
+    }
+}
+
+/// On-demand PNG data provider retained for the lifetime of a screenshot drag session.
+/// Avoids blocking the main thread with full-resolution image reads unless the receiver requests PNG data.
+private final class LazyScreenshotPasteboardDataProvider: NSObject, NSPasteboardItemDataProvider {
+    private let fileURL: URL
+
+    init(url: URL) {
+        self.fileURL = url
+        super.init()
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        guard type == .png else { return }
+        guard FileManager.default.isReadableFile(atPath: fileURL.path) else { return }
+        if let data = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]) {
+            item.setData(data, forType: .png)
         }
     }
 }

@@ -68,6 +68,23 @@ final class ShelfSelectionModel: ObservableObject {
         lastAnchorID = nil
     }
 
+    func selectAll(_ allItems: [ShelfItem]) {
+        selectedIDs = Set(allItems.map(\.id))
+        lastAnchorID = allItems.last?.id
+    }
+
+    func toggleSelectAll(_ allItems: [ShelfItem]) {
+        guard !allItems.isEmpty else {
+            clear()
+            return
+        }
+        if selectedIDs.count == allItems.count {
+            clear()
+        } else {
+            selectAll(allItems)
+        }
+    }
+
     // Keep anchor sane if items array changed drastically (optional helper)
     func ensureValidAnchor(in allItems: [ShelfItem]) {
         if let anchor = lastAnchorID, !allItems.contains(where: { $0.id == anchor }) {

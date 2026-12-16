@@ -34,9 +34,14 @@ struct ContentView: View {
     @ObservedObject var aiQuotaManager = AiQuotaManager.shared
     @ObservedObject var kvmManager = KvmManager.shared
     @ObservedObject var inputSourceManager = InputSourceManager.shared
+    @Default(.aiQuotaEnabled) private var quotaEnabled
+    @Default(.aiEdgeHudEnabled) private var edgeHudEnabled
+    @Default(.aiEdgeHudShowAgents) private var edgeHudShowsAgents
     @ObservedObject var liveActivityHub = LiveActivityHub.shared
     @ObservedObject var quickNotesManager = QuickNotesManager.shared
     @ObservedObject var fileSearchManager = FastFileSearchManager.shared
+    @ObservedObject var smartFileManager = SmartFileManager.shared
+    @StateObject private var openHoverWatchdog = NotchOpenHoverWatchdog()
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var isHoveringClosedActionButton: Bool = false
@@ -96,6 +101,25 @@ struct ContentView: View {
             || archiveManager.wantsKeyboardFocus
             || quickNotesManager.wantsKeyboardFocus
             || fileSearchManager.wantsKeyboardFocus
+            || smartFileManager.wantsKeyboardFocus
+    }
+
+    private var hasVisiblePopupMenu: Bool {
+        NSApp.windows.contains { win in
+            win.isVisible && win.level.rawValue >= NSWindow.Level.popUpMenu.rawValue
+        }
+    }
+
+    private var canAutoCloseOpenNotch: Bool {
+        vm.notchState == .open
+            && !vm.isBatteryPopoverActive
+            && !vm.anyDropZoneTargeting
+            && !SharingStateManager.shared.preventNotchClose
+            && !hasNotchKeyboardFocus
+            && !shouldPreventAutoCloseForTranslation
+            && !hasVisiblePopupMenu
+            && !NotchInteractionCoordinator.shared.hasAnyLock
+            && (NSEvent.pressedMouseButtons & 1) == 0
     }
 
     private var isMusicLiveActivityShowing: Bool {
@@ -291,6 +315,7 @@ struct ContentView: View {
     private var resolvedLiveSlots: LiveActivitySlotState {
         liveActivityHub.resolveSlots(
             builtinItems: activeBuiltinLiveActivities,
+            hideAiAgents: quotaEnabled && edgeHudEnabled && edgeHudShowsAgents,
             preserveMusicTimerCoexistence: true
         )
     }
@@ -330,15 +355,15 @@ struct ContentView: View {
             LinearGradient(
                 colors: [
                     glowColor.opacity(0.0),
-                    glowColor.opacity(isOpen ? 0.08 : 0.14),
-                    glowColor.opacity(isOpen ? 0.16 : 0.24)
+                    glowColor.opacity(isOpen ? 0.035 : 0.14),
+                    glowColor.opacity(isOpen ? 0.07 : 0.24)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             RadialGradient(
                 colors: [
-                    glowColor.opacity(isOpen ? 0.14 : 0.22),
+                    glowColor.opacity(isOpen ? 0.08 : 0.22),
                     glowColor.opacity(0.0)
                 ],
                 center: .leading,
@@ -485,7 +510,7 @@ struct ContentView: View {
                             height: vm.notchState == .open ? vm.notchSize.height : nil,
                             alignment: .top
                         )
-                        .background(.black)
+                        .background(vm.notchState == .open ? IslandStyle.shell : Color.black)
                         .overlay {
                             albumAmbientGlowOverlay
                         }
@@ -515,7 +540,7 @@ struct ContentView: View {
                         }
                         .shadow(
                             color: ((vm.notchState == .open || isHovering) && enableShadow)
-                                ? .black.opacity(0.68) : .clear,
+                                ? .black.opacity(vm.notchState == .open ? 0.40 : 0.68) : .clear,
                             radius: Defaults[.cornerRadiusScaling] ? 8 : 5,
                             x: 0,
                             y: 4
@@ -532,8 +557,11 @@ struct ContentView: View {
                         .onHover { hovering in
                             handleHover(hovering)
                         }
-                        .onTapGesture {
-                            if vm.notchState == .closed {
+                        // Keep mainLayout's identity through the original open/close spring.
+                        // When open, only descendants should handle pointer gestures.
+                        .gesture(
+                            TapGesture().onEnded {
+                                guard vm.notchState == .closed else { return }
                                 if let primary = slots.primary {
                                     openActivityDetail(primary)
                                 } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty {
@@ -543,38 +571,28 @@ struct ContentView: View {
                                 } else {
                                     doOpen()
                                 }
-                            } else {
-                                doOpen()
-                            }
+                            },
+                            including: vm.notchState == .closed ? .all : .subviews
+                        )
+                        .panGesture(direction: .down, enabled: Defaults[.enableGestures] && vm.notchState == .closed) { translation, phase in
+                            handleDownGesture(translation: translation, phase: phase)
                         }
-                        .conditionalModifier(Defaults[.enableGestures]) { view in
-                            view
-                                .panGesture(direction: .down) { translation, phase in
-                                    handleDownGesture(translation: translation, phase: phase)
-                                }
-                        }
-                        .conditionalModifier(Defaults[.closeGestureEnabled] && Defaults[.enableGestures]) { view in
-                            view
-                                .panGesture(direction: .up) { translation, phase in
-                                    handleUpGesture(translation: translation, phase: phase)
-                                }
+                        .panGesture(
+                            direction: .up,
+                            enabled: Defaults[.closeGestureEnabled] && Defaults[.enableGestures] && vm.notchState == .open,
+                            includeMouseDrag: false
+                        ) { translation, phase in
+                            handleUpGesture(translation: translation, phase: phase)
                         }
                         .onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in
-                            if vm.notchState == .open && !isHovering && !vm.isBatteryPopoverActive && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
-                                hoverTask?.cancel()
-                                hoverTask = Task {
-                                    try? await Task.sleep(for: .milliseconds(100))
-                                    guard !Task.isCancelled else { return }
-                                    await MainActor.run {
-                                        if self.vm.notchState == .open && !self.isHovering && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
-                                            self.vm.close()
-                                        }
-                                    }
-                                }
-                            }
+                            NotchInteractionCoordinator.shared.setLock(.fileDrag, active: false)
+                            reconcileOpenPointerState(delayMs: NotchInteractionCoordinator.unifiedLeaveToleranceMs)
                         }
                         .onChange(of: vm.notchState) { _, newState in
                             if newState == .closed {
+                                openHoverWatchdog.stop()
+                                NotchInteractionCoordinator.shared.markNotchClosed()
+                                NotchInteractionCoordinator.shared.onAllLocksReleased = nil
                                 hoverTask?.cancel()
                                 hoverTask = nil
                                 isHoveringClosedActionButton = false
@@ -585,20 +603,31 @@ struct ContentView: View {
                                 }
                             } else {
                                 isHoveringClosedActionButton = false
+                                NotchInteractionCoordinator.shared.markNotchOpened()
+                                NotchInteractionCoordinator.shared.onAllLocksReleased = {
+                                    reconcileOpenPointerState(delayMs: NotchInteractionCoordinator.unifiedLeaveToleranceMs)
+                                }
+                                openHoverWatchdog.start(
+                                    onPointerCheck: {
+                                        reconcileOpenPointerState(delayMs: NotchInteractionCoordinator.unifiedLeaveToleranceMs)
+                                    },
+                                    onOutsideClick: {
+                                        handleOutsideClickWhileOpen()
+                                    },
+                                    onEscapeClose: {
+                                        handleEscapeKeyWhileOpen()
+                                    }
+                                )
                             }
                         }
-                        .onChange(of: vm.isBatteryPopoverActive) {
-                            if !vm.isBatteryPopoverActive && !isHovering && vm.notchState == .open && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
-                                hoverTask?.cancel()
-                                hoverTask = Task {
-                                    try? await Task.sleep(for: .milliseconds(100))
-                                    guard !Task.isCancelled else { return }
-                                    await MainActor.run {
-                                        if !self.vm.isBatteryPopoverActive && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
-                                            self.vm.close()
-                                        }
-                                    }
-                                }
+                        .onDisappear {
+                            openHoverWatchdog.stop()
+                            NotchInteractionCoordinator.shared.stopHoverCandidateSampling()
+                        }
+                        .onChange(of: vm.isBatteryPopoverActive) { _, active in
+                            NotchInteractionCoordinator.shared.setLock(.popover, active: active)
+                            if !active {
+                                reconcileOpenPointerState(delayMs: NotchInteractionCoordinator.unifiedLeaveToleranceMs)
                             }
                         }
                         .sensoryFeedback(.alignment, trigger: haptics)
@@ -660,74 +689,10 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .environmentObject(vm)
         .modifier(AppleTranslationNotchModifier())
-        .onChange(of: translationManager.wantsKeyboardFocus) { _, focused in
-            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
-                hoverTask?.cancel()
-                hoverTask = Task {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        if !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
-                            self.vm.close()
-                        }
-                    }
-                }
-            }
-        }
-        .onChange(of: calculatorManager.wantsKeyboardFocus) { _, focused in
-            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
-                hoverTask?.cancel()
-                hoverTask = Task {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        if !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
-                            self.vm.close()
-                        }
-                    }
-                }
-            }
-        }
-        .onChange(of: timerManager.wantsKeyboardFocus) { _, focused in
-            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
-                hoverTask?.cancel()
-                hoverTask = Task {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        if !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
-                            self.vm.close()
-                        }
-                    }
-                }
-            }
-        }
-        .onChange(of: transferManager.wantsKeyboardFocus) { _, focused in
-            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
-                hoverTask?.cancel()
-                hoverTask = Task {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        if !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
-                            self.vm.close()
-                        }
-                    }
-                }
-            }
-        }
-        .onChange(of: archiveManager.wantsKeyboardFocus) { _, focused in
-            if !focused && !isHovering && vm.notchState == .open && !vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !hasNotchKeyboardFocus && !shouldPreventAutoCloseForTranslation {
-                hoverTask?.cancel()
-                hoverTask = Task {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        if !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation && !self.isHovering && self.vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
-                            self.vm.close()
-                        }
-                    }
-                }
+        .onChange(of: hasNotchKeyboardFocus) { _, focused in
+            NotchInteractionCoordinator.shared.setLock(.textEditing, active: focused)
+            if !focused {
+                reconcileOpenPointerState(delayMs: NotchInteractionCoordinator.unifiedLeaveToleranceMs)
             }
         }
         .onChange(of: enableAlbumAmbientGlow) { _, enabled in
@@ -1023,6 +988,11 @@ struct ContentView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .bottom) {
+                    ActionFeedbackInlineBanner()
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
+                }
                 .id(coordinator.currentView)
                 .transition(.opacity)
                 .animation(.easeOut(duration: 0.16), value: coordinator.currentView)
@@ -1035,6 +1005,7 @@ struct ContentView: View {
             of: DropInfo.lingyuAcceptedDropTypes,
             delegate: NotchUniversalDropDelegate(
                 isTargeted: $vm.generalDropTargeting,
+                currentView: coordinator.currentView,
                 onPerformFallbackDrop: { providers in
                     vm.dropEvent = true
                     if coordinator.currentView == .converter {
@@ -1199,27 +1170,12 @@ struct ContentView: View {
                                     )
                             }
                         } else if shouldShowClosedNotchLyrics {
-                            TimelineView(.animation(minimumInterval: 0.45)) { timeline in
-                                let _ = lyricsTimeOffset
-                                let elapsed = musicManager.estimatedPlaybackPosition(at: timeline.date)
-                                let state = musicManager.lyricState(at: elapsed)
-                                let isIntro = state.current.isEmpty
-                                let displayLine = isIntro ? "♪ \(musicManager.songTitle)" : state.current
-                                let lineDur = musicManager.lyricLineDuration(at: elapsed)
-
-                                ClosedLyricsMarqueeView(
-                                    text: displayLine,
-                                    fontSize: isIntro ? 11.5 : 12.5,
-                                    fontWeight: isIntro ? .regular : .medium,
-                                    textColor: isIntro ? Color.white.opacity(0.75) : Color.white,
-                                    containerWidth: max(120, effectiveClosedLyricsWidth - 16),
-                                    lineDuration: lineDur,
-                                    marqueeEnabled: enableLyricsMarquee
-                                )
-                                .id(displayLine)
-                                .transition(.opacity)
-                                .animation(.easeInOut(duration: 0.2), value: displayLine)
-                            }
+                            ClosedNotchSyncedLyricsView(
+                                containerWidth: max(120, effectiveClosedLyricsWidth - 16),
+                                lyricsTimeOffset: lyricsTimeOffset,
+                                marqueeEnabled: enableLyricsMarquee,
+                                isActive: vm.notchState == .closed
+                            )
                         }
                     }
                 )
@@ -1302,7 +1258,7 @@ struct ContentView: View {
                 .contentShape(Rectangle())
                 .onDrop(
                     of: DropInfo.lingyuAcceptedDropTypes,
-                    delegate: LingYuFileDropDelegate(isTargeted: $vm.dragDetectorTargeting) { providers in
+                    delegate: LingYuFileDropDelegate(isTargeted: $vm.dragDetectorTargeting, rejectInternalDrag: true) { providers in
                         vm.dropEvent = true
                         if coordinator.currentView == .converter {
                             return FileConverterManager.shared.handleDroppedProviders(providers)
@@ -1354,30 +1310,73 @@ struct ContentView: View {
 
     private func scheduleHoverOpen(delay: TimeInterval) {
         hoverTask?.cancel()
+        let clampedDelay = max(0, delay)
+        if clampedDelay <= 0.001 {
+            // Respect user's explicit 0s immediate hover-open preference
+            NotchInteractionCoordinator.shared.stopHoverCandidateSampling()
+            guard vm.notchState == .closed,
+                  isHovering,
+                  !isHoveringClosedActionButton,
+                  Date() >= suppressHoverOpenUntil,
+                  !coordinator.sneakPeek.show else { return }
+            doOpen()
+            return
+        }
+
+        NotchInteractionCoordinator.shared.beginHoverCandidateSampling()
         hoverTask = Task {
-            let ns = max(0, delay)
-            if ns > 0 {
-                try? await Task.sleep(for: .seconds(ns))
+            try? await Task.sleep(for: .seconds(clampedDelay))
+            guard !Task.isCancelled else {
+                await MainActor.run { NotchInteractionCoordinator.shared.stopHoverCandidateSampling() }
+                return
             }
-            guard !Task.isCancelled else { return }
 
-            await MainActor.run {
-                guard self.vm.notchState == .closed,
-                      self.isHovering,
-                      !self.isHoveringClosedActionButton,
-                      Date() >= self.suppressHoverOpenUntil,
-                      !self.coordinator.sneakPeek.show else { return }
-
-                self.doOpen()
+            // Up to 2 brief stability checks if the user is sweeping horizontally across top bar
+            var attempts = 0
+            while !Task.isCancelled {
+                let decision: NotchHoverIntentDecision? = await MainActor.run {
+                    guard self.vm.notchState == .closed,
+                          self.isHovering,
+                          !self.isHoveringClosedActionButton,
+                          Date() >= self.suppressHoverOpenUntil,
+                          !self.coordinator.sneakPeek.show else {
+                        NotchInteractionCoordinator.shared.stopHoverCandidateSampling()
+                        return nil
+                    }
+                    return NotchInteractionCoordinator.shared.evaluateHoverIntent()
+                }
+                guard let decision else { return }
+                switch decision {
+                case .readyToOpen:
+                    await MainActor.run {
+                        NotchInteractionCoordinator.shared.stopHoverCandidateSampling()
+                        guard self.vm.notchState == .closed,
+                              self.isHovering,
+                              !self.isHoveringClosedActionButton,
+                              Date() >= self.suppressHoverOpenUntil,
+                              !self.coordinator.sneakPeek.show else { return }
+                        self.doOpen()
+                    }
+                    return
+                case .deferForStability(let waitMs):
+                    attempts += 1
+                    if attempts > 3 {
+                        await MainActor.run {
+                            NotchInteractionCoordinator.shared.stopHoverCandidateSampling()
+                        }
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(waitMs))
+                }
             }
         }
     }
 
     private func handleHover(_ hovering: Bool) {
         if coordinator.firstLaunch { return }
-        hoverTask?.cancel()
-        
         if hovering {
+            hoverTask?.cancel()
+            hoverTask = nil
             withAnimation(animationSpring) {
                 isHovering = true
             }
@@ -1400,27 +1399,117 @@ struct ContentView: View {
                 : Defaults[.minimumHoverDuration]
             scheduleHoverOpen(delay: delay)
         } else {
+            NotchInteractionCoordinator.shared.stopHoverCandidateSampling()
             isHoveringClosedActionButton = false
-            hoverTask = Task {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled else { return }
-                
-                await MainActor.run {
-                    withAnimation(closeSpring) {
-                        self.isHovering = false
-                    }
-                    
-                    if (NSEvent.pressedMouseButtons & 1) != 0 || self.vm.anyDropZoneTargeting {
-                        return
-                    }
-                    if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose && !self.hasNotchKeyboardFocus && !self.shouldPreventAutoCloseForTranslation {
-                        withAnimation(self.closeSpring) {
-                            self.vm.close()
-                        }
-                    }
+            if vm.notchState == .closed {
+                hoverTask?.cancel()
+                hoverTask = nil
+                withAnimation(closeSpring) {
+                    isHovering = false
+                }
+            } else {
+                // Start unified 200ms leave tolerance once; do not restart if already counting down
+                if hoverTask == nil {
+                    scheduleOpenAutoClose(delayMs: NotchInteractionCoordinator.unifiedLeaveToleranceMs)
                 }
             }
         }
+    }
+
+    private func scheduleOpenAutoClose(delayMs: Int) {
+        hoverTask?.cancel()
+        let generation = NotchInteractionCoordinator.shared.openSessionGeneration
+        hoverTask = Task {
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run {
+                guard generation == NotchInteractionCoordinator.shared.openSessionGeneration else {
+                    self.hoverTask = nil
+                    return
+                }
+                if self.vm.notchState == .open && self.vm.isMouseInsideOpenNotch(margin: 14) {
+                    self.hoverTask = nil
+                    return
+                }
+                if !self.canAutoCloseOpenNotch {
+                    self.hoverTask = nil
+                    return
+                }
+                withAnimation(self.closeSpring) {
+                    self.isHovering = false
+                    self.vm.close()
+                }
+                self.hoverTask = nil
+            }
+        }
+    }
+
+    private func reconcileOpenPointerState(delayMs: Int) {
+        guard vm.notchState == .open else { return }
+        if vm.isMouseInsideOpenNotch(margin: 14) {
+            hoverTask?.cancel()
+            hoverTask = nil
+            if !isHovering {
+                withAnimation(animationSpring) {
+                    isHovering = true
+                }
+            }
+            return
+        }
+        if isHovering {
+            withAnimation(closeSpring) {
+                isHovering = false
+            }
+        }
+        guard canAutoCloseOpenNotch else { return }
+        // Start leave tolerance timer once on exit; continued outside movement never extends it
+        if hoverTask == nil {
+            scheduleOpenAutoClose(delayMs: delayMs)
+        }
+    }
+
+    private func handleOutsideClickWhileOpen() {
+        guard vm.notchState == .open else { return }
+        guard !vm.isMouseInsideOpenNotch(margin: 10) else { return }
+        guard !SharingStateManager.shared.preventNotchClose,
+              !vm.isBatteryPopoverActive,
+              !hasVisiblePopupMenu,
+              !NotchInteractionCoordinator.shared.hasActiveImeComposition(),
+              !NotchInteractionCoordinator.shared.activeLocks.contains(.musicSliderDrag),
+              !NotchInteractionCoordinator.shared.activeLocks.contains(.volumeDrag),
+              !NotchInteractionCoordinator.shared.activeLocks.contains(.fileDrag) else { return }
+        if hasNotchKeyboardFocus {
+            vm.releaseAllKeyboardFocus()
+        }
+        guard !shouldPreventAutoCloseForTranslation else { return }
+        hoverTask?.cancel()
+        hoverTask = nil
+        withAnimation(closeSpring) {
+            isHovering = false
+            vm.close()
+        }
+    }
+
+    private func handleEscapeKeyWhileOpen() -> Bool {
+        guard vm.notchState == .open else { return false }
+        // Let IME candidate composition, popup menus, or active drags handle Esc first
+        if NotchInteractionCoordinator.shared.hasActiveImeComposition()
+            || hasVisiblePopupMenu
+            || SharingStateManager.shared.preventNotchClose
+            || (NSEvent.pressedMouseButtons & 1) != 0 {
+            return false
+        }
+        if hasNotchKeyboardFocus {
+            vm.releaseAllKeyboardFocus()
+        }
+        hoverTask?.cancel()
+        hoverTask = nil
+        withAnimation(closeSpring) {
+            isHovering = false
+            vm.close()
+        }
+        return true
     }
 
     // MARK: - Gesture Handling
@@ -1499,18 +1588,33 @@ struct FullScreenDropDelegate: DropDelegate {
 
 struct NotchUniversalDropDelegate: DropDelegate {
     @Binding var isTargeted: Bool
+    let currentView: NotchViews
     let onPerformFallbackDrop: ([NSItemProvider]) -> Bool
 
+    private var acceptsCurrentDrag: Bool {
+        guard SharingStateManager.isInternalFileDragActive else { return true }
+        guard let source = SharingStateManager.internalFileDragSource else { return false }
+        let liveView = SharingStateManager.activeNotchView
+        guard source != liveView else { return false }
+        return liveView == .transfer || liveView == .converter || liveView == .shelf
+    }
+
     func validateDrop(info: DropInfo) -> Bool {
-        info.hasItemsConforming(to: DropInfo.lingyuAcceptedDropTypes)
+        // Always return true for valid file/content drags so AppKit never permanently rejects
+        // the window before the user drags an internal card onto another top tab pill.
+        return info.hasItemsConforming(to: DropInfo.lingyuAcceptedDropTypes)
     }
 
     func dropEntered(info: DropInfo) {
-        isTargeted = true
         let pt = NSEvent.mouseLocation
         Task { @MainActor in
-            FileConverterManager.shared.handleDragScreenLocation(pt)
+            TabDragSpringRouter.shared.handleDragMoved(to: pt)
         }
+        guard acceptsCurrentDrag else {
+            isTargeted = false
+            return
+        }
+        isTargeted = true
     }
 
     func dropExited(info: DropInfo) {
@@ -1518,20 +1622,245 @@ struct NotchUniversalDropDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        // Always advertise .copy so macOS never turns the cursor into a forbidden symbol or blocks child drops
-        isTargeted = true
         let pt = NSEvent.mouseLocation
         Task { @MainActor in
-            FileConverterManager.shared.handleDragScreenLocation(pt)
+            TabDragSpringRouter.shared.handleDragMoved(to: pt)
         }
+        guard acceptsCurrentDrag else {
+            isTargeted = false
+            // Return nil (not .cancel/.forbidden) so child drop targets like FileShareView or
+            // TabSelectionView can still receive drops while still on the source tab.
+            return nil
+        }
+        // Always advertise .copy so macOS never turns the cursor into a forbidden symbol or blocks child drops
+        isTargeted = true
         return DropProposal(operation: .copy)
     }
 
     func performDrop(info: DropInfo) -> Bool {
         isTargeted = false
+        guard acceptsCurrentDrag else { return false }
         let providers = info.lingyuPreferredItemProviders()
         guard !providers.isEmpty else { return false }
+        if SharingStateManager.isInternalFileDragActive {
+            SharingStateManager.internalDropConsumedInternally = true
+        }
         return onPerformFallbackDrop(providers)
+    }
+}
+
+/// Active ONLY while the notch is open (0% CPU when closed). Compensates for macOS 15/26
+/// non-activating panels dropping SwiftUI `.onHover(false)` after fast pointer exits, drags, or menus,
+/// and forwards scroll / context-menu / Esc events to NotchInteractionCoordinator.
+@MainActor
+private final class NotchOpenHoverWatchdog: ObservableObject {
+    nonisolated(unsafe) private var globalMoveMonitor: Any?
+    nonisolated(unsafe) private var localMoveMonitor: Any?
+    nonisolated(unsafe) private var globalClickMonitor: Any?
+    nonisolated(unsafe) private var localScrollAndKeyMonitor: Any?
+    nonisolated(unsafe) private var menuBeginObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var menuEndObserver: NSObjectProtocol?
+    private var lastMoveCheckTime: TimeInterval = 0
+
+    func start(
+        onPointerCheck: @escaping () -> Void,
+        onOutsideClick: @escaping () -> Void,
+        onEscapeClose: @escaping () -> Bool
+    ) {
+        stop()
+
+        globalMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseUp]) { [weak self] event in
+            self?.handleMoveOrUp(event: event, onPointerCheck: onPointerCheck)
+        }
+        localMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseUp, .leftMouseDragged]) { [weak self] event in
+            if event.type == .leftMouseDragged {
+                if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
+                    Task { @MainActor in
+                        NotchInteractionCoordinator.shared.setLock(.textSelection, active: true)
+                    }
+                }
+                return event
+            }
+            if event.type == .leftMouseUp {
+                Task { @MainActor in
+                    NotchInteractionCoordinator.shared.setLock(.textSelection, active: false)
+                }
+            }
+            self?.handleMoveOrUp(event: event, onPointerCheck: onPointerCheck)
+            return event
+        }
+        localScrollAndKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown]) { event in
+            if event.type == .scrollWheel {
+                Task { @MainActor in
+                    NotchInteractionCoordinator.shared.handleScrollEvent(event)
+                }
+                return event
+            }
+            if event.type == .keyDown && event.keyCode == 53 {
+                if MainActor.assumeIsolated({ onEscapeClose() }) {
+                    return nil
+                }
+            }
+            return event
+        }
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+            Task { @MainActor in
+                onOutsideClick()
+            }
+        }
+        menuBeginObserver = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                NotchInteractionCoordinator.shared.setLock(.contextMenu, active: true)
+            }
+        }
+        menuEndObserver = NotificationCenter.default.addObserver(
+            forName: NSMenu.didEndTrackingNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                NotchInteractionCoordinator.shared.setLock(.contextMenu, active: false)
+                try? await Task.sleep(for: .milliseconds(60))
+                onPointerCheck()
+            }
+        }
+    }
+
+    private func handleMoveOrUp(event: NSEvent, onPointerCheck: @escaping () -> Void) {
+        if event.type == .mouseMoved {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastMoveCheckTime < 0.05 { return }
+            lastMoveCheckTime = now
+        }
+        Task { @MainActor in
+            onPointerCheck()
+        }
+    }
+
+    func stop() {
+        if let m = globalMoveMonitor {
+            NSEvent.removeMonitor(m)
+            globalMoveMonitor = nil
+        }
+        if let m = localMoveMonitor {
+            NSEvent.removeMonitor(m)
+            localMoveMonitor = nil
+        }
+        if let m = localScrollAndKeyMonitor {
+            NSEvent.removeMonitor(m)
+            localScrollAndKeyMonitor = nil
+        }
+        if let m = globalClickMonitor {
+            NSEvent.removeMonitor(m)
+            globalClickMonitor = nil
+        }
+        if let obs = menuBeginObserver {
+            NotificationCenter.default.removeObserver(obs)
+            menuBeginObserver = nil
+        }
+        if let obs = menuEndObserver {
+            NotificationCenter.default.removeObserver(obs)
+            menuEndObserver = nil
+        }
+    }
+
+    deinit {
+        if let m = globalMoveMonitor { NSEvent.removeMonitor(m) }
+        if let m = localMoveMonitor { NSEvent.removeMonitor(m) }
+        if let m = localScrollAndKeyMonitor { NSEvent.removeMonitor(m) }
+        if let m = globalClickMonitor { NSEvent.removeMonitor(m) }
+        if let obs = menuBeginObserver { NotificationCenter.default.removeObserver(obs) }
+        if let obs = menuEndObserver { NotificationCenter.default.removeObserver(obs) }
+    }
+}
+
+/// Event-driven collapsed-notch lyrics scheduler: wakes strictly at exact lyric timestamps
+/// instead of a 0.45s TimelineView polling loop.
+private struct ClosedNotchSyncedLyricsView: View {
+    @ObservedObject var musicManager = MusicManager.shared
+    @ObservedObject var displayMonitor = SystemDisplayVisibilityMonitor.shared
+    let containerWidth: CGFloat
+    let lyricsTimeOffset: Double
+    let marqueeEnabled: Bool
+    let isActive: Bool
+
+    @State private var displayLine: String = ""
+    @State private var isIntro: Bool = true
+    @State private var lineDuration: Double = 4.5
+
+    private struct ScheduleKey: Equatable {
+        let isActive: Bool
+        let isPausedByDisplay: Bool
+        let isPlaying: Bool
+        let songTitle: String
+        let syncedCount: Int
+        let elapsed: Double
+        let timestamp: Date
+        let rate: Double
+        let offset: Double
+        let wakeRevision: Int
+    }
+
+    private var scheduleKey: ScheduleKey {
+        ScheduleKey(
+            isActive: isActive,
+            isPausedByDisplay: displayMonitor.shouldPauseVisibleAnimations,
+            isPlaying: musicManager.isPlaying,
+            songTitle: musicManager.songTitle,
+            syncedCount: musicManager.syncedLyrics.count,
+            elapsed: musicManager.elapsedTime,
+            timestamp: musicManager.timestampDate,
+            rate: musicManager.playbackRate,
+            offset: lyricsTimeOffset,
+            wakeRevision: displayMonitor.wakeRevision
+        )
+    }
+
+    var body: some View {
+        ClosedLyricsMarqueeView(
+            text: displayLine.isEmpty ? "♪ \(musicManager.songTitle)" : displayLine,
+            fontSize: isIntro ? 11.5 : 12.5,
+            fontWeight: isIntro ? .regular : .medium,
+            textColor: isIntro ? Color.white.opacity(0.75) : Color.white,
+            containerWidth: containerWidth,
+            lineDuration: lineDuration,
+            marqueeEnabled: marqueeEnabled
+        )
+        .id(displayLine)
+        .transition(.opacity)
+        .animation(.easeInOut(duration: 0.2), value: displayLine)
+        .task(id: scheduleKey) {
+            await runLoop()
+        }
+    }
+
+    @MainActor
+    private func updateLine(at date: Date) {
+        let elapsed = musicManager.estimatedPlaybackPosition(at: date)
+        let state = musicManager.lyricState(at: elapsed)
+        let intro = state.current.isEmpty
+        isIntro = intro
+        displayLine = intro ? "♪ \(musicManager.songTitle)" : state.current
+        lineDuration = musicManager.lyricLineDuration(at: elapsed)
+    }
+
+    @MainActor
+    private func runLoop() async {
+        updateLine(at: Date())
+        guard isActive, !displayMonitor.shouldPauseVisibleAnimations, musicManager.isPlaying, !musicManager.syncedLyrics.isEmpty else {
+            return
+        }
+        while !Task.isCancelled {
+            guard let delay = musicManager.nextLyricBoundaryDelay(at: Date()) else { break }
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { break }
+            RuntimeDiagnostics.shared.recordTimerCallback()
+            updateLine(at: Date())
+        }
     }
 }
 

@@ -26,7 +26,7 @@ struct ArchiveContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onDrop(
                     of: DropInfo.lingyuAcceptedDropTypes,
-                    delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+                    delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, targetView: .converter, trackConvertSubModePills: true) { providers in
                         vm.dropEvent = true
                         return onDropProviders(providers)
                     }
@@ -48,7 +48,7 @@ struct ArchiveContentView: View {
     private var sourceDropPane: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isDropTargeted ? Color.effectiveAccent.opacity(0.16) : Color.white.opacity(0.06))
+                .fill(isDropTargeted ? IslandStyle.cyan.opacity(0.16) : IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
@@ -134,7 +134,7 @@ struct ArchiveContentView: View {
         }
         .onDrop(
             of: DropInfo.lingyuAcceptedDropTypes,
-            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, trackConvertSubModePills: true) { providers in
+            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, targetView: .converter, trackConvertSubModePills: true) { providers in
                 vm.dropEvent = true
                 return onDropProviders(providers)
             }
@@ -156,7 +156,7 @@ struct ArchiveContentView: View {
     private var rightActionPane: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(rightBorderColor, lineWidth: 1)
@@ -439,7 +439,7 @@ struct ArchiveContentView: View {
                         .foregroundStyle(.gray)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
 
@@ -498,7 +498,7 @@ struct ArchiveContentView: View {
                         .foregroundStyle(.gray)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                     }
                     .buttonStyle(.plain)
                 }
@@ -583,7 +583,7 @@ struct ArchiveContentView: View {
                         .foregroundStyle(.white.opacity(0.85))
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
                 .help("智能解压并保存到桌面")

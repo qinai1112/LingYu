@@ -293,6 +293,15 @@ final class XPCHelperClient: NSObject {
         conn.invalidate()
     }
 
+    nonisolated func waitForCaptureChange() async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.waitForCaptureChange { continuation.resume(returning: $0) }
+            }
+        } catch { return false }
+    }
+
     nonisolated func listPendingScreenshots() async -> [String] {
         do {
             let service = await MainActor.run {

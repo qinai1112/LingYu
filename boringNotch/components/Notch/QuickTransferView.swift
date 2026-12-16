@@ -40,7 +40,7 @@ struct QuickTransferView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDrop(
             of: DropInfo.lingyuAcceptedDropTypes,
-            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted) { providers in
+            delegate: LingYuFileDropDelegate(isTargeted: $isDropTargeted, targetView: .transfer) { providers in
                 vm.dropEvent = true
                 return manager.handleDroppedProviders(providers)
             }
@@ -126,7 +126,7 @@ struct QuickTransferView: View {
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                    .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
                 .help("点击复制局域网网址，手机或其他电脑浏览器打开即可免装互传")
@@ -138,6 +138,8 @@ struct QuickTransferView: View {
             }
 
             Spacer(minLength: 4)
+
+            ActionFeedbackHistoryButton(compact: true)
 
             // Quick actions on right
             Button {
@@ -152,7 +154,7 @@ struct QuickTransferView: View {
                 .foregroundStyle(.white.opacity(0.88))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(Color.white.opacity(0.09)))
+                .islandSurface(IslandStyle.raised, radius: 7)
             }
             .buttonStyle(.plain)
             .help("把当前剪贴板文字/链接一键发给附近设备或快传网页")
@@ -215,7 +217,7 @@ struct QuickTransferView: View {
     private var leftControlPane: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isDropTargeted ? Color.effectiveAccent.opacity(0.16) : Color.white.opacity(0.06))
+                .fill(isDropTargeted ? IslandStyle.cyan.opacity(0.16) : IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
@@ -276,7 +278,7 @@ struct QuickTransferView: View {
                         .foregroundStyle(.white.opacity(0.88))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(Capsule().fill(Color.white.opacity(0.1)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
             }
@@ -314,7 +316,7 @@ struct QuickTransferView: View {
                         .foregroundStyle(.white.opacity(0.8))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
-                        .background(Capsule().fill(Color.white.opacity(0.1)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
             }
@@ -386,13 +388,13 @@ struct QuickTransferView: View {
                                 .foregroundStyle(.gray)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.white.opacity(0.08)))
+                                .islandSurface(IslandStyle.raised, radius: 7)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.white.opacity(0.07))
+                                .fill(IslandStyle.card)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
@@ -463,7 +465,8 @@ struct QuickTransferView: View {
                                                 hoveredPeerDropId = nil
                                             }
                                         }
-                                    )
+                                    ),
+                                    targetView: .transfer
                                 ) { providers in
                                     vm.dropEvent = true
                                     hoveredPeerDropId = nil
@@ -503,7 +506,7 @@ struct QuickTransferView: View {
                         .help("点击放大二维码；直接拖文件到二维码可仅共享给手机扫码下载")
                         .onDrop(
                             of: DropInfo.lingyuAcceptedDropTypes,
-                            delegate: LingYuFileDropDelegate(isTargeted: $isQrDropTargeted) { providers in
+                            delegate: LingYuFileDropDelegate(isTargeted: $isQrDropTargeted, targetView: .transfer) { providers in
                                 vm.dropEvent = true
                                 return manager.handleDroppedProvidersForWeb(providers)
                             }
@@ -576,7 +579,7 @@ struct QuickTransferView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(isDropTargeted ? Color.effectiveAccent.opacity(0.16) : Color.white.opacity(0.04))
+                        .fill(isDropTargeted ? IslandStyle.cyan.opacity(0.16) : IslandStyle.inset)
                         .overlay(
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .strokeBorder(
@@ -642,7 +645,7 @@ struct QuickTransferView: View {
                         .foregroundStyle(.gray)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.07)))
+                        .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
 
@@ -673,7 +676,7 @@ struct QuickTransferView: View {
     private var rightHistoryPane: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.07))
+                .fill(IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
@@ -914,7 +917,7 @@ struct QuickTransferView: View {
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)

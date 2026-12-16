@@ -125,6 +125,7 @@ final class FileChains: ObservableObject {
         running = job.id; cancelRequested = false
         Task {
             defer {
+                ActionFeedbackCenter.shared.dismissProgress(id: "chain.\(job.id.uuidString)")
                 smart = nil
                 running = nil
                 if let i = history.firstIndex(where: { $0.id == job.id }) { history[i].finished = true }
@@ -149,7 +150,14 @@ final class FileChains: ObservableObject {
                     pdf.compressLevel = [PdfCompressLevel.light, .balanced, .extreme][job.option]
                     pdf.runCompress()
                     while pdf.isBusy {
-                        if !cancelRequested { update(job.id,pdf.stageText) }
+                        if !cancelRequested {
+                            update(job.id,pdf.stageText)
+                            ActionFeedbackCenter.shared.reportProgress(
+                                id: "chain.\(job.id.uuidString)",
+                                title: "\(job.recipe.rawValue)：\(pdf.stageText)",
+                                progress: nil
+                            )
+                        }
                         try await Task.sleep(for:.milliseconds(260))
                     }
                     switch pdf.phase {
@@ -173,7 +181,14 @@ final class FileChains: ObservableObject {
                     }
                     image.runProcess()
                     while image.isBusy {
-                        if !cancelRequested { update(job.id,image.stageText) }
+                        if !cancelRequested {
+                            update(job.id,image.stageText)
+                            ActionFeedbackCenter.shared.reportProgress(
+                                id: "chain.\(job.id.uuidString)",
+                                title: "\(job.recipe.rawValue)：\(image.stageText)",
+                                progress: nil
+                            )
+                        }
                         try await Task.sleep(for:.milliseconds(260))
                     }
                     switch image.phase {
@@ -212,10 +227,30 @@ final class FileChains: ObservableObject {
                     summary += NSPasteboard.general.writeObjects([image]) ? " · 已复制" : " · 复制失败"
                 }
                 update(job.id,summary)
+                ActionFeedbackCenter.shared.reportSuccess(
+                    id: "chain.\(job.id.uuidString)",
+                    title: "\(job.recipe.rawValue)完成",
+                    detail: summary,
+                    primaryAction: ActionFeedbackAction(label: "查看", accessibilityLabel: "在访达中查看处理结果") {
+                        NSWorkspace.shared.activateFileViewerSelecting([output])
+                    }
+                )
             } catch {
                 if let i = history.firstIndex(where: { $0.id == job.id }) {
                     history[i].canRetry = history[i].output == nil
-                    update(job.id, error is CancellationError ? "已取消" : error.localizedDescription)
+                    let msg = error is CancellationError ? "已取消" : error.localizedDescription
+                    update(job.id, msg)
+                    if !(error is CancellationError) {
+                        let retryAction: ActionFeedbackAction? = history[i].canRetry ? ActionFeedbackAction(label: "重试", accessibilityLabel: "重试文件操作链") { [weak self] in
+                            self?.enqueue(ChainJob(files: job.files, recipe: job.recipe, option: job.option, followUp: job.followUp))
+                        } : nil
+                        ActionFeedbackCenter.shared.reportError(
+                            id: "chain.\(job.id.uuidString)",
+                            title: "\(job.recipe.rawValue)失败",
+                            detail: msg,
+                            retryAction: retryAction
+                        )
+                    }
                 }
             }
         }

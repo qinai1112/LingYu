@@ -271,7 +271,21 @@ final class QuickTransferManager: ObservableObject {
         }
     }
 
+    private var pendingSendIDs = Set<String>()
+    private var snapshotGeneration: UInt = 0
+
+    private func clearTransferProgress() {
+        snapshotGeneration &+= 1
+        if let current = activeTransfer {
+            ActionFeedbackCenter.shared.dismissProgress(id: "transfer.active.\(current.id)")
+        }
+        activeTransfer = nil
+        for id in pendingSendIDs { ActionFeedbackCenter.shared.dismissProgress(id: id) }
+        pendingSendIDs.removeAll()
+    }
+
     func stopServer() {
+        clearTransferProgress()
         pollTask?.cancel()
         pollTask = nil
         setPendingPayload(nil)
@@ -295,6 +309,7 @@ final class QuickTransferManager: ObservableObject {
     }
 
     func stopServerSynchronously() {
+        clearTransferProgress()
         pollTask?.cancel()
         pollTask = nil
         if isRunning {
@@ -319,11 +334,16 @@ final class QuickTransferManager: ObservableObject {
     }
 
     private func refreshStateOnce() async {
+        let totalStart = ProcessInfo.processInfo.systemUptime
+        RuntimeDiagnostics.shared.recordTimerCallback()
+        let generation = snapshotGeneration
         guard let json = await XPCHelperClient.shared.getLanTransferState(),
+              generation == snapshotGeneration, !Task.isCancelled,
               let data = json.data(using: .utf8),
               let snapshot = try? JSONDecoder().decode(LanTransferSnapshotPayload.self, from: data) else {
             return
         }
+        let localStart = ProcessInfo.processInfo.systemUptime
 
         if snapshot.running != isRunning {
             isRunning = snapshot.running
@@ -344,7 +364,22 @@ final class QuickTransferManager: ObservableObject {
             qrImage = ImageToolsManager.generateQRCodeImage(from: snapshot.url)
         }
 
+        if let prev = activeTransfer, prev.id != snapshot.activeTransfer?.id || !snapshot.running {
+            ActionFeedbackCenter.shared.dismissProgress(id: "transfer.active.\(prev.id)")
+        }
         if activeTransfer != snapshot.activeTransfer { activeTransfer = snapshot.activeTransfer }
+        if snapshot.running, let cur = snapshot.activeTransfer {
+            let dirTitle = cur.isPhoneToMac ? "正在接收 \(cur.fileName)" : "正在发送 \(cur.fileName)"
+            ActionFeedbackCenter.shared.reportProgress(
+                id: "transfer.active.\(cur.id)",
+                title: dirTitle,
+                progress: cur.progress,
+                detail: cur.sizeSummary,
+                mirrorToClosedNotch: true
+            )
+        } else if !snapshot.running {
+            activeTransfer = nil
+        }
 
         // Detect newly arrived items to trigger closed-notch banner toast
         if hasSeededSeenIds {
@@ -352,7 +387,19 @@ final class QuickTransferManager: ObservableObject {
             if let newest = newIncoming.first {
                 let fromPrefix = (newest.senderName?.isEmpty == false) ? "来自 \(newest.senderName!)：" : ""
                 if newest.kind == "receivedFile" {
-                    showClosedToast(fromPrefix.isEmpty ? "已接收：\(newest.title)" : "收到\(fromPrefix)\(newest.title)")
+                    let msg = fromPrefix.isEmpty ? "已接收：\(newest.title)" : "收到\(fromPrefix)\(newest.title)"
+                    showClosedToast(msg)
+                    let savedFilePath = newest.filePath
+                    ActionFeedbackCenter.shared.reportSuccess(
+                        id: "transfer.recv.\(newest.id)",
+                        title: msg,
+                        primaryAction: savedFilePath.map { path in
+                            ActionFeedbackAction(label: "查看", accessibilityLabel: "在访达中查看接收文件") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                            }
+                        },
+                        mirrorToClosedNotch: false
+                    )
                 } else {
                     showClosedToast(fromPrefix.isEmpty ? "收到跨设备文字" : "收到来自 \(newest.senderName!) 的文字")
                 }
@@ -372,6 +419,14 @@ final class QuickTransferManager: ObservableObject {
         if items != snapshot.items {
             items = snapshot.items
         }
+        let end = ProcessInfo.processInfo.systemUptime
+        RuntimeDiagnostics.shared.recordModuleExecution(
+            id: "transfer.poll",
+            displayName: "文件快传状态",
+            localMs: (end - localStart) * 1000.0,
+            totalMs: (end - totalStart) * 1000.0,
+            includesExternalWait: true
+        )
     }
 
     // MARK: - Sharing Files & Text (Mac -> Phone)
@@ -452,7 +507,12 @@ final class QuickTransferManager: ObservableObject {
 
     func cancelActiveTransfer() {
         Task { @MainActor [weak self] in
-            _ = await XPCHelperClient.shared.lanTransferCancelActive()
+            let cancelled = await XPCHelperClient.shared.lanTransferCancelActive()
+            guard cancelled else {
+                self?.showStatus("取消传输失败，请检查连接", isError: true)
+                return
+            }
+            self?.clearTransferProgress()
             await self?.refreshStateOnce()
             self?.showStatus("已取消当前传输")
         }
@@ -674,19 +734,65 @@ final class QuickTransferManager: ObservableObject {
     func sendFiles(_ urls: [URL], to peer: QuickTransferPeer) {
         let paths = urls.map(\.path)
         guard !paths.isEmpty else { return }
+        let opId = "transfer.send.\(peer.peerId).\(UUID().uuidString)"
+        pendingSendIDs.insert(opId)
+        let label = paths.count == 1 ? urls[0].lastPathComponent : "\(paths.count) 个文件"
         showStatus("正在直传到 \(peer.deviceName)…")
+        ActionFeedbackCenter.shared.reportProgress(
+            id: opId,
+            title: "正在发送到 \(peer.deviceName)：\(label)",
+            progress: nil,
+            mirrorToClosedNotch: true
+        )
         Task { @MainActor [weak self] in
             guard let self = self else { return }
+            let totalStart = ProcessInfo.processInfo.systemUptime
             let ok = await XPCHelperClient.shared.lanTransferSendFilesToPeer(
                 baseURL: peer.baseURL,
                 peerName: peer.deviceName,
                 filePaths: paths
             )
+            let totalEnd = ProcessInfo.processInfo.systemUptime
+            RuntimeDiagnostics.shared.recordModuleExecution(
+                id: "transfer.send",
+                displayName: "文件快传发送",
+                localMs: nil, // Only end-to-end latency is measured here.
+                totalMs: (totalEnd - totalStart) * 1000.0,
+                includesExternalWait: true
+            )
             await self.refreshStateOnce()
+            guard self.pendingSendIDs.remove(opId) != nil else { return }
             if ok {
                 self.showStatus("已直传 \(paths.count) 个文件到 \(peer.deviceName)")
+                ActionFeedbackCenter.shared.reportSuccess(
+                    id: opId,
+                    title: "已发送到 \(peer.deviceName)（\(label)）",
+                    mirrorToClosedNotch: true
+                )
             } else {
                 self.showStatus("直传到 \(peer.deviceName) 失败，请检查对方快传是否开启", isError: true)
+                let sourcesExist = urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) }
+                let retry: ActionFeedbackAction? = sourcesExist ? ActionFeedbackAction(
+                    label: "重试",
+                    accessibilityLabel: "重试发送到 \(peer.deviceName)"
+                ) { [weak self] in
+                    guard let self else { return }
+                    guard urls.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
+                        ActionFeedbackCenter.shared.reportError(
+                            id: "\(opId).missing",
+                            title: "源文件已移走，无法重试"
+                        )
+                        return
+                    }
+                    self.sendFiles(urls, to: peer)
+                } : nil
+                ActionFeedbackCenter.shared.reportError(
+                    id: opId,
+                    title: "发送到 \(peer.deviceName) 失败",
+                    detail: "请检查对方快传是否开启",
+                    retryAction: retry,
+                    mirrorToClosedNotch: true
+                )
             }
         }
     }
@@ -720,6 +826,7 @@ final class QuickTransferManager: ObservableObject {
     func sendText(_ text: String, to peer: QuickTransferPeer) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let opId = "transfer.text.\(peer.peerId).\(UUID().uuidString)"
         Task { @MainActor [weak self] in
             guard let self = self else { return }
             let ok = await XPCHelperClient.shared.lanTransferSendTextToPeer(
@@ -730,8 +837,21 @@ final class QuickTransferManager: ObservableObject {
             await self.refreshStateOnce()
             if ok {
                 self.showStatus("已发送文字到 \(peer.deviceName)")
+                ActionFeedbackCenter.shared.reportSuccess(
+                    id: opId,
+                    title: "已发送文字到 \(peer.deviceName)",
+                    mirrorToClosedNotch: true
+                )
             } else {
                 self.showStatus("发送文字到 \(peer.deviceName) 失败", isError: true)
+                ActionFeedbackCenter.shared.reportError(
+                    id: opId,
+                    title: "发送文字到 \(peer.deviceName) 失败",
+                    retryAction: ActionFeedbackAction(label: "重试", accessibilityLabel: "重试发送文字") { [weak self] in
+                        self?.sendText(trimmed, to: peer)
+                    },
+                    mirrorToClosedNotch: true
+                )
             }
         }
     }

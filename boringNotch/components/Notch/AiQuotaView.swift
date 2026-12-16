@@ -260,7 +260,7 @@ struct AiQuotaCardView: View {
         .frame(width: 148, height: 104)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(borderColor, lineWidth: lowWarning ? 1.15 : 0.9)
@@ -580,7 +580,7 @@ struct AiBillingPanelView: View {
 
     private var cardBg: some View {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Color.white.opacity(0.06))
+            .fill(IslandStyle.card)
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.9)
@@ -1120,7 +1120,8 @@ struct AiQuotaSettingsView: View {
     private var antigravityAccountsBox: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !manager.antigravityAccounts.isEmpty {
-                ForEach(manager.antigravityAccounts) { acct in
+                let accounts = manager.antigravityAccounts
+                ForEach(Array(accounts.enumerated()), id: \.element.id) { index, acct in
                     HStack(spacing: 8) {
                         Image(systemName: "person.crop.circle.fill")
                             .font(.system(size: 12))
@@ -1129,6 +1130,31 @@ struct AiQuotaSettingsView: View {
                             .font(.caption)
                             .lineLimit(1)
                         Spacer()
+                        if accounts.count > 1 {
+                            HStack(spacing: 2) {
+                                Button {
+                                    manager.moveAntigravityAccount(acct.id, delta: -1)
+                                } label: {
+                                    Image(systemName: "arrow.up")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .frame(width: 20, height: 20)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(index == 0)
+                                .help("上移账号顺序（同步灵动岛、贴边 HUD 与桌面小组件）")
+
+                                Button {
+                                    manager.moveAntigravityAccount(acct.id, delta: 1)
+                                } label: {
+                                    Image(systemName: "arrow.down")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .frame(width: 20, height: 20)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(index == accounts.count - 1)
+                                .help("下移账号顺序（同步灵动岛、贴边 HUD 与桌面小组件）")
+                            }
+                        }
                         Button("移除") {
                             manager.removeAntigravityAccount(acct.id)
                         }

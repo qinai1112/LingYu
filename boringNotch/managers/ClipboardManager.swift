@@ -211,6 +211,17 @@ final class ClipboardManager: ObservableObject {
         let pb = NSPasteboard.general
         guard currentCount != lastObservedChangeCount else { return }
         lastObservedChangeCount = currentCount
+        let start = ProcessInfo.processInfo.systemUptime
+        defer {
+            let elapsedMs = (ProcessInfo.processInfo.systemUptime - start) * 1000.0
+            RuntimeDiagnostics.shared.recordModuleExecution(
+                id: "clipboard.capture",
+                displayName: "剪贴板采集",
+                localMs: elapsedMs,
+                totalMs: elapsedMs,
+                includesExternalWait: false
+            )
+        }
 
         if let ignored = ignoredChangeCount, ignored == currentCount {
             ignoredChangeCount = nil
@@ -372,6 +383,14 @@ final class ClipboardManager: ObservableObject {
 
         ignoredChangeCount = pb.changeCount
         lastObservedChangeCount = pb.changeCount
+        ActionFeedbackCenter.shared.reportSuccess(
+            id: "clipboard.copy",
+            title: "已复制到剪贴板",
+            primaryAction: ActionFeedbackAction(label: "打开历史", accessibilityLabel: "打开剪贴板历史") {
+                BoringViewCoordinator.shared.currentView = .clipboard
+            },
+            mirrorToClosedNotch: false
+        )
     }
 
     func togglePin(_ item: ClipboardItem) {

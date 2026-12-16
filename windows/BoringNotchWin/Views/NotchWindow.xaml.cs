@@ -96,6 +96,7 @@ namespace BoringNotchWin.Views
         public NotchWindow()
         {
             InitializeComponent();
+            WireIsland();
 
             _ambientGlowTopStop = new GradientStop(Color.FromArgb(0, 92, 184, 245), 0.0);
             _ambientGlowMidStop = new GradientStop(Color.FromArgb(32, 92, 184, 245), 0.52);
@@ -166,6 +167,13 @@ namespace BoringNotchWin.Views
             _hoverOpenTimer.Tick += (_, _) =>
             {
                 _hoverOpenTimer.Stop();
+                var point=Mouse.GetPosition(IslandShell);
+                if(IslandShell.IsMouseOver && (point-hoverAnchor).Length>14)
+                {
+                    hoverAnchor=point;
+                    _hoverOpenTimer.Interval=TimeSpan.FromMilliseconds(85);
+                    _hoverOpenTimer.Start();return;
+                }
                 if (!_isExpanded &&
                     IslandShell.IsMouseOver &&
                     !_isHoveringClosedActionButton &&
@@ -176,10 +184,12 @@ namespace BoringNotchWin.Views
                 }
             };
 
-            _hoverCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(420) };
+            _hoverCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
             _hoverCloseTimer.Tick += (_, _) =>
             {
                 _hoverCloseTimer.Stop();
+                if (_isExpanded && !IslandShell.IsMouseOver && (Mouse.Captured!=null || Environment.TickCount64<scrollUntil))
+                { _hoverCloseTimer.Start();return; }
                 if (_isExpanded && !IslandShell.IsMouseOver && !ShouldKeepOpen())
                 {
                     SetExpanded(false);
@@ -364,11 +374,11 @@ namespace BoringNotchWin.Views
             ApplySettingsFromCurrent();
 
             var s = SettingsService.Shared.Current;
-            NotchTab initialTab = NotchTab.Home;
+            NotchTab initialTab = (NotchTab)IslandPreferences.Default;
             if (s.RememberLastTab && Enum.IsDefined(typeof(NotchTab), s.LastTabIndex))
             {
                 var candidate = (NotchTab)s.LastTabIndex;
-                if (candidate != NotchTab.MediaDeck) initialTab = candidate;
+                if (candidate != NotchTab.MediaDeck && (s.IslandHidden & (1 << (int)candidate)) == 0) initialTab = candidate;
             }
 
             SelectTab(initialTab);
@@ -548,6 +558,7 @@ namespace BoringNotchWin.Views
 
         private void ApplySettingsFromCurrent()
         {
+            ApplyTabs();
             var s = SettingsService.Shared.Current;
             _systemShots.Enable(!App.IsSmokeTestMode && s.ImportSystemScreenshots);
             var accent = ResolveAccentColor();
@@ -1014,7 +1025,10 @@ namespace BoringNotchWin.Views
                 if (primary.Source != LiveActivitySource.Builtin)
                 {
                     int actionBonus = Math.Min(2, primary.Actions.Count) * 52;
-                    return Math.Clamp(280 + actionBonus, CollapsedPillWidth, 440);
+                    int progressBonus = (primary.Status == LiveActivityStatus.Running
+                        && (primary.Progress.HasValue || string.Equals(primary.Icon, "download", StringComparison.OrdinalIgnoreCase)))
+                        ? 96 : 0;
+                    return Math.Clamp(280 + actionBonus + progressBonus, CollapsedPillWidth, 490);
                 }
 
                 switch (primary.BuiltinKind)
@@ -1083,6 +1097,9 @@ namespace BoringNotchWin.Views
         {
             if (_isExpanded == expand) return;
             _isExpanded = expand;
+            IslandShell.Background=expand?new LinearGradientBrush(Color.FromRgb(17,18,23),Color.FromRgb(10,11,14),90):(Brush)FindResource("NotchBackgroundBrush");
+            if(!expand){Banner.Visibility=Visibility.Collapsed;undoFocus=false;}
+
             _isHoveringClosedActionButton = false;
             _hoverOpenTimer.Stop();
             _hoverCloseTimer.Stop();
@@ -1403,6 +1420,7 @@ namespace BoringNotchWin.Views
         private void DisableKeyboardActivation()
         {
             if (!_allowKeyboardActivation) return;
+            undoFocus=false;
             _allowKeyboardActivation = false;
             if (_hwnd == IntPtr.Zero) return;
             long exStyle = Win32Native.GetWindowLongPtr(_hwnd, Win32Native.GWL_EXSTYLE);
@@ -1457,6 +1475,7 @@ namespace BoringNotchWin.Views
 
         private void ShowClosedToast(string message, double durationSeconds = 4.0)
         {
+            if (_isExpanded && (Banner.Visibility!=Visibility.Visible || bannerAction==null)) ShowFeedback(message);
             _activeToastMessage = message;
             _toastTimer.Stop();
             _toastTimer.Interval = TimeSpan.FromSeconds(durationSeconds);
@@ -1544,6 +1563,8 @@ namespace BoringNotchWin.Views
             ClosedKvmBtn.Visibility = Visibility.Collapsed;
             ClosedExternalActionsPanel.Children.Clear();
             ClosedExternalActionsHost.Visibility = Visibility.Collapsed;
+            ClosedBannerProgressTrack.Visibility = Visibility.Collapsed;
+            ClosedBannerProgressBadge.Visibility = Visibility.Collapsed;
             ClosedBannerText.Visibility = Visibility.Visible;
         }
 
@@ -1921,9 +1942,37 @@ namespace BoringNotchWin.Views
             string badgeText = (item.Status == LiveActivityStatus.Running && item.StartedAt.HasValue)
                 ? LiveActivityItem.FormatLiveElapsed(item.StartedAt.Value, DateTimeOffset.UtcNow)
                 : item.CompactText;
-            ClosedBannerText.Text = string.IsNullOrWhiteSpace(badgeText) || item.Title.Contains(badgeText)
-                ? item.Title
-                : $"{item.Title} · {badgeText}";
+
+            bool showProgressBar = item.Status == LiveActivityStatus.Running
+                && (item.Progress.HasValue || string.Equals(item.Icon, "download", StringComparison.OrdinalIgnoreCase));
+
+            if (showProgressBar)
+            {
+                string shortTitle = item.Title.Length > 18 ? item.Title[..16] + "…" : item.Title;
+                ClosedBannerText.Text = shortTitle;
+                ClosedBannerProgressTrack.Visibility = Visibility.Visible;
+                double ratio = item.Progress.HasValue ? Math.Clamp(item.Progress.Value, 0.04, 1.0) : 0.35;
+                ClosedBannerProgressFill.Width = Math.Max(6, 64.0 * ratio);
+                ClosedBannerProgressFill.Background = new SolidColorBrush(accent);
+                if (!string.IsNullOrWhiteSpace(badgeText))
+                {
+                    ClosedBannerProgressBadge.Text = badgeText;
+                    ClosedBannerProgressBadge.Foreground = new SolidColorBrush(accent);
+                    ClosedBannerProgressBadge.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    ClosedBannerProgressBadge.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                ClosedBannerProgressTrack.Visibility = Visibility.Collapsed;
+                ClosedBannerProgressBadge.Visibility = Visibility.Collapsed;
+                ClosedBannerText.Text = string.IsNullOrWhiteSpace(badgeText) || item.Title.Contains(badgeText)
+                    ? item.Title
+                    : $"{item.Title} · {badgeText}";
+            }
             if (item.Status == LiveActivityStatus.Error)
             {
                 ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
@@ -2158,6 +2207,7 @@ namespace BoringNotchWin.Views
             // Resolve unified LiveActivityHub slots (preserving Music + Timer embedded coexistence)
             _currentLiveSlots = LiveActivityHub.Shared.ResolveSlots(
                 CollectBuiltinLiveActivities(nowUtc),
+                hideAiAgents: SettingsService.Shared.Current.AiQuotaEnabled && SettingsService.Shared.Current.AiEdgeHudEnabled && SettingsService.Shared.Current.AiEdgeHudShowAgents,
                 preserveMusicTimerCoexistence: true);
 
             // Ephemeral high-priority toasts & IME flash stay immediately visible without altering activity queue
@@ -2508,10 +2558,11 @@ namespace BoringNotchWin.Views
             {
                 bool active = t == tab;
                 // Matches macOS secondarySystemFill (#2AFFFFFF) + crisp pure white active label
-                btn.Background = new SolidColorBrush(active ? Color.FromArgb(42, 255, 255, 255) : Colors.Transparent);
-                btn.BorderBrush = Brushes.Transparent;
-                btn.BorderThickness = new Thickness(0);
-                btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(142, 142, 147));
+                btn.Background = new SolidColorBrush(active ? Color.FromRgb(34,43,49) : Color.FromRgb(16,17,21));
+                btn.BorderBrush = new SolidColorBrush(active ? Color.FromArgb(110,99,216,199) : Color.FromArgb(20,255,255,255));
+                btn.BorderThickness = new Thickness(.8);
+                btn.Padding=new Thickness(6,0,6,0);
+                btn.Foreground = new SolidColorBrush(active ? Color.FromRgb(170,249,229) : Color.FromRgb(184,188,198));
                 btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
 
@@ -2545,6 +2596,7 @@ namespace BoringNotchWin.Views
             if (DateTimeOffset.UtcNow < _suppressHoverOpenUntilUtc) return;
             if (!SettingsService.Shared.Current.HoverToOpen) return;
 
+            hoverAnchor=Mouse.GetPosition(IslandShell);
             // Plan A: relax hover-open delay to >= 480ms when closed pill has interactive buttons
             double delayMs = HasClosedInteractiveButtons()
                 ? Math.Max(_configuredHoverOpenDelayMs, 480.0)
@@ -2574,6 +2626,7 @@ namespace BoringNotchWin.Views
 
         private void OnIslandMouseEnter(object sender, MouseEventArgs e)
         {
+            if(!_isExpanded && !SettingsService.Shared.Current.RememberLastTab && _currentTab!=(NotchTab)IslandPreferences.Default)SelectTab((NotchTab)IslandPreferences.Default);
             _isIslandHovered = true;
             UpdateIslandShadow();
             _hoverCloseTimer.Stop();
@@ -2582,6 +2635,7 @@ namespace BoringNotchWin.Views
 
         private void OnIslandMouseLeave(object sender, MouseEventArgs e)
         {
+            if(undoFocus && Keyboard.FocusedElement is not TextBox) DisableKeyboardActivation();
             _isIslandHovered = false;
             _isHoveringClosedActionButton = false;
             UpdateIslandShadow();

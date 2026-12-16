@@ -25,6 +25,7 @@
                     </StackPanel>
                 </Border>
 
+                <Button Content="素材库" Style="{StaticResource NotchPillButton}" Height="21" Margin="6,0,0,0" Padding="6,0" Click="OpenLibrary"/>
                 <TextBlock x:Name="CountLabel" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10.5"
                            Foreground="#8E8E93" VerticalAlignment="Center" Margin="7,0,0,0"/>
 
@@ -33,10 +34,6 @@
                     <TextBlock x:Name="EncoderPillText" Text="AMD AMF" FontFamily="{StaticResource NotchFont}" FontSize="9.5" Foreground="#B8FFFFFF"/>
                 </Border>
 
-                <Border x:Name="StatusPill" Background="#2438BDF8" CornerRadius="9" Padding="7,2" Margin="6,0,0,0" Visibility="Collapsed">
-                    <TextBlock x:Name="StatusPillText" Text="" FontFamily="{StaticResource NotchFont}" FontSize="10"
-                               Foreground="#FFBAE6FD" MaxWidth="180" TextTrimming="CharacterEllipsis"/>
-                </Border>
             </StackPanel>
 
             <!-- Mode 1 Right Controls: Screenshots -->
@@ -68,7 +65,7 @@
 
                 <Button x:Name="ClearAllBtn" Style="{StaticResource NotchPillButton}" Padding="7,0" Height="22" FontSize="10"
                         Margin="0,0,4,0" Background="#24EF4444" Foreground="#F0F87171" Visibility="Collapsed"
-                        Click="OnClearAllClick" ToolTip="清空全部截图">
+                        Click="OnClearAllClick" ToolTip="未收藏的截图将移入最近删除">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconTrash}" Stroke="#F0F87171" StrokeThickness="1.8"
                               Stretch="Uniform" Width="9.5" Height="10" Margin="0,0,3,0" VerticalAlignment="Center"/>

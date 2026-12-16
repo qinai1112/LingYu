@@ -56,6 +56,7 @@ class BoringViewCoordinator: ObservableObject {
 
     @Published var currentView: NotchViews = .home {
         didSet {
+            SharingStateManager.activeNotchView = currentView
             if currentView != .mediaDeck {
                 lastNonDeckView = currentView
                 if lastSelectedNotchViewRaw != currentView.rawValue {
@@ -148,7 +149,7 @@ class BoringViewCoordinator: ObservableObject {
         selectedScreenUUID = preferredScreenUUID ?? NSScreen.main?.displayUUID ?? ""
         if openLastTabByDefault, let savedView = NotchViews(rawValue: lastSelectedNotchViewRaw) {
             currentView = savedView
-        }
+        } else { currentView = IslandTabs.defaultPage }
         // Observe changes to accessibility authorization and react accordingly
         accessibilityObserver = NotificationCenter.default.addObserver(
             forName: Notification.Name.accessibilityAuthorizationChanged,

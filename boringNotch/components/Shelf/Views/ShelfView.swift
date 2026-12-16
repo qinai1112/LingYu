@@ -16,17 +16,18 @@ struct ShelfView: View {
     @ObservedObject var fileSearch = FastFileSearchManager.shared
     @StateObject private var quickLookService = QuickLookService()
     @FocusState private var searchFocused: Bool
+    @State private var scrolledSearchId: String? = nil
     private let spacing: CGFloat = 8
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             FileShareView()
-                .aspectRatio(1, contentMode: .fit)
+                .frame(width: 82)
                 .environmentObject(vm)
             panel
                 .onDrop(
                     of: DropInfo.lingyuAcceptedDropTypes,
-                    delegate: LingYuFileDropDelegate(isTargeted: $vm.dragDetectorTargeting) { providers in
+                    delegate: LingYuFileDropDelegate(isTargeted: $vm.dragDetectorTargeting, targetView: .shelf) { providers in
                         handleDrop(providers: providers)
                     }
                 )
@@ -106,9 +107,9 @@ struct ShelfView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3.5)
                 .background(
-                    Capsule()
-                        .fill(Color.white.opacity(0.09))
-                        .overlay(Capsule().strokeBorder(searchFocused ? Color.effectiveAccent.opacity(0.75) : Color.white.opacity(0.12), lineWidth: 0.8))
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(IslandStyle.inset)
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(searchFocused ? IslandStyle.cyan : IslandStyle.hairline, lineWidth: IslandStyle.stroke))
                 )
 
                 if !isSearchingQuery {
@@ -140,63 +141,43 @@ struct ShelfView: View {
                         }
                     }
                     .fixedSize()
-                } else if !shelfURLs.isEmpty {
+                } else if !tvm.items.isEmpty {
+                    let activeURLs: [URL] = {
+                        let sel = selection.selectedItems(in: tvm.items).compactMap(\.fileURL)
+                        return sel.isEmpty ? shelfURLs : sel
+                    }()
+                    let allSelected = selection.selectedIDs.count == tvm.items.count && !tvm.items.isEmpty
                     HStack(spacing: 4) {
                         Button {
-                            SmartFileManager.shared.loadFromShelf(shelfURLs)
+                            selection.toggleSelectAll(tvm.items)
                         } label: {
                             HStack(spacing: 2.5) {
-                                Image(systemName: "wand.and.stars")
+                                Image(systemName: allSelected ? "checkmark.circle.fill" : "checkmark.circle")
                                     .font(.system(size: 8.5, weight: .bold))
-                                Text("智能处理")
+                                Text(allSelected ? "取消全选" : "全选")
                                     .font(.system(size: 9.2, weight: .semibold))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
+                            .foregroundStyle(allSelected ? .white : .white.opacity(0.85))
+                            .padding(.horizontal, 6.5)
                             .padding(.vertical, 3.5)
                             .background(
                                 Capsule()
-                                    .fill(Color.purple.opacity(0.32))
-                                    .overlay(Capsule().strokeBorder(Color.purple.opacity(0.6), lineWidth: 0.7))
+                                    .fill(allSelected ? Color.effectiveAccent.opacity(0.40) : Color.white.opacity(0.10))
+                                    .overlay(Capsule().strokeBorder(allSelected ? Color.effectiveAccent.opacity(0.70) : Color.white.opacity(0.16), lineWidth: 0.7))
                             )
                         }
                         .buttonStyle(.plain)
-                        .help("将暂存架文件送入 Clop 风格智能压缩 / 去 EXIF / 批量重命名打包")
+                        .help(allSelected ? "取消全选暂存架项目" : "全选暂存架全部项目（便于批量拖拽、智能处理或打包）")
 
-                        Button {
-                            ArchiveManager.shared.loadFromShelf(shelfURLs)
-                        } label: {
-                            HStack(spacing: 2.5) {
-                                Image(systemName: "archivebox.fill")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                Text("打包")
-                                    .font(.system(size: 9.2, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3.5)
-                            .background(
-                                Capsule()
-                                    .fill(Color.effectiveAccent.opacity(0.32))
-                                    .overlay(Capsule().strokeBorder(Color.effectiveAccent.opacity(0.6), lineWidth: 0.7))
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .help("把暂存架里的全部文件/文件夹一键打包为 ZIP / 7Z")
-
-                        if let peer = transferManager.peers.first {
+                        if !activeURLs.isEmpty {
                             Button {
-                                transferManager.sendFiles(shelfURLs, to: peer)
-                                withAnimation(.smooth) {
-                                    BoringViewCoordinator.shared.currentView = .transfer
-                                }
+                                SmartFileManager.shared.loadFromShelf(activeURLs)
                             } label: {
                                 HStack(spacing: 2.5) {
-                                    Image(systemName: "bolt.fill")
+                                    Image(systemName: "wand.and.stars")
                                         .font(.system(size: 8.5, weight: .bold))
-                                    Text("直传 \(peer.deviceName)")
+                                    Text("智能处理")
                                         .font(.system(size: 9.2, weight: .semibold))
                                         .lineLimit(1)
                                 }
@@ -205,28 +186,101 @@ struct ShelfView: View {
                                 .padding(.vertical, 3.5)
                                 .background(
                                     Capsule()
-                                        .fill(Color.cyan.opacity(0.32))
-                                        .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.6), lineWidth: 0.7))
+                                        .fill(Color.purple.opacity(0.32))
+                                        .overlay(Capsule().strokeBorder(Color.purple.opacity(0.6), lineWidth: 0.7))
                                 )
                             }
                             .buttonStyle(.plain)
-                            .help("免扫码直传暂存架文件到 \(peer.deviceName)")
+                            .help("将暂存架文件送入 Clop 风格智能压缩 / 去 EXIF / 批量重命名打包")
+
+                            Button {
+                                ArchiveManager.shared.loadFromShelf(activeURLs)
+                            } label: {
+                                HStack(spacing: 2.5) {
+                                    Image(systemName: "archivebox.fill")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                    Text("打包")
+                                        .font(.system(size: 9.2, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.effectiveAccent.opacity(0.32))
+                                        .overlay(Capsule().strokeBorder(Color.effectiveAccent.opacity(0.6), lineWidth: 0.7))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .help("把暂存架里的文件/文件夹一键打包为 ZIP / 7Z")
+
+                            if let peer = transferManager.peers.first {
+                                Button {
+                                    transferManager.sendFiles(activeURLs, to: peer)
+                                    withAnimation(.smooth) {
+                                        BoringViewCoordinator.shared.currentView = .transfer
+                                    }
+                                } label: {
+                                    HStack(spacing: 2.5) {
+                                        Image(systemName: "bolt.fill")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                        Text("直传 \(peer.deviceName)")
+                                            .font(.system(size: 9.2, weight: .semibold))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        Capsule()
+                                            .fill(Color.cyan.opacity(0.32))
+                                            .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.6), lineWidth: 0.7))
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help("免扫码直传暂存架文件到 \(peer.deviceName)")
+                            }
                         }
+
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                tvm.clearAll()
+                            }
+                        } label: {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("清空")
+                                    .font(.system(size: 9.2, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(Color(red: 0.98, green: 0.48, blue: 0.48))
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.red.opacity(0.18))
+                                    .overlay(Capsule().strokeBorder(Color.red.opacity(0.35), lineWidth: 0.7))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help("仅清空暂存架列表，不删除磁盘原文件")
                     }
                     .fixedSize()
                 }
             }
 
-            // Pure, unobstructed dashed drop-zone & cards container
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color.black.opacity(0.001))
+            // Highlight the drop zone only while it is a target.
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(IslandStyle.inset)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 16)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(
                             vm.dragDetectorTargeting
-                                ? Color.accentColor.opacity(0.9)
-                                : Color.white.opacity(0.1),
-                            style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [10])
+                                ? IslandStyle.cyan
+                                : IslandStyle.hairline,
+                            style: StrokeStyle(lineWidth: vm.dragDetectorTargeting ? 1.5 : IslandStyle.stroke)
                         )
                 }
                 .overlay {
@@ -236,8 +290,8 @@ struct ShelfView: View {
                             .padding(.vertical, 8)
                     } else {
                         content
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 6)
                     }
                 }
                 .transaction { transaction in
@@ -334,7 +388,29 @@ struct ShelfView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
                         )
                         .onDrag { fileSearch.dragProvider(for: item) }
+                        .id(item.id)
                     }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollPosition(id: $scrolledSearchId)
+            .onChange(of: scrolledSearchId) { _, newId in
+                if let newId {
+                    NotchInteractionCoordinator.shared.rememberScrollItem(newId, forPage: "fileSearch")
+                }
+            }
+            .onAppear {
+                if scrolledSearchId == nil,
+                   let saved = NotchInteractionCoordinator.shared.rememberedScrollItem(forPage: "fileSearch"),
+                   fileSearch.results.contains(where: { $0.id == saved }) {
+                    scrolledSearchId = saved
+                }
+            }
+            .onChange(of: fileSearch.results.count) { _, _ in
+                if scrolledSearchId == nil,
+                   let saved = NotchInteractionCoordinator.shared.rememberedScrollItem(forPage: "fileSearch"),
+                   fileSearch.results.contains(where: { $0.id == saved }) {
+                    scrolledSearchId = saved
                 }
             }
         }
@@ -351,8 +427,8 @@ struct ShelfView: View {
                         .imageScale(.large)
                     
                     Text("拖拽文件到这里暂存")
-                        .foregroundStyle(.gray)
-                        .font(.system(.title3, design: .rounded))
+                        .foregroundStyle(IslandStyle.secondary)
+                        .font(.system(size: 12, design: .rounded))
                         .fontWeight(.medium)
                 }
             } else {
@@ -364,11 +440,11 @@ struct ShelfView: View {
                         }
                     }
                 }
-                .padding(-spacing)
+                .padding(.vertical, -4)
                 .scrollIndicators(.never)
                 .onDrop(
                     of: DropInfo.lingyuAcceptedDropTypes,
-                    delegate: LingYuFileDropDelegate(isTargeted: $vm.dragDetectorTargeting) { providers in
+                    delegate: LingYuFileDropDelegate(isTargeted: $vm.dragDetectorTargeting, targetView: .shelf) { providers in
                         handleDrop(providers: providers)
                     }
                 )

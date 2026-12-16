@@ -35,6 +35,24 @@ namespace BoringNotchWin.Services
         private GlobalSystemMediaTransportControlsSessionManager? _sessionManager;
         private GlobalSystemMediaTransportControlsSession? _activeSession;
         private Timer? _pollTimer;
+        private long _interactiveUntil;
+        private void BoostSampling()
+        {
+            Interlocked.Exchange(ref _interactiveUntil, Environment.TickCount64 + 3000);
+            ScheduleNextRead();
+        }
+
+        // One-shot scheduling avoids overlapping WinRT/NetEase reads on slow machines.
+        private void ScheduleNextRead()
+        {
+            if (_disposed) return;
+            var t = CurrentTrack;
+            int delay = Environment.TickCount64 < Interlocked.Read(ref _interactiveUntil) ? 200
+                : !t.HasTrack ? 2000 : !t.IsPlaying ? 900
+                : t.HasExactTimeline && !_usingFallbackWindowPlayer ? 500 : 250;
+            try { _pollTimer?.Change(delay, Timeout.Infinite); }
+            catch (ObjectDisposedException) { }
+        }
         private int _pollingGate;
         private int _playPauseGate;
         private bool _windowPaused;
@@ -103,7 +121,8 @@ namespace BoringNotchWin.Services
             }
 
             await RefreshOnceAsync();
-            _pollTimer = new Timer(_ => _ = RefreshOnceAsync(), null, 250, 250);
+            _pollTimer = new Timer(state => { _ = RefreshOnceAsync(); }, null, Timeout.Infinite, Timeout.Infinite);
+            ScheduleNextRead();
         }
 
         public async Task RefreshOnceAsync()
@@ -209,6 +228,7 @@ namespace BoringNotchWin.Services
             finally
             {
                 Interlocked.Exchange(ref _pollingGate, 0);
+                ScheduleNextRead();
             }
         }
 
@@ -802,6 +822,7 @@ namespace BoringNotchWin.Services
 
         public async Task TogglePlayPauseAsync()
         {
+            BoostSampling();
             if (Interlocked.Exchange(ref _playPauseGate, 1) != 0) return;
             try
             {
@@ -837,6 +858,7 @@ namespace BoringNotchWin.Services
 
         public async Task NextTrackAsync()
         {
+            BoostSampling();
             string prevTitle = CurrentTrack.Title;
             var session = ResolveFreshSession();
 
@@ -894,6 +916,7 @@ namespace BoringNotchWin.Services
 
         public async Task PreviousTrackAsync()
         {
+            BoostSampling();
             string prevTitle = CurrentTrack.Title;
             double prevPos = CurrentTrack.PositionSeconds;
             var session = ResolveFreshSession();
@@ -977,6 +1000,7 @@ namespace BoringNotchWin.Services
 
         public async Task<(bool Success, string? Message)> SeekFractionAsync(double fraction)
         {
+            BoostSampling();
             var track = CurrentTrack;
             if (!track.HasTrack || !double.IsFinite(fraction)) return (false, "没有可跳转的歌曲");
             fraction = Math.Clamp(fraction, 0, 1);

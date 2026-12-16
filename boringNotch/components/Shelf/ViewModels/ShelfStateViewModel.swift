@@ -48,6 +48,14 @@ final class ShelfStateViewModel: ObservableObject {
         items.removeAll { $0.id == item.id }
     }
 
+    func clearAll() {
+        for item in items {
+            item.cleanupStoredData()
+        }
+        items.removeAll()
+        ShelfSelectionModel.shared.clear()
+    }
+
     func updateBookmark(for item: ShelfItem, bookmark: Data) {
         guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
         if case .file = items[idx].kind {

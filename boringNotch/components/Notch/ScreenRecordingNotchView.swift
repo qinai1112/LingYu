@@ -24,7 +24,7 @@ struct CaptureSubModePill: View {
             pillButton(title: "录屏", tag: "recording", isLiveDot: recorder.isActiveRecording)
         }
         .padding(2)
-        .background(Capsule().fill(Color.white.opacity(0.08)))
+        .islandSurface(IslandStyle.raised, radius: 7)
     }
 
     private func pillButton(title: String, tag: String, isLiveDot: Bool) -> some View {
@@ -65,6 +65,7 @@ struct ScreenRecordingPanelView: View {
     @Default(.recordingCaptureMicrophone) private var captureMicrophone
     @Default(.recordingClickHighlight) private var clickHighlight
     @State private var quickLookURL: URL?
+    @State private var scrolledRecordingId: String? = nil
 
     private var allURLs: [URL] {
         recorder.items.map(\.url)
@@ -120,13 +121,21 @@ struct ScreenRecordingPanelView: View {
                                 onQuickLook: { quickLookURL = item.url },
                                 onOpenEditor: { VideoEditorWindowManager.shared.open(url: item.url) }
                             )
+                            .id(item.id)
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, 2)
                     .padding(.vertical, 2)
                 }
+                .scrollPosition(id: $scrolledRecordingId)
                 .scrollIndicators(.never)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onChange(of: scrolledRecordingId) { _, newId in
+                    if let newId {
+                        NotchInteractionCoordinator.shared.rememberScrollItem(newId, forPage: "recordings")
+                    }
+                }
             }
         }
         .padding(.horizontal, 4)
@@ -135,6 +144,11 @@ struct ScreenRecordingPanelView: View {
         .quickLookPreview($quickLookURL, in: allURLs)
         .onAppear {
             recorder.loadSavedRecordings()
+            if scrolledRecordingId == nil,
+               let saved = NotchInteractionCoordinator.shared.rememberedScrollItem(forPage: "recordings"),
+               recorder.items.contains(where: { $0.id == saved }) {
+                scrolledRecordingId = saved
+            }
         }
     }
 
@@ -146,6 +160,8 @@ struct ScreenRecordingPanelView: View {
                 activeRecordingControls
             } else {
                 idleRecordingControls
+                Button { MediaCatalog.shared.show() } label: { Image(systemName:"photo.stack").frame(width:20,height:20) }.buttonStyle(.plain).help("素材库 · 对比与最近删除")
+            ActionFeedbackHistoryButton(compact: true)
             }
         }
         .frame(height: 22)
@@ -216,7 +232,7 @@ struct ScreenRecordingPanelView: View {
                 .foregroundStyle(.gray)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(Color.white.opacity(0.07)))
+                .islandSurface(IslandStyle.raised, radius: 7)
         }
         .buttonStyle(.plain)
         .help("打开录屏与导出目录")
@@ -367,7 +383,7 @@ private struct RecordingCardView: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(IslandStyle.card)
                 .overlay {
                     if let img = thumbnail {
                         Image(nsImage: img)
@@ -385,22 +401,10 @@ private struct RecordingCardView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
-                            isHovering ? Color.white.opacity(0.45) : Color.white.opacity(0.14),
+                            isHovering ? IslandStyle.cyan.opacity(0.75) : IslandStyle.hairline,
                             lineWidth: isHovering ? 1.5 : 1
                         )
                 )
-
-            // Drag & click AppKit wrapper
-            RecordingDragInteractionView(
-                item: item,
-                thumbnail: thumbnail,
-                onTap: onQuickLook,
-                onOpenEditor: onOpenEditor,
-                onSaveToDesktop: performSaveToDesktop,
-                onRevealInFinder: { recorder.revealInFinder(item) },
-                onOpen: { recorder.openFile(item) },
-                onDelete: { recorder.delete(item) }
-            )
 
             // Persistent subtle duration / badge overlay when not hovering
             if !isHovering && !savedFeedback {
@@ -510,11 +514,27 @@ private struct RecordingCardView: View {
                     )
                     .padding(.bottom, 6)
                 }
+                .allowsHitTesting(false)
                 .transition(.opacity)
             }
+
+            // Topmost zero-dead-zone AppKit drag + button click dispatcher:
+            // Drag >= 5pt from ANY pixel (even over bottom buttons!) always starts file drag;
+            // Click < 5pt dispatches accurately to delete / editor / save / reveal / QuickLook.
+            RecordingDragInteractionView(
+                item: item,
+                thumbnail: thumbnail,
+                isHoverOverlayVisible: isHovering || savedFeedback,
+                onTap: onQuickLook,
+                onOpenEditor: onOpenEditor,
+                onSaveToDesktop: performSaveToDesktop,
+                onRevealInFinder: { recorder.revealInFinder(item) },
+                onOpen: { recorder.openFile(item) },
+                onDelete: { recorder.delete(item) }
+            )
+            .frame(width: cardWidth, height: cardHeight)
         }
         .frame(width: cardWidth, height: cardHeight)
-        .scaleEffect(isHovering ? 1.02 : 1.0)
         .animation(.easeOut(duration: 0.14), value: isHovering)
         .preciseHover { hovering in
             isHovering = hovering
@@ -557,6 +577,7 @@ private struct RecordingCardView: View {
 private struct RecordingDragInteractionView: NSViewRepresentable {
     let item: RecordingItem
     let thumbnail: NSImage?
+    let isHoverOverlayVisible: Bool
     let onTap: () -> Void
     let onOpenEditor: () -> Void
     let onSaveToDesktop: () -> Void
@@ -566,6 +587,7 @@ private struct RecordingDragInteractionView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> RecordingDragNSView {
         let view = RecordingDragNSView()
+        view.autoresizingMask = [.width, .height]
         update(view)
         return view
     }
@@ -577,6 +599,7 @@ private struct RecordingDragInteractionView: NSViewRepresentable {
     private func update(_ view: RecordingDragNSView) {
         view.item = item
         view.thumbnail = thumbnail
+        view.isHoverOverlayVisible = isHoverOverlayVisible
         view.onTap = onTap
         view.onOpenEditor = onOpenEditor
         view.onSaveToDesktop = onSaveToDesktop
@@ -585,9 +608,10 @@ private struct RecordingDragInteractionView: NSViewRepresentable {
         view.onDelete = onDelete
     }
 
-    final class RecordingDragNSView: NSView, NSDraggingSource {
+    final class RecordingDragNSView: NotchDragCardView, NSDraggingSource {
         var item: RecordingItem?
         var thumbnail: NSImage?
+        var isHoverOverlayVisible: Bool = false
         var onTap: (() -> Void)?
         var onOpenEditor: (() -> Void)?
         var onSaveToDesktop: (() -> Void)?
@@ -595,37 +619,121 @@ private struct RecordingDragInteractionView: NSViewRepresentable {
         var onOpen: (() -> Void)?
         var onDelete: (() -> Void)?
 
-        private var mouseDownPoint: NSPoint = .zero
+        private var mouseDownEvent: NSEvent?
         private var didStartDrag: Bool = false
 
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let local = convert(point, from: superview)
+            return bounds.contains(local) ? self : nil
+        }
 
         override func mouseDown(with event: NSEvent) {
-            mouseDownPoint = convert(event.locationInWindow, from: nil)
+            mouseDownEvent = event
             didStartDrag = false
         }
 
         override func mouseDragged(with event: NSEvent) {
-            guard !didStartDrag, let item else { return }
-            let pt = convert(event.locationInWindow, from: nil)
-            if hypot(pt.x - mouseDownPoint.x, pt.y - mouseDownPoint.y) < 4 { return }
+            guard !didStartDrag, let down = mouseDownEvent, let item else { return }
+            let dist = hypot(
+                event.locationInWindow.x - down.locationInWindow.x,
+                event.locationInWindow.y - down.locationInWindow.y
+            )
+            if dist < 5 { return }
             didStartDrag = true
 
-            let draggingItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
-            let previewImg = thumbnail ?? NSWorkspace.shared.icon(forFile: item.url.path)
-            let previewSize = NSSize(width: 112, height: 70)
+            let pbItem = NSPasteboardItem()
+            pbItem.setString(item.url.absoluteString, forType: .fileURL)
+            let draggingItem = NSDraggingItem(pasteboardWriter: pbItem)
+            let previewImg = makeDragPreviewImage()
+            let pt = convert(down.locationInWindow, from: nil)
             draggingItem.setDraggingFrame(
-                NSRect(x: pt.x - previewSize.width / 2, y: pt.y - previewSize.height / 2, width: previewSize.width, height: previewSize.height),
+                NSRect(
+                    x: pt.x - previewImg.size.width / 2,
+                    y: pt.y - previewImg.size.height / 2,
+                    width: previewImg.size.width,
+                    height: previewImg.size.height
+                ),
                 contents: previewImg
             )
+            SharingStateManager.shared.beginInternalFileDrag(from: .screenshots)
             beginDraggingSession(with: [draggingItem], event: event, source: self)
         }
 
-        override func mouseUp(with event: NSEvent) {
-            if !didStartDrag {
-                onTap?()
+        private func makeDragPreviewImage() -> NSImage {
+            let targetSize = NSSize(width: 120, height: 74)
+            let source = thumbnail ?? item.map { NSWorkspace.shared.icon(forFile: $0.url.path) } ?? NSImage()
+            let result = NSImage(size: targetSize)
+            result.lockFocus()
+            let rect = NSRect(origin: .zero, size: targetSize)
+            let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+            path.addClip()
+
+            NSColor(white: 0.08, alpha: 1.0).setFill()
+            path.fill()
+
+            let imgSize = source.size
+            if imgSize.width > 0 && imgSize.height > 0 {
+                let scale = max(targetSize.width / imgSize.width, targetSize.height / imgSize.height)
+                let drawSize = NSSize(width: imgSize.width * scale, height: imgSize.height * scale)
+                let drawOrigin = NSPoint(
+                    x: (targetSize.width - drawSize.width) / 2,
+                    y: (targetSize.height - drawSize.height) / 2
+                )
+                source.draw(in: NSRect(origin: drawOrigin, size: drawSize))
             }
-            didStartDrag = false
+
+            NSColor.white.withAlphaComponent(0.45).setStroke()
+            path.lineWidth = 1.4
+            path.stroke()
+            result.unlockFocus()
+            return result
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            defer {
+                mouseDownEvent = nil
+                didStartDrag = false
+            }
+            guard !didStartDrag, mouseDownEvent != nil else { return }
+            let local = convert(event.locationInWindow, from: nil)
+            guard bounds.contains(local) else { return }
+
+            if isHoverOverlayVisible {
+                // Top-right delete circle (`×`)
+                if local.x >= bounds.width - 30 && local.y >= bounds.height - 30 {
+                    onDelete?()
+                    return
+                }
+                // Bottom action capsule (`精剪 | 桌面 | 访达 | ▶` or GIF `桌面 | 访达 | ▶`)
+                if local.y <= 34 {
+                    let isGif = item?.fileExtensionUpper == "GIF"
+                    if isGif {
+                        if local.x >= 36 && local.x <= bounds.width - 36 {
+                            if local.x < 66 {
+                                onSaveToDesktop?()
+                            } else if local.x < 90 {
+                                onRevealInFinder?()
+                            } else {
+                                onTap?()
+                            }
+                            return
+                        }
+                    } else if local.x >= 12 && local.x <= bounds.width - 12 {
+                        if local.x < 66 {
+                            onOpenEditor?()
+                        } else if local.x < 90 {
+                            onSaveToDesktop?()
+                        } else if local.x < 115 {
+                            onRevealInFinder?()
+                        } else {
+                            onTap?()
+                        }
+                        return
+                    }
+                }
+            }
+            onTap?()
         }
 
         override func menu(for event: NSEvent) -> NSMenu? {
@@ -663,15 +771,24 @@ private struct RecordingDragInteractionView: NSViewRepresentable {
         @objc private func actDelete() { onDelete?() }
 
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-            [.copy, .move]
+            context == .outsideApplication ? [.copy, .move] : [.copy]
         }
 
         func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
-            Task { @MainActor in SharingStateManager.shared.beginInteraction() }
+            // Internal drag session already started synchronously before beginDraggingSession
+        }
+
+        func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+            let cursor = NSEvent.mouseLocation
+            Task { @MainActor in
+                TabDragSpringRouter.shared.handleDragMoved(to: cursor)
+            }
         }
 
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-            Task { @MainActor in SharingStateManager.shared.endInteraction() }
+            mouseDownEvent = nil
+            didStartDrag = false
+            Task { @MainActor in SharingStateManager.shared.endInternalFileDrag() }
         }
     }
 }

@@ -19,19 +19,36 @@ enum PanDirection {
 }
 
 extension View {
-    func panGesture(direction: PanDirection, threshold: CGFloat = 4, action: @escaping (CGFloat, NSEvent.Phase) -> Void) -> some View {
+    func panGesture(
+        direction: PanDirection,
+        threshold: CGFloat = 4,
+        enabled: Bool = true,
+        includeMouseDrag: Bool = true,
+        action: @escaping (CGFloat, NSEvent.Phase) -> Void
+    ) -> some View {
         self
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        let s = direction.signed(from: value.translation)
-                        guard s > 0, s.magnitude >= threshold else { return }
-                        action(s.magnitude, .changed)
-                    }
-                    .onEnded { _ in action(0, .ended) }
-            )
-            .background(ScrollMonitor(direction: direction, threshold: threshold, action: action))
+            .conditionalModifier(includeMouseDrag) { view in
+                view.gesture(
+                    DragGesture(minimumDistance: 8)
+                        .onChanged { value in
+                            let s = direction.signed(from: value.translation)
+                            guard s > 0, s.magnitude >= threshold else { return }
+                            action(s.magnitude, .changed)
+                        }
+                        .onEnded { _ in action(0, .ended) },
+                    including: enabled ? .all : .subviews
+                )
+            }
+            .background {
+                if enabled {
+                    ScrollMonitor(direction: direction, threshold: threshold, action: action)
+                }
+            }
     }
+}
+
+private final class PassThroughScrollMonitorNSView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private struct ScrollMonitor: NSViewRepresentable {
@@ -40,7 +57,7 @@ private struct ScrollMonitor: NSViewRepresentable {
     let action: (CGFloat, NSEvent.Phase) -> Void
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+        let view = PassThroughScrollMonitorNSView()
         context.coordinator.installMonitor(on: view)
         return view
     }

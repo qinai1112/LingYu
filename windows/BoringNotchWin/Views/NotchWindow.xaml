@@ -174,6 +174,17 @@
                                     MouseEnter="OnClosedActionAreaMouseEnter" MouseLeave="OnClosedActionAreaMouseLeave"
                                     Content="关闭" ToolTip="关闭倒计时提醒"/>
 
+                            <!-- Volume-HUD-Style Inline Progress Bar for Downloads & Determinate Activities -->
+                            <Border x:Name="ClosedBannerProgressTrack" Width="64" Height="5.5" CornerRadius="2.75"
+                                    Background="#2EFFFFFF" Margin="8,0,0,0" VerticalAlignment="Center"
+                                    ClipToBounds="True" Visibility="Collapsed">
+                                <Border x:Name="ClosedBannerProgressFill" Width="12" Height="5.5" CornerRadius="2.75"
+                                        HorizontalAlignment="Left" Background="#FF38BDF8"/>
+                            </Border>
+                            <TextBlock x:Name="ClosedBannerProgressBadge" Text="" FontFamily="Cascadia Mono, Consolas"
+                                       FontSize="10" FontWeight="Bold" Foreground="#FF38BDF8"
+                                       Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+
                             <Border x:Name="ClosedExternalActionsHost" Background="Transparent" Padding="3,3" Visibility="Collapsed"
                                     MouseEnter="OnClosedActionAreaMouseEnter" MouseLeave="OnClosedActionAreaMouseLeave">
                                 <StackPanel x:Name="ClosedExternalActionsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
@@ -190,6 +201,7 @@
 
                 <!-- EXPANDED STATE (1:1 Mac BoringHeader + 8 Vector Icon Tabs + Auto/Spacer Layout) -->
                 <Grid x:Name="ExpandedHost" Visibility="Collapsed" Opacity="0" RenderTransformOrigin="0.5,0" Margin="12,8,12,9">
+                    <Grid.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#151A2630" Offset="0"/><GradientStop Color="#001A2630" Offset="1"/></LinearGradientBrush></Grid.Background>
                     <Grid.RenderTransform>
                         <ScaleTransform x:Name="ExpandedScale" ScaleX="0.96" ScaleY="0.96"/>
                     </Grid.RenderTransform>
@@ -345,6 +357,13 @@
                         <views:ConverterTabView x:Name="ConvertView" Visibility="Collapsed"/>
                         <views:QuickTransferTabView x:Name="TransferView" Visibility="Collapsed"/>
                         <views:MediaDeckView x:Name="MediaDeckView" Visibility="Collapsed"/>
+                        <Border x:Name="Banner" Panel.ZIndex="80" Visibility="Collapsed" CornerRadius="12" Background="#FF20242A" BorderBrush="#4655DDC0" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Bottom" Padding="12,6" Margin="0,0,0,3">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="BannerText" MaxWidth="300" TextTrimming="CharacterEllipsis" Foreground="White" FontSize="11" VerticalAlignment="Center"/>
+                                <Button x:Name="BannerUndo" Content="撤销" ToolTip="Ctrl + Z" Margin="9,0,0,0" Style="{StaticResource NotchPillButton}" Foreground="#79F1D1"/>
+                                <Button x:Name="BannerLibrary" Content="查看" Margin="5,0,0,0" Style="{StaticResource NotchPillButton}"/>
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </Grid>
             </Grid>

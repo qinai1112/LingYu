@@ -172,7 +172,7 @@ namespace BoringNotchWin.Services
                 string ext = Path.GetExtension(item.FileName).TrimStart('.');
                 string dest = ImageToolsService.MakeUniqueOutputPath(desktop, stem, string.IsNullOrEmpty(ext) ? "png" : ext);
                 File.Copy(item.FilePath, dest, overwrite: false);
-                StatusToast?.Invoke("已保存原图到桌面");
+                OperationFeedback.Saved("已保存原图到桌面",dest);
                 return dest;
             }
             catch
@@ -268,22 +268,8 @@ namespace BoringNotchWin.Services
             PinnedChanged?.Invoke();
         }
 
-        public void Delete(ScreenshotItem item)
-        {
-            _items.RemoveAll(i => i.Id == item.Id);
-            try { if (File.Exists(item.FilePath)) File.Delete(item.FilePath); } catch { }
-            ItemsChanged?.Invoke();
-        }
-
-        public void ClearAll()
-        {
-            foreach (var item in _items.ToList())
-            {
-                try { if (File.Exists(item.FilePath)) File.Delete(item.FilePath); } catch { }
-            }
-            _items.Clear();
-            ItemsChanged?.Invoke();
-        }
+        public void Delete(ScreenshotItem item) => MediaActions.Delete(new[]{item.FilePath});
+        public void ClearAll() => MediaActions.Delete(_items.Select(i=>i.FilePath),true);
 
         public void OpenFolder()
         {
@@ -310,12 +296,10 @@ namespace BoringNotchWin.Services
         private void EnforceMaxCount()
         {
             int limit = Math.Clamp(SettingsService.Shared.Current.ScreenshotMaxCount, 10, 200);
-            while (_items.Count > limit)
-            {
-                var old = _items[^1];
-                _items.RemoveAt(_items.Count - 1);
-                try { if (File.Exists(old.FilePath)) File.Delete(old.FilePath); } catch { }
-            }
+            var overflow=_items.Where(i=>!MediaActions.Store.Get(i.FilePath).Star).Skip(limit).Select(i=>i.FilePath).ToArray();
+            if(overflow.Length==0)return;
+            MediaActions.Store.Remove(overflow,false);
+            _items.RemoveAll(i=>overflow.Contains(i.FilePath) && !File.Exists(i.FilePath));
         }
 
         private static ScreenshotItem? BuildItem(string path)
@@ -331,13 +315,7 @@ namespace BoringNotchWin.Services
                     pxH = frame.PixelHeight;
                 }
 
-                var thumb = new BitmapImage();
-                thumb.BeginInit();
-                thumb.CacheOption = BitmapCacheOption.OnLoad;
-                thumb.DecodePixelWidth = 340;
-                thumb.UriSource = new Uri(path);
-                thumb.EndInit();
-                thumb.Freeze();
+                var thumb = MediaThumbs.Load(path,340);
 
                 return new ScreenshotItem
                 {

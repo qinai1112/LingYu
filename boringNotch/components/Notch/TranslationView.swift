@@ -83,7 +83,7 @@ struct TranslationView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(Color.white.opacity(0.11)))
+                .islandSurface(IslandStyle.raised, radius: 7)
             }
             .buttonStyle(.plain)
             .help("点击切换翻译方向（自动互译 / 英→中 / 中→英）")
@@ -105,7 +105,7 @@ struct TranslationView: View {
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(Color.white.opacity(0.07)))
+                .islandSurface(IslandStyle.raised, radius: 7)
             }
             .buttonStyle(.plain)
             .help("点击打开翻译设置（切换苹果离线 / AI 接口）")
@@ -195,7 +195,7 @@ struct TranslationView: View {
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                    .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
                 .help("粘贴剪贴板文字并立即翻译")
@@ -219,11 +219,11 @@ struct TranslationView: View {
     private var sourcePane: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(IslandStyle.inset)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
-                            manager.wantsKeyboardFocus ? Color.effectiveAccent.opacity(0.75) : Color.white.opacity(0.12),
+                            manager.wantsKeyboardFocus ? IslandStyle.cyan.opacity(0.75) : IslandStyle.hairline,
                             lineWidth: manager.wantsKeyboardFocus ? 1.25 : 1
                         )
                 )
@@ -261,10 +261,10 @@ struct TranslationView: View {
     private var outputPane: some View {
         ZStack(alignment: .bottomTrailing) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(IslandStyle.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                        .strokeBorder(IslandStyle.hairline, lineWidth: IslandStyle.stroke)
                 )
 
             Group {
@@ -400,7 +400,7 @@ struct TranslationView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.white.opacity(0.05))
+                        .fill(IslandStyle.card)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
@@ -474,7 +474,7 @@ struct TranslationView: View {
                             .padding(.vertical, 6)
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color.white.opacity(0.06))
+                                    .fill(IslandStyle.card)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.8)

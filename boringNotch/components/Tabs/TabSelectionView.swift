@@ -16,14 +16,14 @@ struct TabModel: Identifiable {
 }
 
 let tabs = [
-    TabModel(label: "首页", icon: "house.fill", view: .home),
-    TabModel(label: "暂存架", icon: "tray.fill", view: .shelf),
+    TabModel(label: "首页", icon: "house", view: .home),
+    TabModel(label: "暂存架", icon: "square.stack.3d.up", view: .shelf),
     TabModel(label: "截录", icon: "camera.viewfinder", view: .screenshots),
     TabModel(label: "翻译", icon: "globe", view: .translation),
-    TabModel(label: "剪贴板", icon: "doc.on.clipboard.fill", view: .clipboard),
+    TabModel(label: "剪贴板", icon: "doc.on.clipboard", view: .clipboard),
     TabModel(label: "计算", icon: "plus.forwardslash.minus", view: .calculator),
     TabModel(label: "转换", icon: "arrow.triangle.2.circlepath", view: .converter),
-    TabModel(label: "快传", icon: "wifi", view: .transfer)
+    TabModel(label: "快传", icon: "paperplane", view: .transfer)
 ]
 
 struct TabSelectionView: View {
@@ -36,13 +36,30 @@ struct TabSelectionView: View {
     @ObservedObject var archiveManager = ArchiveManager.shared
     @ObservedObject var timerManager = TimerManager.shared
     @Namespace var animation
+    @AppStorage("island.order") private var order = ""
+    @AppStorage("island.hidden") private var hidden = ""
     var body: some View {
         HStack(spacing: showLabels ? 1.5 : 0) {
-            ForEach(tabs) { tab in
+            let sorted = IslandTabs.ordered(order)
+            let keys = Set(hidden.split(separator:",").map(String.init))
+            ForEach(sorted.filter { !keys.contains($0.view.rawValue) }) { tab in
                 tabItemView(for: tab)
             }
+            if !keys.isEmpty {
+                Menu {
+                    ForEach(sorted.filter { keys.contains($0.view.rawValue) }) { t in
+                        Button { vm.releaseAllKeyboardFocus(); coordinator.currentView = t.view } label: {
+                            Label(t.label,systemImage:t.icon)
+                        }
+                    }
+                    Divider()
+                    Button("自定义顶部功能…") { SettingsWindowController.shared.showWindow(tab:"Tabs") }
+                } label: {
+                    Image(systemName:"ellipsis.circle").foregroundStyle(keys.contains(coordinator.currentView.rawValue) ? Color.mint : Color.secondary)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多")
+            }
         }
-        .clipShape(Capsule())
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
     private func isLive(for tab: TabModel) -> Bool {
@@ -62,14 +79,13 @@ struct TabSelectionView: View {
     @ViewBuilder
     private func tabItemView(for tab: TabModel) -> some View {
         let isSelected = coordinator.currentView == tab.view
-        let badge = tab.view == .screenshots ? (screenshotManager.items.count + recorderManager.items.count) : 0
 
         TabButton(
             label: tab.label,
             icon: tab.icon,
             selected: isSelected,
             showLabel: showLabels,
-            badgeCount: badge,
+            badgeCount: 0,
             isLiveIndicator: isLive(for: tab),
             liveIndicatorColor: liveColor(for: tab)
         ) {
@@ -87,19 +103,78 @@ struct TabSelectionView: View {
             }
         }
         .frame(height: 26)
-        .foregroundStyle(isSelected ? .white : .gray)
+        .foregroundStyle(isSelected ? Color.white : IslandStyle.secondary)
         .background {
             if isSelected {
-                Capsule()
-                    .fill(Color(nsColor: .secondarySystemFill))
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(IslandStyle.selected)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(IslandStyle.hairline, lineWidth: IslandStyle.stroke)
+                    )
                     .matchedGeometryEffect(id: "capsule", in: animation)
             }
         }
         .conditionalModifier(tab.view == .shelf || tab.view == .converter || tab.view == .transfer) { view in
-            view.onDrop(
-                of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
-                delegate: TabSpringLoadDropDelegate(targetView: tab.view, vm: vm)
-            )
+            view
+                .background(
+                    ScreenAnchorView { anchorView in
+                        TabDragSpringRouter.shared.register(anchorView, for: tab.view)
+                    }
+                )
+                .onDrop(
+                    of: [.fileURL, .url, .utf8PlainText, .plainText, .image, .item, .data],
+                    delegate: TabSpringLoadDropDelegate(targetView: tab.view, vm: vm)
+                )
+        }
+    }
+}
+
+/// Live coordinate-based spring-load router for top tab pills during both internal
+/// (`NSDraggingSource.draggingSession(_:movedTo:)`) and external drags.
+/// Compensates for macOS 15/26 SwiftUI child `.onDrop` pills being bypassed when a parent `.onDrop` exists.
+@MainActor
+final class TabDragSpringRouter {
+    static let shared = TabDragSpringRouter()
+
+    private final class WeakViewBox {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
+
+    private var anchors: [NotchViews: WeakViewBox] = [:]
+
+    private init() {}
+
+    func register(_ view: NSView, for tab: NotchViews) {
+        anchors[tab] = WeakViewBox(view)
+    }
+
+    func tab(atScreenPoint pt: NSPoint) -> NotchViews? {
+        for (tab, box) in anchors {
+            guard let view = box.view, let win = view.window, win.isVisible else { continue }
+            let rectInWin = view.convert(view.bounds, to: nil)
+            let screenRect = win.convertToScreen(rectInWin).insetBy(dx: -4, dy: -6)
+            if screenRect.contains(pt) {
+                return tab
+            }
+        }
+        return nil
+    }
+
+    func handleDragMoved(to screenPoint: NSPoint) {
+        if let target = tab(atScreenPoint: screenPoint),
+           SharingStateManager.shouldAcceptDrop(forTarget: target) {
+            if BoringViewCoordinator.shared.currentView != target {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                    BoringViewCoordinator.shared.currentView = target
+                }
+            }
+            return
+        }
+
+        if BoringViewCoordinator.shared.currentView == .converter {
+            FileConverterManager.shared.handleDragScreenLocation(screenPoint)
         }
     }
 }
@@ -108,11 +183,16 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
     let targetView: NotchViews
     let vm: BoringViewModel
 
+    private var acceptsCurrentDrag: Bool {
+        SharingStateManager.shouldAcceptDrop(forTarget: targetView)
+    }
+
     func validateDrop(info: DropInfo) -> Bool {
-        true
+        acceptsCurrentDrag
     }
 
     private func activateSpringHover() {
+        guard acceptsCurrentDrag else { return }
         Task { @MainActor in
             vm.dropZoneTargeting = true
             if BoringViewCoordinator.shared.currentView != targetView {
@@ -124,6 +204,7 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
     }
 
     func dropEntered(info: DropInfo) {
+        guard acceptsCurrentDrag else { return }
         activateSpringHover()
     }
 
@@ -134,13 +215,20 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard acceptsCurrentDrag else {
+            return DropProposal(operation: .cancel)
+        }
         activateSpringHover()
         return DropProposal(operation: .copy)
     }
 
     func performDrop(info: DropInfo) -> Bool {
+        guard acceptsCurrentDrag else { return false }
         let providers = info.lingyuPreferredItemProviders()
         guard !providers.isEmpty else { return false }
+        if SharingStateManager.isInternalFileDragActive {
+            SharingStateManager.internalDropConsumedInternally = true
+        }
         Task { @MainActor in
             vm.dropZoneTargeting = false
             vm.dropEvent = true
@@ -161,4 +249,61 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
 
 #Preview {
     BoringHeader().environmentObject(BoringViewModel())
+}
+
+enum IslandTabs {
+    static func ordered(_ raw: String) -> [TabModel] {
+        var remaining = tabs
+        var ordered = [TabModel]()
+        for key in raw.split(separator:",") {
+            if let i = remaining.firstIndex(where: { $0.view.rawValue == String(key) }) { ordered.append(remaining.remove(at:i)) }
+        }
+        return ordered + remaining
+    }
+    static var defaultPage: NotchViews {
+        let key = UserDefaults.standard.string(forKey:"island.default") ?? "home"
+        return tabs.first { $0.view.rawValue == key }?.view ?? .home
+    }
+}
+
+struct IslandTabsSettings: View {
+    @AppStorage("island.order") private var order = ""
+    @AppStorage("island.hidden") private var hidden = ""
+    @AppStorage("island.default") private var initial = "home"
+    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    private var rows: [TabModel] { IslandTabs.ordered(order) }
+    private func move(_ offsets: IndexSet, _ to: Int) {
+        var sorted = rows
+        sorted.move(fromOffsets:offsets,toOffset:to)
+        order = sorted.map { $0.view.rawValue }.joined(separator:",")
+    }
+    var body: some View {
+        Form {
+            Section("打开方式") {
+                Toggle("记住上次使用的页面",isOn:$coordinator.openLastTabByDefault)
+                Picker("默认页面",selection:$initial) {
+                    ForEach(rows) { t in Text(t.label).tag(t.view.rawValue) }
+                }.disabled(coordinator.openLastTabByDefault)
+                Text("拖入文件和实时动态可直接打开相应页面。隐藏的功能仍可从「更多」使用。").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("顶部标签 · 拖动排序") {
+                ForEach(rows) { t in
+                    let key = t.view.rawValue
+                    let idx = rows.firstIndex { $0.view == t.view } ?? 0
+                    HStack {
+                        Label(t.label,systemImage:t.icon)
+                        Spacer()
+                        Button { move([idx],idx-1) } label: { Image(systemName:"chevron.up") }.disabled(idx==0)
+                        Button { move([idx],idx+2) } label: { Image(systemName:"chevron.down") }.disabled(idx==rows.count-1)
+                        Toggle("显示",isOn:Binding(get:{ !hidden.split(separator:",").contains(Substring(key)) },set:{ visible in
+                            var keys = Set(hidden.split(separator:",").map(String.init))
+                            if visible { keys.remove(key) } else { keys.insert(key) }
+                            hidden = keys.sorted().joined(separator:",")
+                        })).labelsHidden().toggleStyle(.switch)
+                    }
+                }.onMove(perform:move)
+                Button("恢复默认排列") { order = ""; hidden = ""; initial = "home" }
+            }
+        }.formStyle(.grouped).navigationTitle("顶部功能")
+    }
 }

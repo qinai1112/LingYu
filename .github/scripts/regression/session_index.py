@@ -15,18 +15,33 @@ final class Probe {
         let index = SessionIndex(root: root, queue: probeQueue)
         var calls = 0
         let stamp = Date()
-        for age: Double in [0, 3, 4, 12, 13, 28, 29, 34, 35] {
-            let item = index.activity(for: (root, stamp), age: age) {
+        for age: Double in [0, 3, 4, 12, 13, 30, 31, 120, 121, 130, 131] {
+            let item = index.activity(for: (root, stamp), age: age, hostAlive: false) {
                 calls += 1
                 return ["age": age]
             }
-            precondition((age <= 34) == (item != nil))
+            precondition((age <= 130) == (item != nil))
         }
-        precondition(calls == 4)
+        precondition(calls == 5)
+        // With hostAlive == true, long quiet/unknown tasks stay alive past 130s up to 1800s.
+        let aliveLong = index.activity(for: (root, stamp), age: 600, hostAlive: true) {
+            return ["status": "unknown"]
+        }
+        precondition(aliveLong != nil)
+        let aliveExpired = index.activity(for: (root, stamp), age: 1801, hostAlive: true) {
+            return ["status": "unknown"]
+        }
+        precondition(aliveExpired == nil)
     }
     func newest(_ root: URL) -> String? {
         probeQueue.sync {
             findNewestFile(under: root, matchingFileName: nil, pathExtension: "jsonl", maxDepth: 5)?.url.lastPathComponent
+        }
+    }
+    func recentNames(_ root: URL) -> [String] {
+        probeQueue.sync {
+            findRecentFiles(under: root, matchingFileName: nil, pathExtension: "jsonl", maxDepth: 5, maxCount: 4, maxAge: 1800)
+                .map { $0.url.lastPathComponent }
         }
     }
     func scanDate(_ root: URL) -> Date? {
@@ -71,6 +86,8 @@ try write(newer, age: 10)
 expect(newer)
 try write(older, age: 15)
 expect(older)
+let both = probe.recentNames(root)
+precondition(both.contains("old.jsonl") && both.contains("new.jsonl"), "expected multi-session capture, got \(both)")
 try fm.removeItem(at: older)
 expect(newer)
 try fm.removeItem(at: root)

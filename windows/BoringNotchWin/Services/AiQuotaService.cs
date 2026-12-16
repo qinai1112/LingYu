@@ -67,6 +67,7 @@ namespace BoringNotchWin.Services
         public AiBillingPeriodTotals Last30Days { get; set; } = new();
         public AiBillingPeriodTotals AllTime { get; set; } = new();
         public List<AiBillingDailyBucket> Daily30 { get; set; } = new();
+        public Dictionary<string, List<AiBillingDailyBucket>> Daily30ByProvider { get; set; } = new();
         public double ScannedEpoch { get; set; }
 
         public AiBillingPeriodTotals GetTotals(AiBillingPeriod period) => period switch
@@ -2444,18 +2445,28 @@ namespace BoringNotchWin.Services
             }
 
             var daily30 = new List<AiBillingDailyBucket>(30);
+            var daily30ByProvider = new Dictionary<string, List<AiBillingDailyBucket>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pid in state.Ledger.Keys)
+            {
+                daily30ByProvider[pid] = new List<AiBillingDailyBucket>(30);
+            }
             for (int d = -29; d <= 0; d++)
             {
                 string key = today.AddDays(d).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 double cost = 0;
                 long toks = 0;
-                foreach (var days in state.Ledger.Values)
+                foreach (var kv in state.Ledger)
                 {
-                    if (days.TryGetValue(key, out var st))
+                    double pCost = 0;
+                    long pToks = 0;
+                    if (kv.Value.TryGetValue(key, out var st))
                     {
-                        cost += st.CostUsd;
-                        toks += st.Tokens;
+                        pCost = st.CostUsd;
+                        pToks = st.Tokens;
+                        cost += pCost;
+                        toks += pToks;
                     }
+                    daily30ByProvider[kv.Key].Add(new AiBillingDailyBucket { Date = key, CostUsd = pCost, Tokens = pToks });
                 }
                 daily30.Add(new AiBillingDailyBucket { Date = key, CostUsd = cost, Tokens = toks });
             }
@@ -2466,6 +2477,7 @@ namespace BoringNotchWin.Services
                 Last30Days = Aggregate(d => string.CompareOrdinal(d, start30Key) >= 0 && string.CompareOrdinal(d, todayKey) <= 0),
                 AllTime = Aggregate(_ => true),
                 Daily30 = daily30,
+                Daily30ByProvider = daily30ByProvider,
                 ScannedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
             };
         }

@@ -426,6 +426,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
 
     // State callbacks -> MainActor
     var onPeersUpdated: (([KvmDiscoveredPeer]) -> Void)?
+    var onLatency: ((Int) -> Void)?
     var onPhaseChanged: ((KvmControlPhase) -> Void)?
     var onToast: ((String) -> Void)?
     var onPairingRequested: ((KvmPendingPairPrompt, @escaping (Bool) -> Void) -> Void)?
@@ -502,7 +503,11 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
     private var hostScreenH: Float = 1080.0
     private var hostMouseDirty: Bool = false
     private var hostUdpFlushTimer: DispatchSourceTimer?
+    private var hostUdpFlushTimerRunning: Bool = false
     private var hostHeartbeatTimer: DispatchSourceTimer?
+
+    /// Rollback switch: on-demand 5ms coalesced mouse flush (0 wakeups/sec while stationary).
+    private static let useOnDemandMouseFlush: Bool = true
     private var hostReconnectGeneration: Int = 0
     private var hostLastPongTime: CFAbsoluteTime = 0
     private var hostConnected: Bool = false
@@ -1804,6 +1809,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         let tcpFD = hostTcpFD; hostTcpFD = -1
         let udpFD = hostUdpFD; hostUdpFD = -1
         let flushTmr = hostUdpFlushTimer; hostUdpFlushTimer = nil
+        hostUdpFlushTimerRunning = false
         let hbTmr = hostHeartbeatTimer; hostHeartbeatTimer = nil
         let cipher = hostSessionCipher; hostSessionCipher = nil
         hostSessionPrefix = []
@@ -2058,6 +2064,11 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                                     lock.lock()
                                     hostLastPongTime = CFAbsoluteTimeGetCurrent()
                                     lock.unlock()
+                                    if mPayload.count == 8 {
+                                        let sent = mPayload.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self).bigEndian }
+                                        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+                                        if now >= sent && now - sent < 6500 { onLatency?(Int(now - sent)) }
+                                    }
                                 case KvmWire.msgClipboardText:
                                     if let text = String(data: mPayload, encoding: .utf8), !text.isEmpty {
                                         onRemoteClipboardText?(text)
@@ -2083,6 +2094,7 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                             let closeUdpFD = (hostUdpFD == udpFD) ? udpFD : -1
                             if hostUdpFD == udpFD { hostUdpFD = -1 }
                             hostUdpFlushTimer?.cancel(); hostUdpFlushTimer = nil
+                            hostUdpFlushTimerRunning = false
                             hostHeartbeatTimer?.cancel(); hostHeartbeatTimer = nil
                             lock.unlock()
 
@@ -2154,18 +2166,13 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
     }
 
     private func startHostTimers(generation: Int) {
-        // 5ms (200Hz) mouse delta flush timer over WMM-VO UDP
-        let flushTmr = DispatchSource.makeTimerSource(queue: netQueue)
-        flushTmr.schedule(deadline: .now() + .milliseconds(5), repeating: .milliseconds(5), leeway: .milliseconds(1))
-        flushTmr.setEventHandler { [weak self] in
-            self?.flushPendingMouseDelta(generation: generation)
-        }
-
-        // 1.5s TCP heartbeat
+        // 1.5s TCP heartbeat (unchanged wire protocol & timeout behavior)
         let hbTmr = DispatchSource.makeTimerSource(queue: netQueue)
         hbTmr.schedule(deadline: .now() + 1.5, repeating: 1.5, leeway: .milliseconds(200))
         hbTmr.setEventHandler { [weak self] in
             guard let self else { return }
+            let start = ProcessInfo.processInfo.systemUptime
+            RuntimeDiagnostics.shared.recordTimerCallback()
             self.lock.lock()
             let active = self.isHostActive && self.hostReconnectGeneration == generation && self.hostConnected
             let fd = self.hostTcpFD
@@ -2181,17 +2188,72 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
             var ts = UInt64(Date().timeIntervalSince1970 * 1000).bigEndian
             let data = withUnsafeBytes(of: &ts) { Data($0) }
             self.enqueueHostFrame(fd: fd, type: KvmWire.msgPing, payload: data)
+            let elapsedMs = (ProcessInfo.processInfo.systemUptime - start) * 1000.0
+            RuntimeDiagnostics.shared.recordModuleExecution(
+                id: "kvm.heartbeat",
+                displayName: "跨机键鼠心跳",
+                localMs: elapsedMs,
+                totalMs: elapsedMs,
+                includesExternalWait: false
+            )
         }
 
-        lock.lock()
-        hostUdpFlushTimer?.cancel()
-        hostHeartbeatTimer?.cancel()
-        hostUdpFlushTimer = flushTmr
-        hostHeartbeatTimer = hbTmr
-        lock.unlock()
+        if Self.useOnDemandMouseFlush {
+            // Zero-idle mouse timer: armed strictly on demand when cursor actually moves
+            lock.lock()
+            hostUdpFlushTimer?.cancel()
+            hostUdpFlushTimer = nil
+            hostUdpFlushTimerRunning = false
+            hostHeartbeatTimer?.cancel()
+            hostHeartbeatTimer = hbTmr
+            lock.unlock()
+            hbTmr.resume()
+        } else {
+            // Legacy 5ms always-on rollback path
+            let flushTmr = DispatchSource.makeTimerSource(queue: netQueue)
+            flushTmr.schedule(deadline: .now() + .milliseconds(5), repeating: .milliseconds(5), leeway: .milliseconds(1))
+            flushTmr.setEventHandler { [weak self] in
+                self?.flushPendingMouseDelta(generation: generation, fromTimer: true)
+            }
+            lock.lock()
+            hostUdpFlushTimer?.cancel()
+            hostHeartbeatTimer?.cancel()
+            hostUdpFlushTimer = flushTmr
+            hostUdpFlushTimerRunning = true
+            hostHeartbeatTimer = hbTmr
+            lock.unlock()
+            flushTmr.resume()
+            hbTmr.resume()
+        }
+    }
 
-        flushTmr.resume()
-        hbTmr.resume()
+    private func armOnDemandMouseFlush(generation: Int) {
+        netQueue.async { [weak self] in
+            guard let self else { return }
+            // Send first movement frame immediately (0ms added latency)
+            self.flushPendingMouseDelta(generation: generation, fromTimer: false)
+
+            self.lock.lock()
+            let stillValid = self.isHostActive && self.hostReconnectGeneration == generation && self.hostConnected
+            if !stillValid {
+                self.hostUdpFlushTimer?.cancel()
+                self.hostUdpFlushTimer = nil
+                self.hostUdpFlushTimerRunning = false
+                self.lock.unlock()
+                return
+            }
+            // Start 5ms coalescing timer for subsequent continuous motion; auto-stops once mouse rests
+            let flushTmr = DispatchSource.makeTimerSource(queue: self.netQueue)
+            flushTmr.schedule(deadline: .now() + .milliseconds(5), repeating: .milliseconds(5), leeway: .milliseconds(1))
+            flushTmr.setEventHandler { [weak self] in
+                self?.flushPendingMouseDelta(generation: generation, fromTimer: true)
+            }
+            self.hostUdpFlushTimer?.cancel()
+            self.hostUdpFlushTimer = flushTmr
+            self.hostUdpFlushTimerRunning = true
+            self.lock.unlock()
+            flushTmr.resume()
+        }
     }
 
     private func enqueueHostFrame(fd: Int32, type: UInt8, payload: Data) {
@@ -2206,13 +2268,24 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         }
     }
 
-    private func flushPendingMouseDelta(generation: Int) {
+    private func flushPendingMouseDelta(generation: Int, fromTimer: Bool = true) {
         lock.lock()
         guard isHostActive && hostReconnectGeneration == generation && hostConnected else {
+            if Self.useOnDemandMouseFlush && fromTimer {
+                hostUdpFlushTimer?.cancel()
+                hostUdpFlushTimer = nil
+                hostUdpFlushTimerRunning = false
+            }
             lock.unlock()
             return
         }
         if !hostMouseDirty {
+            if Self.useOnDemandMouseFlush && fromTimer {
+                // Mouse is stationary and final frame has been delivered -> stop 5ms timer (0% idle wakeups)
+                hostUdpFlushTimer?.cancel()
+                hostUdpFlushTimer = nil
+                hostUdpFlushTimerRunning = false
+            }
             lock.unlock()
             return
         }
@@ -2390,13 +2463,29 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                     hostNormX = max(0, min(1, hostNormX + dx / hostScreenW))
                     hostNormY = max(0, min(1, hostNormY + dy / hostScreenH))
                     hostMouseDirty = true
+                    let shouldArm = Self.useOnDemandMouseFlush && !hostUdpFlushTimerRunning
+                    let gen = hostReconnectGeneration
+                    if shouldArm {
+                        hostUdpFlushTimerRunning = true
+                    }
                     lock.unlock()
+                    if shouldArm {
+                        armOnDemandMouseFlush(generation: gen)
+                    }
                 }
             }
             return nil // Swallowed!
 
         case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
             if connected && tcpFD >= 0 {
+                // Ensure final cursor position arrives before button click/release
+                lock.lock()
+                let dirtyBeforeClick = hostMouseDirty
+                let gen = hostReconnectGeneration
+                lock.unlock()
+                if dirtyBeforeClick {
+                    flushPendingMouseDelta(generation: gen, fromTimer: false)
+                }
                 let (btn, down): (UInt8, UInt8) = {
                     switch type {
                     case .leftMouseDown: return (0, 1)
@@ -2675,6 +2764,20 @@ final class KvmManager: ObservableObject {
 
     @Published var discoveredPeers: [KvmDiscoveredPeer] = []
     @Published var trustedPeers: [KvmTrustedPeer] = []
+    @Published var roundTrip: Int?
+    @Published var lastClipboardSync: Date?
+    @Published var lastDisplayResult = "尚未请求切换"
+    @Published var nicknames = UserDefaults.standard.dictionary(forKey:"ly.kvm.alias") as? [String:String] ?? [:] {
+        didSet { UserDefaults.standard.set(nicknames,forKey:"ly.kvm.alias") }
+    }
+    func displayName(_ id: String, _ fallback: String) -> String {
+        guard let value = nicknames[id], !value.isEmpty else { return fallback }
+        return value
+    }
+    private func reportDisplay(_ ok: Bool) {
+        lastDisplayResult = ok ? "已发送切换指令" : "切换失败，请检查 DDC 与输入源"
+        if !ok { showToast(lastDisplayResult) }
+    }
     @Published var phase: KvmControlPhase = .idle
     @Published var statusBanner: String?
     @Published var pendingPairPrompt: KvmPendingPairPrompt?
@@ -2881,7 +2984,7 @@ final class KvmManager: ObservableObject {
                 let remoteVcp = Defaults[.kvmRemoteInputSource]
                 if remoteVcp > 0 {
                     Task { @MainActor in
-                        _ = await XPCHelperClient.shared.setExternalDisplayInputSource(remoteVcp)
+                        self.reportDisplay(await XPCHelperClient.shared.setExternalDisplayInputSource(remoteVcp))
                     }
                 }
             }
@@ -2902,7 +3005,7 @@ final class KvmManager: ObservableObject {
             let remoteVcp = Defaults[.kvmRemoteInputSource]
             if remoteVcp > 0 {
                 Task { @MainActor in
-                    _ = await XPCHelperClient.shared.setExternalDisplayInputSource(remoteVcp)
+                    self.reportDisplay(await XPCHelperClient.shared.setExternalDisplayInputSource(remoteVcp))
                 }
             }
         }
@@ -2982,9 +3085,29 @@ final class KvmManager: ObservableObject {
                 self?.discoveredPeers = peers
             }
         }
+        engine.onLatency = { [weak self] ms in
+            Task { @MainActor in
+                guard let self, case .controlling(let id,let peer) = self.phase else { return }
+                if self.roundTrip == nil {
+                    let name = self.displayName(id,peer)
+                    self.showToast("已连接 · " + name)
+                    UserDefaults.standard.set(Date(),forKey:"ly.kvm.last."+id)
+                    ActionFeedbackCenter.shared.reportSuccess(id:"kvm.connected",title:"已连接 " + name,mirrorToClosedNotch:true)
+                }
+                if self.roundTrip != ms { self.roundTrip = ms }
+            }
+        }
         engine.onPhaseChanged = { [weak self] newPhase in
             Task { @MainActor in
                 guard let self else { return }
+                if self.phase != newPhase {
+                    self.roundTrip = nil
+                    self.lastClipboardSync = nil
+                    if case .controlledBy(let id,let peer) = newPhase {
+                        UserDefaults.standard.set(Date(),forKey:"ly.kvm.last."+id)
+                        self.showToast("键鼠来自 " + self.displayName(id,peer))
+                    }
+                }
                 self.phase = newPhase
                 if newPhase == .idle {
                     self.stopClipboardSyncLoop()
@@ -3027,13 +3150,14 @@ final class KvmManager: ObservableObject {
                 self.lastRemoteClipboardHash = KvmWire.sha256Hex(text)
                 let pb = NSPasteboard.general
                 pb.clearContents()
-                pb.setString(text, forType: .string)
+                if pb.setString(text, forType: .string) { self.lastClipboardSync = Date() }
                 self.lastPasteboardChangeCount = pb.changeCount
             }
         }
-        engine.onSwitchDisplayRequested = { vcp in
+        engine.onSwitchDisplayRequested = { [weak self] vcp in
             Task { @MainActor in
-                _ = await XPCHelperClient.shared.setExternalDisplayInputSource(vcp)
+                let ok = await XPCHelperClient.shared.setExternalDisplayInputSource(vcp)
+                self?.reportDisplay(ok)
                 await MediaDeckManager.shared.refreshDisplay(forceHardwareRead: true)
             }
         }

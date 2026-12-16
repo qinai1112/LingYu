@@ -55,6 +55,7 @@ namespace BoringNotchWin.Services
 
         public LiveActivitySlotState ResolveSlots(
             IReadOnlyList<LiveActivityItem> builtinItems,
+            bool hideAiAgents = false,
             bool preserveMusicTimerCoexistence = true)
         {
             var now = DateTimeOffset.UtcNow;
@@ -74,6 +75,7 @@ namespace BoringNotchWin.Services
 
                 foreach (var ext in _externalActivities)
                 {
+                    if (hideAiAgents && ext.Source == LiveActivitySource.AiAgent) continue;
                     if (ext.ExpiresAt.HasValue && ext.ExpiresAt.Value <= now) continue;
                     if (seen.Add(ext.Id)) all.Add(ext);
                 }
@@ -173,8 +175,16 @@ namespace BoringNotchWin.Services
 
             string trimmedId = item.Id.Trim();
             DateTimeOffset? resolvedStartedAt = null;
+            string? turnKey=item.TurnKey;
             lock (_lock)
             {
+                if(item.Source==LiveActivitySource.AiAgent && turnKey==null)
+                {
+                    var previousItem=_externalActivities.FirstOrDefault(a=>a.Id==trimmedId);
+                    var previousStart=previousItem?.StartedAt;
+                    turnKey=(item.StartedAt??previousStart)?.ToUnixTimeMilliseconds().ToString();
+                    if(turnKey==null && previousItem?.Status==item.Status && previousItem.Title==item.Title) turnKey=previousItem.TurnKey;
+                }
                 if (item.Source == LiveActivitySource.AiAgent && trimmedId.StartsWith("agent.claude.", StringComparison.Ordinal))
                 {
                     foreach (var key in _claudeStarts.Where(p => (now - p.Value).TotalHours >= 24).Select(p => p.Key).ToArray())
@@ -227,6 +237,7 @@ namespace BoringNotchWin.Services
                 Icon = string.IsNullOrWhiteSpace(item.Icon) ? "bolt" : item.Icon,
                 AccentHex = string.IsNullOrWhiteSpace(item.AccentHex) ? "#38BDF8" : item.AccentHex,
                 Actions = item.Actions.Take(2).ToList(),
+                TurnKey = turnKey ?? resolvedStartedAt?.ToUnixTimeMilliseconds().ToString(),
                 StartedAt = resolvedStartedAt,
                 UpdatedAt = now,
                 ExpiresAt = clampedExpiry,
@@ -257,6 +268,7 @@ namespace BoringNotchWin.Services
                 RescheduleExpiryLocked();
             }
 
+            AgentInbox.Add(sanitized);
             StateChanged?.Invoke();
         }
 
@@ -286,6 +298,7 @@ namespace BoringNotchWin.Services
                         Icon = prev.Icon,
                         AccentHex = prev.AccentHex,
                         Actions = prev.Actions,
+                        TurnKey = prev.TurnKey,
                         StartedAt = prev.StartedAt,
                         UpdatedAt = now,
                         ExpiresAt = now.AddSeconds(clampedTtl),

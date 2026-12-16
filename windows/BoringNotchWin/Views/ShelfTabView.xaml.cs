@@ -22,6 +22,7 @@ namespace BoringNotchWin.Views
         private string? _dragCandidatePath;
         private CancellationTokenSource? _searchCts;
         private string _searchCategory = "all";
+        private readonly HashSet<string> _selectedIds = new(StringComparer.OrdinalIgnoreCase);
 
         public event Action? SwitchToTransferRequested;
         public event Action? SwitchToArchiveRequested;
@@ -43,12 +44,18 @@ namespace BoringNotchWin.Views
         private void RenderItems()
         {
             var items = ShelfService.Shared.Items;
+            _selectedIds.RemoveWhere(id => !items.Any(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase)));
             bool inSearch = !string.IsNullOrWhiteSpace(FastSearchBox?.Text);
+            bool allSelected = items.Count > 0 && _selectedIds.Count == items.Count;
+            SelectAllBtn.Visibility = !inSearch && items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SelectAllBtnText.Text = allSelected ? "取消全选" : "全选";
             ClearBtn.Visibility = !inSearch && items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             PackArchiveBtn.Visibility = !inSearch && items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             SmartProcessBtn.Visibility = !inSearch && items.Any(i => !i.IsDirectory) ? Visibility.Visible : Visibility.Collapsed;
             CountText.Visibility = inSearch ? Visibility.Collapsed : Visibility.Visible;
-            CountText.Text = items.Count > 0 ? $"暂存 {items.Count} 项" : "暂存架";
+            CountText.Text = items.Count > 0
+                ? (_selectedIds.Count > 0 ? $"已选 {_selectedIds.Count}/{items.Count}" : $"暂存 {items.Count} 项")
+                : "暂存架";
 
             if (inSearch)
             {
@@ -116,29 +123,36 @@ namespace BoringNotchWin.Views
 
         private Border BuildFileCard(ShelfFileItem item)
         {
+            bool isSelected = _selectedIds.Contains(item.Id);
             var card = new Border
             {
                 Width = 112,
                 Height = 96,
                 Margin = new Thickness(0, 0, 8, 0),
                 CornerRadius = new CornerRadius(11),
-                Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
-                BorderThickness = new Thickness(1),
+                Background = new SolidColorBrush(isSelected ? Color.FromArgb(42, 56, 189, 248) : Color.FromArgb(18, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(isSelected ? Color.FromArgb(165, 56, 189, 248) : Color.FromArgb(30, 255, 255, 255)),
+                BorderThickness = new Thickness(isSelected ? 1.3 : 1),
                 Padding = new Thickness(7, 6, 7, 6),
                 Cursor = Cursors.Hand,
-                ToolTip = $"{item.FilePath}\n按住拖动可拖出到其他应用，双击在资源管理器中定位"
+                ToolTip = $"{item.FilePath}\n单击选中 · 按住拖动可拖出到其他应用 · 双击在资源管理器中定位"
             };
 
             card.MouseEnter += (_, _) =>
             {
-                card.Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
-                card.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 255, 255, 255));
+                if (!_selectedIds.Contains(item.Id))
+                {
+                    card.Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
+                    card.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 255, 255, 255));
+                }
             };
             card.MouseLeave += (_, _) =>
             {
-                card.Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255));
-                card.BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+                if (!_selectedIds.Contains(item.Id))
+                {
+                    card.Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255));
+                    card.BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+                }
             };
 
             var grid = new Grid();
@@ -242,6 +256,16 @@ namespace BoringNotchWin.Views
                 _dragCandidatePath = filePath;
             };
 
+            card.MouseLeftButtonUp += (_, _) =>
+            {
+                if (_dragCandidatePath == filePath)
+                {
+                    _dragCandidatePath = null;
+                    if (!_selectedIds.Add(id)) _selectedIds.Remove(id);
+                    RenderItems();
+                }
+            };
+
             card.MouseMove += (_, ev) =>
             {
                 if (ev.LeftButton == MouseButtonState.Pressed && _dragCandidatePath == filePath)
@@ -250,11 +274,22 @@ namespace BoringNotchWin.Views
                     if (Math.Abs(pos.X - _dragStartPoint.X) > 6 || Math.Abs(pos.Y - _dragStartPoint.Y) > 6)
                     {
                         _dragCandidatePath = null;
-                        var data = new DataObject(DataFormats.FileDrop, new[] { filePath });
+                        var dragPaths = _selectedIds.Contains(id) && _selectedIds.Count > 1
+                            ? ShelfService.Shared.Items.Where(x => _selectedIds.Contains(x.Id)).Select(x => x.FilePath).ToArray()
+                            : new[] { filePath };
+                        var data = new DataObject(DataFormats.FileDrop, dragPaths);
                         var effect = DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
                         if (effect != DragDropEffects.None && SettingsService.Shared.Current.AutoRemoveShelfAfterDrag)
                         {
-                            ShelfService.Shared.Remove(id);
+                            if (_selectedIds.Contains(id) && _selectedIds.Count > 1)
+                            {
+                                foreach (var selId in _selectedIds.ToList()) ShelfService.Shared.Remove(selId);
+                                _selectedIds.Clear();
+                            }
+                            else
+                            {
+                                ShelfService.Shared.Remove(id);
+                            }
                         }
                     }
                 }
@@ -315,11 +350,45 @@ namespace BoringNotchWin.Views
             }
         }
 
-        private void OnClearClick(object sender, RoutedEventArgs e) => ShelfService.Shared.Clear();
+        private void OnClearClick(object sender, RoutedEventArgs e)
+        {
+            _selectedIds.Clear();
+            ShelfService.Shared.Clear();
+        }
+
+        private void OnSelectAllClick(object sender, RoutedEventArgs e)
+        {
+            var items = ShelfService.Shared.Items;
+            if (items.Count == 0)
+            {
+                _selectedIds.Clear();
+            }
+            else if (_selectedIds.Count == items.Count)
+            {
+                _selectedIds.Clear();
+            }
+            else
+            {
+                _selectedIds.Clear();
+                foreach (var it in items) _selectedIds.Add(it.Id);
+            }
+            RenderItems();
+        }
+
+        private List<ShelfFileItem> GetTargetItems()
+        {
+            var items = ShelfService.Shared.Items;
+            if (_selectedIds.Count > 0)
+            {
+                var sel = items.Where(x => _selectedIds.Contains(x.Id)).ToList();
+                if (sel.Count > 0) return sel;
+            }
+            return items.ToList();
+        }
 
         private void OnPackArchiveClick(object sender, RoutedEventArgs e)
         {
-            var paths = ShelfService.Shared.Items.Select(i => i.FilePath).ToList();
+            var paths = GetTargetItems().Select(i => i.FilePath).ToList();
             if (paths.Count == 0) return;
             ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Archive;
             ArchiveService.Shared.LoadPaths(paths);
@@ -328,11 +397,11 @@ namespace BoringNotchWin.Views
 
         private void OnDownloads(object sender, RoutedEventArgs e) => WorkspaceWindow.Open();
         private void OnChains(object sender, RoutedEventArgs e) => WorkspaceWindow.Open(1,
-            ShelfService.Shared.Items.Where(i => !i.IsDirectory).Select(i => i.FilePath).ToArray());
+            GetTargetItems().Where(i => !i.IsDirectory).Select(i => i.FilePath).ToArray());
 
         private void OnSmartProcessClick(object sender, RoutedEventArgs e)
         {
-            var files = ShelfService.Shared.Items.Where(i => !i.IsDirectory).Select(i => i.FilePath).ToList();
+            var files = GetTargetItems().Where(i => !i.IsDirectory).Select(i => i.FilePath).ToList();
             if (files.Count == 0) return;
             ArchiveService.Shared.ActiveSubMode = ConvertTabSubMode.Smart;
             SmartFileProcessorService.Shared.LoadPaths(files);

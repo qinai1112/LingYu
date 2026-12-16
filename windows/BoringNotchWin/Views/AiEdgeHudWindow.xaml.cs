@@ -46,6 +46,15 @@ namespace BoringNotchWin.Views
             Application.Current?.Dispatcher.BeginInvoke(SyncLifecycle);
         }
 
+        private static bool locked,sleeping;
+        public static void Pause(bool value,bool session)
+        {
+            Application.Current?.Dispatcher.BeginInvoke(()=>{
+                if(session)locked=value;else sleeping=value;
+                if(!_started || _window==null)return;
+                _window.SetPaused(locked||sleeping);
+            });
+        }
         public static void SyncLifecycle()
         {
             var s = SettingsService.Shared.Current;
@@ -64,6 +73,7 @@ namespace BoringNotchWin.Views
             {
                 _window = new AiEdgeHudWindow();
                 _window.Show();
+                _window.SetPaused(locked||sleeping);
             }
             else
             {
@@ -88,13 +98,17 @@ namespace BoringNotchWin.Views
         private bool _showAgentsDrawer;
         private bool _showBurnRate;
         private bool _isDragging;
-        private string _lastAlertedAgentSig = "";
+        private readonly HashSet<string> alerted=new();
+        private readonly Queue<string> alertOrder=new();
+        private bool previousExpanded;
+        private bool? previousSide;
+        private bool showingPanel;
 
         public AiEdgeHudWindow()
         {
             InitializeComponent();
 
-            _hoverCollapseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(170) };
+            _hoverCollapseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
             _hoverCollapseTimer.Tick += (_, _) =>
             {
                 _hoverCollapseTimer.Stop();
@@ -121,7 +135,7 @@ namespace BoringNotchWin.Views
                 }
             };
 
-            _quotaHandler = () => Dispatcher.BeginInvoke(RenderAll);
+            _quotaHandler = () => Dispatcher.BeginInvoke(()=>{if(IsVisible)RenderAll();});
             _hubHandler = () => Dispatcher.BeginInvoke(OnExternalActivitiesUpdated);
 
             SourceInitialized += OnSourceInitialized;
@@ -177,10 +191,23 @@ namespace BoringNotchWin.Views
             Win32Native.SetWindowDisplayAffinity(_hwnd, affinity);
         }
 
+        private bool paused;
+        internal void SetPaused(bool value)
+        {
+            paused=value;
+            if(value)
+            {
+                _fullscreenTimer.Stop();_agentAutoHideTimer.Stop();_hoverCollapseTimer.Stop();
+                Visibility=Visibility.Hidden;
+                _isRailHovered=false;_showAgentsDrawer=false;_hoveredKey=null;_selectedKey=null;
+            }
+            else{_fullscreenTimer.Start();CheckFullscreenVisibility();}
+        }
         private void CheckFullscreenVisibility()
         {
             if (_hwnd == IntPtr.Zero) return;
             var s = SettingsService.Shared.Current;
+            if(paused)return;
             bool hide = s.AiEdgeHudHideInFullscreen && _fullscreen.IsFullscreenAppActiveOnPrimaryMonitor(_hwnd);
             if (hide && Visibility == Visibility.Visible)
             {
@@ -190,7 +217,7 @@ namespace BoringNotchWin.Views
             else if (!hide && Visibility != Visibility.Visible)
             {
                 Visibility = Visibility.Visible;
-                RepositionWindow();
+                RenderAll();
             }
         }
 
@@ -206,18 +233,26 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private string[] providerKeys=Array.Empty<string>();
+        private readonly Dictionary<string,string> providerVisuals=new();
         private void RenderAll()
         {
+            if(paused)return;
             var s = SettingsService.Shared.Current;
             var items = AiQuotaService.Shared.GetVisibleSnapshots().Take(8).ToList();
             var agents = s.AiEdgeHudShowAgents
-                ? LiveActivityHub.Shared.GetExternalActivitiesSnapshot().ToList()
+                ? LiveActivityHub.Shared.GetExternalActivitiesSnapshot()
+                    .Where(a => !string.Equals(a.Id, "local.downloads", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(a=>a.Status==LiveActivityStatus.Waiting).ThenByDescending(a=>a.Priority).ToList()
                 : new List<LiveActivityItem>();
 
             bool left = IsLeftDock;
             bool expanded = IsExpandedRail;
 
             // Arrange MainRow children for Left vs Right dock
+            if(previousSide!=left)
+            {
+            previousSide=left;
             MainRow.Children.Clear();
             MainRow.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
             if (left)
@@ -233,9 +268,10 @@ namespace BoringNotchWin.Views
                 MainRow.Children.Add(GlowBarHost);
             }
 
+            }
             GlowBarHost.Padding = left ? new Thickness(0, 0, 6, 0) : new Thickness(6, 0, 0, 0);
             GlowBarShell.CornerRadius = left ? new CornerRadius(0, 5, 5, 0) : new CornerRadius(5, 0, 0, 5);
-            IconRailShell.CornerRadius = left ? new CornerRadius(0, 15, 15, 0) : new CornerRadius(15, 0, 0, 15);
+            IconRailShell.CornerRadius = new CornerRadius(s.AiEdgeHudShowPercent ? 18 : 23);
 
             GlowBarHost.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
             IconRailShell.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
@@ -280,8 +316,12 @@ namespace BoringNotchWin.Views
             }
 
             // 2. Render L0/L1 Provider Icons Rail
-            ProviderIconsPanel.Children.Clear();
-            if (items.Count == 0)
+            var keys=items.Select(x=>x.SnapshotKey).ToArray();
+            if(!keys.SequenceEqual(providerKeys))
+            {
+                providerKeys=keys;providerVisuals.Clear();ProviderIconsPanel.Children.Clear();
+            }
+            if (items.Count == 0 && ProviderIconsPanel.Children.Count==0)
             {
                 var probeBtn = new Button
                 {
@@ -306,7 +346,23 @@ namespace BoringNotchWin.Views
             {
                 foreach (var it in items)
                 {
-                    ProviderIconsPanel.Children.Add(BuildProviderRailButton(it, s.AiQuotaShowRemaining, s.AiEdgeHudShowPercent));
+                    string key=it.SnapshotKey;
+                    string signature=$"{it.Available}:{it.PrimaryRemainingPercent}:{it.Secondary?.RemainingPercent}:{s.AiQuotaShowRemaining}:{s.AiEdgeHudShowPercent}:{_selectedKey==key}:{_hoveredKey==key}:{GetHealthColor(it)}";
+                    if(providerVisuals.TryGetValue(key,out var previous)&&previous==signature)continue;
+                    providerVisuals[key]=signature;
+                    int index=Array.IndexOf(keys,key);
+                    var refreshed=(Grid)BuildProviderRailButton(it, s.AiQuotaShowRemaining, s.AiEdgeHudShowPercent);
+                    if(index>=ProviderIconsPanel.Children.Count)ProviderIconsPanel.Children.Add(refreshed);
+                    else if(ProviderIconsPanel.Children[index] is Grid current)
+                    {
+                        current.Children.Clear();
+                        while(refreshed.Children.Count>0)
+                        {
+                            var child=refreshed.Children[0];
+                            refreshed.Children.RemoveAt(0);
+                            current.Children.Add(child);
+                        }
+                    }
                 }
             }
 
@@ -355,6 +411,21 @@ namespace BoringNotchWin.Views
                 }
             }
 
+            bool panel=DetailCardShell.Visibility==Visibility.Visible||AgentsDrawerShell.Visibility==Visibility.Visible||HoverQuickPill.Visibility==Visibility.Visible;
+            if(IsVisible && SystemParameters.ClientAreaAnimation)
+            {
+                void Enter(FrameworkElement element)
+                {
+                    var shift=new TranslateTransform();
+                    element.RenderTransform=shift;
+                    var duration=TimeSpan.FromMilliseconds(165);
+                    shift.BeginAnimation(TranslateTransform.XProperty,new System.Windows.Media.Animation.DoubleAnimation(left?-8:8,0,duration){DecelerationRatio=.8});
+                    element.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.25,1,duration));
+                }
+                if(expanded&&!previousExpanded)Enter(IconRailShell);
+                if(panel&&!showingPanel)Enter(InwardHost);
+            }
+            previousExpanded=expanded;showingPanel=panel;
             RepositionWindow(items.Count, agents.Count > 0);
         }
 
@@ -371,7 +442,7 @@ namespace BoringNotchWin.Views
                 ? (showRemaining ? item.Secondary.RemainingPercent : item.Secondary.UsedPercent)
                 : null;
 
-            var grid = new Grid { Width = 34, Height = 34, Margin = new Thickness(0, 2, 0, 2), Cursor = Cursors.Hand };
+            var grid = new Grid { Background=Brushes.Transparent, Width = 34, Height = 34, Margin = new Thickness(0, 2, 0, 2), Cursor = Cursors.Hand };
 
             if (showPercent)
             {
@@ -477,11 +548,12 @@ namespace BoringNotchWin.Views
                     RenderAll();
                 }
             };
-            grid.MouseLeave += (_, _) =>
+            grid.MouseLeave += async (_, _) =>
             {
-                if (_hoveredKey == key && _selectedKey == null && !_showAgentsDrawer)
+                await System.Threading.Tasks.Task.Delay(205);
+                if(IsVisible && !grid.IsMouseOver && !InwardHost.IsMouseOver && _hoveredKey==key && _selectedKey==null && !_showAgentsDrawer)
                 {
-                    _hoveredKey = null;
+                    _hoveredKey=null;
                     RenderAll();
                 }
             };
@@ -734,12 +806,20 @@ namespace BoringNotchWin.Views
                 });
             }
 
-            // Mini 14-day Trend
+            // Per-Provider Independent Tokens Chart (matching agent-hud-open & macOS)
             var summary = AiQuotaService.Shared.BillingSummary;
-            if (summary != null && summary.Daily30.Count > 0)
+            List<AiBillingDailyBucket>? provDaily = null;
+            if (summary != null && summary.Daily30ByProvider.TryGetValue(item.ProviderId, out var pd)
+                && pd.Any(x => x.Tokens > 0 || x.CostUsd > 0))
             {
-                var slice = summary.Daily30.Skip(Math.Max(0, summary.Daily30.Count - 14)).ToList();
-                double maxCost = Math.Max(0.01, slice.Max(x => x.CostUsd));
+                provDaily = pd;
+            }
+            if (provDaily != null)
+            {
+                var slice = provDaily.Skip(Math.Max(0, provDaily.Count - 18)).ToList();
+                double maxMetric = Math.Max(1.0, slice.Max(x => x.Tokens > 0 ? (double)x.Tokens : x.CostUsd * 100_000.0));
+                long totalTok = slice.Sum(x => x.Tokens);
+                double totalCost = slice.Sum(x => x.CostUsd);
 
                 var trendBox = new Border
                 {
@@ -750,31 +830,34 @@ namespace BoringNotchWin.Views
                 };
                 var ts = new StackPanel();
                 var th = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-                th.Children.Add(new TextBlock { Text = "近 14 日趋势", FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromArgb(185, 255, 255, 255)) });
+                th.Children.Add(new TextBlock { Text = "Tokens", FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromArgb(165, 255, 255, 255)) });
                 th.Children.Add(new TextBlock
                 {
-                    Text = $"今日 {AiQuotaService.Shared.FormatBillingCost(summary.Today.CostUsd)} · 30天 {AiQuotaService.Shared.FormatBillingCost(summary.Last30Days.CostUsd)}",
+                    Text = $"30天 {AiQuotaService.FormatTokenCount(totalTok)} · {AiQuotaService.Shared.FormatBillingCost(totalCost)}",
                     FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-                    FontSize = 9,
+                    FontSize = 9.5,
                     Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
-                    HorizontalAlignment = HorizontalAlignment.Right
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 ts.Children.Add(th);
 
-                var bars = new Grid { Height = 28 };
+                var bars = new Grid { Height = 30 };
                 for (int i = 0; i < slice.Count; i++)
                 {
                     bars.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     var b = slice[i];
-                    double r = b.CostUsd > 0 ? Math.Max(0.10, Math.Min(1.0, b.CostUsd / maxCost)) : 0.05;
+                    double m = b.Tokens > 0 ? (double)b.Tokens : b.CostUsd * 100_000.0;
+                    double r = m > 0 ? Math.Max(0.10, Math.Min(1.0, m / maxMetric)) : 0.05;
                     bool isLast = i == slice.Count - 1;
                     var bar = new Border
                     {
-                        Height = Math.Max(3, 26 * r),
+                        Height = Math.Max(3, 28 * r),
                         VerticalAlignment = VerticalAlignment.Bottom,
                         Margin = new Thickness(1, 0, 1, 0),
                         CornerRadius = new CornerRadius(2),
-                        Background = new SolidColorBrush(isLast ? Color.FromRgb(56, 189, 248) : (b.CostUsd > 0 ? Color.FromArgb(170, brand.R, brand.G, brand.B) : Color.FromArgb(26, 255, 255, 255)))
+                        ToolTip = $"{b.Date} · {AiQuotaService.FormatTokenCount(b.Tokens)} tokens · {AiQuotaService.Shared.FormatBillingCost(b.CostUsd)}",
+                        Background = new SolidColorBrush(isLast ? Color.FromRgb(115, 189, 255) : (m > 0 ? Color.FromArgb(190, 143, 112, 240) : Color.FromArgb(24, 255, 255, 255)))
                     };
                     Grid.SetColumn(bar, i);
                     bars.Children.Add(bar);
@@ -782,6 +865,21 @@ namespace BoringNotchWin.Views
                 ts.Children.Add(bars);
                 trendBox.Child = ts;
                 DetailCardContent.Children.Add(trendBox);
+            }
+            else
+            {
+                var emptyTok = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Background = new SolidColorBrush(Color.FromArgb(10, 255, 255, 255)),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    Margin = new Thickness(0, 7, 0, 0)
+                };
+                var eg = new Grid();
+                eg.Children.Add(new TextBlock { Text = "Tokens", FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)) });
+                eg.Children.Add(new TextBlock { Text = "该平台暂无本地 Token 日志", FontSize = 9, Foreground = new SolidColorBrush(Color.FromArgb(110, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Right });
+                emptyTok.Child = eg;
+                DetailCardContent.Children.Add(emptyTok);
             }
 
             // Footer
@@ -895,6 +993,9 @@ namespace BoringNotchWin.Views
                 Content = new TextBlock { Text = "✕", FontSize = 9.5, Foreground = new SolidColorBrush(Color.FromArgb(180, 255, 255, 255)) }
             };
             closeBtn.Click += (_, _) => DismissOverlays();
+            var inbox=new Button{Content="收件箱",Style=(Style)FindResource("NotchPillButton"),HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,0,27,0)};
+            inbox.Click+=(_,_)=>InboxWindow.Open();
+            hdr.Children.Add(inbox);
             hdr.Children.Add(closeBtn);
             AgentsDrawerContent.Children.Add(hdr);
 
@@ -998,21 +1099,26 @@ namespace BoringNotchWin.Views
 
         private void OnExternalActivitiesUpdated()
         {
+            if(!IsVisible)return;
             var s = SettingsService.Shared.Current;
             if (!s.AiEdgeHudShowAgents) return;
 
-            var list = LiveActivityHub.Shared.GetExternalActivitiesSnapshot();
-            var urgent = list.FirstOrDefault(x => x.Status is LiveActivityStatus.Waiting or LiveActivityStatus.Success);
+            var list = LiveActivityHub.Shared.GetExternalActivitiesSnapshot()
+                .Where(a => !string.Equals(a.Id, "local.downloads", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var urgent = list.OrderByDescending(x=>x.Status==LiveActivityStatus.Waiting)
+                .FirstOrDefault(x=>x.Source==LiveActivitySource.AiAgent && (x.Status is LiveActivityStatus.Waiting or LiveActivityStatus.Success or LiveActivityStatus.Error) && !alerted.Contains(AgentInbox.Key(x)));
             if (urgent != null)
             {
-                string sig = $"{urgent.Id}|{urgent.Status}|{urgent.Title}";
-                if (sig != _lastAlertedAgentSig && _selectedKey == null)
+                string sig=AgentInbox.Key(urgent);
+                if (_selectedKey == null && alerted.Add(sig))
                 {
-                    _lastAlertedAgentSig = sig;
+                    alertOrder.Enqueue(sig);
+                    if(alertOrder.Count>256)alerted.Remove(alertOrder.Dequeue());
                     _showAgentsDrawer = true;
                     _hoveredKey = null;
                     _agentAutoHideTimer.Stop();
-                    if (urgent.Status == LiveActivityStatus.Success)
+                    if (urgent.Status != LiveActivityStatus.Waiting)
                     {
                         _agentAutoHideTimer.Start();
                     }
@@ -1026,27 +1132,29 @@ namespace BoringNotchWin.Views
             if (itemCount < 0)
             {
                 itemCount = Math.Max(1, Math.Min(8, AiQuotaService.Shared.GetVisibleSnapshots().Count));
-                hasAgents = SettingsService.Shared.Current.AiEdgeHudShowAgents && LiveActivityHub.Shared.GetExternalActivitiesSnapshot().Count > 0;
+                hasAgents = SettingsService.Shared.Current.AiEdgeHudShowAgents
+                    && LiveActivityHub.Shared.GetExternalActivitiesSnapshot()
+                        .Any(a => !string.Equals(a.Id, "local.downloads", StringComparison.OrdinalIgnoreCase));
             }
             int count = Math.Max(1, itemCount);
-            double railH = count * 38.0 + (hasAgents ? 42.0 : 0.0) + 52.0;
-            double baseH = Math.Clamp(railH, 124.0, 420.0);
+            double railH = count * 38.0 + (hasAgents ? 42.0 : 0.0) + 64.0;
+            double baseH = Math.Clamp(railH, 136.0, 440.0);
 
             double w;
             double h;
             if (_selectedKey != null || _showAgentsDrawer)
             {
-                w = 348;
-                h = Math.Max(baseH, 270);
+                w = 372;
+                h = Math.Max(baseH, 286);
             }
             else if (_hoveredKey != null)
             {
-                w = 338;
-                h = Math.Max(baseH, 124);
+                w = 356;
+                h = Math.Max(baseH, 136);
             }
             else if (IsExpandedRail)
             {
-                w = 58;
+                w = 68;
                 h = baseH;
             }
             else

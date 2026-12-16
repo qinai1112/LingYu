@@ -21,6 +21,7 @@ namespace BoringNotchWin.Services
 
         private const byte VcpBrightness = 0x10;
         private const byte VcpContrast = 0x12;
+        public event Action<bool>? InputResult;
         private const byte VcpInputSource = 0x60;
         private const byte VcpAudioVolume = 0x62;
 
@@ -427,6 +428,7 @@ namespace BoringNotchWin.Services
                         lock (_ddcLock)
                         {
                             bool written = WriteVcpWithFallback(code, val);
+                            if(code==VcpInputSource)InputResult?.Invoke(written);
                             if (written && code == VcpInputSource)
                             {
                                 lock (_stateLock)

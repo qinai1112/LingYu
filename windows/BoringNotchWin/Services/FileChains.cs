@@ -137,6 +137,9 @@ internal sealed class FileChains
             finally
             {
                 job.Finished = true;
+                if(job.Output!=null) OperationFeedback.Saved(job.Status,job.Output);
+                else if(!job.Stopping && job.Status!="已取消")
+                    OperationFeedback.Post(job.Status,"重试",()=>Enqueue(new ChainJob(job.Files,job.Recipe,job.Option,job.FollowUp)));
                 _worker = null;
                 _current = null;
                 Changed?.Invoke();

@@ -14,7 +14,6 @@ namespace BoringNotchWin.Views
 {
     public partial class CaptureTabView : UserControl
     {
-        private readonly DispatcherTimer _statusTimer;
         private bool _isRecordingMode;
         private Point _dragStartPoint;
         private string? _dragCandidatePath;
@@ -29,20 +28,13 @@ namespace BoringNotchWin.Views
         {
             InitializeComponent();
 
-            _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.2) };
-            _statusTimer.Tick += (_, _) =>
-            {
-                _statusTimer.Stop();
-                StatusPill.Visibility = Visibility.Collapsed;
-            };
-
             ScreenshotService.Shared.ItemsChanged += () => Dispatcher.BeginInvoke(RenderGallery);
             ScreenshotService.Shared.PinnedChanged += () => Dispatcher.BeginInvoke(UpdatePinBadge);
-            ScreenshotService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowStatus(msg));
+
 
             ScreenRecorderService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderRecordingState);
             ScreenRecorderService.Shared.ItemsChanged += () => Dispatcher.BeginInvoke(RenderRecordingGallery);
-            ScreenRecorderService.Shared.StatusToast += msg => Dispatcher.BeginInvoke(() => ShowStatus(msg));
+
             ConverterService.Shared.StateChanged += () => Dispatcher.BeginInvoke(RenderRecordingState);
             SettingsService.Shared.SettingsChanged += () => Dispatcher.BeginInvoke(RenderRecordingState);
 
@@ -75,10 +67,7 @@ namespace BoringNotchWin.Views
 
         private void ShowStatus(string message)
         {
-            StatusPillText.Text = message;
-            StatusPill.Visibility = Visibility.Visible;
-            _statusTimer.Stop();
-            _statusTimer.Start();
+            OperationFeedback.Post(message);
         }
 
         private void UpdateSubModeUi()
@@ -118,6 +107,7 @@ namespace BoringNotchWin.Views
 
             if (items.Count == 0)
             {
+                CardsPanel.Children.Clear();
                 EmptyStateHost.Visibility = Visibility.Visible;
                 CardsScroll.Visibility = Visibility.Collapsed;
                 return;
@@ -387,6 +377,7 @@ namespace BoringNotchWin.Views
 
             if (items.Count == 0)
             {
+                RecCardsPanel.Children.Clear();
                 RecEmptyHost.Visibility = Visibility.Visible;
                 RecCardsScroll.Visibility = Visibility.Collapsed;
                 return;
@@ -614,6 +605,7 @@ namespace BoringNotchWin.Views
         private void OnClosePinsClick(object sender, RoutedEventArgs e) => ScreenshotService.Shared.CloseAllPins();
         private void OnStartScrollingCaptureClick(object sender, RoutedEventArgs e) => StartScrollingCaptureRequested?.Invoke();
         private void OnOpenFolderClick(object sender, RoutedEventArgs e) => ScreenshotService.Shared.OpenFolder();
+        private void OpenLibrary(object sender, RoutedEventArgs e) => LibraryWindow.Open();
         private void OnClearAllClick(object sender, RoutedEventArgs e) => ScreenshotService.Shared.ClearAll();
 
         private void OnCycleRecFpsClick(object sender, RoutedEventArgs e)

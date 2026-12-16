@@ -406,6 +406,7 @@ public partial class WorkspaceWindow : Window
                 {
                     _start = null; Sample.Content = "开始 120 秒采样"; Copy.IsEnabled = true;
                     _report = $"灵屿 {typeof(WorkspaceWindow).Assembly.GetName().Version} · Windows · {_duration:F0} 秒 · {current.Count} 个进程 · 平均 CPU {_cpuTime/_duration:F2}% · 期末工作集 {memory:F1} MiB";
+                    _report+="\n"+ModuleStats()+"\n"+KvmService.Shared.Diagnostics;
                     Report.Text = _report;
                 }
             }
@@ -414,11 +415,19 @@ public partial class WorkspaceWindow : Window
         Metrics.Text = lines.Count == 0 ? "暂无可读进程数据" : string.Join(Environment.NewLine, lines);
         var lan = LanTransferService.Shared;
         ServicesLabel.Text = $"下载中心 · {Downloads.Status}\n快传 · {(lan.ActiveTransfer != null ? "传输中" : lan.IsRunning ? "等待接收" : "已关闭")}     跨机键鼠 · {(KvmService.Shared.IsActiveSession ? "连接中" : "空闲")}     Agent · {(Settings.CodingAgentMonitorEnabled ? "已启用" : "已关闭")}";
-        Purge.Content = $"释放歌词与封面缓存（{LyricsService.Shared.DerivedCacheCount}）";
+        ServicesLabel.Text+="\n"+ModuleStats()+"\n"+KvmService.Shared.Diagnostics;
+        Purge.Content = $"释放歌词、封面与缩略图缓存";
+    }
+    private static string ModuleStats()
+    {
+        var monitor=CodingAgentMonitorService.Shared;
+        return $"Agent 检查 {monitor.PollCount} 次 · 上次 {monitor.LastPollMs:F1} ms · 间隔 {monitor.PollSeconds}s\n缩略图缓存 {MediaThumbs.Bytes/1048576.0:F1} MiB · 音乐缓存 {LyricsService.Shared.DerivedCacheCount} 项";
     }
     private void ClearCaches(object sender, RoutedEventArgs e)
     {
         LyricsService.Shared.ClearDerivedCaches();
+        MediaThumbs.Clear();
+        ScreenRecorderService.Shared.ClearPreviewCache();
         Purge.Content = "已释放缓存";
     }
     private void CopyReport(object sender, RoutedEventArgs e)

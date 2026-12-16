@@ -64,6 +64,7 @@ namespace BoringNotchWin.Views
             HistoryActionsHost.Visibility = isNotes ? Visibility.Collapsed : Visibility.Visible;
             HistoryContentHost.Visibility = isNotes ? Visibility.Collapsed : Visibility.Visible;
 
+            NotesToolbarHost.Visibility = isNotes ? Visibility.Visible : Visibility.Collapsed;
             NotesActionsHost.Visibility = isNotes ? Visibility.Visible : Visibility.Collapsed;
             NotesContentHost.Visibility = isNotes ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -435,6 +436,7 @@ namespace BoringNotchWin.Views
             card.MouseLeftButtonUp += async (_, _) =>
             {
                 ClipboardService.Shared.CopyBackToClipboard(capturedEntry);
+                OperationFeedback.Post("已复制到剪贴板");
                 _copiedEntryId = capturedEntry.Id;
                 StatusText.Text = "";
                 RenderEntries();
@@ -642,21 +644,20 @@ namespace BoringNotchWin.Views
 
             var card = new Border
             {
-                Width = 172,
-                Height = 84,
+                Width = 164,
+                Height = 104,
                 Margin = new Thickness(0, 0, 8, 0),
-                CornerRadius = new CornerRadius(11),
-                Background = new SolidColorBrush(Color.FromArgb((byte)(note.IsCompleted ? 8 : 18), 255, 255, 255)),
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb((byte)(note.IsCompleted ? 8 : 16), 255, 255, 255)),
                 BorderBrush = new SolidColorBrush(borderColor),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(9, 6, 9, 6),
+                Padding = new Thickness(10, 7, 10, 7),
                 Cursor = Cursors.Hand
             };
 
             var grid = new Grid();
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var top = new Grid { Margin = new Thickness(0, 0, 0, 3) };
             var leftMeta = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -707,6 +708,18 @@ namespace BoringNotchWin.Views
                         FontWeight = FontWeights.SemiBold,
                         Foreground = new SolidColorBrush(remCol)
                     }
+                });
+            }
+            if (copied)
+            {
+                leftMeta.Children.Add(new TextBlock
+                {
+                    Text = "已复制 ✓",
+                    FontSize = 8.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromRgb(34, 197, 94)),
+                    Margin = new Thickness(4, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center
                 });
             }
             top.Children.Add(leftMeta);
@@ -795,19 +808,10 @@ namespace BoringNotchWin.Views
                 TextDecorations = note.IsCompleted ? TextDecorations.Strikethrough : null,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 40
+                MaxHeight = 68
             };
             Grid.SetRow(body, 1);
             grid.Children.Add(body);
-
-            var footer = new TextBlock
-            {
-                Text = copied ? "已复制 ✓" : "点击复制",
-                FontSize = 8.5,
-                Foreground = new SolidColorBrush(copied ? Color.FromRgb(34, 197, 94) : Color.FromArgb(95, 255, 255, 255))
-            };
-            Grid.SetRow(footer, 2);
-            grid.Children.Add(footer);
 
             card.Child = grid;
             string copyText = note.Text;

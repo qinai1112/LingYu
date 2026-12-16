@@ -25,12 +25,17 @@ final class CodingAgentMonitorManager: ObservableObject {
         var sessionKey: String
         var startedAt: Date
         var lastSeenAt: Date
+        var lastProgressAt: Date
+        var lastProbeUpdatedAt: Double
+        var lastAction: String
+        var lastStatus: String
     }
 
     private var pollTask: Task<Void, Never>?
     private var isScreenAsleep: Bool = false
     private var activeTurnsById: [String: TrackedAgentTurn] = [:]
     private var managedAgentIds: Set<String> = []
+    private var consecutiveProbeFailures: Int = 0
     private var cancellables: Set<AnyCancellable> = []
     private var sleepObservers: [NSObjectProtocol] = []
 
@@ -66,6 +71,8 @@ final class CodingAgentMonitorManager: ObservableObject {
         })
     }
 
+    private var probeDelay = 3
+
     func startIfEnabled() {
         Task { await refreshClaudeHooksStatus() }
         guard Defaults[.codingAgentMonitorEnabled] else {
@@ -77,7 +84,7 @@ final class CodingAgentMonitorManager: ObservableObject {
             guard let self else { return }
             while !Task.isCancelled && Defaults[.codingAgentMonitorEnabled] && !self.isScreenAsleep {
                 await self.pollOnce()
-                try? await Task.sleep(for: .seconds(3))
+                try? await Task.sleep(for: .seconds(self.probeDelay))
             }
         }
     }
@@ -116,10 +123,30 @@ final class CodingAgentMonitorManager: ObservableObject {
     }
 
     private func pollOnce() async {
-        guard let raw = await XPCHelperClient.shared.probeCodingAgentSessions(), !Task.isCancelled,
-              let data = raw.data(using: .utf8),
-              let sessions = try? JSONDecoder().decode([ProbedAgentSession].self, from: data)
-        else { return }
+        let totalStart = ProcessInfo.processInfo.systemUptime
+        RuntimeDiagnostics.shared.recordTimerCallback()
+        let raw = await XPCHelperClient.shared.probeCodingAgentSessions()
+        let localStart = ProcessInfo.processInfo.systemUptime
+        guard !Task.isCancelled else { return }
+
+        // Separate XPC failure from a valid empty session list so transient XPC hiccups never wipe active tasks
+        guard let raw, let data = raw.data(using: .utf8),
+              let sessions = try? JSONDecoder().decode([ProbedAgentSession].self, from: data) else {
+            probeDelay = 6
+            consecutiveProbeFailures += 1
+            let end = ProcessInfo.processInfo.systemUptime
+            RuntimeDiagnostics.shared.recordModuleExecution(
+                id: "agent.probe",
+                displayName: "Agent 状态探测",
+                localMs: (end - localStart) * 1000.0,
+                totalMs: (end - totalStart) * 1000.0,
+                includesExternalWait: true
+            )
+            return
+        }
+        consecutiveProbeFailures = 0
+        // Keep idle interval below the index timeout and the shortest completion window.
+        probeDelay = sessions.isEmpty ? 8 : sessions.contains { $0.status == "running" || $0.status == "waiting" } ? 3 : 6
 
         let now = Date()
         var currentIds = Set<String>()
@@ -129,77 +156,141 @@ final class CodingAgentMonitorManager: ObservableObject {
         activeTurnsById = activeTurnsById.filter { now.timeIntervalSince($0.value.lastSeenAt) < 86_400 }
         for s in sessions {
             currentIds.insert(s.id)
-            let isSuccess = s.status == "success"
+            let mappedStatus: LiveActivityStatus = {
+                switch s.status {
+                case "waiting": return .waiting
+                case "success": return .success
+                case "error": return .error
+                case "quiet": return .quiet
+                case "unknown": return .unknown
+                default: return .running
+                }
+            }()
+            let isTerminal = (mappedStatus == .success || mappedStatus == .error)
             let sessionKey = s.sessionKey ?? s.id
             let key = s.id + ":" + sessionKey
 
-            // Anchor overall task start time from transcript turn start (never reset on sub-commands!)
+            // Anchor overall task start time from transcript turn start (never reset on sub-commands or quiet pauses!)
+            let prevTurn = activeTurnsById[key]
             let anchoredStart: Date = {
                 if let ts = s.taskStartedAt, ts > 1_000_000_000 {
                     let parsed = Date(timeIntervalSince1970: ts)
-                    // Sanity bound: ignore stale timestamps > 24h in the past or in the future
                     if parsed <= now && now.timeIntervalSince(parsed) < 86_400 {
                         return parsed
                     }
                 }
-                if let prev = activeTurnsById[key] {
+                if let prev = prevTurn {
                     return prev.startedAt
                 }
                 return now
             }()
 
-            if !isSuccess || s.agent == "antigravity" {
+            // Track genuine progress time without letting identical probe reads reset it
+            let probeProgressDate = s.updatedAt > 1_000_000_000 ? Date(timeIntervalSince1970: s.updatedAt) : now
+            let resolvedProgressAt: Date = {
+                if let prev = prevTurn {
+                    if abs(s.updatedAt - prev.lastProbeUpdatedAt) > 0.5 || s.action != prev.lastAction || s.status != prev.lastStatus {
+                        return max(prev.lastProgressAt, min(now, probeProgressDate))
+                    }
+                    return prev.lastProgressAt
+                }
+                return min(now, probeProgressDate)
+            }()
+
+            if !isTerminal || s.agent == "antigravity" {
                 activeTurnsById[key] = TrackedAgentTurn(
                     sessionKey: sessionKey,
                     startedAt: anchoredStart,
-                    lastSeenAt: now
+                    lastSeenAt: now,
+                    lastProgressAt: resolvedProgressAt,
+                    lastProbeUpdatedAt: s.updatedAt,
+                    lastAction: s.action,
+                    lastStatus: s.status
                 )
             }
 
             let title: String
-            if isSuccess && !s.summary.isEmpty {
-                title = "\(s.label) 完成 · \(s.summary)"
-            } else {
+            switch mappedStatus {
+            case .success:
+                title = s.summary.isEmpty ? "\(s.label) 完成" : "\(s.label) 完成 · \(s.summary)"
+            case .error:
+                title = s.summary.isEmpty ? "\(s.label) 失败" : "\(s.label) 失败 · \(s.summary)"
+            case .quiet:
+                title = "\(s.label) · 暂无新输出"
+            case .unknown:
+                title = "\(s.label) · 状态未知"
+            default:
                 title = "\(s.label) · \(s.action)"
             }
             summaries.append(title)
 
-            // The visible elapsed timer ticks independently. Renew before expiry or on a change.
-            if !isSuccess, let current = LiveActivityHub.shared.externalActivities.first(where: { $0.id == s.id }),
-               current.source == .aiAgent, current.status == .running, current.title == title,
-               current.startedAt == anchoredStart, (current.expiresAt?.timeIntervalSince(now) ?? 0) > 12 {
+            // The visible elapsed timer ticks independently. Renew before expiry or on a real status/title change.
+            if !isTerminal, let current = LiveActivityHub.shared.externalActivities.first(where: { $0.id == s.id }),
+               current.source == .aiAgent, current.status == mappedStatus, current.title == title,
+               current.startedAt == anchoredStart, (current.expiresAt?.timeIntervalSince(now) ?? 0) > 15 {
                 continue
             }
             let elapsedStr = formatLiveElapsed(since: anchoredStart, at: now)
 
             let accentHex: String = {
-                if isSuccess { return "#22C55E" }
-                return s.agent == "antigravity" ? "#38BDF8" : "#A855F7"
+                switch mappedStatus {
+                case .success: return "#22C55E"
+                case .error: return "#EF4444"
+                case .waiting: return "#F59E0B"
+                case .quiet: return "#94A3B8"
+                case .unknown: return "#A78BFA"
+                case .running: return s.agent == "antigravity" ? "#38BDF8" : "#A855F7"
+                }
             }()
 
-            let actions: [LiveActivityAction] = s.appIdentifier.isEmpty ? [] : [
-                LiveActivityAction(label: "切回", type: .focusApp, appIdentifier: s.appIdentifier, accentHex: accentHex)
+            let target: String
+            if s.agent == "codex", !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").isEmpty {
+                target = "com.openai.codex"
+            } else if s.agent == "antigravity" {
+                target = ["com.google.antigravity", "com.google.antigravity-ide"].first {
+                    !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
+                } ?? s.appIdentifier
+            } else {
+                target = s.appIdentifier
+            }
+            let actions: [LiveActivityAction] = target.isEmpty ? [] : [
+                LiveActivityAction(label: "切回", type: .focusApp, appIdentifier: target, accentHex: accentHex)
             ]
+
+            let anchor = (s.taskStartedAt ?? 0) > 1_000_000_000 ? anchoredStart : (isTerminal ? probeProgressDate : anchoredStart)
+            let turnKey = "\(sessionKey):\(Int64(anchor.timeIntervalSince1970 * 1000))"
+            let compact: String = {
+                switch mappedStatus {
+                case .success: return "✓"
+                case .error: return "!"
+                case .quiet: return "静默"
+                case .unknown: return "?"
+                case .waiting: return "待确认"
+                case .running: return elapsedStr
+                }
+            }()
 
             LiveActivityHub.shared.upsertExternal(LiveActivityItem(
                 id: s.id,
                 source: .aiAgent,
-                priority: isSuccess ? 64 : LiveActivityPriority.codingAgent,
-                status: isSuccess ? .success : .running,
-                progress: isSuccess ? 1.0 : nil,
-                isIndeterminate: !isSuccess,
+                priority: mappedStatus == .waiting ? LiveActivityPriority.urgentApproval : (isTerminal ? 64 : LiveActivityPriority.codingAgent),
+                status: mappedStatus,
+                progress: mappedStatus == .success ? 1.0 : nil,
+                isIndeterminate: mappedStatus == .running,
                 title: title,
-                compactText: isSuccess ? "✓" : elapsedStr,
+                compactText: compact,
                 icon: s.agent,
                 accentHex: accentHex,
                 actions: actions,
-                startedAt: isSuccess ? nil : anchoredStart,
+                startedAt: isTerminal ? nil : anchoredStart,
+                lastProgressAt: resolvedProgressAt,
+                turnKey: turnKey,
                 updatedAt: now,
-                expiresAt: now.addingTimeInterval(isSuccess ? 8 : 34),
+                expiresAt: now.addingTimeInterval(isTerminal ? 10 : 40),
                 dismissible: true
             ))
 
-            if isSuccess && s.agent != "antigravity" {
+            if isTerminal && s.agent != "antigravity" {
                 activeTurnsById.removeValue(forKey: key)
             }
         }
@@ -211,6 +302,15 @@ final class CodingAgentMonitorManager: ObservableObject {
         }
         managedAgentIds = currentIds
         if activeAgentSummaries != summaries { activeAgentSummaries = summaries }
+
+        let end = ProcessInfo.processInfo.systemUptime
+        RuntimeDiagnostics.shared.recordModuleExecution(
+            id: "agent.probe",
+            displayName: "Agent 状态探测",
+            localMs: (end - localStart) * 1000.0,
+            totalMs: (end - totalStart) * 1000.0,
+            includesExternalWait: true
+        )
     }
 }
 

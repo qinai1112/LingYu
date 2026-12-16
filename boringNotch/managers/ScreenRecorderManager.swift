@@ -111,15 +111,16 @@ final class ScreenRecorderManager: ObservableObject {
     private var countdownTask: Task<Void, Never>?
     private var savedBannerTask: Task<Void, Never>?
     var cachedItemCount: Int { thumbnailCache.count }
+    var estimatedCacheBytes: UInt64 { UInt64(thumbnailCache.bytes) }
     func purgeDerivedCache() { thumbnailCache.removeAll() }
-    private var thumbnailCache: [URL: NSImage] = [:]
+    private let thumbnailCache = MediaThumbCache(megabytes: 12)
 
     private var regionPicker: RegionSelectionOverlayController?
     private var windowPicker: WindowSelectionOverlayController?
     private var clickHighlightOverlay: ClickHighlightOverlayController?
     private var countdownOverlay: RecordingCountdownOverlayController?
 
-    private static let supportedExtensions: Set<String> = ["mp4", "mov", "gif", "m4v"]
+    nonisolated private static let supportedExtensions: Set<String> = ["mp4", "mov", "gif", "m4v"]
 
     var isActiveRecording: Bool {
         switch phase {
@@ -142,9 +143,25 @@ final class ScreenRecorderManager: ObservableObject {
         return dir
     }
 
+    var recordingsTrashStagingDirectory: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = appSupport
+            .appendingPathComponent("boringNotch", isDirectory: true)
+            .appendingPathComponent("TrashStaging", isDirectory: true)
+            .appendingPathComponent("Recordings", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
     private init() {
         loadSavedRecordings()
+        SafeFileUndoManager.shared.retireOrphans(in: recordingsTrashStagingDirectory)
     }
+
+
 
     nonisolated static func formatDuration(_ seconds: Double) -> String {
         guard seconds.isFinite && seconds >= 0 else { return "00:00" }
@@ -293,7 +310,8 @@ final class ScreenRecorderManager: ObservableObject {
                 let resolvedURL = finalURL ?? outputURL
                 if let url = resolvedURL, FileManager.default.fileExists(atPath: url.path) {
                     self.pruneOldRawRecordingsIfNeeded()
-                    self.loadSavedRecordings()
+                    self.loadSavedRecordings { [weak self] in
+                    guard let self else { return }
                     if let saved = self.items.first(where: { $0.url == url }) {
                         self.latestSavedItem = saved
                         if Defaults[.recordingAutoOpenEditor] {
@@ -301,6 +319,7 @@ final class ScreenRecorderManager: ObservableObject {
                         } else {
                             self.showSavedBanner(for: saved)
                         }
+                    }
                     }
                 } else {
                     self.statusError = "录屏保存失败，请检查屏幕录制权限或磁盘空间"
@@ -700,26 +719,54 @@ final class ScreenRecorderManager: ObservableObject {
 
     // MARK: - Saved Recordings Gallery & Actions
 
-    func loadSavedRecordings() {
+    private var scanTask: Task<Void, Never>?
+    private var knownFiles = [URL: Date]()
+    func loadSavedRecordings(onLoaded: (@MainActor () -> Void)? = nil) {
+        scanTask?.cancel()
+        let old = Dictionary(uniqueKeysWithValues: items.map { ($0.url, $0) })
+        let dates = knownFiles
         let dir = recordingsDirectory
+        let omit = activeOutputURL
+        scanTask = Task { [weak self] in
+            let work = Task.detached(priority: .utility) {
+                await Self.scan(dir, old: old, dates: dates, omit: omit)
+            }
+            let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+            guard let self, !Task.isCancelled else { return }
+            self.items = result.0.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+            self.knownFiles = result.1
+            onLoaded?()
+        }
+    }
+
+    private nonisolated static func scan(_ dir: URL, old: [URL: RecordingItem], dates: [URL: Date], omit: URL?) async -> ([RecordingItem], [URL: Date]) {
+        var versions = [URL: Date]()
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: dir,
             includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
         ) else {
-            items = []
-            return
+            return ([], [:])
         }
 
         let validURLs = urls.filter { Self.supportedExtensions.contains($0.pathExtension.lowercased()) }
         var loaded: [RecordingItem] = []
 
         for url in validURLs {
+            if Task.isCancelled { break }
+            if url == omit { continue }
             let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey])
             let created = values?.creationDate ?? values?.contentModificationDate ?? Date()
             let size = Int64(values?.fileSize ?? 0)
             guard size > 0 else { continue }
+            if let stamp = values?.contentModificationDate {
+                versions[url] = stamp
+                if dates[url] == stamp, let prior = old[url], prior.fileSize == size {
+                    loaded.append(prior)
+                    continue
+                }
+            }
 
             let name = url.lastPathComponent
             let isExported = name.contains("_精剪") || name.contains("_压缩") || name.contains("_演示") || url.pathExtension.lowercased() == "gif"
@@ -729,10 +776,11 @@ final class ScreenRecorderManager: ObservableObject {
             var ph = 0
             if url.pathExtension.lowercased() != "gif" {
                 let asset = AVURLAsset(url: url)
-                let d = CMTimeGetSeconds(asset.duration)
+                let d = (try? await asset.load(.duration).seconds) ?? 0
                 if d.isFinite && d > 0 { dur = d }
-                if let track = asset.tracks(withMediaType: .video).first {
-                    let sz = track.naturalSize.applying(track.preferredTransform)
+                if let track = try? await asset.loadTracks(withMediaType: .video).first,
+                   let natural = try? await track.load(.naturalSize), let transform = try? await track.load(.preferredTransform) {
+                    let sz = natural.applying(transform)
                     pw = Int(abs(sz.width).rounded())
                     ph = Int(abs(sz.height).rounded())
                 }
@@ -754,7 +802,7 @@ final class ScreenRecorderManager: ObservableObject {
         }
 
         loaded.sort { $0.createdAt > $1.createdAt }
-        items = loaded
+        return (loaded, versions)
     }
 
     func thumbnail(for item: RecordingItem) -> NSImage? {
@@ -768,13 +816,13 @@ final class ScreenRecorderManager: ObservableObject {
         let url = item.url
         let image: NSImage? = await Task.detached(priority: .utility) {
             if url.pathExtension.lowercased() == "gif" {
-                return NSImage(contentsOf: url)
+                return MediaThumbCache.preview(url, size: 360)
             }
             let asset = AVURLAsset(url: url)
             let gen = AVAssetImageGenerator(asset: asset)
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: 360, height: 240)
-            let time = CMTime(seconds: min(0.5, max(0, CMTimeGetSeconds(asset.duration) * 0.1)), preferredTimescale: 600)
+            let time = CMTime.zero
             if let cg = try? gen.copyCGImage(at: time, actualTime: nil) {
                 return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
             }
@@ -804,21 +852,52 @@ final class ScreenRecorderManager: ObservableObject {
             sourcePath: item.url.path,
             suggestedName: item.fileName
         )
-        return savedPath != nil
+        if let savedPath {
+            let destURL = URL(fileURLWithPath: savedPath)
+            ActionFeedbackCenter.shared.reportSuccess(
+                id: "recording.save.\(item.id)",
+                title: "录屏已保存到桌面",
+                primaryAction: ActionFeedbackAction(label: "查看", accessibilityLabel: "在访达中查看录屏") {
+                    NSWorkspace.shared.activateFileViewerSelecting([destURL])
+                }
+            )
+            return true
+        } else {
+            ActionFeedbackCenter.shared.reportError(
+                id: "recording.save.\(item.id)",
+                title: "录屏保存失败",
+                retryAction: ActionFeedbackAction(label: "重试", accessibilityLabel: "重试保存录屏") { [weak self] in
+                    _ = await self?.saveToDesktop(item)
+                }
+            )
+            return false
+        }
     }
 
     func delete(_ item: RecordingItem) {
-        try? FileManager.default.removeItem(at: item.url)
-        thumbnailCache.removeValue(forKey: item.url)
-        items.removeAll { $0.id == item.id }
+        NotchInteractionCoordinator.shared.requestUndoFocus(NSApp.currentEvent?.window)
+        removeMedia([item.url])
     }
 
     func clearAll() {
-        for item in items {
-            try? FileManager.default.removeItem(at: item.url)
-        }
-        thumbnailCache.removeAll()
-        items.removeAll()
+        removeMedia(items.map(\.url).filter { !MediaCatalog.shared.isFavorite($0) })
+    }
+
+    func removeMedia(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        guard let op = SafeFileUndoManager.shared.stageDeletions(urls, in: recordingsTrashStagingDirectory, label: "删除录屏") else { return }
+        let removed = Set(op.entries.map(\.sourceURL))
+        for url in removed { thumbnailCache.removeValue(forKey: url) }
+        items.removeAll { removed.contains($0.url) }
+        let failed = urls.count - removed.count
+        ActionFeedbackCenter.shared.reportUndoable(
+            id: "recordings.delete.\(op.id)",
+            title: "已移入最近删除 · \(removed.count) 项" + (failed > 0 ? "，\(failed) 项未移动" : ""),
+            operation: op, onAfterUndo: { [weak self] in
+                self?.loadSavedRecordings()
+                MediaCatalog.shared.reloadTrash()
+            })
+        MediaCatalog.shared.reloadTrash()
     }
 
     private func pruneOldRawRecordingsIfNeeded() {
@@ -833,7 +912,7 @@ final class ScreenRecorderManager: ObservableObject {
         // Only auto-prune raw recordings ("录屏_*.mp4" without export suffix); preserve exported works!
         let rawRecordings = urls.filter { url in
             let name = url.lastPathComponent
-            return name.hasPrefix("录屏_")
+            return !MediaCatalog.shared.isFavorite(url) && name.hasPrefix("录屏_")
                 && url.pathExtension.lowercased() == "mp4"
                 && !name.contains("_精剪")
                 && !name.contains("_压缩")
@@ -845,10 +924,7 @@ final class ScreenRecorderManager: ObservableObject {
         }
 
         if rawRecordings.count > maxRaw {
-            for oldURL in rawRecordings.dropFirst(maxRaw) {
-                try? FileManager.default.removeItem(at: oldURL)
-                thumbnailCache.removeValue(forKey: oldURL)
-            }
+            removeMedia(Array(rawRecordings.dropFirst(maxRaw)))
         }
     }
 

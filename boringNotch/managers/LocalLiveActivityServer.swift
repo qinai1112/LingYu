@@ -412,6 +412,8 @@ final class LocalLiveActivityServer: ObservableObject {
         let status: LiveActivityStatus = {
             switch dto.status?.lowercased() {
             case "waiting": return .waiting
+            case "quiet": return .quiet
+            case "unknown": return .unknown
             case "success": return .success
             case "error": return .error
             default: return .running
@@ -487,6 +489,8 @@ final class LocalLiveActivityServer: ObservableObject {
         let status: LiveActivityStatus = {
             switch dto.status?.lowercased() {
             case "waiting": return .waiting
+            case "quiet": return .quiet
+            case "unknown": return .unknown
             case "error": return .error
             case "running": return .running
             default: return .success

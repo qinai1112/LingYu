@@ -201,12 +201,12 @@ struct CalendarView: View {
                     WheelPicker(selectedDate: $selectedDate, config: Config())
                     HStack(alignment: .top) {
                         LinearGradient(
-                            colors: [Color.black, .clear], startPoint: .leading, endPoint: .trailing
+                            colors: [IslandStyle.card, .clear], startPoint: .leading, endPoint: .trailing
                         )
                         .frame(width: 20)
                         Spacer()
                         LinearGradient(
-                            colors: [.clear, Color.black], startPoint: .leading, endPoint: .trailing
+                            colors: [.clear, IslandStyle.card], startPoint: .leading, endPoint: .trailing
                         )
                         .frame(width: 20)
                     }
@@ -221,6 +221,8 @@ struct CalendarView: View {
                 Spacer(minLength: 0)
             } else {
                 EventListView(events: calendarManager.events)
+                    .padding(.horizontal, 5)
+                    .islandSurface(IslandStyle.inset, radius: 8)
             }
         }
         .listRowBackground(Color.clear)
@@ -397,10 +399,10 @@ struct EventListView: View {
         } else {
             return AnyView(
                 HStack(alignment: .top, spacing: 4) {
-                    Rectangle()
+                    Circle()
                         .fill(Color(event.calendar.color))
-                        .frame(width: 3)
-                        .cornerRadius(1.5)
+                        .frame(width: 6, height: 6)
+                        .padding(.top, 5)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(event.title)
@@ -432,6 +434,7 @@ struct EventListView: View {
                         }
                     }
                     .font(.caption)
+                    .monospacedDigit()
                     .frame(minWidth: 44, alignment: .trailing)
                 }
                 .opacity(

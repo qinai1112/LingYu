@@ -18,7 +18,9 @@ struct MusicPlayerView: View {
 
     var body: some View {
         HStack {
-            AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace).padding(.all, 5)
+            AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace)
+                .frame(width: vm.isCameraExpanded ? 66 : 94, height: vm.isCameraExpanded ? 66 : 94)
+                .padding(5)
             MusicControlsView()
         }
     }
@@ -52,7 +54,7 @@ struct AlbumArtView: View {
             .scaleEffect(x: 1.3, y: 1.4)
             .rotationEffect(.degrees(92))
             .blur(radius: 40)
-            .opacity(musicManager.isPlaying ? 0.5 : 0)
+            .opacity(musicManager.isPlaying ? 0.22 : 0)
     }
 
     private var albumArtButton: some View {
@@ -109,8 +111,8 @@ struct AlbumArtView: View {
             AppIcon(for: musicManager.bundleIdentifier ?? "com.apple.Music")
                 .resizable()
                 .aspectRatio(contentMode: .fill)
-                .frame(width: 30, height: 30)
-                .offset(x: 10, y: 10)
+                .frame(width: 22, height: 22)
+                .offset(x: 5, y: 5)
                 .transition(.scale.combined(with: .opacity))
                 .zIndex(2)
         }
@@ -119,17 +121,24 @@ struct AlbumArtView: View {
 
 struct MusicControlsView: View {
     @ObservedObject var musicManager = MusicManager.shared
-        @EnvironmentObject var vm: BoringViewModel
-        @ObservedObject var webcamManager = WebcamManager.shared
+    @EnvironmentObject var vm: BoringViewModel
+    @ObservedObject var coordinator = BoringViewCoordinator.shared
+    @ObservedObject var webcamManager = WebcamManager.shared
+    @ObservedObject var displayMonitor = SystemDisplayVisibilityMonitor.shared
     @State private var sliderValue: Double = 0
     @State private var dragging: Bool = false
     @State private var lastDragged: Date = .distantPast
     @Default(.musicControlSlots) private var slotConfig
     @Default(.musicControlSlotLimit) private var slotLimit
     @Default(.enableLyrics) private var enableLyrics
+    @Default(.lyricsTimeOffset) private var lyricsTimeOffset
+
+    private var isHomeMusicVisible: Bool {
+        vm.notchState == .open && coordinator.currentView == .home && !displayMonitor.shouldPauseVisibleAnimations
+    }
 
     var body: some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 3) {
             songInfoAndSlider
             slotToolbar
         }
@@ -143,8 +152,8 @@ struct MusicControlsView: View {
                 musicSlider
             }
         }
-        .padding(.top, 10)
-        .padding(.leading, 5)
+        .padding(.top, 7)
+        .padding(.leading, 2)
     }
 
     private func songInfo(width: CGFloat) -> some View {
@@ -168,11 +177,7 @@ struct MusicControlsView: View {
                     .foregroundStyle(.white.opacity(0.9))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
-                    .background(
-                        Capsule()
-                            .fill(Color.white.opacity(0.11))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
-                    )
+                    .islandSurface(IslandStyle.raised, radius: 7)
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
@@ -189,66 +194,39 @@ struct MusicControlsView: View {
             )
             .fontWeight(.medium)
             if enableLyrics {
-                TimelineView(.animation(minimumInterval: 0.2, paused: !musicManager.isPlaying || musicManager.syncedLyrics.isEmpty)) { timeline in
-                    let currentElapsed = musicManager.estimatedPlaybackPosition(at: timeline.date)
-                    let state = musicManager.lyricState(at: currentElapsed)
-                    let currentLine: String = {
-                        if musicManager.isFetchingLyrics { return "正在匹配歌词…" }
-                        if !musicManager.syncedLyrics.isEmpty {
-                            return state.current.isEmpty ? "♪ \(musicManager.songTitle)" : state.current
-                        }
-                        let trimmed = musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return trimmed.isEmpty ? "" : trimmed.replacingOccurrences(of: "\n", with: " ")
-                    }()
-                    let nextLine = musicManager.isFetchingLyrics ? nil : state.next
-
-                    if !currentLine.isEmpty {
-                        VStack(alignment: .leading, spacing: 1) {
-                            MarqueeText(
-                                .constant(currentLine),
-                                font: .system(size: 12.5, weight: .medium),
-                                nsFont: .subheadline,
-                                textColor: musicManager.isFetchingLyrics ? .gray.opacity(0.75) : .white,
-                                frameWidth: width
-                            )
-                            .lineLimit(1)
-
-                            if let nextLine, !nextLine.isEmpty {
-                                Text(nextLine)
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.gray.opacity(0.68))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(width: width, alignment: .leading)
-                            }
-                        }
-                        .opacity(musicManager.isPlaying ? 1 : 0.6)
-                        .transition(.opacity)
-                    }
-                }
+                ExpandedSyncedLyricsView(
+                    width: width,
+                    isVisible: isHomeMusicVisible,
+                    lyricsTimeOffset: lyricsTimeOffset
+                )
             }
         }
     }
 
     private var musicSlider: some View {
-        TimelineView(.animation(minimumInterval: 0.1, paused: !musicManager.isPlaying || musicManager.playbackRate <= 0)) { timeline in
-            MusicSliderView(
-                sliderValue: $sliderValue,
-                duration: $musicManager.songDuration,
-                lastDragged: $lastDragged,
-                color: musicManager.avgColor,
-                dragging: $dragging,
-                currentDate: timeline.date,
-                timestampDate: musicManager.timestampDate,
-                elapsedTime: musicManager.elapsedTime,
-                playbackRate: musicManager.playbackRate,
-                isPlaying: musicManager.isPlaying
-            ) { newValue in
-                MusicManager.shared.seek(to: newValue)
-            }
-            .padding(.top, 5)
-            .frame(height: 36)
+        // Keep a single stable MusicSliderView identity across dragging/playing changes
+        // so CustomSlider's DragGesture and NotchInteractionLock are never torn down mid-drag.
+        let isTickActive = isHomeMusicVisible
+            && musicManager.isPlaying
+            && musicManager.playbackRate > 0
+            && musicManager.songDuration > 0.5
+        return MusicSliderView(
+            sliderValue: $sliderValue,
+            duration: $musicManager.songDuration,
+            lastDragged: $lastDragged,
+            color: musicManager.avgColor,
+            dragging: $dragging,
+            isTickActive: isTickActive,
+            isVisible: isHomeMusicVisible,
+            timestampDate: musicManager.timestampDate,
+            elapsedTime: musicManager.elapsedTime,
+            playbackRate: musicManager.playbackRate,
+            isPlaying: musicManager.isPlaying
+        ) { newValue in
+            MusicManager.shared.seek(to: newValue)
         }
+        .padding(.top, 5)
+        .frame(height: 36)
     }
 
     private var slotToolbar: some View {
@@ -310,6 +288,7 @@ struct MusicControlsView: View {
             HoverButton(icon: musicManager.isPlaying ? "pause.fill" : "play.fill", scale: .large) {
                 MusicManager.shared.togglePlay()
             }
+            .background(Circle().fill(Color.white.opacity(0.09)).allowsHitTesting(false))
         case .next:
             HoverButton(icon: "forward.fill", scale: .medium) {
                 MusicManager.shared.nextTrack()
@@ -417,6 +396,7 @@ struct VolumeControlView: View {
                     color: .white,
                     dragging: $dragging,
                     lastDragged: .constant(Date.distantPast),
+                    interactionLock: .volumeDrag,
                     onValueChange: { newValue in
                         MusicManager.shared.setVolume(to: newValue)
                     },
@@ -498,12 +478,18 @@ struct NotchHomeView: View {
     }
 
     private var mainContent: some View {
-        HStack(alignment: .top, spacing: (shouldShowCamera && Defaults[.showCalendar]) ? 10 : 15) {
+        HStack(alignment: .center, spacing: 8) {
             MusicPlayerView(albumArtNamespace: albumArtNamespace)
+                .padding(.horizontal, shouldShowCamera ? 3 : 9)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .islandSurface()
 
             if Defaults[.showCalendar] {
                 CalendarView()
-                    .frame(width: shouldShowCamera ? 170 : 215)
+                    .frame(width: shouldShowCamera ? 160 : 220)
+                    .padding(.horizontal, shouldShowCamera ? 5 : 10)
+                    .frame(maxHeight: .infinity)
+                    .islandSurface()
                     .onHover { isHovering in
                         vm.isHoveringCalendar = isHovering
                     }
@@ -528,7 +514,8 @@ struct MusicSliderView: View {
     @Binding var lastDragged: Date
     var color: NSColor
     @Binding var dragging: Bool
-    let currentDate: Date
+    let isTickActive: Bool
+    let isVisible: Bool
     let timestampDate: Date
     let elapsedTime: Double
     let playbackRate: Double
@@ -537,47 +524,82 @@ struct MusicSliderView: View {
 
 
     var body: some View {
-        VStack {
+        let safeDuration = max(0, duration)
+        let canSeek = safeDuration > 0.5
+        VStack(spacing: 3) {
             CustomSlider(
                 value: $sliderValue,
-                range: 0...duration,
+                range: 0...safeDuration,
                 color: Defaults[.sliderColor] == SliderColorEnum.albumArt
                     ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.8)
                     : Defaults[.sliderColor] == SliderColorEnum.accent ? .effectiveAccent : .white,
                 dragging: $dragging,
                 lastDragged: $lastDragged,
+                isEnabled: canSeek,
+                interactionLock: .musicSliderDrag,
                 onValueChange: onValueChange
             )
             .frame(height: 10, alignment: .center)
 
             HStack {
-                Text(timeString(from: sliderValue))
+                Text(timeString(from: min(max(0, sliderValue), safeDuration > 0 ? safeDuration : max(0, sliderValue))))
+                    .foregroundStyle(isPlaying ? IslandStyle.mint : IslandStyle.secondary)
                     .monospacedDigit()
                     .contentTransition(.numericText())
                 Spacer()
-                Text(timeString(from: duration))
+                Text(safeDuration > 0 ? timeString(from: safeDuration) : "--:--")
                     .monospacedDigit()
             }
             .fontWeight(.medium)
             .foregroundColor(
                 Defaults[.playerColorTinting]
-                    ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.6) : .gray
+                    ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.6) : IslandStyle.secondary
             )
-            .font(.caption)
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
         }
         .onChange(of: elapsedTime, initial: true) {
-            // A seek or track change can arrive while the timeline is paused.
-            guard !dragging, !isPlaying || playbackRate <= 0,
-                  timestampDate > lastDragged || Date().timeIntervalSince(lastDragged) >= 0.85 else { return }
-            sliderValue = MusicManager.shared.estimatedPlaybackPosition(at: Date())
+            syncFromPlayer(at: Date())
         }
-        .onChange(of: currentDate) {
-            guard !dragging else { return }
-            if currentDate.timeIntervalSince(lastDragged) < 0.85 && timestampDate <= lastDragged {
-                return
+        .onChange(of: timestampDate) {
+            syncFromPlayer(at: Date())
+        }
+        .onChange(of: isPlaying) {
+            syncFromPlayer(at: Date())
+        }
+        .onChange(of: isVisible) { _, visible in
+            if visible {
+                syncFromPlayer(at: Date())
             }
-            sliderValue = MusicManager.shared.estimatedPlaybackPosition(at: currentDate)
         }
+        .task(id: isTickActive) {
+            guard isTickActive else { return }
+            syncFromPlayer(at: Date())
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { break }
+                if !dragging {
+                    RuntimeDiagnostics.shared.recordTimerCallback()
+                    syncFromPlayer(at: Date())
+                }
+            }
+        }
+        .task(id: lastDragged) {
+            // If seek confirmation never arrived from player within 1.6s, revert to real position.
+            guard lastDragged != .distantPast else { return }
+            try? await Task.sleep(for: .milliseconds(1600))
+            guard !Task.isCancelled, !dragging else { return }
+            if timestampDate <= lastDragged {
+                sliderValue = MusicManager.shared.estimatedPlaybackPosition(at: Date())
+            }
+        }
+    }
+
+    private func syncFromPlayer(at date: Date) {
+        guard !dragging else { return }
+        if date.timeIntervalSince(lastDragged) < 1.5 && timestampDate <= lastDragged {
+            return
+        }
+        sliderValue = MusicManager.shared.estimatedPlaybackPosition(at: date)
     }
 
     func timeString(from seconds: Double) -> String {
@@ -600,13 +622,15 @@ struct CustomSlider: View {
     var color: Color = .white
     @Binding var dragging: Bool
     @Binding var lastDragged: Date
+    var isEnabled: Bool = true
+    var interactionLock: NotchInteractionLock = .musicSliderDrag
     var onValueChange: ((Double) -> Void)?
     var onDragChange: ((Double) -> Void)?
 
     var body: some View {
         GeometryReader { geometry in
             let width = max(1, geometry.size.width)
-            let height = CGFloat(dragging ? 9 : 5)
+            let height = CGFloat(dragging ? 7 : 4)
             let rangeSpan = max(0, range.upperBound - range.lowerBound)
 
             let progress = rangeSpan == .zero ? 0 : (value - range.lowerBound) / rangeSpan
@@ -614,7 +638,7 @@ struct CustomSlider: View {
 
             ZStack(alignment: .leading) {
                 Rectangle()
-                    .fill(.gray.opacity(0.3))
+                    .fill(Color.white.opacity(0.16))
                     .frame(height: height)
 
                 Rectangle()
@@ -624,23 +648,147 @@ struct CustomSlider: View {
             .cornerRadius(height / 2)
             .frame(height: 10)
             .contentShape(Rectangle())
+            .allowsHitTesting(isEnabled && rangeSpan > 0)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
-                        withAnimation {
-                            dragging = true
+                        guard isEnabled, rangeSpan > 0 else { return }
+                        if !dragging {
+                            NotchInteractionCoordinator.shared.setLock(interactionLock, active: true)
+                            withAnimation {
+                                dragging = true
+                            }
                         }
                         let newValue = range.lowerBound + Double(gesture.location.x / width) * rangeSpan
                         value = min(max(newValue, range.lowerBound), range.upperBound)
                         onDragChange?(value)
                     }
                     .onEnded { _ in
+                        NotchInteractionCoordinator.shared.setLock(interactionLock, active: false)
+                        guard isEnabled, rangeSpan > 0 else {
+                            dragging = false
+                            return
+                        }
                         onValueChange?(value)
                         dragging = false
                         lastDragged = Date()
                     }
             )
+            .onDisappear {
+                if dragging {
+                    dragging = false
+                    NotchInteractionCoordinator.shared.setLock(interactionLock, active: false)
+                }
+            }
             .animation(.spring(response: 0.35, dampingFraction: 0.7), value: dragging)
+        }
+    }
+}
+
+/// Event-driven expanded lyrics view: wakes only at exact next lyric timestamp boundaries
+/// instead of running a 5 Hz TimelineView loop.
+private struct ExpandedSyncedLyricsView: View {
+    @ObservedObject var musicManager = MusicManager.shared
+    @ObservedObject var displayMonitor = SystemDisplayVisibilityMonitor.shared
+    let width: CGFloat
+    let isVisible: Bool
+    let lyricsTimeOffset: Double
+
+    @State private var currentLine: String = ""
+    @State private var nextLine: String? = nil
+
+    private struct ScheduleKey: Equatable {
+        let isVisible: Bool
+        let isPlaying: Bool
+        let isFetching: Bool
+        let songTitle: String
+        let syncedCount: Int
+        let plainLyrics: String
+        let elapsed: Double
+        let timestamp: Date
+        let rate: Double
+        let offset: Double
+        let wakeRevision: Int
+    }
+
+    private var scheduleKey: ScheduleKey {
+        ScheduleKey(
+            isVisible: isVisible,
+            isPlaying: musicManager.isPlaying,
+            isFetching: musicManager.isFetchingLyrics,
+            songTitle: musicManager.songTitle,
+            syncedCount: musicManager.syncedLyrics.count,
+            plainLyrics: musicManager.currentLyrics,
+            elapsed: musicManager.elapsedTime,
+            timestamp: musicManager.timestampDate,
+            rate: musicManager.playbackRate,
+            offset: lyricsTimeOffset,
+            wakeRevision: displayMonitor.wakeRevision
+        )
+    }
+
+    var body: some View {
+        Group {
+            if !currentLine.isEmpty {
+                VStack(alignment: .leading, spacing: 1) {
+                    MarqueeText(
+                        .constant(currentLine),
+                        font: .system(size: 12.5, weight: .medium),
+                        nsFont: .subheadline,
+                        textColor: musicManager.isFetchingLyrics ? .gray.opacity(0.75) : .white,
+                        frameWidth: width
+                    )
+                    .lineLimit(1)
+
+                    if let nextLine, !nextLine.isEmpty {
+                        Text(nextLine)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.gray.opacity(0.68))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(width: width, alignment: .leading)
+                    }
+                }
+                .opacity(musicManager.isPlaying ? 1 : 0.6)
+                .transition(.opacity)
+            }
+        }
+        .task(id: scheduleKey) {
+            await runLyricScheduleLoop()
+        }
+    }
+
+    @MainActor
+    private func refreshLines(at date: Date) {
+        if musicManager.isFetchingLyrics {
+            currentLine = "正在匹配歌词…"
+            nextLine = nil
+            return
+        }
+        if !musicManager.syncedLyrics.isEmpty {
+            let elapsed = musicManager.estimatedPlaybackPosition(at: date)
+            let state = musicManager.lyricState(at: elapsed)
+            currentLine = state.current.isEmpty ? "♪ \(musicManager.songTitle)" : state.current
+            nextLine = state.next
+            return
+        }
+        let trimmed = musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
+        currentLine = trimmed.isEmpty ? "" : trimmed.replacingOccurrences(of: "\n", with: " ")
+        nextLine = nil
+    }
+
+    @MainActor
+    private func runLyricScheduleLoop() async {
+        refreshLines(at: Date())
+        guard isVisible, musicManager.isPlaying, !musicManager.isFetchingLyrics, !musicManager.syncedLyrics.isEmpty else {
+            return
+        }
+        while !Task.isCancelled {
+            guard let delay = musicManager.nextLyricBoundaryDelay(at: Date()) else { break }
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { break }
+            RuntimeDiagnostics.shared.recordTimerCallback()
+            refreshLines(at: Date())
         }
     }
 }

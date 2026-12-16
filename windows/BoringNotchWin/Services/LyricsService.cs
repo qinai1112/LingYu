@@ -136,7 +136,7 @@ namespace BoringNotchWin.Services
                     return false;
             }
 
-            return !string.IsNullOrWhiteSpace(track.Artist) && track.Title.Length <= 56;
+            return !string.IsNullOrWhiteSpace(track.Artist) && title.Length is >0 and <= 56;
         }
 
         public void RequestLyricsForTrack(MusicTrackInfo track, bool needsFallbackCover = false)

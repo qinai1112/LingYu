@@ -17,69 +17,57 @@ struct SettingsView: View {
     @State private var selectedTab = "General"
     @State private var accentColor: Color = .effectiveAccent
 
+    @State private var search = ""
+    private struct Page: Identifiable {
+        let id, title, icon, keywords: String
+        init(_ id:String,_ title:String,_ icon:String,_ keywords:String) {
+            self.id=id; self.title=title; self.icon=icon; self.keywords=keywords
+        }
+    }
+    private struct PageGroup { let title:String; let pages:[Page] }
+    private let groups = [
+        PageGroup(title:"灵动岛",pages:[
+            Page("General","通用","gear","悬停 展开 自动 启动 菜单栏 屏幕 显示器"),
+            Page("Appearance","外观与交互","eye","颜色 圆角 动画 阴影 透明"),
+            Page("Tabs","顶部功能","rectangle.3.group","排序 标签 隐藏 默认 页面 排列"),
+            Page("HUD","系统 HUD","dial.medium.fill","音量 亮度 电量"),
+            Page("Shortcuts","快捷键","keyboard","热键 按键 截屏 录屏 便签")]),
+        PageGroup(title:"媒体与文件",pages:[
+            Page("Media","音乐与媒体","play.laptopcomputer","播放器 歌词 频谱 封面 进度条"),
+            Page("Screenshots","截录与素材库","camera.viewfinder","截图 截屏 录屏 录制 视频 清空 收藏 对比 画质 最近删除"),
+            Page("Shelf","暂存架","books.vertical","文件 拖放 下载"),
+            Page("Clipboard","剪贴板","doc.on.clipboard","复制 历史 隐私 粘贴")]),
+        PageGroup(title:"工具与设备",pages:[
+            Page("KVM","跨机键鼠","rectangle.on.rectangle","快传 同步 延迟 信号源 连接 配对 显示器"),
+            Page("Translation","翻译","globe","语言 划词"),
+            Page("Calendar","日历","calendar","提醒 日程"),
+            Page("InputSource","输入法","character.bubble","键盘 切换")]),
+        PageGroup(title:"AI 与系统",pages:[
+            Page("AiQuota","AI 额度","gauge.with.dots.needle.67percent","Token 余额 HUD 预警 Codex"),
+            Page("LiveActivity","实时动态","bolt.horizontal.circle","Agent 编程助手 GitHub CI 下载"),
+            Page("Performance","性能与诊断","waveform.path.ecg","CPU 内存 缓存 报告 采样"),
+            Page("Advanced","高级","gearshape.2","更新 权限 隐藏 录屏"),
+            Page("About","关于","info.circle","版本")])
+    ]
     init() {}
 
     var body: some View {
         NavigationSplitView {
             List(selection: $selectedTab) {
-                NavigationLink(value: "General") {
-                    Label("General", systemImage: "gear")
-                }
-                NavigationLink(value: "Appearance") {
-                    Label("Appearance", systemImage: "eye")
-                }
-                NavigationLink(value: "Media") {
-                    Label("Media", systemImage: "play.laptopcomputer")
-                }
-                NavigationLink(value: "Calendar") {
-                    Label("Calendar", systemImage: "calendar")
-                }
-                NavigationLink(value: "HUD") {
-                    Label("HUDs", systemImage: "dial.medium.fill")
-                }
-//                NavigationLink(value: "Downloads") {
-//                    Label("Downloads", systemImage: "square.and.arrow.down")
-//                }
-                NavigationLink(value: "Shelf") {
-                    Label("Shelf", systemImage: "books.vertical")
-                }
-                NavigationLink(value: "Screenshots") {
-                    Label("截录", systemImage: "camera.viewfinder")
-                }
-                NavigationLink(value: "Translation") {
-                    Label("翻译", systemImage: "globe")
-                }
-                NavigationLink(value: "Clipboard") {
-                    Label("剪贴板", systemImage: "doc.on.clipboard")
-                }
-                NavigationLink(value: "KVM") {
-                    Label("跨机键鼠", systemImage: "rectangle.on.rectangle")
-                }
-                NavigationLink(value: "InputSource") {
-                    Label("输入法", systemImage: "character.bubble")
-                }
-                NavigationLink(value: "AiQuota") {
-                    Label("AI 额度", systemImage: "gauge.with.dots.needle.67percent")
-                }
-                NavigationLink(value: "LiveActivity") {
-                    Label("实时动态", systemImage: "bolt.horizontal.circle")
-                }
-                NavigationLink(value: "Performance") {
-                    Label("性能与诊断", systemImage: "waveform.path.ecg")
-                }
-                NavigationLink(value: "Shortcuts") {
-                    Label("Shortcuts", systemImage: "keyboard")
-                }
-                // NavigationLink(value: "Extensions") {
-                //     Label("Extensions", systemImage: "puzzlepiece.extension")
-                // }
-                NavigationLink(value: "Advanced") {
-                    Label("Advanced", systemImage: "gearshape.2")
-                }
-                NavigationLink(value: "About") {
-                    Label("About", systemImage: "info.circle")
+                ForEach(groups, id: \.title) { group in
+                    let results = group.pages.filter { page in
+                        search.isEmpty || (page.title + page.id + page.keywords).localizedCaseInsensitiveContains(search)
+                    }
+                    if !results.isEmpty {
+                        Section(group.title) {
+                            ForEach(results) { page in
+                                NavigationLink(value:page.id) { Label(page.title,systemImage:page.icon) }
+                            }
+                        }
+                    }
                 }
             }
+            .searchable(text:$search,placement:.sidebar,prompt:"搜索设置")
             .listStyle(SidebarListStyle())
             .tint(.effectiveAccent)
             .toolbar(removing: .sidebarToggle)
@@ -87,6 +75,7 @@ struct SettingsView: View {
         } detail: {
             Group {
                 switch selectedTab {
+                case "Tabs": IslandTabsSettings()
                 case "General":
                     GeneralSettings()
                 case "Appearance":
@@ -1375,7 +1364,8 @@ struct ScreenshotsSettings: View {
 
             Section {
                 HStack {
-                    Text("当前已暂存截图 / 录屏")
+                    Button("打开素材库") { MediaCatalog.shared.show() }
+                    Text("截图 / 录屏")
                     Spacer()
                     Text("\(manager.items.count) 张 · \(recorder.items.count) 条")
                         .foregroundStyle(.secondary)
@@ -1389,11 +1379,11 @@ struct ScreenshotsSettings: View {
                     }
                     Spacer()
                     Button("清空截图", role: .destructive) {
-                        manager.clearAll()
+                        MediaCatalog.shared.confirmClear(false)
                     }
                     .disabled(manager.items.isEmpty)
                     Button("清空录屏", role: .destructive) {
-                        recorder.clearAll()
+                        MediaCatalog.shared.confirmClear(true)
                     }
                     .disabled(recorder.items.isEmpty)
                 }
@@ -2291,6 +2281,16 @@ struct KvmSettings: View {
                 }
             }
 
+            if kvmEnabled {
+                Section("连接诊断") {
+                    LabeledContent("控制状态",value:kvm.isActiveSession ? kvm.activePeerDisplayName : "待机")
+                    if let ms = kvm.roundTrip {
+                        LabeledContent("心跳往返延迟",value:"\(ms) ms · " + (ms < 30 ? "流畅" : ms < 100 ? "一般" : "偏高"))
+                    }
+                    LabeledContent("文本剪贴板",value:!kvmSyncClipboard ? "已关闭" : kvm.lastClipboardSync.map { "上次接收 " + $0.formatted(date:.omitted,time:.standard) } ?? "已开启，尚未接收")
+                    LabeledContent("信号源",value:kvm.lastDisplayResult)
+                }
+            }
             Section(header: Text("跨平台操控习惯")) {
                 Toggle("跨机自动同步文本剪贴板", isOn: $kvmSyncClipboard)
                     .onChange(of: kvmSyncClipboard) { _, _ in kvm.syncConfigToEngine() }
@@ -2391,6 +2391,9 @@ struct KvmSettings: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
+                            TextField("本机备注",text:Binding(get:{ kvm.nicknames[peer.peerId] ?? "" },set:{ kvm.nicknames[peer.peerId] = String($0.prefix(16)) }))
+                                .frame(width:86)
+                                .help(UserDefaults.standard.object(forKey:"ly.kvm.last."+peer.peerId).map { "上次连接 " + String(describing:$0) } ?? "未记录连接时间")
                             if peer.peerId != kvmPreferredPeerId {
                                 Button("设为默认") {
                                     kvmPreferredPeerId = peer.peerId

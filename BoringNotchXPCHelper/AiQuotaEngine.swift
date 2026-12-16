@@ -58,6 +58,7 @@ struct AiQuotaProviderResult: Codable {
     let statusMessage: String?
     let updatedEpoch: Double
     let updatedCredentialsJSON: String?
+    var isActiveAccount: Bool? = nil
 }
 
 struct AiQuotaFetchResponse: Codable {
@@ -104,6 +105,7 @@ struct AiBillingSummaryResponse: Codable {
     let last30Days: AiBillingPeriodTotals
     let allTime: AiBillingPeriodTotals
     let daily30: [AiBillingDailyBucket]
+    let daily30ByProvider: [String: [AiBillingDailyBucket]]?
     let scannedEpoch: Double
 }
 
@@ -575,11 +577,12 @@ final class AiQuotaEngine {
         resultsByIndex.sort { $0.idx < $1.idx }
         var finalList = resultsByIndex.map(\.res)
 
-        // Check local daemon if any OAuth account failed (matching email) OR if local daemon has an extra unlisted account
+        // Check local daemon to identify the currently logged-in account (and repair failed OAuth or add unlisted local account)
         let anyFailed = finalList.contains { !$0.available }
         let localSnap = fetchAntigravityLocal()
+        let localEmail = (localSnap.accountLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
         if localSnap.available {
-            let localEmail = (localSnap.accountLabel ?? "").lowercased()
             if !localEmail.isEmpty {
                 if let failedIdx = finalList.firstIndex(where: {
                     !$0.available && ($0.accountLabel ?? "").lowercased() == localEmail
@@ -598,13 +601,23 @@ final class AiQuotaEngine {
                         planLabel: localSnap.planLabel,
                         statusMessage: nil,
                         updatedEpoch: localSnap.updatedEpoch,
-                        updatedCredentialsJSON: nil
+                        updatedCredentialsJSON: nil,
+                        isActiveAccount: true
                     )
                 } else if !finalList.contains(where: { ($0.accountLabel ?? "").lowercased() == localEmail }) {
                     finalList.append(localSnap)
                 }
             } else if anyFailed && finalList.allSatisfy({ !$0.available }) {
                 return [localSnap]
+            }
+        }
+
+        // Tag currently logged-in Antigravity account so HUD / Agent ring binds to live IDE login,
+        // while strictly preserving the user's configured account ordering.
+        if !localEmail.isEmpty,
+           let activeIdx = finalList.firstIndex(where: { ($0.accountLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == localEmail }) {
+            for i in finalList.indices {
+                finalList[i].isActiveAccount = (i == activeIdx)
             }
         }
 
@@ -1004,7 +1017,8 @@ final class AiQuotaEngine {
                         planLabel: plan,
                         statusMessage: nil,
                         updatedEpoch: Date().timeIntervalSince1970,
-                        updatedCredentialsJSON: nil
+                        updatedCredentialsJSON: nil,
+                        isActiveAccount: true
                     )
                 }
             }
@@ -1550,7 +1564,8 @@ final class AiQuotaEngine {
                         planLabel: plan,
                         statusMessage: nil,
                         updatedEpoch: Date().timeIntervalSince1970,
-                        updatedCredentialsJSON: nil
+                        updatedCredentialsJSON: nil,
+                        isActiveAccount: true
                     )
                 }
             }
@@ -2380,7 +2395,8 @@ final class AiQuotaEngine {
                         planLabel: isGlobal ? "MiniMax Global" : "MiniMax 国内",
                         statusMessage: nil,
                         updatedEpoch: Date().timeIntervalSince1970,
-                        updatedCredentialsJSON: nil
+                        updatedCredentialsJSON: nil,
+                        isActiveAccount: true
                     )
                 }
             }
@@ -2963,18 +2979,26 @@ final class AiQuotaEngine {
         let last30Totals = aggregate { $0 >= start30Key && $0 <= todayKey }
         let allTimeTotals = aggregate { _ in true }
 
-        // Build contiguous 30-day series for trend bar chart
+        // Build contiguous 30-day series (global + per-provider) for trend bar charts
         var daily30: [AiBillingDailyBucket] = []
+        var daily30ByProvider: [String: [AiBillingDailyBucket]] = [:]
+        let providerIds = Array(state.ledger.keys)
+        for pid in providerIds {
+            daily30ByProvider[pid] = []
+        }
+
         for offset in stride(from: -29, through: 0, by: 1) {
             if let d = cal.date(byAdding: .day, value: offset, to: cal.startOfDay(for: now)) {
                 let key = df.string(from: d)
                 var cost = 0.0
                 var toks = 0
-                for (_, days) in state.ledger {
-                    if let s = days[key] {
-                        cost += s.costUSD
-                        toks += s.tokens
-                    }
+                for pid in providerIds {
+                    let s = state.ledger[pid]?[key]
+                    let pCost = s?.costUSD ?? 0.0
+                    let pToks = s?.tokens ?? 0
+                    cost += pCost
+                    toks += pToks
+                    daily30ByProvider[pid, default: []].append(AiBillingDailyBucket(date: key, costUSD: pCost, tokens: pToks))
                 }
                 daily30.append(AiBillingDailyBucket(date: key, costUSD: cost, tokens: toks))
             }
@@ -2985,6 +3009,7 @@ final class AiQuotaEngine {
             last30Days: last30Totals,
             allTime: allTimeTotals,
             daily30: daily30,
+            daily30ByProvider: daily30ByProvider,
             scannedEpoch: now.timeIntervalSince1970
         )
         guard let data = try? JSONEncoder().encode(resp),

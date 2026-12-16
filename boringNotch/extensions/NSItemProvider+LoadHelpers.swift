@@ -288,14 +288,30 @@ extension DropInfo {
 /// genuine Finder `public.file-url` paths on macOS 15/26 and optionally drives live sub-mode pill hover tracking.
 struct LingYuFileDropDelegate: DropDelegate {
     @Binding var isTargeted: Bool
+    var targetView: NotchViews? = nil
+    var rejectInternalDrag: Bool = false
     var trackConvertSubModePills: Bool = false
     let onPerform: ([NSItemProvider]) -> Bool
 
+    private var acceptsCurrentDrag: Bool {
+        if rejectInternalDrag && SharingStateManager.isInternalFileDragActive {
+            return false
+        }
+        if let targetView {
+            return SharingStateManager.shouldAcceptDrop(forTarget: targetView)
+        }
+        return true
+    }
+
     func validateDrop(info: DropInfo) -> Bool {
-        true
+        acceptsCurrentDrag
     }
 
     func dropEntered(info: DropInfo) {
+        guard acceptsCurrentDrag else {
+            isTargeted = false
+            return
+        }
         isTargeted = true
         if trackConvertSubModePills {
             let pt = NSEvent.mouseLocation
@@ -306,6 +322,10 @@ struct LingYuFileDropDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard acceptsCurrentDrag else {
+            isTargeted = false
+            return DropProposal(operation: .cancel)
+        }
         isTargeted = true
         if trackConvertSubModePills {
             let pt = NSEvent.mouseLocation
@@ -322,8 +342,12 @@ struct LingYuFileDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         isTargeted = false
+        guard acceptsCurrentDrag else { return false }
         let providers = info.lingyuPreferredItemProviders()
         guard !providers.isEmpty else { return false }
+        if SharingStateManager.isInternalFileDragActive {
+            SharingStateManager.internalDropConsumedInternally = true
+        }
         return onPerform(providers)
     }
 }

@@ -396,6 +396,7 @@ namespace BoringNotchWin.Views
             {
                 KvmStatusDot.Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94));
                 KvmStatusText.Text = $"正控 {kvm.ActivePeerName}";
+                KvmStatusText.ToolTip=kvm.Diagnostics;
             }
             else if (kvm.State == KvmSessionState.WaitingBoot)
             {

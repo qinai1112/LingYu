@@ -315,6 +315,25 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         }
     }
 
+    // Arm before checking for pending writes. File events and timeout share one queue.
+    @objc func waitForCaptureChange(with reply: @escaping (Bool) -> Void) {
+        let dir = screenshotStagingDir
+        let queue = DispatchQueue(label: "LingYu.capture.events", qos: .utility)
+        let fd = open(dir.path, O_EVTONLY | O_CLOEXEC)
+        guard fd >= 0 else { reply(false); return }
+        let watcher = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: queue)
+        watcher.setCancelHandler { close(fd); reply(true) }
+        watcher.setEventHandler { watcher.cancel() }
+        watcher.resume()
+        queue.asyncAfter(deadline: .now() + 12) { watcher.cancel() }
+        // Close the gap between the previous scan and watcher registration.
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
+           names.contains(where: { !$0.hasPrefix(".") && Self.supportedImageExtensions.contains(($0 as NSString).pathExtension.lowercased()) }) {
+            watcher.cancel()
+        }
+    }
+
     @objc func listPendingScreenshots(with reply: @escaping ([String]) -> Void) {
         let fm = FileManager.default
         let stagingDir = screenshotStagingDir
@@ -1485,20 +1504,32 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         let changes = Changes()
         var stream: FSEventStreamRef?
         var newest: (url: URL, mtime: Date)?
+        var recent: [String: Date] = [:]
         var scanned = Date.distantPast
 
-        // Reuse only the small display payload until a write or a status deadline.
-        private var cached: (path: String, date: Date, phase: Int, item: [String: Any]?)?
+        // Reuse only the small display payload per path until a write, status deadline, or host-liveness change.
+        private var cachedByPath: [String: (date: Date, phase: Int, hostAlive: Bool, item: [String: Any]?)] = [:]
 
-        func activity(for file: (url: URL, mtime: Date), age: TimeInterval,
+        func activity(for file: (url: URL, mtime: Date), age: TimeInterval, hostAlive: Bool = false,
                       parse: () -> [String: Any]?) -> [String: Any]? {
-            guard age <= 34 else { cached = nil; return nil }
-            let phase = age < 4 ? 0 : age <= 12 ? 1 : age <= 28 ? 2 : 3
-            if let cached, cached.path == file.url.path, cached.date == file.mtime, cached.phase == phase {
+            let maxAge: TimeInterval = hostAlive ? 1800 : 130
+            guard age <= maxAge else {
+                cachedByPath.removeValue(forKey: file.url.path)
+                return nil
+            }
+            let phase = age < 4 ? 0 : age <= 12 ? 1 : age <= 30 ? 2 : age <= 120 ? 3 : 4
+            if let cached = cachedByPath[file.url.path],
+               cached.date == file.mtime,
+               cached.phase == phase,
+               cached.hostAlive == hostAlive {
                 return cached.item
             }
             let item = parse()
-            cached = (file.url.path, file.mtime, phase, item)
+            cachedByPath[file.url.path] = (file.mtime, phase, hostAlive, item)
+            if cachedByPath.count > 24 {
+                let keepPaths = Set(recent.keys)
+                cachedByPath = cachedByPath.filter { keepPaths.contains($0.key) || $0.key == file.url.path }
+            }
             return item
         }
 
@@ -1544,17 +1575,25 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         }
     }
 
-    private func findNewestFile(under root: URL, matchingFileName exactName: String?, pathExtension ext: String?, maxDepth: Int = 4) -> (url: URL, mtime: Date)? {
+    private func findRecentFiles(
+        under root: URL,
+        matchingFileName exactName: String?,
+        pathExtension ext: String?,
+        maxDepth: Int = 4,
+        maxCount: Int = 4,
+        maxAge: TimeInterval = 1800
+    ) -> [(url: URL, mtime: Date)] {
         let fm = FileManager.default
         guard fm.fileExists(atPath: root.path) else {
             sessionIndexes[root] = nil
-            return nil
+            return []
         }
         let index = sessionIndexes[root] ?? SessionIndex(root: root, queue: probeQueue)
         sessionIndexes[root] = index
         let changes = index.changes
         defer { changes.paths.removeAll(keepingCapacity: true) }
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let now = Date()
         func modified(_ url: URL) -> Date? {
             if let exactName, url.lastPathComponent != exactName { return nil }
             if let ext, url.pathExtension.lowercased() != ext { return nil }
@@ -1563,28 +1602,59 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             return values.contentModificationDate
         }
         func consider(_ url: URL) {
-            if let date = modified(url), date > (index.newest?.mtime ?? .distantPast) {
-                index.newest = (url, date)
+            if let date = modified(url) {
+                if date > (index.newest?.mtime ?? .distantPast) {
+                    index.newest = (url, date)
+                }
+                if now.timeIntervalSince(date) <= maxAge {
+                    index.recent[url.path] = date
+                }
             }
         }
-        // Refresh the active file even when its last write is still being coalesced.
-        if let last = index.newest {
+        // Refresh tracked active files even when their latest write is still being coalesced.
+        var removedTracked = false
+        for (path, _) in index.recent {
+            let url = URL(fileURLWithPath: path)
+            if let date = modified(url) {
+                if now.timeIntervalSince(date) <= maxAge {
+                    index.recent[path] = date
+                } else {
+                    index.recent.removeValue(forKey: path)
+                }
+                if date > (index.newest?.mtime ?? .distantPast) || index.newest?.url.path == path {
+                    index.newest = (url, date)
+                }
+            } else {
+                index.recent.removeValue(forKey: path)
+                if index.newest?.url.path == path {
+                    removedTracked = true
+                }
+            }
+        }
+        if let last = index.newest, index.recent[last.url.path] == nil {
             let url = URL(fileURLWithPath: last.url.path)
             if let date = modified(url), date >= last.mtime {
                 index.newest = (url, date)
+                if now.timeIntervalSince(date) <= maxAge {
+                    index.recent[url.path] = date
+                }
             } else {
-                changes.rebuild = true
+                removedTracked = true
             }
         }
-        if changes.rebuild || index.stream == nil || Date().timeIntervalSince(index.scanned) >= 300 {
+        if removedTracked {
+            changes.rebuild = true
+        }
+        if changes.rebuild || index.stream == nil || now.timeIntervalSince(index.scanned) >= 300 {
             guard let files = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys),
-                                            options: [.skipsPackageDescendants]) else { return nil }
+                                            options: [.skipsPackageDescendants]) else { return [] }
             index.newest = nil
+            index.recent.removeAll(keepingCapacity: true)
             for case let url as URL in files {
                 if files.level >= maxDepth { files.skipDescendants() }
                 if files.level <= maxDepth { consider(url) }
             }
-            index.scanned = Date()
+            index.scanned = now
             changes.rebuild = false
         } else if !changes.paths.isEmpty {
             let prefix = root.path + "/"
@@ -1596,7 +1666,21 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                 consider(url)
             }
         }
-        return index.newest
+        // Keep only the top recent candidates to bound memory and stat work.
+        let sortedRecent = index.recent
+            .filter { now.timeIntervalSince($0.value) <= maxAge }
+            .sorted { $0.value > $1.value }
+        let kept = Array(sortedRecent.prefix(max(maxCount, 12)))
+        index.recent = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        if let top = kept.first, (index.newest == nil || top.value >= index.newest!.mtime) {
+            index.newest = (URL(fileURLWithPath: top.key), top.value)
+        }
+        return kept.prefix(maxCount).map { (URL(fileURLWithPath: $0.key), $0.value) }
+    }
+
+    private func findNewestFile(under root: URL, matchingFileName exactName: String?, pathExtension ext: String?, maxDepth: Int = 4) -> (url: URL, mtime: Date)? {
+        _ = findRecentFiles(under: root, matchingFileName: exactName, pathExtension: ext, maxDepth: maxDepth, maxCount: 4, maxAge: 1800)
+        return sessionIndexes[root]?.newest
     }
 
     private func parseISO8601Date(_ raw: String?) -> Date? {
@@ -1609,6 +1693,48 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         return plain.date(from: raw)
     }
 
+    private var cachedProcessNames: (at: Date, names: [String])?
+
+    private func isAnyProcessRunning(matching keywords: [String], now: Date) -> Bool {
+        let names: [String]
+        if let cached = cachedProcessNames, now.timeIntervalSince(cached.at) < 6 {
+            names = cached.names
+        } else {
+            var collected: [String] = []
+            let count = proc_listallpids(nil, 0)
+            if count > 0 {
+                var pids = [pid_t](repeating: 0, count: Int(count) + 32)
+                let bytes = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+                let actual = max(0, Int(bytes) / MemoryLayout<pid_t>.stride)
+                var nameBuf = [CChar](repeating: 0, count: 128)
+                for i in 0..<actual {
+                    let pid = pids[i]
+                    guard pid > 0 else { continue }
+                    let len = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
+                    if len > 0 {
+                        collected.append(String(cString: nameBuf).lowercased())
+                    }
+                }
+            }
+            cachedProcessNames = (now, collected)
+            names = collected
+        }
+        for kw in keywords {
+            let lower = kw.lowercased()
+            if names.contains(where: { $0.contains(lower) }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func sanitizedSessionToken(_ raw: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let cleaned = raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
+        let s = String(cleaned)
+        return s.isEmpty ? "default" : String(s.prefix(40))
+    }
+
     @objc func probeCodingAgentSessions(with reply: @escaping (String?) -> Void) {
         probeQueue.async {
             let realHome = self.realUserHomeDirectoryURL()
@@ -1617,14 +1743,24 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
             self.probeQueue.asyncAfter(deadline: .now() + 12) { [weak self] in
                 guard let self, Date().timeIntervalSince(self.lastProbe) >= 11 else { return }
                 self.sessionIndexes.removeAll()
+                self.cachedProcessNames = nil
             }
             var detected: [[String: Any]] = []
 
-            // 1. Antigravity (~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl)
+            // 1. Antigravity (~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl) — multi-session
             let agRoot = realHome.appendingPathComponent(".gemini/antigravity/brain", isDirectory: true)
-            if let agFile = self.findNewestFile(under: agRoot, matchingFileName: "transcript.jsonl", pathExtension: nil, maxDepth: 4) {
+            let agFiles = self.findRecentFiles(under: agRoot, matchingFileName: "transcript.jsonl", pathExtension: nil, maxDepth: 4, maxCount: 4, maxAge: 1800)
+            var agHostAliveCache: Bool? = nil
+            for agFile in agFiles {
                 let age = now.timeIntervalSince(agFile.mtime)
-                if let item = self.sessionIndexes[agRoot]?.activity(for: agFile, age: age, parse: {
+                let hostAlive: Bool = {
+                    guard age > 120 else { return false }
+                    if let cached = agHostAliveCache { return cached }
+                    let alive = self.isAnyProcessRunning(matching: ["antigravity", "language_server"], now: now)
+                    agHostAliveCache = alive
+                    return alive
+                }()
+                if let item = self.sessionIndexes[agRoot]?.activity(for: agFile, age: age, hostAlive: hostAlive, parse: {
                     let lines = self.readTailLines(at: agFile.url.path, maxBytes: 131_072)
                     var status = "running"
                     var action = "思考处理中"
@@ -1670,22 +1806,37 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                         let content = (obj["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
                         if let toolCalls, !toolCalls.isEmpty {
-                            status = "running"
+                            if age <= 30 || stepStatus.uppercased() == "RUNNING" {
+                                status = "running"
+                            } else if age <= 120 {
+                                status = "quiet"
+                            } else {
+                                status = "unknown"
+                            }
                             if let first = toolCalls.first as? [String: Any], let name = first["name"] as? String {
                                 action = self.mapCodingToolAction(name)
                             } else {
                                 action = "调用工具中"
                             }
+                        } else if stepStatus.uppercased() == "FAILED" || stepStatus.uppercased() == "ERROR" {
+                            status = "error"
+                            action = "执行失败"
+                            let cleaned = content.replacingOccurrences(of: "\n", with: " ")
+                            summary = String(cleaned.prefix(24))
                         } else if typeStr == "PLANNER_RESPONSE" && stepStatus.uppercased() != "RUNNING" && !content.isEmpty && age >= 4 {
                             status = "success"
                             action = "已完成回复"
                             let cleaned = content.replacingOccurrences(of: "\n", with: " ")
-                            summary = String(cleaned.prefix(18))
-                        } else if stepStatus.uppercased() == "RUNNING" || age <= 28 {
+                            summary = String(cleaned.prefix(24))
+                        } else if stepStatus.uppercased() == "RUNNING" || age <= 30 {
                             status = "running"
                             action = lastToolAction ?? (typeStr.isEmpty ? "处理任务中" : self.mapCodingToolAction(typeStr))
+                        } else if age <= 120 {
+                            status = "quiet"
+                            action = lastToolAction ?? "暂无新输出"
                         } else {
-                            status = "idle"
+                            status = "unknown"
+                            action = "状态未知"
                         }
                     }
 
@@ -1694,10 +1845,11 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                         .deletingLastPathComponent()
                         .deletingLastPathComponent()
                         .lastPathComponent
+                    let safeToken = self.sanitizedSessionToken(sessionKey)
 
-                    if status == "running" || (status == "success" && age <= 12) {
+                    if status == "running" || status == "quiet" || status == "unknown" || ((status == "success" || status == "error") && age <= 15) {
                         return [
-                            "id": "agent.antigravity",
+                            "id": "agent.antigravity.\(safeToken)",
                             "agent": "antigravity",
                             "label": "Antigravity",
                             "status": status,
@@ -1715,11 +1867,20 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                 }
             }
 
-            // 2. Codex CLI (~/.codex/sessions/**/*.jsonl)
+            // 2. Codex CLI (~/.codex/sessions/**/*.jsonl) — multi-session
             let codexRoot = realHome.appendingPathComponent(".codex/sessions", isDirectory: true)
-            if let cxFile = self.findNewestFile(under: codexRoot, matchingFileName: nil, pathExtension: "jsonl", maxDepth: 5) {
+            let cxFiles = self.findRecentFiles(under: codexRoot, matchingFileName: nil, pathExtension: "jsonl", maxDepth: 5, maxCount: 4, maxAge: 1800)
+            var cxHostAliveCache: Bool? = nil
+            for cxFile in cxFiles {
                 let age = now.timeIntervalSince(cxFile.mtime)
-                if let item = self.sessionIndexes[codexRoot]?.activity(for: cxFile, age: age, parse: {
+                let hostAlive: Bool = {
+                    guard age > 120 else { return false }
+                    if let cached = cxHostAliveCache { return cached }
+                    let alive = self.isAnyProcessRunning(matching: ["codex"], now: now)
+                    cxHostAliveCache = alive
+                    return alive
+                }()
+                if let item = self.sessionIndexes[codexRoot]?.activity(for: cxFile, age: age, hostAlive: hostAlive, parse: {
                     let lines = self.readTailLines(at: cxFile.url.path, maxBytes: 131_072)
                     var status = "running"
                     var action = "执行任务中"
@@ -1761,23 +1922,35 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                         let pType = ((payload?["type"] as? String) ?? (obj["type"] as? String) ?? "").lowercased()
                         let msg = (payload?["last_agent_message"] as? String) ?? (payload?["message"] as? String) ?? ""
 
-                        // Only true task_complete / turn_aborted ends a Codex run (NEVER item_completed or intermediate agent_message!)
-                        if pType == "task_complete" || pType == "turn_complete" || pType == "turn_aborted" {
+                        // Distinguish explicit success vs explicit error/abort vs quiet (>30s) vs unknown (>120s)
+                        if pType == "turn_aborted" || pType == "task_failed" || pType == "error" {
+                            status = "error"
+                            action = "任务已中断"
+                            let cleaned = msg.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+                            summary = String(cleaned.prefix(24))
+                        } else if pType == "task_complete" || pType == "turn_complete" {
                             status = "success"
                             action = "任务已完成"
                             let cleaned = msg.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
-                            summary = String(cleaned.prefix(18))
-                        } else if age <= 28 {
+                            summary = String(cleaned.prefix(24))
+                        } else if age <= 30 {
                             status = "running"
                             action = latestActionHint ?? self.mapCodingToolAction(pType)
+                        } else if age <= 120 {
+                            status = "quiet"
+                            action = latestActionHint ?? "暂无新输出"
                         } else {
-                            status = "idle"
+                            status = "unknown"
+                            action = "状态未知"
                         }
                     }
 
-                    if status == "running" || (status == "success" && age <= 12) {
+                    let stem = cxFile.url.deletingPathExtension().lastPathComponent
+                    let safeToken = self.sanitizedSessionToken(stem)
+
+                    if status == "running" || status == "quiet" || status == "unknown" || ((status == "success" || status == "error") && age <= 15) {
                         return [
-                            "id": "agent.codex",
+                            "id": "agent.codex.\(safeToken)",
                             "agent": "codex",
                             "label": "Codex",
                             "status": status,

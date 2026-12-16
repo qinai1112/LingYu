@@ -77,6 +77,18 @@ namespace BoringNotchWin.Services
         private float _hostScreenH = 1080f;
         private bool _hostMouseDirty;
         private bool _hostConnected;
+        private long rtt=-1,clipboardAt,connectedAt;
+        public string Diagnostics
+        {
+            get
+            {
+                long ms=Interlocked.Read(ref rtt),clip=Interlocked.Read(ref clipboardAt),connected=Interlocked.Read(ref connectedAt);
+                string state=IsBeingControlled?"被控中":State==KvmSessionState.ControllingRemote?"主控中":IsActiveSession?"等待连接":"待机";
+                string latency=State==KvmSessionState.ControllingRemote && ms>=0?$" · RTT {ms} ms":"";
+                string Time(long value)=>value==0?"暂无":new DateTime(value,DateTimeKind.Utc).ToLocalTime().ToString("MM/dd HH:mm:ss");
+                return $"{state}{latency} · 最近连接 {Time(connected)} · 剪贴板接收 {Time(clip)}";
+            }
+        }
         private DateTime _hostLastPongUtc = DateTime.UtcNow;
 
         // Low-level Hook Thread (ONLY active during Host mode!)
@@ -517,6 +529,7 @@ namespace BoringNotchWin.Services
                     _state = KvmSessionState.ControlledByRemote;
                     _activePeerId = peerId;
                     _activePeerName = peerName;
+                    Interlocked.Exchange(ref connectedAt,DateTime.UtcNow.Ticks);
                 }
                 else if (_state == KvmSessionState.ControlledByRemote)
                 {
@@ -870,6 +883,7 @@ namespace BoringNotchWin.Services
                     try
                     {
                         Clipboard.SetText(text);
+                        Interlocked.Exchange(ref clipboardAt,DateTime.UtcNow.Ticks);
                         return;
                     }
                     catch
@@ -1166,6 +1180,8 @@ namespace BoringNotchWin.Services
                             KvmConfigStore.Save(_config);
                         }
                         _hostConnected = true;
+                        Interlocked.Exchange(ref rtt,-1);
+                        Interlocked.Exchange(ref connectedAt,DateTime.UtcNow.Ticks);
                         _hostLastPongUtc = DateTime.UtcNow;
                         _state = KvmSessionState.ControllingRemote;
                         autoSwitchOnBoot = waitForBoot && _config.LinkDisplaySwitch;
@@ -1201,6 +1217,12 @@ namespace BoringNotchWin.Services
                             {
                                 case KvmWireConstants.MsgPong:
                                     lock (_lock) _hostLastPongUtc = DateTime.UtcNow;
+                                    if(frame.Value.Payload.Length==8)
+                                    {
+                                        long sent=System.Buffers.Binary.BinaryPrimitives.ReadInt64BigEndian(frame.Value.Payload);
+                                        long elapsed=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-sent;
+                                        if(elapsed is >=0 and <60000)Interlocked.Exchange(ref rtt,elapsed);
+                                    }
                                     break;
                                 case KvmWireConstants.MsgClipboardText:
                                     ApplyRemoteClipboardText(Encoding.UTF8.GetString(frame.Value.Payload));

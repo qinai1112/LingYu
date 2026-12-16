@@ -17,19 +17,39 @@ namespace BoringNotchWin.Services;
 internal sealed class DownloadRecord(string path)
 {
     internal string Path = path;
-    internal string Detail = "浏览器临时文件 · 等待完成";
+    internal string Detail = "正在准备下载…";
     internal bool Running = true, Ready, Muted;
     internal DateTime Started = DateTime.UtcNow;
     internal double? Progress;
+    internal long ReceivedBytes;
+    internal long? ExpectedBytes;
+    internal double SpeedBytesPerSec;
+    internal long LastSampleBytes;
+    internal DateTime LastSampleAt = DateTime.UtcNow;
     internal CancellationTokenSource? Cancellation;
     internal Action? Retry;
+
+    internal string DisplayName
+    {
+        get
+        {
+            string name = System.IO.Path.GetFileName(Path);
+            string ext = System.IO.Path.GetExtension(name).ToLowerInvariant();
+            if (ext is ".crdownload" or ".part" or ".download")
+            {
+                string stripped = System.IO.Path.GetFileNameWithoutExtension(name);
+                if (!string.IsNullOrWhiteSpace(stripped)) return stripped;
+            }
+            return name;
+        }
+    }
 }
 
 internal sealed class DownloadCenter : IDisposable
 {
     private const string Activity = "local.downloads";
     internal static readonly DownloadCenter Shared = new();
-    private readonly DispatcherTimer _pulse = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer _pulse = new() { Interval = TimeSpan.FromSeconds(1) };
     private FileSystemWatcher? _watcher;
     private readonly List<DownloadRecord> _items = new();
     internal IEnumerable<DownloadRecord> Items => _items.OrderByDescending(x => x.Running);
@@ -50,7 +70,62 @@ internal sealed class DownloadCenter : IDisposable
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
     }
 
-    private DownloadCenter() { _pulse.Tick += (_, _) => Publish(); }
+    private DownloadCenter() { _pulse.Tick += (_, _) => { SampleActiveBrowserDownloads(); Publish(); }; }
+
+    private static string FormatSpeed(double bps)
+    {
+        if (bps >= 1_000_000) return $"{bps / 1_000_000:F1} MB/s";
+        if (bps >= 1_000) return $"{bps / 1_000:F0} KB/s";
+        if (bps >= 1) return $"{bps:F0} B/s";
+        return "0 B/s";
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        double d = Math.Max(0, bytes);
+        if (d >= 1_000_000_000) return $"{d / 1_000_000_000:F2} GB";
+        if (d >= 1_000_000) return $"{d / 1_000_000:F1} MB";
+        if (d >= 1_000) return $"{d / 1_000:F0} KB";
+        return $"{Math.Max(0, bytes)} B";
+    }
+
+    private void SampleActiveBrowserDownloads()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var item in _items.Where(x => x.Running && x.Cancellation == null && !x.Muted))
+        {
+            try
+            {
+                if (!File.Exists(item.Path)) continue;
+                long size = new FileInfo(item.Path).Length;
+                double dt = Math.Max(0.25, (now - item.LastSampleAt).TotalSeconds);
+                long delta = Math.Max(0L, size - item.LastSampleBytes);
+                double instant = delta / dt;
+                if (item.LastSampleBytes == 0 && size > 0 && item.SpeedBytesPerSec == 0)
+                {
+                    item.SpeedBytesPerSec = 0;
+                }
+                else if (instant > 0)
+                {
+                    item.SpeedBytesPerSec = item.SpeedBytesPerSec > 0
+                        ? item.SpeedBytesPerSec * 0.45 + instant * 0.55
+                        : instant;
+                }
+                else
+                {
+                    item.SpeedBytesPerSec = item.SpeedBytesPerSec < 8_000 ? 0 : item.SpeedBytesPerSec * 0.35;
+                }
+                item.LastSampleBytes = size;
+                item.LastSampleAt = now;
+                item.ReceivedBytes = size;
+                string speedStr = FormatSpeed(item.SpeedBytesPerSec);
+                item.Detail = size > 0
+                    ? $"{FormatBytes(size)} · {speedStr}"
+                    : $"正在下载 · {speedStr}";
+            }
+            catch { }
+        }
+    }
 
     internal void Start()
     {
@@ -165,21 +240,53 @@ internal sealed class DownloadCenter : IDisposable
         Changed?.Invoke();
         var pending = _items.Where(x => x.Running && !x.Muted).ToList();
         _pulse.IsEnabled = Settings.DownloadAlerts && pending.Count > 0;
-        var visible = pending.Where(x => x.Cancellation != null || (DateTime.UtcNow - x.Started).TotalSeconds >= 3).ToList();
+        var visible = pending.Where(x => x.Cancellation != null || x.ReceivedBytes > 512_000 || (DateTime.UtcNow - x.Started).TotalSeconds >= 1.5).ToList();
         bool done = visible.Count == 0;
         if (!Settings.DownloadAlerts || (done && !completed))
         {
             LiveActivityHub.Shared.RemoveExternal(Activity); return;
         }
-        double? ratio = visible.Count == 1 ? visible[0].Progress : null;
+        var first = visible.FirstOrDefault();
+        double? ratio = visible.Count == 1 ? first?.Progress : null;
+        string titleText;
+        string compactText;
+        if (done)
+        {
+            titleText = "文件下载完成";
+            compactText = "已完成";
+        }
+        else if (first != null)
+        {
+            string name = first.DisplayName;
+            titleText = visible.Count > 1 ? $"{visible.Count} 项 · {name}" : name;
+            string speedStr = FormatSpeed(first.SpeedBytesPerSec);
+            if (ratio.HasValue)
+            {
+                compactText = $"{(int)Math.Round(Math.Clamp(ratio.Value, 0, 1) * 100)}% · {speedStr}";
+            }
+            else if (first.ReceivedBytes > 0)
+            {
+                compactText = $"{FormatBytes(first.ReceivedBytes)} · {speedStr}";
+            }
+            else
+            {
+                compactText = speedStr;
+            }
+        }
+        else
+        {
+            titleText = "正在下载";
+            compactText = $"↓ {visible.Count}";
+        }
         LiveActivityHub.Shared.UpsertExternal(new LiveActivityItem
         {
             Id = Activity, Source = LiveActivitySource.LocalApi, Priority = 49,
             Status = done ? LiveActivityStatus.Success : LiveActivityStatus.Running,
             Progress = ratio, IsIndeterminate = !done && !ratio.HasValue,
-            Title = done ? "文件下载完成" : $"{visible.Count} 项下载 · {visible[0].Detail}",
-            CompactText = done ? "已下载" : ratio.HasValue ? $"↓ {ratio.Value:P0}" : $"↓ {visible.Count}",
-            Icon = "download", Dismissible = true, ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(done ? 5 : 10),
+            Title = titleText,
+            CompactText = compactText,
+            Icon = "download", AccentHex = done ? "#22C55E" : "#38BDF8",
+            Dismissible = true, ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(done ? 5 : 10),
             Actions = new[] { new LiveActivityAction { Label = "下载中心", Type = LiveActivityActionType.Callback, CallbackId = "downloads:open", Decision = "open" } }
         });
     }
@@ -198,9 +305,12 @@ internal sealed class DownloadCenter : IDisposable
         {
             if (!entry.Running) return;
             double rate = s.bytes / Math.Max(0.1, s.seconds);
-            entry.Detail = $"GitHub · {s.bytes / 1e6:F1} MB · {rate / 1e6:F1} MB/s";
+            entry.ReceivedBytes = s.bytes;
+            entry.SpeedBytesPerSec = rate;
+            entry.Detail = $"GitHub · {FormatBytes(s.bytes)} · {FormatSpeed(rate)}";
             if (s.length is > 0 && s.bytes <= s.length.Value)
             {
+                entry.ExpectedBytes = s.length.Value;
                 entry.Progress = (double)s.bytes / s.length.Value;
                 if (s.seconds >= 2 && rate > 0) entry.Detail += $" · 约 {(s.length.Value - s.bytes)/rate:F0} 秒";
             }
@@ -249,6 +359,11 @@ internal sealed class DownloadCenter : IDisposable
             try { File.Delete(temp); } catch { }
             entry.Running = false; entry.Progress = null;
             Publish(entry.Ready && !entry.Muted);
+            if(!entry.Muted && !source.IsCancellationRequested)
+            {
+                if(entry.Ready) OperationFeedback.Saved("下载完成 · "+entry.DisplayName,entry.Path);
+                else if(entry.Retry!=null)OperationFeedback.Post(entry.Detail,"重试",()=>{if(_items.Contains(entry))entry.Retry?.Invoke();});
+            }
         }
     }
 
