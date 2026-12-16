@@ -369,7 +369,7 @@ final class ScreenshotManager: ObservableObject {
         let limit = max(5, Defaults[.screenshotMaxCount])
         guard items.count > limit else { return }
         let overflow = items.filter { !MediaCatalog.shared.isFavorite($0.url) }.dropFirst(limit)
-        removeMedia(overflow.map(\.url))
+        removeMedia(overflow.map(\.url), silent: true)
     }
 
     func loadSavedScreenshots() {
@@ -569,8 +569,16 @@ final class ScreenshotManager: ObservableObject {
         removeMedia(items.map(\.url).filter { !MediaCatalog.shared.isFavorite($0) })
     }
 
-    func removeMedia(_ urls: [URL]) {
+    func removeMedia(_ urls: [URL], silent: Bool = false) {
         guard !urls.isEmpty else { return }
+        if silent {
+            let removed = SafeFileUndoManager.shared.archiveSilently(urls, in: screenshotsTrashStagingDirectory)
+            guard !removed.isEmpty else { return }
+            for url in removed { thumbnailCache.removeValue(forKey: url) }
+            items.removeAll { removed.contains($0.url) }
+            MediaCatalog.shared.reloadTrash()
+            return
+        }
         guard let op = SafeFileUndoManager.shared.stageDeletions(urls, in: screenshotsTrashStagingDirectory, label: "删除截图") else { return }
         let removed = Set(op.entries.map(\.sourceURL))
         for url in removed { thumbnailCache.removeValue(forKey: url) }

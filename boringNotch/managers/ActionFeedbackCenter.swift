@@ -61,6 +61,29 @@ final class SafeFileUndoManager: ObservableObject {
         stageDeletions([source], in: directory, label: label)
     }
 
+    /// Moves auto-pruned overflow items into the 7-day recent-trash staging folder
+    /// silently (recoverable from Media Library -> 最近删除, without firing user undo UI).
+    func archiveSilently(_ sources: [URL], in directory: URL) -> Set<URL> {
+        guard !sources.isEmpty else { return [] }
+        let fm = FileManager.default
+        let folder = directory.appendingPathComponent("recent-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString)", isDirectory: true)
+        var moved = Set<URL>()
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            for source in sources {
+                guard (try? source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                let target = folder.appendingPathComponent(source.lastPathComponent)
+                if (try? fm.moveItem(at: source, to: target)) != nil {
+                    moved.insert(source)
+                }
+            }
+            if moved.isEmpty { try? fm.removeItem(at: folder) }
+        } catch {
+            return []
+        }
+        return moved
+    }
+
     func stageDeletions(_ sources: [URL], in directory: URL, label: String) -> UndoableFileOperation? {
         guard !sources.isEmpty else { return nil }
         let fm = FileManager.default
@@ -341,6 +364,7 @@ final class ActionFeedbackCenter: ObservableObject {
 
     private var activeTasks: [String: ActionFeedbackItem] = [:]
     private var lastProgressEmitAt: [String: TimeInterval] = [:]
+    private var userDismissedProgressIds: Set<String> = []
     private var dismissTask: Task<Void, Never>?
     private var hoveredID: String?
 
@@ -368,6 +392,9 @@ final class ActionFeedbackCenter: ObservableObject {
         detail: String? = nil,
         mirrorToClosedNotch: Bool = false
     ) {
+        if userDismissedProgressIds.contains(id) {
+            return
+        }
         let nowUptime = ProcessInfo.processInfo.systemUptime
         // Cap progress refreshes to <= 4 Hz per task ID
         if let last = lastProgressEmitAt[id], nowUptime - last < 0.25 {
@@ -406,6 +433,7 @@ final class ActionFeedbackCenter: ObservableObject {
         mirrorToClosedNotch: Bool = true
     ) {
         lastProgressEmitAt.removeValue(forKey: id)
+        userDismissedProgressIds.remove(id)
         let now = Date()
         let ttl = ActionFeedbackKind.success.defaultDisplaySeconds ?? 3.0
         let item = ActionFeedbackItem(
@@ -438,6 +466,7 @@ final class ActionFeedbackCenter: ObservableObject {
         onAfterUndo: (@MainActor () -> Void)? = nil
     ) {
         lastProgressEmitAt.removeValue(forKey: id)
+        userDismissedProgressIds.remove(id)
         let now = Date()
         let opId = operation.id
         Task { @MainActor [weak self] in
@@ -488,6 +517,7 @@ final class ActionFeedbackCenter: ObservableObject {
         mirrorToClosedNotch: Bool = true
     ) {
         lastProgressEmitAt.removeValue(forKey: id)
+        userDismissedProgressIds.remove(id)
         let now = Date()
         let item = ActionFeedbackItem(
             id: id,
@@ -517,6 +547,27 @@ final class ActionFeedbackCenter: ObservableObject {
         recomputeActiveBanner()
     }
 
+    /// Invoked when the user explicitly clicks the banner close button (×).
+    /// Suppresses subsequent progress updates for the same ongoing task (and sibling
+    /// transfer progress bars) so the bar stays dismissed until the task completes.
+    func userDismiss(id: String) {
+        if activeTasks[id]?.kind == .progress {
+            userDismissedProgressIds.insert(id)
+            if id.hasPrefix("transfer.") {
+                let siblingTransferIds = activeTasks.values
+                    .filter { $0.kind == .progress && $0.id.hasPrefix("transfer.") && $0.id != id }
+                    .map(\.id)
+                for siblingId in siblingTransferIds {
+                    userDismissedProgressIds.insert(siblingId)
+                    lastProgressEmitAt.removeValue(forKey: siblingId)
+                    activeTasks.removeValue(forKey: siblingId)
+                    LiveActivityHub.shared.removeExternal(id: "feedback.\(siblingId)")
+                }
+            }
+        }
+        dismiss(id: id)
+    }
+
     func didRestoreFile(_ url: URL) {
         SafeFileUndoManager.shared.forgetRestored(url)
         for item in recentHistory {
@@ -527,6 +578,7 @@ final class ActionFeedbackCenter: ObservableObject {
     }
 
     func dismissProgress(id: String) {
+        userDismissedProgressIds.remove(id)
         if activeTasks[id]?.kind == .progress { dismiss(id: id) }
     }
 
@@ -845,7 +897,7 @@ struct ActionFeedbackInlineBanner: View {
                 }
 
                 Button {
-                    center.dismiss(id: item.id)
+                    center.userDismiss(id: item.id)
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 8.5, weight: .bold))

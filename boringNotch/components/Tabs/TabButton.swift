@@ -12,6 +12,7 @@ struct TabButton: View {
     let icon: String
     let selected: Bool
     var showLabel: Bool = false
+    var compact: Bool = false
     var badgeCount: Int = 0
     var isLiveIndicator: Bool = false
     var liveIndicatorColor: Color = .green
@@ -20,12 +21,12 @@ struct TabButton: View {
     
     var body: some View {
         Button(action: onClick) {
-            HStack(spacing: showLabel ? 3 : 4) {
+            HStack(spacing: showLabel ? (compact ? 2 : 3) : 4) {
                 Image(systemName: icon)
-                    .font(.system(size: showLabel ? 11 : 13, weight: .medium))
+                    .font(.system(size: showLabel ? (compact ? 10.5 : 11) : 13, weight: .medium))
                 if showLabel {
                     Text(label)
-                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                        .font(.system(size: compact ? 10.5 : 11, weight: selected ? .semibold : .medium))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -41,7 +42,7 @@ struct TabButton: View {
                         .foregroundStyle(selected ? .white.opacity(0.9) : .gray)
                 }
             }
-            .padding(.horizontal, showLabel ? 5.0 : 10)
+            .padding(.horizontal, showLabel ? (compact ? 3.5 : 5.0) : 10)
             .frame(height: 26)
             .background {
                 if isHovered && !selected {

@@ -883,8 +883,16 @@ final class ScreenRecorderManager: ObservableObject {
         removeMedia(items.map(\.url).filter { !MediaCatalog.shared.isFavorite($0) })
     }
 
-    func removeMedia(_ urls: [URL]) {
+    func removeMedia(_ urls: [URL], silent: Bool = false) {
         guard !urls.isEmpty else { return }
+        if silent {
+            let removed = SafeFileUndoManager.shared.archiveSilently(urls, in: recordingsTrashStagingDirectory)
+            guard !removed.isEmpty else { return }
+            for url in removed { thumbnailCache.removeValue(forKey: url) }
+            items.removeAll { removed.contains($0.url) }
+            MediaCatalog.shared.reloadTrash()
+            return
+        }
         guard let op = SafeFileUndoManager.shared.stageDeletions(urls, in: recordingsTrashStagingDirectory, label: "删除录屏") else { return }
         let removed = Set(op.entries.map(\.sourceURL))
         for url in removed { thumbnailCache.removeValue(forKey: url) }
@@ -924,7 +932,7 @@ final class ScreenRecorderManager: ObservableObject {
         }
 
         if rawRecordings.count > maxRaw {
-            removeMedia(Array(rawRecordings.dropFirst(maxRaw)))
+            removeMedia(Array(rawRecordings.dropFirst(maxRaw)), silent: true)
         }
     }
 

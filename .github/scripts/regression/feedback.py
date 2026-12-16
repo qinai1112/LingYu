@@ -123,7 +123,29 @@ DispatchQueue.main.asyncAfter(deadline:.now()+1.2){
  center.invokeAction(retry,for:"same")
  DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {
  precondition(center.activeBanner?.title=="重试仍失败")
- print("PASS: undo, card click, non-overwriting recovery, staging failure, progress cleanup, batch cmd-z, same-ID retry")
+ center.dismiss(id:"same")
+ center.dismiss(id:"batch.undone")
+ // Verify userDismiss suppresses repeated progress updates & sibling transfer bars
+ center.reportProgress(id:"transfer.send.1",title:"发送中",progress:nil)
+ center.reportProgress(id:"transfer.active.1",title:"正在发送 test.exe",progress:0.2)
+ precondition(center.activeBanner?.id == "transfer.active.1")
+ center.userDismiss(id:"transfer.active.1")
+ precondition(center.activeBanner == nil)
+ center.reportProgress(id:"transfer.active.1",title:"正在发送 test.exe",progress:0.5)
+ precondition(center.activeBanner == nil)
+ center.dismissProgress(id:"transfer.active.1")
+ center.dismissProgress(id:"transfer.send.1")
+ center.reportProgress(id:"transfer.active.1",title:"新传输",progress:0.1)
+ precondition(center.activeBanner?.id == "transfer.active.1")
+ center.dismissProgress(id:"transfer.active.1")
+ // Verify silent archive moves overflow file without adding user undo op
+ let overflow=dir.appendingPathComponent("overflow.png")
+ try! replacement.write(to:overflow)
+ let prevOpsCount=manager.operations.count
+ let archived=manager.archiveSilently([overflow],in:staging)
+ precondition(archived.contains(overflow) && !fm.fileExists(atPath:overflow.path))
+ precondition(manager.operations.count == prevOpsCount && center.activeBanner == nil)
+ print("PASS: undo, card click, non-overwriting recovery, staging failure, progress cleanup, userDismiss suppression, silent archive, batch cmd-z, same-ID retry")
  try? fm.removeItem(at:dir)
  exit(0)
  }

@@ -22,10 +22,11 @@ struct BoringHeader: View {
     }
 
     var body: some View {
-        HStack(spacing: hasHardwareNotch ? 0 : 8) {
+        let kvmActive = kvmEnabled && kvm.isActiveSession
+        HStack(spacing: hasHardwareNotch ? 0 : (kvmActive ? 4 : 8)) {
             HStack {
                 if coordinator.alwaysShowTabs || !tvm.isEmpty || !ScreenshotManager.shared.items.isEmpty || Defaults[.enableScreenshotCapture] || Defaults[.enableClipboardHistory] {
-                    TabSelectionView(showLabels: !hasHardwareNotch)
+                    TabSelectionView(showLabels: !hasHardwareNotch, compact: kvmActive && !hasHardwareNotch)
                 } else if vm.notchState == .open {
                     EmptyView()
                 }
@@ -43,11 +44,11 @@ struct BoringHeader: View {
                             NotchShape()
                         }
                 } else {
-                    Spacer(minLength: 8)
+                    Spacer(minLength: kvmActive ? 4 : 8)
                 }
             }
 
-            HStack(spacing: 3) {
+            HStack(spacing: kvmActive ? 2 : 3) {
                 if vm.notchState == .open {
                     if isHUDType(coordinator.sneakPeek.type) && coordinator.sneakPeek.show && Defaults[.showOpenNotchHUD] {
                         OpenNotchHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon)
@@ -65,30 +66,44 @@ struct BoringHeader: View {
                         }
                         if kvmEnabled && (kvm.isActiveSession || kvm.primaryTargetPeer != nil || !kvm.discoveredPeers.isEmpty) {
                             if kvm.isActiveSession {
+                                let kvmColor = kvm.isControllingRemote
+                                    ? Color(red: 34 / 255.0, green: 197 / 255.0, blue: 94 / 255.0)
+                                    : Color(red: 56 / 255.0, green: 189 / 255.0, blue: 248 / 255.0)
+                                let kvmLabel: String = {
+                                    if hasHardwareNotch {
+                                        return kvm.isControllingRemote ? "主控 · 归还" : "被控 · 释放"
+                                    }
+                                    return kvm.isControllingRemote ? "正控对方 · 归还" : "被控中 · 释放"
+                                }()
                                 Button(action: {
                                     kvm.releaseControlOnly()
                                 }) {
-                                    HStack(spacing: 3) {
+                                    HStack(spacing: 4) {
                                         Circle()
-                                            .fill(kvm.isControllingRemote ? Color.green : Color.effectiveAccent)
+                                            .fill(kvmColor)
                                             .frame(width: 6, height: 6)
-                                        Text(kvm.isControllingRemote ? "正控对方 · 归还" : "被控中 · 释放")
+                                        Text(kvmLabel)
                                             .font(.system(size: 10, weight: .semibold))
                                             .foregroundColor(.white)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                     }
                                     .padding(.horizontal, 8)
                                     .frame(height: 26)
+                                    .fixedSize(horizontal: true, vertical: false)
                                     .background(
-                                        Capsule().fill(kvm.isControllingRemote ? Color.green.opacity(0.32) : Color.effectiveAccent.opacity(0.28))
+                                        Capsule().fill(kvmColor.opacity(kvm.isControllingRemote ? 0.32 : 0.28))
                                     )
                                     .overlay(
                                         Capsule().strokeBorder(
-                                            kvm.isControllingRemote ? Color.green.opacity(0.65) : Color.effectiveAccent.opacity(0.6),
-                                            lineWidth: 0.7
+                                            kvmColor.opacity(kvm.isControllingRemote ? 0.65 : 0.62),
+                                            lineWidth: 0.75
                                         )
                                     )
                                 }
                                 .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
+                                .fixedSize(horizontal: true, vertical: false)
+                                .layoutPriority(2)
                                 .help(kvm.isControllingRemote ? "点击立即归还本机键鼠控制（也可连按 3 次 Esc）" : "当前正被对方键鼠控制 · 点击立即释放")
                             } else {
                                 let peerOnline = kvm.primaryTargetPeer.map { kvm.isPeerOnline($0.peerId) } ?? false
