@@ -820,20 +820,6 @@
                             </Grid>
                         </StackPanel>
                     </Border>
-
-                    <TextBlock Text="媒体应用忽略名单" Style="{StaticResource GroupCaption}"/>
-                    <Border Style="{StaticResource SettingsCard}">
-                        <StackPanel>
-                            <TextBlock Text="多源媒体默认优先显示专业音乐 App；被忽略的应用（如短视频、会议软件或网页广告音）将不再占用灵动岛。也可直接在灵动岛封面或多源图标上右键「忽略」。"
-                                       Style="{StaticResource RowSubtitle}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                            <StackPanel x:Name="IgnoredMediaAppsPanel"/>
-                            <StackPanel x:Name="RecentMediaAppsHost" Visibility="Collapsed" Margin="0,8,0,0">
-                                <Border Style="{StaticResource RowDivider}" Margin="0,0,0,8"/>
-                                <TextBlock Text="最近检测到的媒体应用（点击快速忽略）" Style="{StaticResource RowSubtitle}" Margin="0,0,0,6"/>
-                                <WrapPanel x:Name="RecentMediaAppsPanel"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
                 </StackPanel>
 
                 <!-- 8.5. CROSS-DEVICE KVM -->
