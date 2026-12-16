@@ -236,6 +236,10 @@ namespace BoringNotchWin.Views
             {
                 RefreshInputSourceSection();
             }
+            else if (string.Equals(key, "Media", StringComparison.OrdinalIgnoreCase))
+            {
+                RefreshIgnoredMediaAppsSection();
+            }
             else if (string.Equals(key, "AiQuota", StringComparison.OrdinalIgnoreCase))
             {
                 RefreshAiQuotaSection();
@@ -343,7 +347,8 @@ namespace BoringNotchWin.Views
                 AiQuotaDisplayModeCombo.SelectedIndex = s.AiQuotaShowRemaining ? 0 : 1;
                 SelectComboByTag(AiQuotaRefreshCombo, s.AiQuotaRefreshIntervalMinutes.ToString(CultureInfo.InvariantCulture), fallbackIndex: 1);
                 AiQuotaAlertToggle.IsChecked = s.AiQuotaAlertEnabled;
-                SelectComboByTag(AiQuotaThresholdCombo, s.AiQuotaAlertThreshold.ToString(CultureInfo.InvariantCulture), fallbackIndex: 2);
+                AiQuotaRestoredAlertToggle.IsChecked = s.AiQuotaRestoredAlertEnabled;
+                SelectComboByTag(AiQuotaThresholdCombo, s.AiQuotaAlertThreshold.ToString(CultureInfo.InvariantCulture), fallbackIndex: 0);
                 AiQuotaIdleRingsToggle.IsChecked = s.AiQuotaShowIdleMiniRings;
                 AiQuotaOptionsGroup.Visibility = s.AiQuotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
@@ -456,6 +461,124 @@ namespace BoringNotchWin.Views
         {
             double v = SettingsService.Shared.Current.LyricsOffsetSeconds;
             LyricsOffsetText.Text = v > 0.001 ? $"+{v:0.0}s" : $"{v:0.0}s";
+        }
+
+        private void RefreshIgnoredMediaAppsSection()
+        {
+            var s = SettingsService.Shared.Current;
+            var ignored = s.IgnoredMediaApps ?? new List<string>();
+            var labels = s.IgnoredMediaAppLabels ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            IgnoredMediaAppsPanel.Children.Clear();
+            if (ignored.Count == 0)
+            {
+                IgnoredMediaAppsPanel.Children.Add(new TextBlock
+                {
+                    Text = "当前没有忽略的媒体应用。",
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255))
+                });
+            }
+            else
+            {
+                foreach (var appKey in ignored.ToList())
+                {
+                    string display = labels.TryGetValue(appKey, out var lbl) && !string.IsNullOrWhiteSpace(lbl) ? lbl : appKey;
+                    var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    titleStack.Children.Add(new TextBlock
+                    {
+                        Text = display,
+                        FontSize = 12,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = Brushes.White
+                    });
+                    if (!string.Equals(display, appKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        titleStack.Children.Add(new TextBlock
+                        {
+                            Text = appKey,
+                            FontSize = 10,
+                            Foreground = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255))
+                        });
+                    }
+                    Grid.SetColumn(titleStack, 0);
+                    row.Children.Add(titleStack);
+
+                    string capturedKey = appKey;
+                    var restoreBtn = new Button
+                    {
+                        Content = "恢复",
+                        Style = (Style)FindResource("NotchPillButton"),
+                        Height = 22,
+                        Padding = new Thickness(9, 0, 9, 0),
+                        FontSize = 10.5
+                    };
+                    restoreBtn.Click += async (_, _) =>
+                    {
+                        await MusicService.Shared.UnignoreMediaAppAsync(capturedKey);
+                        RefreshIgnoredMediaAppsSection();
+                    };
+                    Grid.SetColumn(restoreBtn, 1);
+                    row.Children.Add(restoreBtn);
+                    IgnoredMediaAppsPanel.Children.Add(row);
+                }
+
+                var clearBtn = new Button
+                {
+                    Content = "清空忽略名单",
+                    Style = (Style)FindResource("NotchPillButton"),
+                    Height = 22,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    FontSize = 10.5,
+                    Margin = new Thickness(0, 6, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Background = new SolidColorBrush(Color.FromArgb(32, 239, 68, 68)),
+                    Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113))
+                };
+                clearBtn.Click += async (_, _) =>
+                {
+                    await MusicService.Shared.ClearIgnoredMediaAppsAsync();
+                    RefreshIgnoredMediaAppsSection();
+                };
+                IgnoredMediaAppsPanel.Children.Add(clearBtn);
+            }
+
+            var recent = MusicService.Shared.GetRecentObservedApps()
+                .Where(a => !ignored.Any(ig => string.Equals(ig, a.Key, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            RecentMediaAppsPanel.Children.Clear();
+            if (recent.Count > 0)
+            {
+                RecentMediaAppsHost.Visibility = Visibility.Visible;
+                foreach (var app in recent)
+                {
+                    string capturedKey = app.Key;
+                    string capturedName = app.DisplayName;
+                    var chip = new Button
+                    {
+                        Content = $"忽略 {app.DisplayName}",
+                        Style = (Style)FindResource("NotchPillButton"),
+                        Height = 22,
+                        Padding = new Thickness(9, 0, 9, 0),
+                        FontSize = 10.5,
+                        Margin = new Thickness(0, 0, 6, 6)
+                    };
+                    chip.Click += async (_, _) =>
+                    {
+                        await MusicService.Shared.IgnoreMediaAppAsync(capturedKey, capturedName);
+                        RefreshIgnoredMediaAppsSection();
+                    };
+                    RecentMediaAppsPanel.Children.Add(chip);
+                }
+            }
+            else
+            {
+                RecentMediaAppsHost.Visibility = Visibility.Collapsed;
+            }
         }
 
         private static void SelectComboByTag(ComboBox combo, string tagValue, int fallbackIndex)
@@ -605,7 +728,8 @@ namespace BoringNotchWin.Views
             s.AiQuotaShowRemaining = AiQuotaDisplayModeCombo.SelectedIndex == 0;
             s.AiQuotaRefreshIntervalMinutes = ReadIntTag(AiQuotaRefreshCombo, 3);
             s.AiQuotaAlertEnabled = AiQuotaAlertToggle.IsChecked == true;
-            s.AiQuotaAlertThreshold = ReadIntTag(AiQuotaThresholdCombo, 20);
+            s.AiQuotaRestoredAlertEnabled = AiQuotaRestoredAlertToggle.IsChecked == true;
+            s.AiQuotaAlertThreshold = ReadIntTag(AiQuotaThresholdCombo, 10);
             s.AiQuotaShowIdleMiniRings = AiQuotaIdleRingsToggle.IsChecked == true;
 
             // AI Edge HUD

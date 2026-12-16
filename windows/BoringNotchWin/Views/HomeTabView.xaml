@@ -80,10 +80,21 @@
                     </Button>
                 </Grid>
 
-                <!-- Artist + Source -->
-                <TextBlock x:Name="TrackArtistText" Grid.Row="1" Text="支持网易云 / QQ音乐 / 酷狗 / Edge"
-                           Foreground="#FF8E8E93" FontFamily="{StaticResource NotchFont}"
-                           FontSize="11.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                <!-- Artist + Optional Multi-Source Switcher (shown only when >=2 active media sources) -->
+                <Grid Grid.Row="1" Margin="0,1,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TrackArtistText" Grid.Column="0" Text="支持网易云 / QQ音乐 / 酷狗 / Edge"
+                               Foreground="#FF8E8E93" FontFamily="{StaticResource NotchFont}"
+                               FontSize="11.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <Border x:Name="MediaSourceSwitcherHost" Grid.Column="1" Visibility="Collapsed"
+                            CornerRadius="10" Background="#16FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="0.8"
+                            Padding="3.5,1.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                        <StackPanel x:Name="MediaSourceSwitcherPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    </Border>
+                </Grid>
 
                 <!-- 2-Line Mac-style Synced Lyrics (Current White + Next Soft Gray) -->
                 <StackPanel x:Name="LyricsBlock" Grid.Row="2" Margin="0,4,0,2">

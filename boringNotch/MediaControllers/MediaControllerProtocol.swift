@@ -26,4 +26,9 @@ protocol MediaControllerProtocol: ObservableObject {
     func setVolume(_ level: Double) async
     func isActive() -> Bool
     func updatePlaybackInfo() async
+    func selectMediaSource(id: String) async
+}
+
+extension MediaControllerProtocol {
+    func selectMediaSource(id: String) async {}
 }

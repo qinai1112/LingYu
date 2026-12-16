@@ -79,6 +79,7 @@ namespace BoringNotchWin.Views
         private string? _activeToastMessage;
         private InputTargetLanguage? _activeImeBadge;
         private AiLowQuotaAlert? _activeAiLowAlert;
+        private readonly Queue<AiLowQuotaAlert> _pendingAiAlerts = new();
         private double _lastAnimTargetW = -1;
         private double _lastAnimTargetH = -1;
         private double _lastAnimTargetRadius = -1;
@@ -256,8 +257,17 @@ namespace BoringNotchWin.Views
             _aiAlertTimer.Tick += (_, _) =>
             {
                 _aiAlertTimer.Stop();
-                _activeAiLowAlert = null;
+                if (_pendingAiAlerts.Count > 0)
+                {
+                    _activeAiLowAlert = _pendingAiAlerts.Dequeue();
+                    _aiAlertTimer.Start();
+                }
+                else
+                {
+                    _activeAiLowAlert = null;
+                }
                 UpdateClosedBanner();
+                if (!_isExpanded) ApplyCollapsedAppearance();
             };
 
             SourceInitialized += OnSourceInitialized;
@@ -1496,6 +1506,11 @@ namespace BoringNotchWin.Views
         private void ShowAiLowQuotaAlert(AiLowQuotaAlert alert)
         {
             if (_isHiddenForFullscreen || !AiQuotaService.Shared.IsEnabled) return;
+            if (_activeAiLowAlert != null)
+            {
+                if (_pendingAiAlerts.Count < 3) _pendingAiAlerts.Enqueue(alert);
+                return;
+            }
             _activeAiLowAlert = alert;
             _aiAlertTimer.Stop();
             _aiAlertTimer.Start();
@@ -1667,18 +1682,22 @@ namespace BoringNotchWin.Views
 
             if (_activeAiLowAlert != null)
             {
+                bool isRestored = _activeAiLowAlert.Kind == AiQuotaAlertKind.Restored;
+                string winPrefix = string.IsNullOrWhiteSpace(_activeAiLowAlert.WindowLabel) ? "" : _activeAiLowAlert.WindowLabel;
                 list.Add(new LiveActivityItem
                 {
                     Id = "builtin.aiLowQuota",
                     Source = LiveActivitySource.Builtin,
                     BuiltinKind = LiveActivityBuiltinKind.AiLowQuota,
                     Priority = LiveActivityPriority.AiLowQuota,
-                    Status = LiveActivityStatus.Error,
+                    Status = isRestored ? LiveActivityStatus.Completed : LiveActivityStatus.Error,
                     Progress = Math.Clamp(_activeAiLowAlert.RemainingPercent / 100.0, 0.0, 1.0),
-                    Title = $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%",
+                    Title = isRestored
+                        ? $"{_activeAiLowAlert.ProviderName} {winPrefix}额度已回满 100%"
+                        : $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%",
                     CompactText = $"{_activeAiLowAlert.RemainingPercent}%",
                     Icon = "quota",
-                    AccentHex = "#EF4444"
+                    AccentHex = isRestored ? "#22C55E" : "#EF4444"
                 });
             }
 
@@ -2321,12 +2340,24 @@ namespace BoringNotchWin.Views
                             {
                                 if (_activeAiLowAlert != null)
                                 {
+                                    bool isRestored = _activeAiLowAlert.Kind == AiQuotaAlertKind.Restored;
+                                    string winPrefix = string.IsNullOrWhiteSpace(_activeAiLowAlert.WindowLabel) ? "" : _activeAiLowAlert.WindowLabel;
                                     ClosedArtHost.Visibility = Visibility.Collapsed;
                                     ClosedStatusDot.Visibility = Visibility.Visible;
-                                    ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
-                                    string hint = string.IsNullOrWhiteSpace(_activeAiLowAlert.ResetHint) ? "" : $" · {_activeAiLowAlert.ResetHint}";
-                                    ClosedBannerText.Text = $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%{hint}";
-                                    ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                                    ClosedStatusDot.Fill = new SolidColorBrush(isRestored
+                                        ? Color.FromRgb(34, 197, 94)
+                                        : Color.FromRgb(239, 68, 68));
+                                    if (isRestored)
+                                    {
+                                        ClosedBannerText.Text = $"{_activeAiLowAlert.ProviderName} {winPrefix}额度已回满 100%";
+                                        ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                                    }
+                                    else
+                                    {
+                                        string hint = string.IsNullOrWhiteSpace(_activeAiLowAlert.ResetHint) ? "" : $" · {_activeAiLowAlert.ResetHint}";
+                                        ClosedBannerText.Text = $"{_activeAiLowAlert.ProviderName} 仅剩 {_activeAiLowAlert.RemainingPercent}%{hint}";
+                                        ClosedBannerText.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                                    }
                                     ClosedRightBadge.Visibility = Visibility.Collapsed;
                                 }
                                 break;

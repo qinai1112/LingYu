@@ -53,6 +53,7 @@ jobs:
           codesign -d --entitlements :- "$APP_PATH" > "$RUNNER_TEMP/ent/app.entitlements" 2>/dev/null
           codesign -d --entitlements :- "$APP_PATH/Contents/XPCServices/BoringNotchXPCHelper.xpc" > "$RUNNER_TEMP/ent/xpc.entitlements" 2>/dev/null
           [[ -d "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework" ]] && codesign --force --sign - "$APP_PATH/Contents/Frameworks/MediaRemoteAdapter.framework"
+          [[ -f "$APP_PATH/Contents/Frameworks/libLingYuMediaBridge.dylib" ]] && codesign --force --sign - "$APP_PATH/Contents/Frameworks/libLingYuMediaBridge.dylib"
           [[ -d "$APP_PATH/Contents/Frameworks/Lottie.framework" ]] && codesign --force --sign - "$APP_PATH/Contents/Frameworks/Lottie.framework"
           if [[ -d "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]]; then
             codesign --force --sign - "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"

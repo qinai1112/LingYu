@@ -481,6 +481,20 @@
                             </Grid>
                         </StackPanel>
                     </Border>
+
+                    <TextBlock Text="媒体应用忽略名单" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <TextBlock Text="多源媒体默认优先显示专业音乐 App；被忽略的应用（如短视频、会议软件或网页广告音）将不再占用灵动岛。也可直接在灵动岛封面或多源图标上右键「忽略」。"
+                                       Style="{StaticResource RowSubtitle}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <StackPanel x:Name="IgnoredMediaAppsPanel"/>
+                            <StackPanel x:Name="RecentMediaAppsHost" Visibility="Collapsed" Margin="0,8,0,0">
+                                <Border Style="{StaticResource RowDivider}" Margin="0,0,0,8"/>
+                                <TextBlock Text="最近检测到的媒体应用（点击快速忽略）" Style="{StaticResource RowSubtitle}" Margin="0,0,0,6"/>
+                                <WrapPanel x:Name="RecentMediaAppsPanel"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- 4. CALENDAR -->
@@ -804,6 +818,20 @@
                                             Background="#24EF4444" Foreground="#F0F87171" Click="OnClearAllClipboardClick"/>
                                 </StackPanel>
                             </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="媒体应用忽略名单" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <TextBlock Text="多源媒体默认优先显示专业音乐 App；被忽略的应用（如短视频、会议软件或网页广告音）将不再占用灵动岛。也可直接在灵动岛封面或多源图标上右键「忽略」。"
+                                       Style="{StaticResource RowSubtitle}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <StackPanel x:Name="IgnoredMediaAppsPanel"/>
+                            <StackPanel x:Name="RecentMediaAppsHost" Visibility="Collapsed" Margin="0,8,0,0">
+                                <Border Style="{StaticResource RowDivider}" Margin="0,0,0,8"/>
+                                <TextBlock Text="最近检测到的媒体应用（点击快速忽略）" Style="{StaticResource RowSubtitle}" Margin="0,0,0,6"/>
+                                <WrapPanel x:Name="RecentMediaAppsPanel"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -1175,11 +1203,20 @@
                                         <TextBlock Text="低于此剩余比例时圆环转珊瑚红" Style="{StaticResource RowSubtitle}"/>
                                     </StackPanel>
                                     <ComboBox x:Name="AiQuotaThresholdCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
-                                        <ComboBoxItem Content="剩余 ≤ 10%" Tag="10"/>
+                                        <ComboBoxItem Content="剩余 ≤ 10%（推荐）" Tag="10"/>
                                         <ComboBoxItem Content="剩余 ≤ 15%" Tag="15"/>
-                                        <ComboBoxItem Content="剩余 ≤ 20%（推荐）" Tag="20"/>
+                                        <ComboBoxItem Content="剩余 ≤ 20%" Tag="20"/>
                                         <ComboBoxItem Content="剩余 ≤ 30%" Tag="30"/>
                                     </ComboBox>
+                                </Grid>
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <StackPanel Margin="0,0,48,0">
+                                        <TextBlock Text="额度重置回满 100% 时轻量提醒" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock Text="任一平台已消耗窗口重新回满 100% 时，灵动岛弹出 4 秒绿环提示" Style="{StaticResource RowSubtitle}"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="AiQuotaRestoredAlertToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                              Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
                                 </Grid>
                                 <Border Style="{StaticResource RowDivider}"/>
                                 <Grid>

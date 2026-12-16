@@ -54,6 +54,14 @@ class MusicManager: ObservableObject {
     @Published var syncedLyrics: [(time: Double, text: String)] = []
     @Published var canFavoriteTrack: Bool = false
     @Published var isFavoriteTrack: Bool = false
+    @Published var availableMediaSources: [MediaSourceSession] = []
+    @Published var activeMediaSessionId: String = ""
+    @Published var recentMediaApps: [ObservedMediaApp] = []
+
+    struct ObservedMediaApp: Identifiable, Equatable {
+        let id: String          // lowercased bundle identifier or name key
+        let displayName: String
+    }
 
     private struct CachedLyrics {
         let plain: String
@@ -343,6 +351,12 @@ class MusicManager: ObservableObject {
         if volumeChanged {
             self.volume = state.volume
         }
+        if state.availableSources != self.availableMediaSources {
+            self.availableMediaSources = state.availableSources
+        }
+        if state.activeSessionId != self.activeMediaSessionId {
+            self.activeMediaSessionId = state.activeSessionId
+        }
         
         self.timestampDate = state.lastUpdated
     }
@@ -416,8 +430,114 @@ class MusicManager: ObservableObject {
         "com.tencent.qqmusic", "com.kugou", "com.kuwo", "com.luna", "com.bytedance.luna",
         "sodamusic", "com.tidal", "com.qobuz", "com.deezer", "com.amazon.music",
         "com.lxmusic", "yesplaymusic", "youtube-music", "ytmdesktop", "com.audirvana",
-        "com.foobar2000", "com.swinsian", "com.plexamp", "com.roon", "com.migu"
+        "com.foobar2000", "com.swinsian", "com.plexamp", "com.roon", "com.migu",
+        "cider", "musicbee", "aimp", "dopamine", "saltplayer", "网易云", "qq音乐",
+        "酷狗", "酷我", "汽水音乐", "apple music", "spotify"
     ]
+
+    static func isDedicatedMusicApp(bundleIdentifier: String?, displayName: String? = nil) -> Bool {
+        let bid = (bundleIdentifier ?? "").lowercased()
+        let name = (displayName ?? "").lowercased()
+        if !bid.isEmpty && musicPlayerAllowedTokens.contains(where: { bid.contains($0) }) {
+            return true
+        }
+        if !name.isEmpty && musicPlayerAllowedTokens.contains(where: { name.contains($0) }) {
+            return true
+        }
+        return false
+    }
+
+    static func normalizedMediaAppKey(bundleIdentifier: String?, displayName: String? = nil) -> String {
+        let bid = (bundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !bid.isEmpty { return bid }
+        return (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func isIgnoredMediaApp(bundleIdentifier: String?, displayName: String? = nil) -> Bool {
+        let ignored = Defaults[.ignoredMediaApps]
+        guard !ignored.isEmpty else { return false }
+        let bid = (bundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let name = (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for entry in ignored {
+            let key = entry.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !key.isEmpty else { continue }
+            if !bid.isEmpty && bid == key { return true }
+            if !name.isEmpty && name == key { return true }
+        }
+        return false
+    }
+
+    func recordObservedMediaApps(_ apps: [(bundleIdentifier: String, displayName: String)]) {
+        let items: [ObservedMediaApp] = apps.compactMap { pair in
+            let key = Self.normalizedMediaAppKey(bundleIdentifier: pair.bundleIdentifier, displayName: pair.displayName)
+            guard !key.isEmpty else { return nil }
+            let label = pair.displayName.isEmpty ? key : pair.displayName
+            return ObservedMediaApp(id: key, displayName: label)
+        }
+        guard !items.isEmpty else { return }
+        DispatchQueue.main.async {
+            var updated = self.recentMediaApps
+            var changed = false
+            for item in items {
+                if let idx = updated.firstIndex(where: { $0.id == item.id }) {
+                    if updated[idx].displayName != item.displayName && !item.displayName.isEmpty {
+                        updated[idx] = item
+                        changed = true
+                    }
+                } else {
+                    updated.append(item)
+                    changed = true
+                }
+            }
+            if updated.count > 16 {
+                updated = Array(updated.suffix(16))
+                changed = true
+            }
+            if changed {
+                self.recentMediaApps = updated
+            }
+        }
+    }
+
+    func ignoreMediaApp(bundleIdentifier: String?, displayName: String?) {
+        let key = Self.normalizedMediaAppKey(bundleIdentifier: bundleIdentifier, displayName: displayName)
+        guard !key.isEmpty else { return }
+        let label = (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveLabel = label.isEmpty ? key : label
+
+        var list = Defaults[.ignoredMediaApps]
+        if !list.contains(key) {
+            list.append(key)
+            Defaults[.ignoredMediaApps] = list
+        }
+        var labels = Defaults[.ignoredMediaAppLabels]
+        labels[key] = effectiveLabel
+        Defaults[.ignoredMediaAppLabels] = labels
+
+        Task { @MainActor in
+            ActionFeedbackCenter.shared.reportSuccess(
+                id: "media.ignore.\(key)",
+                title: "已忽略 \(effectiveLabel)",
+                detail: "不再在灵动岛显示",
+                primaryAction: ActionFeedbackAction(label: "撤销") {
+                    MusicManager.shared.unignoreMediaApp(key)
+                }
+            )
+        }
+    }
+
+    func unignoreMediaApp(_ key: String) {
+        let norm = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        Defaults[.ignoredMediaApps] = Defaults[.ignoredMediaApps].filter { $0.lowercased() != norm }
+        var labels = Defaults[.ignoredMediaAppLabels]
+        labels.removeValue(forKey: norm)
+        Defaults[.ignoredMediaAppLabels] = labels
+    }
+
+    func clearIgnoredMediaApps() {
+        Defaults[.ignoredMediaApps] = []
+        Defaults[.ignoredMediaAppLabels] = [:]
+    }
 
     private static func shouldFetchLyrics(bundleIdentifier: String?, title: String, artist: String) -> Bool {
         let bid = (bundleIdentifier ?? "").lowercased()
@@ -1158,6 +1278,13 @@ class MusicManager: ObservableObject {
     }
 
     // MARK: - Public Methods for controlling playback
+    func selectMediaSource(id: String) {
+        guard let controller = activeController else { return }
+        Task {
+            await controller.selectMediaSource(id: id)
+        }
+    }
+
     func playPause() {
         Task {
             await activeController?.togglePlay()

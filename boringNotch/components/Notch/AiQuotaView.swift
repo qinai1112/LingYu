@@ -761,26 +761,37 @@ struct AiQuotaClosedAlertBanner: View {
     let alert: AiLowQuotaAlert
 
     var body: some View {
-        let coral = Color(red: 0.94, green: 0.27, blue: 0.27)
+        let isRestored = alert.kind == .restored
+        let accent = isRestored
+            ? Color(red: 0.13, green: 0.77, blue: 0.37)
+            : Color(red: 0.94, green: 0.27, blue: 0.27)
+        let winPrefix = alert.windowLabel.isEmpty ? "" : "\(alert.windowLabel)"
         HStack(spacing: 7) {
             if let provider = AiQuotaProviderId(rawValue: alert.providerId) {
-                AiProviderIconView(provider: provider, size: 13, tint: coral)
+                AiProviderIconView(provider: provider, size: 13, tint: accent)
             }
             AiQuotaMiniRing(
                 remainingPercent: Double(alert.remainingPercent),
-                brandColor: coral,
-                isLowWarning: true,
+                brandColor: accent,
+                isLowWarning: !isRestored,
                 size: 15
             )
-            Text("\(alert.providerName) 仅剩 \(alert.remainingPercent)%")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(coral)
-                .lineLimit(1)
-            if !alert.resetHint.isEmpty {
-                Text("· \(alert.resetHint)")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.75))
+            if isRestored {
+                Text("\(alert.providerName) \(winPrefix)额度已回满 100%")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
                     .lineLimit(1)
+            } else {
+                Text("\(alert.providerName) 仅剩 \(alert.remainingPercent)%")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                if !alert.resetHint.isEmpty {
+                    Text("· \(alert.resetHint)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -826,6 +837,7 @@ struct AiQuotaSettingsView: View {
     @Default(.aiQuotaEnabled) var aiQuotaEnabled
     @Default(.aiQuotaShowRemaining) var showRemaining
     @Default(.aiQuotaAlertEnabled) var alertEnabled
+    @Default(.aiQuotaRestoredAlertEnabled) var restoredAlertEnabled
     @Default(.aiQuotaAlertThreshold) var alertThreshold
     @Default(.aiQuotaShowIdleMiniRings) var showIdleMiniRings
     @Default(.aiQuotaRefreshIntervalMinutes) var refreshInterval
@@ -871,12 +883,14 @@ struct AiQuotaSettingsView: View {
 
                     if alertEnabled {
                         Picker("低额度变红与预警阈值", selection: $alertThreshold) {
-                            Text("剩余 ≤ 10%").tag(10)
+                            Text("剩余 ≤ 10%（推荐）").tag(10)
                             Text("剩余 ≤ 15%").tag(15)
-                            Text("剩余 ≤ 20%（推荐）").tag(20)
+                            Text("剩余 ≤ 20%").tag(20)
                             Text("剩余 ≤ 30%").tag(30)
                         }
                     }
+
+                    Toggle("额度重置回满 100% 时轻量提醒", isOn: $restoredAlertEnabled)
 
                     Toggle("空闲收起态常驻迷你 AI 电量环", isOn: $showIdleMiniRings)
 

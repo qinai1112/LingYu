@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
@@ -72,8 +73,113 @@ namespace BoringNotchWin.Services
                 NetEaseProgress.ParseTimes("04:11 / 03:00") != null)
                 throw new InvalidOperationException("Clock pair validation failed");
 
+            CheckMultiSourceSelection();
             CheckTransportStrip();
             await CheckPlayerWindowAsync();
+        }
+
+        private static void CheckMultiSourceSelection()
+        {
+            if (!MusicService.IsDedicatedMusicApp("cloudmusic.exe", "网易云音乐") ||
+                !MusicService.IsDedicatedMusicApp("Spotify.exe", "Spotify") ||
+                MusicService.IsDedicatedMusicApp("msedge.exe", "Edge") ||
+                MusicService.IsDedicatedMusicApp("douyin.exe", "抖音"))
+                throw new InvalidOperationException("Unexpected music-app classification");
+
+            string? pin = null;
+            bool pinWasPlaying = false;
+
+            // 1. Both playing: music app wins over video/browser even if browser is system current
+            var bothPlaying = new[]
+            {
+                new MusicService.SessionCandidate("cloudmusic.exe", "cloudmusic.exe", "网易云音乐", "时空交错", true, true, 100),
+                new MusicService.SessionCandidate("douyin.exe", "douyin.exe", "抖音", "视频", true, false, 200)
+            };
+            if (MusicService.SelectSessionId(bothPlaying, "douyin.exe", null, ref pin, ref pinWasPlaying) != "cloudmusic.exe")
+                throw new InvalidOperationException("Music app did not take priority over playing video");
+
+            // 2. Music paused, video playing: playing video wins
+            var videoOnlyPlaying = new[]
+            {
+                new MusicService.SessionCandidate("cloudmusic.exe", "cloudmusic.exe", "网易云音乐", "时空交错", false, true, 100),
+                new MusicService.SessionCandidate("douyin.exe", "douyin.exe", "抖音", "视频", true, false, 200)
+            };
+            if (MusicService.SelectSessionId(videoOnlyPlaying, "douyin.exe", "cloudmusic.exe", ref pin, ref pinWasPlaying) != "douyin.exe")
+                throw new InvalidOperationException("Playing video did not win over paused music");
+
+            // 3. User pins playing video -> stays on video while playing; once video pauses while music is playing -> auto-falls back to music!
+            pin = "douyin.exe";
+            pinWasPlaying = true;
+            if (MusicService.SelectSessionId(bothPlaying, "douyin.exe", "douyin.exe", ref pin, ref pinWasPlaying) != "douyin.exe")
+                throw new InvalidOperationException("Manual pin on playing video was not honored");
+            var videoPausedMusicPlaying = new[]
+            {
+                new MusicService.SessionCandidate("cloudmusic.exe", "cloudmusic.exe", "网易云音乐", "时空交错", true, true, 300),
+                new MusicService.SessionCandidate("douyin.exe", "douyin.exe", "抖音", "视频", false, false, 200)
+            };
+            if (MusicService.SelectSessionId(videoPausedMusicPlaying, "douyin.exe", "douyin.exe", ref pin, ref pinWasPlaying) != "cloudmusic.exe" || pin != null)
+                throw new InvalidOperationException("Paused pinned video did not auto-fallback to playing music");
+
+            // 4. User manually clicks a paused music app while video is playing -> stays pinned so user can press Play
+            pin = "cloudmusic.exe";
+            pinWasPlaying = false;
+            if (MusicService.SelectSessionId(videoOnlyPlaying, "douyin.exe", "cloudmusic.exe", ref pin, ref pinWasPlaying) != "cloudmusic.exe")
+                throw new InvalidOperationException("Manual pin on paused music app jumped away prematurely");
+
+            // 5. Media ignore list matching
+            var ignored = new[] { "douyin.exe", "微信" };
+            if (!MusicService.IsIgnoredMediaApp("douyin.exe", "抖音", ignored) ||
+                !MusicService.IsIgnoredMediaApp("WeChat.exe", "微信", ignored) ||
+                MusicService.IsIgnoredMediaApp("cloudmusic.exe", "网易云音乐", ignored))
+                throw new InvalidOperationException("Ignored media app matching failed");
+
+            // 6. AI Quota alert transitions: no cold-start spam, fires on crossing <=10%, and fires on 100% restored
+            var obs = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            var cool = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+            var t0 = DateTimeOffset.UtcNow;
+            var snapStart = new[]
+            {
+                new AiQuotaSnapshotItem
+                {
+                    ProviderId = "codex",
+                    ProviderName = "Codex",
+                    Available = true,
+                    Primary = new AiQuotaWindowInfo { Label = "5小时", RemainingPercent = 18 },
+                    Secondary = new AiQuotaWindowInfo { Label = "7天", RemainingPercent = 60 }
+                }
+            };
+            if (AiQuotaService.EvaluateAlertTransitions(snapStart, true, true, 10, t0, obs, cool).Count != 0)
+                throw new InvalidOperationException("Baseline quota snapshot should not alert");
+
+            var snapLow = new[]
+            {
+                new AiQuotaSnapshotItem
+                {
+                    ProviderId = "codex",
+                    ProviderName = "Codex",
+                    Available = true,
+                    Primary = new AiQuotaWindowInfo { Label = "5小时", RemainingPercent = 8 },
+                    Secondary = new AiQuotaWindowInfo { Label = "7天", RemainingPercent = 58 }
+                }
+            };
+            var lowAlerts = AiQuotaService.EvaluateAlertTransitions(snapLow, true, true, 10, t0.AddMinutes(3), obs, cool);
+            if (lowAlerts.Count != 1 || lowAlerts[0].Kind != AiQuotaAlertKind.Low || lowAlerts[0].RemainingPercent != 8)
+                throw new InvalidOperationException("Expected low quota alert on crossing <=10%");
+
+            var snapRestored = new[]
+            {
+                new AiQuotaSnapshotItem
+                {
+                    ProviderId = "codex",
+                    ProviderName = "Codex",
+                    Available = true,
+                    Primary = new AiQuotaWindowInfo { Label = "5小时", RemainingPercent = 100 },
+                    Secondary = new AiQuotaWindowInfo { Label = "7天", RemainingPercent = 58 }
+                }
+            };
+            var restoredAlerts = AiQuotaService.EvaluateAlertTransitions(snapRestored, true, true, 10, t0.AddMinutes(20), obs, cool);
+            if (restoredAlerts.Count != 1 || restoredAlerts[0].Kind != AiQuotaAlertKind.Restored || restoredAlerts[0].RemainingPercent != 100)
+                throw new InvalidOperationException("Expected 100% restored quota alert");
         }
 
         private static void CheckTransportStrip()

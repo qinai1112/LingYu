@@ -174,6 +174,8 @@ namespace BoringNotchWin.Models
         public bool ShowClosedLyrics { get; set; } = true;
         public bool EnableAlbumAmbientGlow { get; set; } = true;
         public bool EnableLyricsMarquee { get; set; } = true;
+        public List<string> IgnoredMediaApps { get; set; } = new();
+        public Dictionary<string, string> IgnoredMediaAppLabels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public int ClosedLyricsWidth { get; set; } = 360; // 280 compact, 360 standard, 440 wide
         public double LyricsOffsetSeconds { get; set; } = 0.0;
 
@@ -255,7 +257,8 @@ namespace BoringNotchWin.Models
         public bool AiQuotaEnabled { get; set; } = false;
         public bool AiQuotaShowRemaining { get; set; } = true;
         public bool AiQuotaAlertEnabled { get; set; } = true;
-        public int AiQuotaAlertThreshold { get; set; } = 20;
+        public bool AiQuotaRestoredAlertEnabled { get; set; } = true;
+        public int AiQuotaAlertThreshold { get; set; } = 10;
         public bool AiQuotaShowIdleMiniRings { get; set; } = false;
         public int AiQuotaRefreshIntervalMinutes { get; set; } = 3;
 
@@ -279,6 +282,19 @@ namespace BoringNotchWin.Models
         public bool ClaudeInlineApprovalEnabled { get; set; } = true;
     }
 
+    public sealed class MediaSourceSessionInfo
+    {
+        public string Id { get; set; } = "";
+        public string SourceApp { get; set; } = "";
+        public string SourceAppId { get; set; } = "";
+        public string Title { get; set; } = "";
+        public bool IsPlaying { get; set; }
+        public bool IsMusicApp { get; set; }
+        public bool IsSelected { get; set; }
+        public bool IsPinned { get; set; }
+        public ImageSource? AppIcon { get; set; }
+    }
+
     public sealed class MusicTrackInfo : INotifyPropertyChanged
     {
         public string Title { get; set; } = "";
@@ -286,6 +302,8 @@ namespace BoringNotchWin.Models
         public string Album { get; set; } = "";
         public string SourceApp { get; set; } = "";
         public string SourceAppId { get; set; } = "";
+        public string ActiveSessionId { get; set; } = "";
+        public List<MediaSourceSessionInfo> AvailableSources { get; set; } = new();
         public bool IsPlaying { get; set; }
         private double _positionSeconds;
         private double _durationSeconds;

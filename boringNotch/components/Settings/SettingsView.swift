@@ -633,6 +633,9 @@ struct Media: View {
     @Default(.enableAlbumAmbientGlow) var enableAlbumAmbientGlow
     @Default(.enableLyricsMarquee) var enableLyricsMarquee
     @Default(.lyricsTimeOffset) var lyricsTimeOffset
+    @Default(.ignoredMediaApps) var ignoredMediaApps
+    @Default(.ignoredMediaAppLabels) var ignoredMediaAppLabels
+    @ObservedObject private var musicManager = MusicManager.shared
 
     var body: some View {
         Form {
@@ -770,6 +773,89 @@ struct Media: View {
                 Text("实时同步歌词")
             } footer: {
                 Text("自动通过 LRCLIB + 网易云双源按歌曲时长匹配原版时间轴歌词（外文歌仅显示原文）。遇到个别歌曲歌词略快或略慢，可用时间微调快速校准。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                if ignoredMediaApps.isEmpty {
+                    Text("当前没有忽略的媒体应用。你也可以直接在灵动岛封面或多源图标上右键「忽略此应用」。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(ignoredMediaApps, id: \.self) { appKey in
+                        HStack(spacing: 8) {
+                            AppIcon(for: appKey)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 18, height: 18)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(ignoredMediaAppLabels[appKey] ?? appKey)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                if let label = ignoredMediaAppLabels[appKey], label.lowercased() != appKey.lowercased() {
+                                    Text(appKey)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Button("恢复") {
+                                MusicManager.shared.unignoreMediaApp(appKey)
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                    HStack {
+                        Spacer()
+                        Button("清空忽略名单", role: .destructive) {
+                            MusicManager.shared.clearIgnoredMediaApps()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                let unignoredRecent = musicManager.recentMediaApps.filter { app in
+                    !ignoredMediaApps.contains(where: { $0.lowercased() == app.id.lowercased() })
+                }
+                if !unignoredRecent.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("最近检测到的媒体应用（点击快速忽略）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(unignoredRecent) { app in
+                                    Button {
+                                        MusicManager.shared.ignoreMediaApp(bundleIdentifier: app.id, displayName: app.displayName)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            AppIcon(for: app.id)
+                                                .resizable()
+                                                .aspectRatio(contentMode: .fit)
+                                                .frame(width: 13, height: 13)
+                                                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                            Text(app.displayName)
+                                                .font(.system(size: 11, weight: .medium))
+                                            Image(systemName: "eye.slash")
+                                                .font(.system(size: 9.5))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Color.primary.opacity(0.06), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            } header: {
+                Text("媒体应用忽略名单")
+            } footer: {
+                Text("多源媒体默认优先显示专业音乐 App；被加入忽略名单的应用（如短视频、会议软件或浏览器广告音频）将不再占用灵动岛。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

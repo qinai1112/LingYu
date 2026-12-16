@@ -239,12 +239,20 @@ namespace BoringNotchWin.Services
         }
     }
 
+    public enum AiQuotaAlertKind
+    {
+        Low = 0,
+        Restored = 1
+    }
+
     public sealed class AiLowQuotaAlert
     {
         public string ProviderId { get; set; } = "";
         public string ProviderName { get; set; } = "";
         public int RemainingPercent { get; set; }
         public string ResetHint { get; set; } = "";
+        public AiQuotaAlertKind Kind { get; set; } = AiQuotaAlertKind.Low;
+        public string WindowLabel { get; set; } = "";
     }
 
     internal sealed class AiQuotaCacheDto
@@ -320,6 +328,7 @@ namespace BoringNotchWin.Services
         private readonly List<AiQuotaSnapshotItem> _snapshots = new();
         private readonly Dictionary<string, string> _encryptedKeys = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTimeOffset> _lastAlertUtc = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, double> _lastObservedWindowRemaining = new(StringComparer.OrdinalIgnoreCase);
 
         private MediaDeckSubMode _activeDeckSubMode = MediaDeckSubMode.Controls;
         private AiQuotaDeckViewMode _deckViewMode = AiQuotaDeckViewMode.Rings;
@@ -339,6 +348,7 @@ namespace BoringNotchWin.Services
             LoadAntigravityAccountsFromDisk();
             LoadSecretsFromDisk();
             LoadCacheFromDisk();
+            lock (StateLock) { SeedAlertBaselinesLocked(_snapshots); }
             LoadBillingCacheFromDisk();
 
             SettingsService.Shared.SettingsChanged += OnSettingsChanged;
@@ -715,42 +725,126 @@ namespace BoringNotchWin.Services
             return (false, items.FirstOrDefault()?.StatusMessage ?? "暂无数据");
         }
 
-        private void EvaluateLowQuotaAlerts(List<AiQuotaSnapshotItem> items)
+        private void SeedAlertBaselinesLocked(List<AiQuotaSnapshotItem> items)
         {
-            var s = SettingsService.Shared.Current;
-            if (!s.AiQuotaEnabled || !s.AiQuotaAlertEnabled) return;
-            double threshold = Math.Clamp(s.AiQuotaAlertThreshold, 5, 50);
-            var now = DateTimeOffset.UtcNow;
+            foreach (var item in items)
+            {
+                if (!item.Available) continue;
+                if (item.Primary != null)
+                    _lastObservedWindowRemaining[$"{item.SnapshotKey}|primary"] = item.Primary.RemainingPercent;
+                if (item.Secondary != null)
+                    _lastObservedWindowRemaining[$"{item.SnapshotKey}|secondary"] = item.Secondary.RemainingPercent;
+                _lastObservedWindowRemaining[$"{item.SnapshotKey}|lowest"] = item.LowestRemainingPercent;
+            }
+        }
+
+        internal static List<AiLowQuotaAlert> EvaluateAlertTransitions(
+            IReadOnlyList<AiQuotaSnapshotItem> items,
+            bool lowEnabled,
+            bool restoredEnabled,
+            double threshold,
+            DateTimeOffset now,
+            Dictionary<string, double> lastObserved,
+            Dictionary<string, DateTimeOffset> lastAlertUtc)
+        {
+            var triggered = new List<AiLowQuotaAlert>();
+            if (!lowEnabled && !restoredEnabled) return triggered;
 
             foreach (var item in items)
             {
                 if (!item.Available) continue;
-                double rem = item.LowestRemainingPercent;
-                if (rem <= threshold)
+
+                // 1. Per-window 100% restored detection (skip pure balance-only providers)
+                var windows = new List<(string Slot, AiQuotaWindowInfo Info)>(2);
+                if (item.Primary != null) windows.Add(("primary", item.Primary));
+                if (item.Secondary != null) windows.Add(("secondary", item.Secondary));
+
+                foreach (var (slot, win) in windows)
                 {
-                    lock (StateLock)
+                    string winKey = $"{item.SnapshotKey}|{slot}";
+                    double curr = win.RemainingPercent;
+                    bool hadPrev = lastObserved.TryGetValue(winKey, out double prev);
+                    lastObserved[winKey] = curr;
+
+                    if (restoredEnabled && item.BalanceAmount == null && hadPrev && prev <= 90.0 && curr >= 99.0)
                     {
-                        if (_lastAlertUtc.TryGetValue(item.SnapshotKey, out var prev) && (now - prev).TotalMinutes < 30)
+                        string coolKey = $"restored:{winKey}";
+                        if (lastAlertUtc.TryGetValue(coolKey, out var lastAt) && (now - lastAt).TotalMinutes < 10)
                             continue;
-                        _lastAlertUtc[item.SnapshotKey] = now;
+                        lastAlertUtc[coolKey] = now;
+                        lastAlertUtc.Remove($"low:{item.SnapshotKey}");
+                        triggered.Add(new AiLowQuotaAlert
+                        {
+                            ProviderId = item.ProviderId,
+                            ProviderName = item.AlertDisplayName,
+                            RemainingPercent = 100,
+                            ResetHint = "",
+                            Kind = AiQuotaAlertKind.Restored,
+                            WindowLabel = win.Label ?? ""
+                        });
                     }
-                    var tighter = (item.Secondary != null && item.Secondary.RemainingPercent < item.PrimaryRemainingPercent)
-                        ? item.Secondary
-                        : item.Primary;
-                    var alert = new AiLowQuotaAlert
-                    {
-                        ProviderId = item.ProviderId,
-                        ProviderName = item.AlertDisplayName,
-                        RemainingPercent = (int)Math.Round(rem),
-                        ResetHint = tighter?.FormatResetCountdown() ?? ""
-                    };
-                    try { LowQuotaAlertTriggered?.Invoke(alert); } catch { }
-                    break;
                 }
-                else if (rem > threshold + 10)
+
+                // 2. Low-quota edge-triggered detection (default <= 10%)
+                string lowestKey = $"{item.SnapshotKey}|lowest";
+                double rem = item.LowestRemainingPercent;
+                bool hadPrevLowest = lastObserved.TryGetValue(lowestKey, out double prevLowest);
+                lastObserved[lowestKey] = rem;
+
+                string lowCoolKey = $"low:{item.SnapshotKey}";
+                if (lowEnabled && rem <= threshold)
                 {
-                    lock (StateLock) { _lastAlertUtc.Remove(item.SnapshotKey); }
+                    if (hadPrevLowest && prevLowest > threshold)
+                    {
+                        if (lastAlertUtc.TryGetValue(lowCoolKey, out var prevAt) && (now - prevAt).TotalMinutes < 30)
+                            continue;
+                        lastAlertUtc[lowCoolKey] = now;
+                        var tighter = (item.Secondary != null && item.Secondary.RemainingPercent < item.PrimaryRemainingPercent)
+                            ? item.Secondary
+                            : item.Primary;
+                        triggered.Add(new AiLowQuotaAlert
+                        {
+                            ProviderId = item.ProviderId,
+                            ProviderName = item.AlertDisplayName,
+                            RemainingPercent = (int)Math.Round(rem),
+                            ResetHint = tighter?.FormatResetCountdown() ?? "",
+                            Kind = AiQuotaAlertKind.Low,
+                            WindowLabel = tighter?.Label ?? ""
+                        });
+                    }
                 }
+                else if (rem > threshold + 5)
+                {
+                    lastAlertUtc.Remove(lowCoolKey);
+                }
+            }
+
+            return triggered;
+        }
+
+        private void EvaluateLowQuotaAlerts(List<AiQuotaSnapshotItem> items)
+        {
+            var s = SettingsService.Shared.Current;
+            if (!s.AiQuotaEnabled) return;
+            double threshold = Math.Clamp(s.AiQuotaAlertThreshold, 5, 50);
+            var now = DateTimeOffset.UtcNow;
+
+            List<AiLowQuotaAlert> alerts;
+            lock (StateLock)
+            {
+                alerts = EvaluateAlertTransitions(
+                    items,
+                    s.AiQuotaAlertEnabled,
+                    s.AiQuotaRestoredAlertEnabled,
+                    threshold,
+                    now,
+                    _lastObservedWindowRemaining,
+                    _lastAlertUtc);
+            }
+
+            foreach (var alert in alerts.Take(3))
+            {
+                try { LowQuotaAlertTriggered?.Invoke(alert); } catch { }
             }
         }
 

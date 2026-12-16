@@ -1,8 +1,11 @@
 using System;
 using System.Globalization;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using BoringNotchWin.Models;
 using BoringNotchWin.Services;
@@ -22,6 +25,7 @@ namespace BoringNotchWin.Views
         private int _renderedDay = -1;
         private bool _renderedSundayStart;
         private string _renderedAccentHex = "";
+        private string _renderedSourcesSignature = "";
 
         public HomeTabView()
         {
@@ -103,11 +107,31 @@ namespace BoringNotchWin.Views
                 _clockTimer.Start();
                 UpdateTrackUi(MusicService.Shared.CurrentTrack);
             };
+            AlbumArtFrame.ContextMenuOpening += OnAlbumArtContextMenuOpening;
+            AlbumArtFrame.ContextMenu = new ContextMenu();
             Unloaded += (_, _) =>
             {
                 _clockTimer.Stop();
                 _seekHintTimer.Stop();
             };
+        }
+
+        private void OnAlbumArtContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            var track = MusicService.Shared.CurrentTrack;
+            if (!track.HasTrack || AlbumArtFrame.ContextMenu == null)
+            {
+                e.Handled = true;
+                return;
+            }
+            var menu = AlbumArtFrame.ContextMenu;
+            menu.Items.Clear();
+            string appName = string.IsNullOrWhiteSpace(track.SourceApp) ? track.SourceAppId : track.SourceApp;
+            var ignoreItem = new MenuItem { Header = $"忽略「{appName}」（不再在灵动岛显示）" };
+            string targetId = track.SourceAppId;
+            string targetName = appName;
+            ignoreItem.Click += async (_, _) => await MusicService.Shared.IgnoreMediaAppAsync(targetId, targetName);
+            menu.Items.Add(ignoreItem);
         }
 
         private void OnQuickNoteClick(object sender, RoutedEventArgs e)
@@ -172,12 +196,14 @@ namespace BoringNotchWin.Views
                 if (!_isSeeking) SeekSlider.Value = 0;
                 LyricCurrentText.Text = "播放音乐后自动同步简体歌词";
                 LyricNextText.Text = "";
+                UpdateMediaSourceSwitcher(track);
                 return;
             }
 
             TrackTitleText.Text = track.Title;
             TrackArtistText.Text = string.IsNullOrWhiteSpace(track.Artist) ? track.SourceApp : track.Artist;
             TrackArtistText.Foreground = new SolidColorBrush(s.PlayerColorTinting ? track.AccentColor : Color.FromRgb(142, 142, 147));
+            UpdateMediaSourceSwitcher(track);
 
             if (track.AlbumArt != null)
             {
@@ -251,6 +277,154 @@ namespace BoringNotchWin.Views
                     LyricNextText.Text = next;
                 }
             }
+        }
+
+        private void UpdateMediaSourceSwitcher(MusicTrackInfo track)
+        {
+            var sources = track.AvailableSources;
+            if (!track.HasTrack || sources == null || sources.Count < 2)
+            {
+                if (_renderedSourcesSignature.Length > 0 || MediaSourceSwitcherHost.Visibility == Visibility.Visible)
+                {
+                    _renderedSourcesSignature = "";
+                    MediaSourceSwitcherPanel.Children.Clear();
+                    MediaSourceSwitcherHost.Visibility = Visibility.Collapsed;
+                }
+                return;
+            }
+
+            int count = Math.Min(sources.Count, 4);
+            var sigBuilder = new StringBuilder(count * 32);
+            for (int i = 0; i < count; i++)
+            {
+                var src = sources[i];
+                sigBuilder.Append(src.Id).Append('|')
+                    .Append(src.IsSelected ? '1' : '0')
+                    .Append(src.IsPlaying ? '1' : '0')
+                    .Append(src.AppIcon != null ? '1' : '0')
+                    .Append('|').Append(src.Title).Append(';');
+            }
+            string sig = sigBuilder.ToString();
+            if (string.Equals(sig, _renderedSourcesSignature, StringComparison.Ordinal))
+                return;
+            _renderedSourcesSignature = sig;
+
+            MediaSourceSwitcherPanel.Children.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                var src = sources[i];
+                bool isActive = src.IsSelected;
+                var slot = new Grid
+                {
+                    Width = 18,
+                    Height = 18,
+                    Margin = new Thickness(i == 0 ? 0 : 3, 0, 0, 0),
+                    Cursor = Cursors.Hand,
+                    Background = Brushes.Transparent,
+                    ToolTip = string.IsNullOrWhiteSpace(src.Title)
+                        ? $"{src.SourceApp}（{(src.IsPlaying ? "播放中" : "已暂停")}）· 点击切换"
+                        : $"{src.SourceApp} · {src.Title}（{(src.IsPlaying ? "播放中" : "已暂停")}）· 点击切换"
+                };
+
+                var ring = new Border
+                {
+                    Width = 18,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(9),
+                    Background = isActive
+                        ? new SolidColorBrush(Color.FromArgb(46, 255, 255, 255))
+                        : Brushes.Transparent,
+                    BorderBrush = isActive
+                        ? new SolidColorBrush(Color.FromArgb(175, 56, 189, 248))
+                        : Brushes.Transparent,
+                    BorderThickness = new Thickness(1)
+                };
+                slot.Children.Add(ring);
+
+                if (src.AppIcon != null)
+                {
+                    var iconClip = new Border
+                    {
+                        Width = 13,
+                        Height = 13,
+                        CornerRadius = new CornerRadius(3.5),
+                        ClipToBounds = true,
+                        Opacity = isActive ? 1.0 : 0.62,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new Image
+                        {
+                            Source = src.AppIcon,
+                            Stretch = Stretch.Uniform
+                        }
+                    };
+                    RenderOptions.SetBitmapScalingMode(iconClip, BitmapScalingMode.HighQuality);
+                    slot.Children.Add(iconClip);
+                }
+                else
+                {
+                    string glyph = string.IsNullOrWhiteSpace(src.SourceApp) ? "♪" : src.SourceApp.Substring(0, 1);
+                    slot.Children.Add(new TextBlock
+                    {
+                        Text = glyph,
+                        FontSize = 9,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(isActive
+                            ? Color.FromArgb(245, 255, 255, 255)
+                            : Color.FromArgb(170, 255, 255, 255)),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+
+                if (src.IsPlaying)
+                {
+                    var dot = new Ellipse
+                    {
+                        Width = 5,
+                        Height = 5,
+                        Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94)),
+                        Stroke = new SolidColorBrush(Color.FromArgb(220, 0, 0, 0)),
+                        StrokeThickness = 0.9,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        Margin = new Thickness(0, 0, 0.5, 0.5),
+                        IsHitTestVisible = false
+                    };
+                    slot.Children.Add(dot);
+                }
+
+                string targetId = src.Id;
+                string targetAppId = src.SourceAppId;
+                string targetAppName = string.IsNullOrWhiteSpace(src.SourceApp) ? src.SourceAppId : src.SourceApp;
+                var slotMenu = new ContextMenu();
+                var switchMenuItem = new MenuItem { Header = $"切换到 {targetAppName}" };
+                switchMenuItem.Click += async (_, _) => await MusicService.Shared.SelectSourceAsync(targetId);
+                var ignoreMenuItem = new MenuItem { Header = $"忽略「{targetAppName}」（不再在灵动岛显示）" };
+                ignoreMenuItem.Click += async (_, _) => await MusicService.Shared.IgnoreMediaAppAsync(targetAppId, targetAppName);
+                slotMenu.Items.Add(switchMenuItem);
+                slotMenu.Items.Add(new Separator());
+                slotMenu.Items.Add(ignoreMenuItem);
+                slot.ContextMenu = slotMenu;
+
+                slot.MouseEnter += (_, _) =>
+                {
+                    if (!isActive) ring.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
+                };
+                slot.MouseLeave += (_, _) =>
+                {
+                    if (!isActive) ring.Background = Brushes.Transparent;
+                };
+                slot.MouseLeftButtonUp += async (_, args) =>
+                {
+                    args.Handled = true;
+                    await MusicService.Shared.SelectSourceAsync(targetId);
+                };
+
+                MediaSourceSwitcherPanel.Children.Add(slot);
+            }
+
+            MediaSourceSwitcherHost.Visibility = Visibility.Visible;
         }
 
         private void UpdateCalendarAndClock()

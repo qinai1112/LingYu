@@ -438,6 +438,8 @@ extension Defaults.Keys {
     
     // MARK: Media Controller
     static let mediaController = Key<MediaControllerType>("mediaController", default: defaultMediaController)
+    static let ignoredMediaApps = Key<[String]>("ignoredMediaApps", default: [])
+    static let ignoredMediaAppLabels = Key<[String: String]>("ignoredMediaAppLabels", default: [:])
     
     // MARK: Advanced Settings
     static let useCustomAccentColor = Key<Bool>("useCustomAccentColor", default: false)
@@ -460,7 +462,8 @@ extension Defaults.Keys {
     static let aiQuotaEnabled = Key<Bool>("aiQuotaEnabled", default: true)
     static let aiQuotaShowRemaining = Key<Bool>("aiQuotaShowRemaining", default: true)
     static let aiQuotaAlertEnabled = Key<Bool>("aiQuotaAlertEnabled", default: true)
-    static let aiQuotaAlertThreshold = Key<Int>("aiQuotaAlertThreshold", default: 20)
+    static let aiQuotaRestoredAlertEnabled = Key<Bool>("aiQuotaRestoredAlertEnabled", default: true)
+    static let aiQuotaAlertThreshold = Key<Int>("aiQuotaAlertThreshold", default: 10)
     static let aiQuotaShowIdleMiniRings = Key<Bool>("aiQuotaShowIdleMiniRings", default: false)
     static let aiQuotaRefreshIntervalMinutes = Key<Int>("aiQuotaRefreshIntervalMinutes", default: 3)
 

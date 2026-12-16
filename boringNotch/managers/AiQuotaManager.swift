@@ -477,11 +477,34 @@ struct AiQuotaSnapshotItem: Codable, Equatable, Identifiable {
     }
 }
 
+enum AiQuotaAlertKind: String, Equatable {
+    case low
+    case restored
+}
+
 struct AiLowQuotaAlert: Equatable {
     let providerId: String
     let providerName: String
     let remainingPercent: Int
     let resetHint: String
+    let kind: AiQuotaAlertKind
+    let windowLabel: String
+
+    init(
+        providerId: String,
+        providerName: String,
+        remainingPercent: Int,
+        resetHint: String,
+        kind: AiQuotaAlertKind = .low,
+        windowLabel: String = ""
+    ) {
+        self.providerId = providerId
+        self.providerName = providerName
+        self.remainingPercent = remainingPercent
+        self.resetHint = resetHint
+        self.kind = kind
+        self.windowLabel = windowLabel
+    }
 }
 
 private struct AntigravityAccountBridgePayload: Codable {
@@ -550,6 +573,8 @@ final class AiQuotaManager: ObservableObject {
     private var startupRefreshPending = false
     private var bannerDismissTask: Task<Void, Never>?
     private var lastAlertTimestamps: [String: Date] = [:]
+    private var lastObservedWindowRemaining: [String: Double] = [:]
+    private var pendingAlertsQueue: [AiLowQuotaAlert] = []
     private var defaultsCancellables: Set<AnyCancellable> = []
 
     private var configFileURL: URL {
@@ -580,6 +605,7 @@ final class AiQuotaManager: ObservableObject {
         loadConfigsFromDisk()
         loadAntigravityAccountsFromDisk()
         loadCacheFromDisk()
+        seedAlertBaselines(from: snapshots)
         loadBillingCacheFromDisk()
         observeSettings()
         publishWidgetSnapshot()
@@ -1034,34 +1060,107 @@ final class AiQuotaManager: ObservableObject {
         )
     }
 
-    // MARK: - Low-Quota Alert Banner
+    // MARK: - Quota Alert Banner (Low Threshold + 100% Restored)
+
+    private func seedAlertBaselines(from items: [AiQuotaSnapshotItem]) {
+        for item in items where item.available {
+            if let p = item.primary {
+                lastObservedWindowRemaining["\(item.id)|primary"] = p.remainingPercent
+            }
+            if let s = item.secondary {
+                lastObservedWindowRemaining["\(item.id)|secondary"] = s.remainingPercent
+            }
+            lastObservedWindowRemaining["\(item.id)|lowest"] = item.lowestRemainingPercent
+        }
+    }
 
     private func evaluateLowQuotaAlerts(from items: [AiQuotaSnapshotItem]) {
-        guard Defaults[.aiQuotaEnabled] && Defaults[.aiQuotaAlertEnabled] else { return }
+        guard Defaults[.aiQuotaEnabled] else { return }
+        let lowEnabled = Defaults[.aiQuotaAlertEnabled]
+        let restoredEnabled = Defaults[.aiQuotaRestoredAlertEnabled]
+        guard lowEnabled || restoredEnabled else { return }
+
         let threshold = Double(max(5, min(50, Defaults[.aiQuotaAlertThreshold])))
         let now = Date()
+        var newlyTriggered: [AiLowQuotaAlert] = []
 
         for item in items where item.available {
-            let rem = item.lowestRemainingPercent
-            if rem <= threshold {
-                if let lastAlert = lastAlertTimestamps[item.id], now.timeIntervalSince(lastAlert) < 1800 {
-                    continue
+            // 1. Per-window 100% restored detection (skip pure balance-only providers without reset windows)
+            let windows: [(slot: String, info: AiQuotaWindow)] = [
+                item.primary.map { ("primary", $0) },
+                item.secondary.map { ("secondary", $0) }
+            ].compactMap { $0 }
+
+            for (slot, win) in windows {
+                let winKey = "\(item.id)|\(slot)"
+                let curr = win.remainingPercent
+                let prev = lastObservedWindowRemaining[winKey]
+                lastObservedWindowRemaining[winKey] = curr
+
+                if restoredEnabled,
+                   item.balanceAmount == nil,
+                   let prev,
+                   prev <= 90.0,
+                   curr >= 99.0 {
+                    let coolKey = "restored:\(winKey)"
+                    if let lastAlert = lastAlertTimestamps[coolKey], now.timeIntervalSince(lastAlert) < 600 {
+                        continue
+                    }
+                    lastAlertTimestamps[coolKey] = now
+                    lastAlertTimestamps.removeValue(forKey: "low:\(item.id)")
+                    newlyTriggered.append(AiLowQuotaAlert(
+                        providerId: item.providerId,
+                        providerName: item.alertDisplayName,
+                        remainingPercent: 100,
+                        resetHint: "",
+                        kind: .restored,
+                        windowLabel: win.label
+                    ))
                 }
-                lastAlertTimestamps[item.id] = now
-                let tighterWin = (item.secondary != nil && (item.secondary!.remainingPercent < item.primaryRemainingPercent))
-                    ? item.secondary
-                    : item.primary
-                let resetHint = tighterWin?.formattedResetCountdown(at: now) ?? ""
-                showLowQuotaBanner(AiLowQuotaAlert(
-                    providerId: item.providerId,
-                    providerName: item.alertDisplayName,
-                    remainingPercent: Int(round(rem)),
-                    resetHint: resetHint
-                ))
-                break
-            } else if rem > threshold + 10 {
-                lastAlertTimestamps.removeValue(forKey: item.id)
             }
+
+            // 2. Low-quota edge-triggered detection (default <= 10%)
+            let lowestKey = "\(item.id)|lowest"
+            let rem = item.lowestRemainingPercent
+            let prevLowest = lastObservedWindowRemaining[lowestKey]
+            lastObservedWindowRemaining[lowestKey] = rem
+
+            let lowCoolKey = "low:\(item.id)"
+            if lowEnabled && rem <= threshold {
+                // Fire when crossing down across threshold (prevLowest > threshold), avoiding cold-start spam
+                if let prevLowest, prevLowest > threshold {
+                    if let lastAlert = lastAlertTimestamps[lowCoolKey], now.timeIntervalSince(lastAlert) < 1800 {
+                        continue
+                    }
+                    lastAlertTimestamps[lowCoolKey] = now
+                    let tighterWin = (item.secondary != nil && (item.secondary!.remainingPercent < item.primaryRemainingPercent))
+                        ? item.secondary
+                        : item.primary
+                    let resetHint = tighterWin?.formattedResetCountdown(at: now) ?? ""
+                    newlyTriggered.append(AiLowQuotaAlert(
+                        providerId: item.providerId,
+                        providerName: item.alertDisplayName,
+                        remainingPercent: Int(round(rem)),
+                        resetHint: resetHint,
+                        kind: .low,
+                        windowLabel: tighterWin?.label ?? ""
+                    ))
+                }
+            } else if rem > threshold + 5 {
+                lastAlertTimestamps.removeValue(forKey: lowCoolKey)
+            }
+        }
+
+        for alert in newlyTriggered.prefix(3) {
+            enqueueQuotaBanner(alert)
+        }
+    }
+
+    private func enqueueQuotaBanner(_ alert: AiLowQuotaAlert) {
+        if lowQuotaBanner == nil {
+            showLowQuotaBanner(alert)
+        } else if pendingAlertsQueue.count < 3 && !pendingAlertsQueue.contains(alert) && lowQuotaBanner != alert {
+            pendingAlertsQueue.append(alert)
         }
     }
 
@@ -1072,15 +1171,21 @@ final class AiQuotaManager: ObservableObject {
         }
         bannerDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(4.2))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) {
-                self?.lowQuotaBanner = nil
+            guard !Task.isCancelled, let self else { return }
+            if !self.pendingAlertsQueue.isEmpty {
+                let next = self.pendingAlertsQueue.removeFirst()
+                self.showLowQuotaBanner(next)
+            } else {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    self.lowQuotaBanner = nil
+                }
             }
         }
     }
 
     func dismissLowQuotaBanner() {
         bannerDismissTask?.cancel()
+        pendingAlertsQueue.removeAll()
         lowQuotaBanner = nil
     }
 

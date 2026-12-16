@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media;
@@ -28,6 +30,21 @@ namespace BoringNotchWin.Services
             ("QQMusic", "QQ音乐"),
             ("KuGou", "酷狗音乐"),
             ("kugou", "酷狗音乐")
+        };
+
+        private static readonly string[] DedicatedMusicAppTokens =
+        {
+            "cloudmusic", "orpheus", "网易云",
+            "qqmusic", "qq音乐",
+            "kugou", "酷狗",
+            "kuwo", "酷我",
+            "spotify",
+            "applemusic", "apple music", "com.apple.music", "itunes",
+            "sodamusic", "汽水音乐", "bytedance.luna",
+            "tidal", "qobuz", "deezer", "amazon.music", "amazonmusic",
+            "lx-music", "lxmusic", "yesplaymusic", "youtube-music", "ytmdesktop",
+            "foobar2000", "musicbee", "aimp", "dopamine", "cider", "plexamp",
+            "roon", "migu", "saltplayer", "audirvana"
         };
 
         public static MusicService Shared { get; } = new MusicService();
@@ -70,6 +87,250 @@ namespace BoringNotchWin.Services
         private double _estimatedPosition;
         private DateTime _lastTickUtc = DateTime.UtcNow;
         private bool _usingFallbackWindowPlayer;
+
+        // Multi-source selection state (Strategy B: Music App Priority + Auto-Fallback + Manual Pin)
+        private readonly object _sourceLock = new();
+        private readonly List<string> _sessionOrder = new();
+        private readonly Dictionary<string, long> _lastPlayingTickById = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _recentObservedApps = new(StringComparer.OrdinalIgnoreCase);
+        private string? _selectedSessionId;
+        private string? _pinnedSessionId;
+        private bool _pinnedWasPlaying;
+
+        public IReadOnlyList<(string Key, string DisplayName)> GetRecentObservedApps()
+        {
+            lock (_sourceLock)
+            {
+                return _recentObservedApps.Select(kv => (kv.Key, kv.Value)).ToList();
+            }
+        }
+
+        internal static string NormalizeMediaAppKey(string? sourceAppId, string? sourceApp)
+        {
+            string id = (sourceAppId ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(id)) return id;
+            return (sourceApp ?? "").Trim().ToLowerInvariant();
+        }
+
+        internal static bool IsIgnoredMediaApp(string? sourceAppId, string? sourceApp, IReadOnlyList<string>? ignoredList)
+        {
+            if (ignoredList == null || ignoredList.Count == 0) return false;
+            string id = (sourceAppId ?? "").Trim().ToLowerInvariant();
+            string name = (sourceApp ?? "").Trim().ToLowerInvariant();
+            for (int i = 0; i < ignoredList.Count; i++)
+            {
+                string key = (ignoredList[i] ?? "").Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(key)) continue;
+                if (!string.IsNullOrEmpty(id) && string.Equals(id, key, StringComparison.Ordinal)) return true;
+                if (!string.IsNullOrEmpty(name) && string.Equals(name, key, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        private void RecordObservedApp(string? sourceAppId, string? sourceApp)
+        {
+            string key = NormalizeMediaAppKey(sourceAppId, sourceApp);
+            if (string.IsNullOrEmpty(key)) return;
+            string label = string.IsNullOrWhiteSpace(sourceApp) ? key : sourceApp.Trim();
+            lock (_sourceLock)
+            {
+                _recentObservedApps[key] = label;
+            }
+        }
+
+        public async Task IgnoreMediaAppAsync(string? sourceAppId, string? sourceApp)
+        {
+            string key = NormalizeMediaAppKey(sourceAppId, sourceApp);
+            if (string.IsNullOrEmpty(key)) return;
+            string label = string.IsNullOrWhiteSpace(sourceApp) ? key : sourceApp.Trim();
+            var settings = SettingsService.Shared.Current;
+            settings.IgnoredMediaApps ??= new List<string>();
+            settings.IgnoredMediaAppLabels ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!settings.IgnoredMediaApps.Any(x => string.Equals(x, key, StringComparison.OrdinalIgnoreCase)))
+                settings.IgnoredMediaApps.Add(key);
+            settings.IgnoredMediaAppLabels[key] = label;
+            SettingsService.Shared.Save();
+            OperationFeedback.Post($"已忽略 {label}（不再在灵动岛显示）", "撤销", () => _ = UnignoreMediaAppAsync(key));
+            BoostSampling();
+            await RefreshOnceAsync();
+        }
+
+        public async Task UnignoreMediaAppAsync(string key)
+        {
+            string norm = (key ?? "").Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(norm)) return;
+            var settings = SettingsService.Shared.Current;
+            settings.IgnoredMediaApps?.RemoveAll(x => string.Equals(x, norm, StringComparison.OrdinalIgnoreCase));
+            settings.IgnoredMediaAppLabels?.Remove(norm);
+            SettingsService.Shared.Save();
+            BoostSampling();
+            await RefreshOnceAsync();
+        }
+
+        public async Task ClearIgnoredMediaAppsAsync()
+        {
+            var settings = SettingsService.Shared.Current;
+            settings.IgnoredMediaApps?.Clear();
+            settings.IgnoredMediaAppLabels?.Clear();
+            SettingsService.Shared.Save();
+            BoostSampling();
+            await RefreshOnceAsync();
+        }
+
+        internal readonly record struct SessionCandidate(
+            string Id,
+            string SourceAppId,
+            string SourceApp,
+            string Title,
+            bool IsPlaying,
+            bool IsMusicApp,
+            long LastPlayingTick);
+
+        internal static bool IsDedicatedMusicApp(string? sourceAppId, string? sourceApp)
+        {
+            string combined = $"{sourceAppId ?? ""} {sourceApp ?? ""}".ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(combined)) return false;
+            foreach (var token in DedicatedMusicAppTokens)
+            {
+                if (combined.Contains(token, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        internal static string? SelectSessionId(
+            IReadOnlyList<SessionCandidate> candidates,
+            string? systemCurrentId,
+            string? previousSelectedId,
+            ref string? pinnedId,
+            ref bool pinnedWasPlaying)
+        {
+            if (candidates.Count == 0)
+            {
+                pinnedId = null;
+                pinnedWasPlaying = false;
+                return null;
+            }
+
+            // 1. Evaluate manual pin
+            if (!string.IsNullOrEmpty(pinnedId))
+            {
+                int pinIdx = -1;
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    if (string.Equals(candidates[i].Id, pinnedId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        pinIdx = i;
+                        break;
+                    }
+                }
+
+                if (pinIdx >= 0)
+                {
+                    var pinned = candidates[pinIdx];
+                    if (pinned.IsPlaying)
+                    {
+                        pinnedWasPlaying = true;
+                        return pinned.Id;
+                    }
+
+                    bool anotherPlaying = false;
+                    for (int i = 0; i < candidates.Count; i++)
+                    {
+                        if (i != pinIdx && candidates[i].IsPlaying)
+                        {
+                            anotherPlaying = true;
+                            break;
+                        }
+                    }
+
+                    if (pinnedWasPlaying && anotherPlaying)
+                    {
+                        // Pinned session transitioned from playing -> paused while another media is playing
+                        pinnedId = null;
+                        pinnedWasPlaying = false;
+                    }
+                    else
+                    {
+                        // User explicitly switched to a paused session (or nothing else is playing)
+                        return pinned.Id;
+                    }
+                }
+                else
+                {
+                    pinnedId = null;
+                    pinnedWasPlaying = false;
+                }
+            }
+
+            // 2. Automatic Strategy B selection: Music App Priority + Playing always beats Paused
+            static int TierOf(SessionCandidate c) => (c.IsPlaying, c.IsMusicApp) switch
+            {
+                (true, true) => 0,
+                (true, false) => 1,
+                (false, true) => 2,
+                _ => 3
+            };
+
+            int bestTier = int.MaxValue;
+            foreach (var c in candidates)
+            {
+                int t = TierOf(c);
+                if (t < bestTier) bestTier = t;
+            }
+
+            // Prefer system active session if it belongs to the winning tier
+            if (!string.IsNullOrEmpty(systemCurrentId))
+            {
+                foreach (var c in candidates)
+                {
+                    if (TierOf(c) == bestTier &&
+                        string.Equals(c.Id, systemCurrentId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return c.Id;
+                    }
+                }
+            }
+
+            // Otherwise prefer most recently playing, then previousSelectedId for stability
+            SessionCandidate? winner = null;
+            foreach (var c in candidates)
+            {
+                if (TierOf(c) != bestTier) continue;
+                if (winner == null)
+                {
+                    winner = c;
+                    continue;
+                }
+                if (c.LastPlayingTick > winner.Value.LastPlayingTick)
+                {
+                    winner = c;
+                }
+                else if (c.LastPlayingTick == winner.Value.LastPlayingTick &&
+                         !string.IsNullOrEmpty(previousSelectedId) &&
+                         string.Equals(c.Id, previousSelectedId, StringComparison.OrdinalIgnoreCase))
+                {
+                    winner = c;
+                }
+            }
+
+            return winner?.Id ?? candidates[0].Id;
+        }
+
+        public async Task SelectSourceAsync(string sessionId)
+        {
+            if (string.IsNullOrWhiteSpace(sessionId)) return;
+            lock (_sourceLock)
+            {
+                _pinnedSessionId = sessionId;
+                var existing = CurrentTrack.AvailableSources
+                    .FirstOrDefault(s => string.Equals(s.Id, sessionId, StringComparison.OrdinalIgnoreCase));
+                _pinnedWasPlaying = existing?.IsPlaying ?? false;
+                _selectedSessionId = sessionId;
+            }
+            BoostSampling();
+            await RefreshOnceAsync();
+        }
+
         public MusicTrackInfo CurrentTrack { get; private set; } = new MusicTrackInfo();
         public event Action<MusicTrackInfo>? TrackUpdated;
 
@@ -211,6 +472,8 @@ namespace BoringNotchWin.Services
                     || prev.PlayerFraction != next.PlayerFraction
                     || !string.Equals(prev.TrackKey, next.TrackKey, StringComparison.Ordinal)
                     || !string.Equals(prev.SourceApp, next.SourceApp, StringComparison.Ordinal)
+                    || !string.Equals(prev.ActiveSessionId, next.ActiveSessionId, StringComparison.Ordinal)
+                    || !SourcesEqual(prev.AvailableSources, next.AvailableSources)
                     || (int)prev.DurationSeconds != (int)next.DurationSeconds
                     || (prev.AlbumArt == null) != (next.AlbumArt == null)
                     || (int)(prev.PositionSeconds * 4.0) != (int)(next.PositionSeconds * 4.0);
@@ -232,29 +495,169 @@ namespace BoringNotchWin.Services
             }
         }
 
+        private static bool SourcesEqual(List<MediaSourceSessionInfo> a, List<MediaSourceSessionInfo> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (!string.Equals(a[i].Id, b[i].Id, StringComparison.OrdinalIgnoreCase)
+                    || a[i].IsPlaying != b[i].IsPlaying
+                    || a[i].IsSelected != b[i].IsSelected
+                    || a[i].IsPinned != b[i].IsPinned
+                    || !string.Equals(a[i].Title, b[i].Title, StringComparison.Ordinal))
+                    return false;
+            }
+            return true;
+        }
+
         private async Task<MusicTrackInfo?> TryReadSmtcAsync(double dt)
         {
             if (_sessionManager == null) return null;
 
-            var session = PickBestSession(_sessionManager);
-            _activeSession = session;
-            if (session == null) return null;
+            var rawSessions = _sessionManager.GetSessions();
+            var currentSystem = _sessionManager.GetCurrentSession();
 
-            GlobalSystemMediaTransportControlsSessionMediaProperties? props;
-            try
+            var sessionEntries = new List<(string Id, GlobalSystemMediaTransportControlsSession Session,
+                GlobalSystemMediaTransportControlsSessionMediaProperties? Props, bool IsPlaying,
+                string SourceFriendly, bool IsMusicApp)>();
+
+            if (rawSessions != null && rawSessions.Count > 0)
             {
-                props = await session.TryGetMediaPropertiesAsync();
+                var seenCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (var s in rawSessions)
+                {
+                    if (s == null) continue;
+                    string aumid = s.SourceAppUserModelId ?? "";
+                    seenCounts.TryGetValue(aumid, out int count);
+                    seenCounts[aumid] = count + 1;
+                    string id = count == 0 ? aumid : $"{aumid}#{count}";
+
+                    bool playing = false;
+                    try
+                    {
+                        playing = s.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                    }
+                    catch { }
+
+                    GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
+                    try { p = await s.TryGetMediaPropertiesAsync(); }
+                    catch { }
+
+                    string friendly = FriendlySourceName(aumid);
+                    bool isMusic = IsDedicatedMusicApp(aumid, friendly);
+                    sessionEntries.Add((id, s, p, playing, friendly, isMusic));
+                }
             }
-            catch
+            else if (currentSystem != null)
             {
+                string aumid = currentSystem.SourceAppUserModelId ?? "";
+                bool playing = false;
+                try
+                {
+                    playing = currentSystem.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                }
+                catch { }
+                GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
+                try { p = await currentSystem.TryGetMediaPropertiesAsync(); }
+                catch { }
+                string friendly = FriendlySourceName(aumid);
+                sessionEntries.Add((aumid, currentSystem, p, playing, friendly, IsDedicatedMusicApp(aumid, friendly)));
+            }
+
+            if (sessionEntries.Count == 0)
+            {
+                _activeSession = null;
+                lock (_sourceLock)
+                {
+                    _sessionOrder.Clear();
+                    _selectedSessionId = null;
+                    _pinnedSessionId = null;
+                    _pinnedWasPlaying = false;
+                }
                 return null;
             }
 
+            // Record all seen apps before filtering so Settings can offer 1-click ignore/restore
+            foreach (var e in sessionEntries)
+            {
+                RecordObservedApp(e.Session.SourceAppUserModelId, e.SourceFriendly);
+            }
+
+            var ignoredApps = SettingsService.Shared.Current.IgnoredMediaApps;
+
+            // Filter meaningful non-ignored sessions (has title or is playing)
+            var meaningful = sessionEntries
+                .Where(e => (!string.IsNullOrWhiteSpace(e.Props?.Title) || e.IsPlaying)
+                    && !IsIgnoredMediaApp(e.Session.SourceAppUserModelId, e.SourceFriendly, ignoredApps))
+                .ToList();
+            if (meaningful.Count == 0)
+            {
+                _activeSession = null;
+                return null;
+            }
+
+            // Identify which entry matches Windows' GetCurrentSession()
+            string? systemCurrentId = null;
+            if (currentSystem != null)
+            {
+                foreach (var e in meaningful)
+                {
+                    if (ReferenceEquals(e.Session, currentSystem) ||
+                        string.Equals(e.Session.SourceAppUserModelId, currentSystem.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        systemCurrentId = e.Id;
+                        break;
+                    }
+                }
+            }
+
+            long nowTick = Environment.TickCount64;
+            string? chosenId;
+            string? pinnedSnapshot;
+            List<string> orderSnapshot;
+            lock (_sourceLock)
+            {
+                var liveIds = new HashSet<string>(meaningful.Select(e => e.Id), StringComparer.OrdinalIgnoreCase);
+                foreach (var e in meaningful)
+                {
+                    if (!_sessionOrder.Any(x => string.Equals(x, e.Id, StringComparison.OrdinalIgnoreCase)))
+                        _sessionOrder.Add(e.Id);
+                    if (e.IsPlaying)
+                        _lastPlayingTickById[e.Id] = nowTick;
+                }
+                _sessionOrder.RemoveAll(id => !liveIds.Contains(id));
+
+                var candidates = new List<SessionCandidate>(meaningful.Count);
+                foreach (var e in meaningful)
+                {
+                    _lastPlayingTickById.TryGetValue(e.Id, out long lastTick);
+                    candidates.Add(new SessionCandidate(
+                        e.Id,
+                        e.Session.SourceAppUserModelId ?? "",
+                        e.SourceFriendly,
+                        (e.Props?.Title ?? "").Trim(),
+                        e.IsPlaying,
+                        e.IsMusicApp,
+                        lastTick));
+                }
+
+                chosenId = SelectSessionId(candidates, systemCurrentId, _selectedSessionId, ref _pinnedSessionId, ref _pinnedWasPlaying);
+                _selectedSessionId = chosenId;
+                pinnedSnapshot = _pinnedSessionId;
+                orderSnapshot = new List<string>(_sessionOrder);
+            }
+
+            var chosen = meaningful.FirstOrDefault(e => string.Equals(e.Id, chosenId, StringComparison.OrdinalIgnoreCase));
+            if (chosen.Session == null) chosen = meaningful[0];
+
+            var session = chosen.Session;
+            _activeSession = session;
+            var props = chosen.Props;
             if (props == null || string.IsNullOrWhiteSpace(props.Title))
                 return null;
 
             var playback = session.GetPlaybackInfo();
-            bool isPlaying = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            bool isPlaying = chosen.IsPlaying;
             bool canSeek = playback?.Controls?.IsPlaybackPositionEnabled == true;
 
             GlobalSystemMediaTransportControlsSessionTimelineProperties? timeline;
@@ -328,8 +731,31 @@ namespace BoringNotchWin.Services
                 accent = _cachedAccent;
             }
 
-            string sourceFriendly = FriendlySourceName(session.SourceAppUserModelId);
+            string sourceFriendly = chosen.SourceFriendly;
             ImageSource? appIcon = ResolvePlayerAppIcon(session.SourceAppUserModelId, sourceFriendly);
+
+            // Build stable multi-source switcher list (music apps first, then arrival order)
+            var availableSources = meaningful
+                .OrderByDescending(e => e.IsMusicApp)
+                .ThenBy(e =>
+                {
+                    int idx = orderSnapshot.FindIndex(x => string.Equals(x, e.Id, StringComparison.OrdinalIgnoreCase));
+                    return idx < 0 ? int.MaxValue : idx;
+                })
+                .Take(4)
+                .Select(e => new MediaSourceSessionInfo
+                {
+                    Id = e.Id,
+                    SourceApp = e.SourceFriendly,
+                    SourceAppId = e.Session.SourceAppUserModelId ?? "",
+                    Title = (e.Props?.Title ?? "").Trim(),
+                    IsPlaying = e.IsPlaying,
+                    IsMusicApp = e.IsMusicApp,
+                    IsSelected = string.Equals(e.Id, chosen.Id, StringComparison.OrdinalIgnoreCase),
+                    IsPinned = string.Equals(e.Id, pinnedSnapshot, StringComparison.OrdinalIgnoreCase),
+                    AppIcon = ResolvePlayerAppIcon(e.Session.SourceAppUserModelId, e.SourceFriendly)
+                })
+                .ToList();
 
             return new MusicTrackInfo
             {
@@ -338,6 +764,8 @@ namespace BoringNotchWin.Services
                 Album = props.AlbumTitle ?? "",
                 SourceApp = sourceFriendly,
                 SourceAppId = session.SourceAppUserModelId ?? "",
+                ActiveSessionId = chosen.Id,
+                AvailableSources = availableSources,
                 IsPlaying = isPlaying,
                 PositionSeconds = pos,
                 DurationSeconds = duration,
@@ -382,8 +810,10 @@ namespace BoringNotchWin.Services
 
         private MusicTrackInfo? TryReadDomesticWindowFallback(double dt)
         {
+            var ignoredApps = SettingsService.Shared.Current.IgnoredMediaApps;
             foreach (var (procName, displayName) in DomesticPlayers)
             {
+                if (IsIgnoredMediaApp(procName, displayName, ignoredApps)) continue;
                 Process[]? procs = null;
                 try
                 {
@@ -757,12 +1187,29 @@ namespace BoringNotchWin.Services
             if (_sessionManager != null)
             {
                 var sessions = _sessionManager.GetSessions();
-                if (sessions != null && !string.IsNullOrWhiteSpace(CurrentTrack.SourceAppId))
+                if (sessions != null)
                 {
-                    foreach (var s in sessions)
+                    string activeId = CurrentTrack.ActiveSessionId;
+                    if (!string.IsNullOrWhiteSpace(activeId))
                     {
-                        if (string.Equals(s.SourceAppUserModelId, CurrentTrack.SourceAppId, StringComparison.OrdinalIgnoreCase))
-                            return s;
+                        var seenCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var s in sessions)
+                        {
+                            string aumid = s.SourceAppUserModelId ?? "";
+                            seenCounts.TryGetValue(aumid, out int count);
+                            seenCounts[aumid] = count + 1;
+                            string id = count == 0 ? aumid : $"{aumid}#{count}";
+                            if (string.Equals(id, activeId, StringComparison.OrdinalIgnoreCase))
+                                return s;
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(CurrentTrack.SourceAppId))
+                    {
+                        foreach (var s in sessions)
+                        {
+                            if (string.Equals(s.SourceAppUserModelId, CurrentTrack.SourceAppId, StringComparison.OrdinalIgnoreCase))
+                                return s;
+                        }
                     }
                 }
                 return PickBestSession(_sessionManager);

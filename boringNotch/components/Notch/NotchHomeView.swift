@@ -70,6 +70,20 @@ struct AlbumArtView: View {
             .buttonStyle(PlainButtonStyle())
             .scaleEffect(musicManager.isPlaying ? 1 : 0.88)
             .animation(.spring(response: 0.34, dampingFraction: 0.78), value: musicManager.isPlaying)
+            .contextMenu {
+                if let bid = musicManager.bundleIdentifier, !bid.isEmpty {
+                    let appName = NSRunningApplication.runningApplications(withBundleIdentifier: bid).first?.localizedName
+                        ?? musicManager.availableMediaSources.first(where: { $0.bundleIdentifier == bid })?.displayName
+                        ?? (bid.components(separatedBy: ".").last ?? bid)
+                    Button("打开 \(appName)") {
+                        musicManager.openMusicApp()
+                    }
+                    Divider()
+                    Button("忽略「\(appName)」（不再在灵动岛显示）") {
+                        musicManager.ignoreMediaApp(bundleIdentifier: bid, displayName: appName)
+                    }
+                }
+            }
             
             albumArtDarkOverlay
         }
@@ -183,16 +197,34 @@ struct MusicControlsView: View {
                 .fixedSize()
                 .help("一键直达速记便签并开始记录（快捷键 ⌥N）")
             }
-            MarqueeText(
-                $musicManager.artistName,
-                font: .headline,
-                nsFont: .headline,
-                textColor: Defaults[.playerColorTinting]
-                    ? Color(nsColor: musicManager.avgColor)
-                        .ensureMinimumBrightness(factor: 0.6) : .gray,
-                frameWidth: width
-            )
-            .fontWeight(.medium)
+            let multiSources = musicManager.availableMediaSources
+            let hasMultiSources = multiSources.count >= 2
+            let visibleSourceCount = min(multiSources.count, 4)
+            let switcherReserve: CGFloat = hasMultiSources ? (CGFloat(visibleSourceCount) * 20.5 + 16) : 0
+            HStack(alignment: .center, spacing: 6) {
+                MarqueeText(
+                    $musicManager.artistName,
+                    font: .headline,
+                    nsFont: .headline,
+                    textColor: Defaults[.playerColorTinting]
+                        ? Color(nsColor: musicManager.avgColor)
+                            .ensureMinimumBrightness(factor: 0.6) : .gray,
+                    frameWidth: max(48, width - switcherReserve)
+                )
+                .fontWeight(.medium)
+                if hasMultiSources {
+                    Spacer(minLength: 0)
+                    MediaSourceSwitcherPill(
+                        sources: Array(multiSources.prefix(4)),
+                        onSelect: { source in
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                MusicManager.shared.selectMediaSource(id: source.id)
+                            }
+                        }
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
+            }
             if enableLyrics {
                 ExpandedSyncedLyricsView(
                     width: width,
@@ -332,6 +364,83 @@ struct MusicControlsView: View {
         case .all, .one:
             return .red
         }
+    }
+}
+
+struct MediaSourceSwitcherPill: View {
+    let sources: [MediaSourceSession]
+    let onSelect: (MediaSourceSession) -> Void
+    @State private var hoveredId: String?
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(sources) { source in
+                let isActive = source.isSelected
+                let isHover = hoveredId == source.id
+                Button {
+                    onSelect(source)
+                } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        AppIcon(for: source.bundleIdentifier.isEmpty ? "com.apple.Music" : source.bundleIdentifier)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 13, height: 13)
+                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                            .opacity(isActive || isHover ? 1.0 : 0.62)
+
+                        if source.isPlaying {
+                            Circle()
+                                .fill(Color(red: 0.13, green: 0.77, blue: 0.37))
+                                .frame(width: 4.5, height: 4.5)
+                                .overlay(
+                                    Circle()
+                                        .stroke(Color.black.opacity(0.85), lineWidth: 0.9)
+                                )
+                                .offset(x: 1.5, y: 1.5)
+                        }
+                    }
+                    .frame(width: 18, height: 18)
+                    .background(
+                        Circle()
+                            .fill(isActive ? Color.white.opacity(0.18) : (isHover ? Color.white.opacity(0.10) : Color.clear))
+                    )
+                    .overlay(
+                        Circle()
+                            .stroke(isActive ? Color.cyan.opacity(0.68) : Color.clear, lineWidth: 1)
+                    )
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredId = hovering ? source.id : (hoveredId == source.id ? nil : hoveredId)
+                }
+                .contextMenu {
+                    Button("切换到 \(source.displayName)") {
+                        onSelect(source)
+                    }
+                    Divider()
+                    Button("忽略「\(source.displayName)」（不再在灵动岛显示）") {
+                        MusicManager.shared.ignoreMediaApp(
+                            bundleIdentifier: source.bundleIdentifier,
+                            displayName: source.displayName
+                        )
+                    }
+                }
+                .help(tooltipText(for: source))
+            }
+        }
+        .padding(.horizontal, 3.5)
+        .padding(.vertical, 1.5)
+        .islandSurface(IslandStyle.raised, radius: 10)
+        .fixedSize()
+    }
+
+    private func tooltipText(for source: MediaSourceSession) -> String {
+        let status = source.isPlaying ? "播放中" : "已暂停"
+        if source.title.isEmpty {
+            return "\(source.displayName)（\(status)）· 点击切换"
+        }
+        return "\(source.displayName) · \(source.title)（\(status)）· 点击切换"
     }
 }
 

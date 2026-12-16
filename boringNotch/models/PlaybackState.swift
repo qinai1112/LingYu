@@ -13,6 +13,19 @@ enum RepeatMode: Int, Codable {
     case all = 3
 }
 
+struct MediaSourceSession: Identifiable, Equatable {
+    let id: String
+    let pid: Int32
+    let bundleIdentifier: String
+    let displayName: String
+    let title: String
+    let artist: String
+    let isPlaying: Bool
+    let isMusicApp: Bool
+    let isSelected: Bool
+    let isPinned: Bool
+}
+
 struct PlaybackState {
     var bundleIdentifier: String
     var isPlaying: Bool = false
@@ -28,6 +41,8 @@ struct PlaybackState {
     var artwork: Data?
     var volume: Double = 0.5
     var isFavorite: Bool = false
+    var activeSessionId: String = ""
+    var availableSources: [MediaSourceSession] = []
 }
 
 extension PlaybackState: Equatable {
@@ -43,5 +58,7 @@ extension PlaybackState: Equatable {
             && lhs.repeatMode == rhs.repeatMode
             && lhs.artwork == rhs.artwork
             && lhs.isFavorite == rhs.isFavorite
+            && lhs.activeSessionId == rhs.activeSessionId
+            && lhs.availableSources == rhs.availableSources
     }
 }
