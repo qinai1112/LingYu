@@ -98,6 +98,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var timer: Timer?
     var closeNotchTask: Task<Void, Never>?
     private var previousScreens: [NSScreen]?
+    private var screenChangeDebounceWorkItem: DispatchWorkItem?
     private var onboardingWindowController: NSWindowController?
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
@@ -812,12 +813,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         previousScreens = currentScreens
 
         if screensChanged {
-            DispatchQueue.main.async { [weak self] in
-                self?.cleanupWindows()
-                self?.adjustWindowPosition()
-                self?.setupDragDetectors()
-                self?.updateCursorScreenFollowTimer()
+            screenChangeDebounceWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                if Defaults[.showOnAllDisplays] || self.window == nil {
+                    self.cleanupWindows()
+                }
+                self.adjustWindowPosition()
+                self.setupDragDetectors()
+                self.updateCursorScreenFollowTimer()
+                KvmManager.shared.refreshDisplayBounds()
             }
+            screenChangeDebounceWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
         }
     }
 
@@ -1003,7 +1011,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             vm.screenUUID = selectedScreen.displayUUID
-            vm.notchSize = getClosedNotchSize(screenUUID: selectedScreen.displayUUID)
+            let closedSize = getClosedNotchSize(screenUUID: selectedScreen.displayUUID)
+            vm.closedNotchSize = closedSize
+            vm.notchSize = (vm.notchState == .open) ? openNotchSize : closedSize
 
             if window == nil {
                 window = createBoringNotchWindow(for: selectedScreen, with: vm)

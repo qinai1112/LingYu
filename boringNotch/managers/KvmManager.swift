@@ -1244,10 +1244,24 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
                     lock.unlock()
                 }
                 controlEntered = true
+                // Defensively re-associate/show cursor and refresh display bounds on every EnterControl
+                // so prior display input switches or host sessions never leave cursor dissociated or bounds stale.
+                CGAssociateMouseAndMouseCursorPosition(1)
+                CGDisplayShowCursor(CGMainDisplayID())
+                let freshBounds = currentUnionDisplayBounds(forceRefresh: true)
+                if injectEventSource == nil {
+                    let src = CGEventSource(stateID: .hidSystemState)
+                    src?.localEventsSuppressionInterval = 0.0
+                    injectEventSource = src
+                }
+                let axTrusted = AXIsProcessTrusted()
+                let postTrusted = CGPreflightPostEventAccess()
+                NSLog("[KVM] EnterControl from %@ (%@): axTrusted=%d postTrusted=%d bounds=%.0fx%.0f",
+                      authedPeerName, remoteIP, axTrusted ? 1 : 0, postTrusted ? 1 : 0, freshBounds.width, freshBounds.height)
                 onPhaseChanged?(.controlledBy(peerId: authedPeerId, peerName: authedPeerName))
-                if !AXIsProcessTrusted() {
+                if !axTrusted || !postTrusted {
                     onAccessibilityRequired?()
-                    onToast?("Mac 辅助功能未授权（仅可移鼠标无法点击），请在系统设置删掉重加灵屿")
+                    onToast?("Mac 辅助功能/事件注入未授权，请在「系统设置 → 辅助功能」重新勾选灵屿")
                 } else {
                     onToast?("\(authedPeerName) 正在控制本机\(sessionCipher != nil ? "（已加密）" : "")")
                 }
@@ -1480,6 +1494,10 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
             return unionRect
         }
         return CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    }
+
+    func refreshDisplayBoundsNow() {
+        _ = currentUnionDisplayBounds(forceRefresh: true)
     }
 
     private func currentUnionDisplayBounds(forceRefresh: Bool = false) -> CGRect {
@@ -2790,7 +2808,7 @@ final class KvmManager: ObservableObject {
     private var pairCompletionHandler: ((Bool) -> Void)?
 
     var isAccessibilityGranted: Bool {
-        AXIsProcessTrusted()
+        AXIsProcessTrusted() && CGPreflightPostEventAccess()
     }
 
     var isControllingRemote: Bool {
@@ -2898,6 +2916,10 @@ final class KvmManager: ObservableObject {
 
     func refreshPeersNow() {
         engine.probePeersNow()
+    }
+
+    func refreshDisplayBounds() {
+        engine.refreshDisplayBoundsNow()
     }
 
     func syncConfigToEngine() {
@@ -3105,7 +3127,9 @@ final class KvmManager: ObservableObject {
                     self.lastClipboardSync = nil
                     if case .controlledBy(let id,let peer) = newPhase {
                         UserDefaults.standard.set(Date(),forKey:"ly.kvm.last."+id)
-                        self.showToast("键鼠来自 " + self.displayName(id,peer))
+                        if self.isAccessibilityGranted {
+                            self.showToast("键鼠来自 " + self.displayName(id,peer))
+                        }
                     }
                 }
                 self.phase = newPhase
@@ -3165,6 +3189,7 @@ final class KvmManager: ObservableObject {
             Task { @MainActor in
                 let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
                 _ = AXIsProcessTrustedWithOptions(opts)
+                _ = CGRequestPostEventAccess()
             }
         }
     }

@@ -40,7 +40,7 @@ struct TabSelectionView: View {
     @AppStorage("island.order") private var order = ""
     @AppStorage("island.hidden") private var hidden = ""
     var body: some View {
-        HStack(spacing: showLabels ? (compact ? 0.5 : 1.5) : 0) {
+        HStack(spacing: showLabels ? (compact ? 1.0 : 1.5) : 0) {
             let sorted = IslandTabs.ordered(order)
             let keys = Set(hidden.split(separator:",").map(String.init))
             ForEach(sorted.filter { !keys.contains($0.view.rawValue) }) { tab in
