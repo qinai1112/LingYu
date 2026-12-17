@@ -27,6 +27,7 @@ namespace BoringNotchWin.Views
     public partial class ScrollingCaptureOverlayWindow : Window
     {
         private readonly Drawing.Rectangle _regionPx;
+        private readonly IntPtr _previousForegroundHwnd;
         private readonly ScrollingImageStitcher _stitcher = new();
         private readonly CancellationTokenSource _cts = new();
         private readonly DispatcherTimer _keyPollTimer;
@@ -36,6 +37,7 @@ namespace BoringNotchWin.Views
         private Image? _previewImageControl;
 
         private volatile bool _autoScrollDesired = true;
+        private volatile bool _needsCursorWarp = true;
         private volatile bool _isFinishing;
         private bool _hasAnchorCursor;
         private Win32Native.POINT _anchorCursorPx;
@@ -46,10 +48,11 @@ namespace BoringNotchWin.Views
 
         public event Action<bool>? SessionCompleted;
 
-        public ScrollingCaptureOverlayWindow(Drawing.Rectangle regionPx)
+        public ScrollingCaptureOverlayWindow(Drawing.Rectangle regionPx, IntPtr previousForegroundHwnd = default)
         {
             InitializeComponent();
             _regionPx = regionPx;
+            _previousForegroundHwnd = previousForegroundHwnd;
 
             SourceInitialized += OnSourceInitialized;
             Loaded += OnLoaded;
@@ -103,6 +106,11 @@ namespace BoringNotchWin.Views
             ex |= Win32Native.WS_EX_TOOLWINDOW | Win32Native.WS_EX_NOACTIVATE | Win32Native.WS_EX_TOPMOST;
             if (clickThrough) ex |= Win32Native.WS_EX_TRANSPARENT;
             Win32Native.SetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE, ex);
+            Win32Native.SetWindowPos(
+                hwnd,
+                IntPtr.Zero,
+                0, 0, 0, 0,
+                Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOZORDER | Win32Native.SWP_NOACTIVATE | Win32Native.SWP_FRAMECHANGED);
             try
             {
                 Win32Native.SetWindowDisplayAffinity(hwnd, Win32Native.WDA_EXCLUDEFROMCAPTURE);
@@ -301,14 +309,30 @@ namespace BoringNotchWin.Views
         {
             try
             {
-                await Task.Delay(140, token).ConfigureAwait(false);
-                bool placedInitialCursor = false;
+                await Task.Delay(160, token).ConfigureAwait(false);
+
+                // Probe points inside selection in case center hits a non-scrollable widget/chart
+                (double fx, double fy)[] probeFractions =
+                {
+                    (0.50, 0.50),
+                    (0.50, 0.72),
+                    (0.28, 0.55),
+                    (0.72, 0.55)
+                };
+                int probeIndex = 0;
+                int initialAutoStalls = 0;
+                int scrollSign = -1; // negative = scroll down on Windows
+                bool flippedSignOnce = false;
+                // Adaptive wheel delta scaled to selection height (avoid blasting 3 notches on short selections!)
+                int adaptiveWheelDelta = _regionPx.Height < 520 ? 120 : 220;
 
                 while (!token.IsCancellationRequested && !_isFinishing)
                 {
                     StitchStepOutcome outcome;
                     int estHeight;
                     int frames;
+                    int bodyH;
+                    int addedRows;
                     bool hasSticky;
                     int streak;
                     BitmapSource? preview = null;
@@ -322,6 +346,8 @@ namespace BoringNotchWin.Views
                         outcome = _stitcher.AppendFrame(frame);
                         estHeight = _stitcher.EstimatedOutputHeight;
                         frames = _stitcher.FrameCount;
+                        bodyH = _stitcher.CurrentBodyHeight;
+                        addedRows = _stitcher.LastStitchedRows;
                         hasSticky = _stitcher.StickyTop > 0 || _stitcher.StickyBottom > 0;
                         streak = _stitcher.UnchangedStreak;
                         if (outcome == StitchStepOutcome.InitialFrame ||
@@ -334,7 +360,7 @@ namespace BoringNotchWin.Views
 
                     bool autoFinish = false;
                     string statusHint = _autoScrollDesired
-                        ? "自动滚动中 · 动鼠标可切手动"
+                        ? "自动滚动拼接中 · 动鼠标可切手动"
                         : "手动滚轮滚动 · 滚完点完成";
                     if (hasSticky) statusHint += " · 已防吸顶重影";
 
@@ -343,10 +369,51 @@ namespace BoringNotchWin.Views
                         statusHint = "已达最大高度，自动保存…";
                         autoFinish = true;
                     }
-                    else if (outcome == StitchStepOutcome.Identical && _autoScrollDesired && streak >= 3 && frames >= 1)
+                    else if (outcome == StitchStepOutcome.Identical)
                     {
-                        statusHint = "已滚到底部，自动完成…";
-                        autoFinish = true;
+                        // CRITICAL: Only auto-finish when at least 2 frames have actually been stitched!
+                        // Never auto-finish a 1-frame capture into a normal screenshot.
+                        if (_autoScrollDesired && frames >= 2 && streak >= 4)
+                        {
+                            statusHint = "已滚到底部，自动完成…";
+                            autoFinish = true;
+                        }
+                    }
+                    else if (outcome == StitchStepOutcome.Stitched)
+                    {
+                        initialAutoStalls = 0;
+                        double ratio = addedRows / (double)Math.Max(1, bodyH);
+                        if (ratio < 0.12)
+                        {
+                            adaptiveWheelDelta = Math.Min(360, (int)Math.Round(adaptiveWheelDelta * 1.32));
+                        }
+                        else if (ratio > 0.50)
+                        {
+                            adaptiveWheelDelta = Math.Max(90, (int)Math.Round(adaptiveWheelDelta * 0.72));
+                        }
+                    }
+                    else if (outcome == StitchStepOutcome.ScrolledBackward)
+                    {
+                        if (!_autoScrollDesired)
+                        {
+                            statusHint = "请向下滚动页面 · 滚完点完成";
+                        }
+                        else if (!flippedSignOnce)
+                        {
+                            flippedSignOnce = true;
+                            scrollSign = -scrollSign;
+                        }
+                    }
+                    else if (outcome == StitchStepOutcome.Misaligned)
+                    {
+                        if (!_autoScrollDesired)
+                        {
+                            statusHint = "滚动稍快 · 请放慢滚轮速度";
+                        }
+                        else
+                        {
+                            adaptiveWheelDelta = Math.Max(80, (int)Math.Round(adaptiveWheelDelta * 0.68));
+                        }
                     }
 
                     _ = Dispatcher.BeginInvoke(() =>
@@ -368,6 +435,28 @@ namespace BoringNotchWin.Views
 
                     if (_autoScrollDesired)
                     {
+                        // If we still only have Frame 1 and page hasn't moved, try alternate probe points & re-focus.
+                        // After 5 stalled attempts on Frame 1, switch gracefully to Manual Mode instead of saving 1 frame!
+                        if (outcome == StitchStepOutcome.Identical && frames <= 1)
+                        {
+                            initialAutoStalls++;
+                            if (initialAutoStalls >= 5)
+                            {
+                                _autoScrollDesired = false;
+                                _ = Dispatcher.BeginInvoke(() =>
+                                {
+                                    UpdateAutoModeVisual();
+                                    StatusHintText.Text = "请手动滚轮向下滚动 · 滚完点完成";
+                                });
+                                await Task.Delay(140, token).ConfigureAwait(false);
+                                continue;
+                            }
+                            probeIndex++;
+                            _needsCursorWarp = true;
+                            _hasAnchorCursor = false;
+                            _ = Dispatcher.BeginInvoke(() => StatusHintText.Text = "尝试定位可滚动区域…");
+                        }
+
                         if (_hasAnchorCursor && Win32Native.GetCursorPos(out var cur))
                         {
                             double dx = cur.X - _anchorCursorPx.X;
@@ -377,35 +466,44 @@ namespace BoringNotchWin.Views
                             {
                                 _autoScrollDesired = false;
                                 _ = Dispatcher.BeginInvoke(UpdateAutoModeVisual);
-                                await Task.Delay(150, token).ConfigureAwait(false);
+                                await Task.Delay(140, token).ConfigureAwait(false);
                                 continue;
                             }
                         }
 
-                        if (!placedInitialCursor)
+                        var (fx, fy) = probeFractions[probeIndex % probeFractions.Length];
+                        int px = _regionPx.Left + (int)Math.Round(_regionPx.Width * fx);
+                        int py = _regionPx.Top + (int)Math.Round(_regionPx.Height * fy);
+
+                        if (_needsCursorWarp)
                         {
-                            int cx = _regionPx.Left + _regionPx.Width / 2;
-                            int cy = _regionPx.Top + _regionPx.Height / 2;
-                            Win32Native.SetCursorPos(cx, cy);
-                            _anchorCursorPx = new Win32Native.POINT { X = cx, Y = cy };
+                            Win32Native.FocusExternalWindowAtPoint(px, py, _previousForegroundHwnd);
+                            Win32Native.SetCursorPos(px, py);
+                            _anchorCursorPx = new Win32Native.POINT { X = px, Y = py };
                             _hasAnchorCursor = true;
-                            placedInitialCursor = true;
-                            await Task.Delay(35, token).ConfigureAwait(false);
+                            _needsCursorWarp = false;
+                            await Task.Delay(45, token).ConfigureAwait(false);
                         }
 
-                        // Send 3 gentle wheel notches downward (-120 each) for smooth browser/chat scrolling
-                        for (int i = 0; i < 3; i++)
+                        // Send smooth wheel pulses (split into <=120 notches so browsers/Electron scroll evenly)
+                        int remaining = adaptiveWheelDelta;
+                        while (remaining > 0 && !token.IsCancellationRequested && _autoScrollDesired)
                         {
-                            if (token.IsCancellationRequested || !_autoScrollDesired) break;
-                            Win32Native.SendScrollWheel(-120);
-                            await Task.Delay(24, token).ConfigureAwait(false);
+                            int step = Math.Min(120, remaining) * scrollSign;
+                            remaining -= Math.Abs(step);
+                            Win32Native.SendScrollWheelToPoint(px, py, step);
+                            if (remaining > 0)
+                            {
+                                await Task.Delay(24, token).ConfigureAwait(false);
+                            }
                         }
 
-                        await Task.Delay(190, token).ConfigureAwait(false);
+                        // Let Chromium/Edge/WPF smooth scroll animation settle completely before next frame
+                        await Task.Delay(300, token).ConfigureAwait(false);
                     }
                     else
                     {
-                        await Task.Delay(150, token).ConfigureAwait(false);
+                        await Task.Delay(130, token).ConfigureAwait(false);
                     }
                 }
             }
@@ -419,11 +517,8 @@ namespace BoringNotchWin.Views
             _autoScrollDesired = !_autoScrollDesired;
             if (_autoScrollDesired)
             {
-                int cx = _regionPx.Left + _regionPx.Width / 2;
-                int cy = _regionPx.Top + _regionPx.Height / 2;
-                Win32Native.SetCursorPos(cx, cy);
-                _anchorCursorPx = new Win32Native.POINT { X = cx, Y = cy };
-                _hasAnchorCursor = true;
+                _needsCursorWarp = true;
+                _hasAnchorCursor = false;
             }
             UpdateAutoModeVisual();
         }

@@ -1202,19 +1202,22 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
 
     @objc func sendSmoothScrollWheel(_ screenX: Double, screenY: Double, deltaLines: Int32, moveCursor: Bool, with reply: @escaping (Bool) -> Void) {
         DispatchQueue.global(qos: .userInteractive).async {
-            guard AXIsProcessTrusted() else {
+            guard AXIsProcessTrusted() || CGPreflightPostEventAccess() else {
                 reply(false)
                 return
             }
+
+            let eventSource = CGEventSource(stateID: .hidSystemState)
+            eventSource?.localEventsSuppressionInterval = 0.0
 
             let pt = CGPoint(x: screenX, y: screenY)
             if moveCursor {
                 CGWarpMouseCursorPosition(pt)
                 CGAssociateMouseAndMouseCursorPosition(1)
-                if let moveEv = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+                if let moveEv = CGEvent(mouseEventSource: eventSource, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
                     moveEv.post(tap: .cghidEventTap)
                 }
-                usleep(22_000)
+                usleep(30_000)
             }
 
             let total = Int(deltaLines)
@@ -1223,15 +1226,18 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                 return
             }
 
-            // Split into smooth micro-pulses so WebKit/Chromium/Electron/AppKit scroll views advance evenly
+            // Values with |delta| > 20 are pixel-unit smooth pulses; smaller values are legacy line units.
+            let usePixels = abs(total) > 20
             let sign = total < 0 ? -1 : 1
+            let maxStep = usePixels ? 28 : 2
+            let units: CGScrollEventUnit = usePixels ? .pixel : .line
             var remaining = abs(total)
             while remaining > 0 {
-                let step = min(2, remaining) * sign
+                let step = min(maxStep, remaining) * sign
                 remaining -= abs(step)
                 if let ev = CGEvent(
-                    scrollWheelEvent2Source: nil,
-                    units: .line,
+                    scrollWheelEvent2Source: eventSource,
+                    units: units,
                     wheelCount: 1,
                     wheel1: Int32(step),
                     wheel2: 0,
@@ -1241,7 +1247,7 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
                     ev.post(tap: .cghidEventTap)
                 }
                 if remaining > 0 {
-                    usleep(16_000)
+                    usleep(usePixels ? 12_000 : 16_000)
                 }
             }
 

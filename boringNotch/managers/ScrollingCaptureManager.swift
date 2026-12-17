@@ -23,13 +23,23 @@ private enum StitchStepOutcome {
     case initialFrame
     case stitched(addedRows: Int)
     case identical
+    case scrolledBackward
     case misaligned
     case reachedLimit
 }
 
 private struct StitchRowSignature {
-    var buckets: (Float, Float, Float, Float, Float, Float, Float, Float)
+    var luma: (Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)
+    var edge: (Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)
     var gradEnergy: Float
+}
+
+private struct StitchMatchResult {
+    let dy: Int
+    let rgbSAD: Float
+    let edgeNCC: Float
+    let overlap: Int
+    let accepted: Bool
 }
 
 private final class ScrollingImageStitcher: @unchecked Sendable {
@@ -55,6 +65,10 @@ private final class ScrollingImageStitcher: @unchecked Sendable {
         totalBodyHeight + (stickyAnalyzed ? stickyBottom : 0)
     }
 
+    var currentBodyHeight: Int {
+        max(1, frameHeight - stickyTop - stickyBottom)
+    }
+
     func appendFrame(_ cgImage: CGImage) -> StitchStepOutcome {
         guard let (rgba, w, h) = Self.extractRGBA8(cgImage), w >= 32, h >= 32 else {
             return .misaligned
@@ -63,8 +77,8 @@ private final class ScrollingImageStitcher: @unchecked Sendable {
         if frameCount == 0 {
             width = w
             frameHeight = h
-            xStart = max(0, Int(Double(w) * 0.06))
-            xEnd = min(w, Int(Double(w) * 0.92))
+            xStart = max(0, Int(Double(w) * 0.05))
+            xEnd = min(w, Int(Double(w) * 0.93))
             if xEnd - xStart < 24 {
                 xStart = 0
                 xEnd = w
@@ -89,113 +103,187 @@ private final class ScrollingImageStitcher: @unchecked Sendable {
             height: h,
             xStart: xStart,
             xEnd: xEnd,
-            yStart: max(0, Int(Double(h) * 0.10)),
-            yEnd: min(h, Int(Double(h) * 0.90))
+            yStart: max(0, Int(Double(h) * 0.08)),
+            yEnd: min(h, Int(Double(h) * 0.92))
         )
         if wholeDiff < 1.25 {
             unchangedStreak += 1
             return .identical
         }
-        unchangedStreak = 0
 
-        // 2. Automatic sticky header / sticky footer detection on first real scroll transition
+        // 2. First real scroll transition: test with provisional sticky bars first, then fall back
+        //    to zero sticky bars if needed. NEVER lock stickyAnalyzed or trim Frame 0 until a valid
+        //    downward scroll actually aligns!
         if !stickyAnalyzed {
-            detectStickyBars(frame0: lastFullFrameRGBA, frame1: rgba)
-            stickyAnalyzed = true
+            let (candTop, candBottom) = Self.detectStickyBars(
+                frame0: lastFullFrameRGBA,
+                frame1: rgba,
+                width: width,
+                frameHeight: frameHeight,
+                xStart: xStart,
+                xEnd: xEnd
+            )
 
-            // Trim Frame 0's bottom sticky footer so intermediate frames never duplicate it
-            if stickyBottom > 0 && strips.count == 1 {
-                let keepH = frameHeight - stickyBottom
-                if keepH > 0 {
-                    let keepBytes = keepH * width * 4
-                    strips[0] = (keepH, Array(strips[0].rgba[0..<keepBytes]))
-                    totalBodyHeight = keepH
+            var chosenTop = candTop
+            var chosenBottom = candBottom
+            var chosenPrevBody: [UInt8] = []
+            var chosenCurrBody: [UInt8] = []
+            var chosenCurrSigs: [StitchRowSignature] = []
+            var chosenMatch: StitchMatchResult? = nil
+
+            let attempts: [(Int, Int)] = (candTop > 0 || candBottom > 0)
+                ? [(candTop, candBottom), (0, 0)]
+                : [(0, 0)]
+
+            for (tryTop, tryBottom) in attempts {
+                let tryBodyH = frameHeight - tryTop - tryBottom
+                guard tryBodyH >= 32 else { continue }
+                let prevBody = Self.sliceRows(lastFullFrameRGBA, width: width, startRow: tryTop, rowCount: tryBodyH)
+                let prevSigs = Self.computeRowSignatures(prevBody, width: width, height: tryBodyH, xStart: xStart, xEnd: xEnd)
+                let currBody = Self.sliceRows(rgba, width: width, startRow: tryTop, rowCount: tryBodyH)
+                let currSigs = Self.computeRowSignatures(currBody, width: width, height: tryBodyH, xStart: xStart, xEnd: xEnd)
+
+                if let match = Self.findBestDownwardMatch(
+                    prevBody: prevBody,
+                    prevSigs: prevSigs,
+                    currBody: currBody,
+                    currSigs: currSigs,
+                    width: width,
+                    bodyH: tryBodyH,
+                    xStart: xStart,
+                    xEnd: xEnd
+                ), match.accepted {
+                    chosenTop = tryTop
+                    chosenBottom = tryBottom
+                    chosenPrevBody = prevBody
+                    chosenCurrBody = currBody
+                    chosenCurrSigs = currSigs
+                    chosenMatch = match
+                    break
                 }
             }
 
-            let bodyH = frameHeight - stickyTop - stickyBottom
-            lastBodyRGBA = Self.sliceRows(lastFullFrameRGBA, width: width, startRow: stickyTop, rowCount: bodyH)
-            lastBodySignatures = Self.computeRowSignatures(lastBodyRGBA, width: width, height: bodyH, xStart: xStart, xEnd: xEnd)
+            if let match = chosenMatch {
+                unchangedStreak = 0
+                stickyTop = chosenTop
+                stickyBottom = chosenBottom
+                stickyAnalyzed = true
+
+                if stickyBottom > 0 && strips.count == 1 {
+                    let keepH = frameHeight - stickyBottom
+                    if keepH > 0 {
+                        let keepBytes = keepH * width * 4
+                        strips[0] = (keepH, Array(strips[0].rgba[0..<keepBytes]))
+                        totalBodyHeight = keepH
+                    }
+                }
+
+                let bodyH = frameHeight - stickyTop - stickyBottom
+                let remainingAllowed = Self.maxOutputHeight - stickyBottom - totalBodyHeight
+                if remainingAllowed <= 0 {
+                    return .reachedLimit
+                }
+                let rowsToAdd = min(match.dy, remainingAllowed)
+                let srcStartRow = bodyH - match.dy
+                let newSlice = Self.sliceRows(chosenCurrBody, width: width, startRow: srcStartRow, rowCount: rowsToAdd)
+                strips.append((rowsToAdd, newSlice))
+                totalBodyHeight += rowsToAdd
+                frameCount += 1
+
+                lastFullFrameRGBA = rgba
+                lastBodyRGBA = chosenCurrBody
+                lastBodySignatures = chosenCurrSigs
+                _ = chosenPrevBody
+
+                if totalBodyHeight + stickyBottom >= Self.maxOutputHeight {
+                    return .reachedLimit
+                }
+                return .stitched(addedRows: rowsToAdd)
+            }
+
+            // Check if the frame actually scrolled UPWARD (e.g. inverted scroll utility or user scrolled up)
+            let fullPrevSigs = Self.computeRowSignatures(lastFullFrameRGBA, width: width, height: frameHeight, xStart: xStart, xEnd: xEnd)
+            let fullCurrSigs = Self.computeRowSignatures(rgba, width: width, height: frameHeight, xStart: xStart, xEnd: xEnd)
+            if let reverseMatch = Self.findBestDownwardMatch(
+                prevBody: rgba,
+                prevSigs: fullCurrSigs,
+                currBody: lastFullFrameRGBA,
+                currSigs: fullPrevSigs,
+                width: width,
+                bodyH: frameHeight,
+                xStart: xStart,
+                xEnd: xEnd
+            ), reverseMatch.accepted {
+                unchangedStreak = 0
+                return .scrolledBackward
+            }
+
+            // If frame barely changed (e.g. hover tooltip or blinking cursor with no scroll), treat as identical
+            if wholeDiff < 5.5 {
+                unchangedStreak += 1
+                return .identical
+            }
+            return .misaligned
         }
 
+        // 3. Subsequent frames (stickyTop/stickyBottom already locked after first confirmed scroll)
         let bodyH = frameHeight - stickyTop - stickyBottom
         guard bodyH >= 32 else { return .misaligned }
 
         let currBodyRGBA = Self.sliceRows(rgba, width: width, startRow: stickyTop, rowCount: bodyH)
         let currSigs = Self.computeRowSignatures(currBodyRGBA, width: width, height: bodyH, xStart: xStart, xEnd: xEnd)
 
-        // 3. Coarse-to-fine overlap alignment (dy = scroll advance downward in pixels)
-        let minOverlap = max(24, bodyH / 8)
-        let minShift = 6
-        let maxShift = bodyH - minOverlap
-        guard maxShift >= minShift else { return .misaligned }
-
-        // Coarse search via 8-bucket row signatures
-        var candidates: [(dy: Int, score: Float)] = []
-        candidates.reserveCapacity(8)
-
-        for dy in minShift...maxShift {
-            let ov = bodyH - dy
-            let score = Self.coarseOverlapScore(prev: lastBodySignatures, curr: currSigs, dy: dy, overlap: ov)
-            if candidates.count < 6 {
-                candidates.append((dy, score))
-                candidates.sort { $0.score < $1.score }
-            } else if score < candidates[candidates.count - 1].score {
-                // Keep diverse candidate offsets spaced >= 5px apart
-                if let nearbyIdx = candidates.firstIndex(where: { abs($0.dy - dy) < 5 }) {
-                    if score < candidates[nearbyIdx].score {
-                        candidates[nearbyIdx] = (dy, score)
-                        candidates.sort { $0.score < $1.score }
-                    }
-                } else {
-                    candidates[candidates.count - 1] = (dy, score)
-                    candidates.sort { $0.score < $1.score }
-                }
+        guard let match = Self.findBestDownwardMatch(
+            prevBody: lastBodyRGBA,
+            prevSigs: lastBodySignatures,
+            currBody: currBodyRGBA,
+            currSigs: currSigs,
+            width: width,
+            bodyH: bodyH,
+            xStart: xStart,
+            xEnd: xEnd
+        ), match.accepted else {
+            // Check if scrolled upward
+            if let reverseMatch = Self.findBestDownwardMatch(
+                prevBody: currBodyRGBA,
+                prevSigs: currSigs,
+                currBody: lastBodyRGBA,
+                currSigs: lastBodySignatures,
+                width: width,
+                bodyH: bodyH,
+                xStart: xStart,
+                xEnd: xEnd
+            ), reverseMatch.accepted {
+                unchangedStreak = 0
+                return .scrolledBackward
             }
-        }
 
-        // Fine 2D RGB SAD verification around top coarse candidates
-        var bestDy = -1
-        var bestSAD: Float = .greatestFiniteMagnitude
-        var tested = Set<Int>()
-
-        for cand in candidates.prefix(4) {
-            let lo = max(minShift, cand.dy - 2)
-            let hi = min(maxShift, cand.dy + 2)
-            for dy in lo...hi where !tested.contains(dy) {
-                tested.insert(dy)
-                let ov = bodyH - dy
-                let sad = Self.fine2DSAD(
-                    prev: lastBodyRGBA,
-                    curr: currBodyRGBA,
-                    width: width,
-                    dy: dy,
-                    overlap: ov,
-                    xStart: xStart,
-                    xEnd: xEnd
-                )
-                if sad < bestSAD {
-                    bestSAD = sad
-                    bestDy = dy
-                }
+            // If body itself barely changed (e.g., cursor hover or tiny caret blink), count as unchanged
+            let bodyDiff = Self.gridMeanDiff(
+                a: lastBodyRGBA,
+                b: currBodyRGBA,
+                width: width,
+                height: bodyH,
+                xStart: xStart,
+                xEnd: xEnd,
+                yStart: 0,
+                yEnd: bodyH
+            )
+            if bodyDiff < 2.2 {
+                unchangedStreak += 1
+                return .identical
             }
-        }
-
-        guard bestDy >= minShift else { return .misaligned }
-
-        let overlapH = bodyH - bestDy
-        let acceptThreshold: Float = (overlapH >= bodyH / 3) ? 19.5 : 14.5
-        guard bestSAD <= acceptThreshold else {
             return .misaligned
         }
 
-        // Enforce maximum total height safety guard
+        unchangedStreak = 0
+
         let remainingAllowed = Self.maxOutputHeight - stickyBottom - totalBodyHeight
         if remainingAllowed <= 0 {
             return .reachedLimit
         }
-        let rowsToAdd = min(bestDy, remainingAllowed)
-        let srcStartRow = bodyH - bestDy
+        let rowsToAdd = min(match.dy, remainingAllowed)
+        let srcStartRow = bodyH - match.dy
         let newSlice = Self.sliceRows(currBodyRGBA, width: width, startRow: srcStartRow, rowCount: rowsToAdd)
         strips.append((rowsToAdd, newSlice))
         totalBodyHeight += rowsToAdd
@@ -310,13 +398,106 @@ private final class ScrollingImageStitcher: @unchecked Sendable {
 
     // MARK: - Helpers
 
-    private func detectStickyBars(frame0: [UInt8], frame1: [UInt8]) {
-        let maxTop = min(320, Int(Double(frameHeight) * 0.35))
-        let maxBottom = min(240, Int(Double(frameHeight) * 0.25))
+    private static func findBestDownwardMatch(
+        prevBody: [UInt8],
+        prevSigs: [StitchRowSignature],
+        currBody: [UInt8],
+        currSigs: [StitchRowSignature],
+        width: Int,
+        bodyH: Int,
+        xStart: Int,
+        xEnd: Int
+    ) -> StitchMatchResult? {
+        let minOverlap = max(24, bodyH / 12)
+        let minShift = 6
+        let maxShift = bodyH - minOverlap
+        guard maxShift >= minShift else { return nil }
+
+        // Coarse search via 12-bucket luma+edge row signatures weighted toward textured/text rows
+        var candidates: [(dy: Int, score: Float)] = []
+        candidates.reserveCapacity(14)
+
+        for dy in minShift...maxShift {
+            let ov = bodyH - dy
+            let score = coarseOverlapScore(prev: prevSigs, curr: currSigs, dy: dy, overlap: ov)
+            if candidates.count < 12 {
+                if let nearbyIdx = candidates.firstIndex(where: { abs($0.dy - dy) < 4 }) {
+                    if score < candidates[nearbyIdx].score {
+                        candidates[nearbyIdx] = (dy, score)
+                        candidates.sort { $0.score < $1.score }
+                    }
+                } else {
+                    candidates.append((dy, score))
+                    candidates.sort { $0.score < $1.score }
+                }
+            } else if score < candidates[candidates.count - 1].score {
+                if let nearbyIdx = candidates.firstIndex(where: { abs($0.dy - dy) < 4 }) {
+                    if score < candidates[nearbyIdx].score {
+                        candidates[nearbyIdx] = (dy, score)
+                        candidates.sort { $0.score < $1.score }
+                    }
+                } else {
+                    candidates[candidates.count - 1] = (dy, score)
+                    candidates.sort { $0.score < $1.score }
+                }
+            }
+        }
+
+        // Fine 2D RGB SAD + High-Pass Edge NCC verification around top coarse candidates
+        var bestDy = -1
+        var bestSAD: Float = .greatestFiniteMagnitude
+        var bestNCC: Float = -1
+        var bestRank: Float = .greatestFiniteMagnitude
+        var tested = Set<Int>()
+
+        for cand in candidates.prefix(8) {
+            let lo = max(minShift, cand.dy - 2)
+            let hi = min(maxShift, cand.dy + 2)
+            for dy in lo...hi where !tested.contains(dy) {
+                tested.insert(dy)
+                let ov = bodyH - dy
+                let (sad, ncc) = fine2DMetrics(
+                    prev: prevBody,
+                    curr: currBody,
+                    width: width,
+                    dy: dy,
+                    overlap: ov,
+                    xStart: xStart,
+                    xEnd: xEnd
+                )
+                let rank = sad - 18.0 * max(0, ncc)
+                if rank < bestRank {
+                    bestRank = rank
+                    bestSAD = sad
+                    bestNCC = ncc
+                    bestDy = dy
+                }
+            }
+        }
+
+        guard bestDy >= minShift else { return nil }
+        let overlapH = bodyH - bestDy
+        let sadThreshold: Float = (overlapH >= bodyH / 3) ? 21.0 : 15.5
+        // Accept strong RGB match OR strong high-pass edge correlation (handles fixed wallpapers, translucent panes & tooltips)
+        let accepted = (bestSAD <= sadThreshold)
+            || (bestNCC >= 0.58 && bestSAD <= 48.0 && overlapH >= max(48, bodyH / 6))
+        return StitchMatchResult(dy: bestDy, rgbSAD: bestSAD, edgeNCC: bestNCC, overlap: overlapH, accepted: accepted)
+    }
+
+    private static func detectStickyBars(
+        frame0: [UInt8],
+        frame1: [UInt8],
+        width: Int,
+        frameHeight: Int,
+        xStart: Int,
+        xEnd: Int
+    ) -> (top: Int, bottom: Int) {
+        let maxTop = min(220, Int(Double(frameHeight) * 0.25))
+        let maxBottom = min(180, Int(Double(frameHeight) * 0.20))
 
         var top = 0
         while top < maxTop {
-            let diff = Self.rowMeanDiff(a: frame0, b: frame1, width: width, row: top, xStart: xStart, xEnd: xEnd)
+            let diff = rowMeanDiff(a: frame0, b: frame1, width: width, row: top, xStart: xStart, xEnd: xEnd)
             if diff < 2.6 {
                 top += 1
             } else {
@@ -328,7 +509,7 @@ private final class ScrollingImageStitcher: @unchecked Sendable {
         var bottom = 0
         while bottom < maxBottom {
             let row = frameHeight - 1 - bottom
-            let diff = Self.rowMeanDiff(a: frame0, b: frame1, width: width, row: row, xStart: xStart, xEnd: xEnd)
+            let diff = rowMeanDiff(a: frame0, b: frame1, width: width, row: row, xStart: xStart, xEnd: xEnd)
             if diff < 2.6 {
                 bottom += 1
             } else {
@@ -338,13 +519,10 @@ private final class ScrollingImageStitcher: @unchecked Sendable {
         if bottom < 8 { bottom = 0 }
 
         let remaining = frameHeight - top - bottom
-        if remaining < max(48, frameHeight / 3) {
-            stickyTop = 0
-            stickyBottom = 0
-        } else {
-            stickyTop = top
-            stickyBottom = bottom
+        if remaining < max(48, frameHeight / 2) {
+            return (0, 0)
         }
+        return (top, bottom)
     }
 
     private static func extractRGBA8(_ image: CGImage) -> ([UInt8], Int, Int)? {
@@ -438,34 +616,42 @@ private final class ScrollingImageStitcher: @unchecked Sendable {
     private static func computeRowSignatures(_ rgba: [UInt8], width: Int, height: Int, xStart: Int, xEnd: Int) -> [StitchRowSignature] {
         var sigs = [StitchRowSignature]()
         sigs.reserveCapacity(height)
-        let span = max(8, xEnd - xStart)
-        let samplesPerBucket = 6
-        let totalSamples = 8 * samplesPerBucket
+        let span = max(12, xEnd - xStart)
+        let samplesPerBucket = 4
+        let totalSamples = 12 * samplesPerBucket
 
         for r in 0..<height {
             let rowOff = r * width * 4
-            var bVals = [Float](repeating: 0, count: 8)
+            var lVals = [Float](repeating: 0, count: 12)
+            var eVals = [Float](repeating: 0, count: 12)
             var gradSum: Float = 0
             var prevLuma: Float = -1
 
-            for b in 0..<8 {
-                var acc: Float = 0
+            for b in 0..<12 {
+                var lAcc: Float = 0
+                var eAcc: Float = 0
                 for s in 0..<samplesPerBucket {
                     let sampleIdx = b * samplesPerBucket + s
                     let x = xStart + (sampleIdx * span) / totalSamples
                     let idx = rowOff + x * 4
                     let luma = 0.299 * Float(rgba[idx]) + 0.587 * Float(rgba[idx + 1]) + 0.114 * Float(rgba[idx + 2])
-                    acc += luma
+                    lAcc += luma
                     if prevLuma >= 0 {
-                        gradSum += abs(luma - prevLuma)
+                        let g = abs(luma - prevLuma)
+                        eAcc += g
+                        gradSum += g
                     }
                     prevLuma = luma
                 }
-                bVals[b] = acc / Float(samplesPerBucket)
+                lVals[b] = lAcc / Float(samplesPerBucket)
+                eVals[b] = eAcc / Float(samplesPerBucket)
             }
 
             sigs.append(StitchRowSignature(
-                buckets: (bVals[0], bVals[1], bVals[2], bVals[3], bVals[4], bVals[5], bVals[6], bVals[7]),
+                luma: (lVals[0], lVals[1], lVals[2], lVals[3], lVals[4], lVals[5],
+                       lVals[6], lVals[7], lVals[8], lVals[9], lVals[10], lVals[11]),
+                edge: (eVals[0], eVals[1], eVals[2], eVals[3], eVals[4], eVals[5],
+                       eVals[6], eVals[7], eVals[8], eVals[9], eVals[10], eVals[11]),
                 gradEnergy: gradSum / Float(max(1, totalSamples - 1))
             ))
         }
@@ -473,44 +659,72 @@ private final class ScrollingImageStitcher: @unchecked Sendable {
     }
 
     private static func coarseOverlapScore(prev: [StitchRowSignature], curr: [StitchRowSignature], dy: Int, overlap: Int) -> Float {
-        let probes = min(24, overlap)
-        var total: Float = 0
+        let probes = min(48, overlap)
+        var weightedErr: Float = 0
+        var weightSum: Float = 0
         for p in 0..<probes {
             let k = (p * overlap) / probes
             let a = prev[dy + k]
             let b = curr[k]
-            let bd = abs(a.buckets.0 - b.buckets.0)
-                + abs(a.buckets.1 - b.buckets.1)
-                + abs(a.buckets.2 - b.buckets.2)
-                + abs(a.buckets.3 - b.buckets.3)
-                + abs(a.buckets.4 - b.buckets.4)
-                + abs(a.buckets.5 - b.buckets.5)
-                + abs(a.buckets.6 - b.buckets.6)
-                + abs(a.buckets.7 - b.buckets.7)
-            total += (bd / 8.0) + 0.45 * abs(a.gradEnergy - b.gradEnergy)
+            let ld = abs(a.luma.0 - b.luma.0) + abs(a.luma.1 - b.luma.1) + abs(a.luma.2 - b.luma.2)
+                + abs(a.luma.3 - b.luma.3) + abs(a.luma.4 - b.luma.4) + abs(a.luma.5 - b.luma.5)
+                + abs(a.luma.6 - b.luma.6) + abs(a.luma.7 - b.luma.7) + abs(a.luma.8 - b.luma.8)
+                + abs(a.luma.9 - b.luma.9) + abs(a.luma.10 - b.luma.10) + abs(a.luma.11 - b.luma.11)
+            let ed = abs(a.edge.0 - b.edge.0) + abs(a.edge.1 - b.edge.1) + abs(a.edge.2 - b.edge.2)
+                + abs(a.edge.3 - b.edge.3) + abs(a.edge.4 - b.edge.4) + abs(a.edge.5 - b.edge.5)
+                + abs(a.edge.6 - b.edge.6) + abs(a.edge.7 - b.edge.7) + abs(a.edge.8 - b.edge.8)
+                + abs(a.edge.9 - b.edge.9) + abs(a.edge.10 - b.edge.10) + abs(a.edge.11 - b.edge.11)
+            let w: Float = 1.0 + min(4.0, 0.30 * (a.gradEnergy + b.gradEnergy) * 0.5)
+            weightedErr += ((ld / 12.0) + 1.35 * (ed / 12.0)) * w
+            weightSum += w
         }
-        return total / Float(max(1, probes))
+        return weightedErr / max(1.0, weightSum)
     }
 
-    private static func fine2DSAD(prev: [UInt8], curr: [UInt8], width: Int, dy: Int, overlap: Int, xStart: Int, xEnd: Int) -> Float {
-        let rows = min(28, overlap)
-        let cols = 44
+    private static func fine2DMetrics(prev: [UInt8], curr: [UInt8], width: Int, dy: Int, overlap: Int, xStart: Int, xEnd: Int) -> (sad: Float, ncc: Float) {
+        let rows = min(40, overlap)
+        let cols = 56
         let xSpan = max(1, xEnd - xStart)
-        var sum: Int = 0
+        var sadSum: Int = 0
+        var dot: Double = 0
+        var pNormSq: Double = 0
+        var cNormSq: Double = 0
+
         for r in 0..<rows {
             let k = (r * overlap) / rows
             let prevRowOff = (dy + k) * width * 4
             let currRowOff = k * width * 4
+            var prevPLuma: Double = 0
+            var prevCLuma: Double = 0
             for c in 0..<cols {
                 let x = xStart + (c * xSpan) / cols
                 let pIdx = prevRowOff + x * 4
                 let cIdx = currRowOff + x * 4
-                sum += abs(Int(prev[pIdx]) - Int(curr[cIdx]))
-                sum += abs(Int(prev[pIdx + 1]) - Int(curr[cIdx + 1]))
-                sum += abs(Int(prev[pIdx + 2]) - Int(curr[cIdx + 2]))
+                let pr = Int(prev[pIdx])
+                let pg = Int(prev[pIdx + 1])
+                let pb = Int(prev[pIdx + 2])
+                let cr = Int(curr[cIdx])
+                let cg = Int(curr[cIdx + 1])
+                let cb = Int(curr[cIdx + 2])
+                sadSum += abs(pr - cr) + abs(pg - cg) + abs(pb - cb)
+
+                let pLuma = 0.299 * Double(pr) + 0.587 * Double(pg) + 0.114 * Double(pb)
+                let cLuma = 0.299 * Double(cr) + 0.587 * Double(cg) + 0.114 * Double(cb)
+                if c > 0 {
+                    let pHp = pLuma - prevPLuma
+                    let cHp = cLuma - prevCLuma
+                    dot += pHp * cHp
+                    pNormSq += pHp * pHp
+                    cNormSq += cHp * cHp
+                }
+                prevPLuma = pLuma
+                prevCLuma = cLuma
             }
         }
-        return Float(sum) / Float(max(1, rows * cols * 3))
+        let sad = Float(sadSum) / Float(max(1, rows * cols * 3))
+        let denom = sqrt(pNormSq * cNormSq)
+        let ncc: Float = (pNormSq > 6400.0 && cNormSq > 6400.0 && denom > 1e-6) ? Float(dot / denom) : 0.0
+        return (sad, ncc)
     }
 }
 
@@ -807,7 +1021,9 @@ final class ScrollingCaptureManager: ObservableObject {
     private var anchorMouseAppKit: NSPoint = .zero
     private var hasAnchorMouse: Bool = false
     private var autoScrollDesired: Bool = true
+    private var needsInitialWarp: Bool = true
     private var isFinishing: Bool = false
+    private weak var previousFrontApp: NSRunningApplication?
 
     private init() {}
 
@@ -833,6 +1049,10 @@ final class ScrollingCaptureManager: ObservableObject {
             }
         }
 
+        // Capture the user's current foreground app BEFORE our picker steals activation
+        let front = NSWorkspace.shared.frontmostApplication
+        previousFrontApp = (front?.processIdentifier == ProcessInfo.processInfo.processIdentifier) ? nil : front
+
         isActive = true
         isFinishing = false
         NotificationCenter.default.post(name: .closeNotchForRecording, object: nil)
@@ -849,6 +1069,7 @@ final class ScrollingCaptureManager: ObservableObject {
         captureTask = nil
         teardownOverlays()
         stitcher = nil
+        previousFrontApp = nil
         isFinishing = false
         isActive = false
     }
@@ -859,6 +1080,8 @@ final class ScrollingCaptureManager: ObservableObject {
         sessionState.isAutoScrolling = autoScrollDesired
         if autoScrollDesired {
             hasAnchorMouse = false
+            needsInitialWarp = true
+            previousFrontApp?.activate(options: [])
             sessionState.statusText = "继续自动滚动…"
         } else {
             sessionState.statusText = "手动滚动页面 · 滚完点完成"
@@ -881,6 +1104,7 @@ final class ScrollingCaptureManager: ObservableObject {
             guard let self else { return }
             self.teardownOverlays()
             self.stitcher = nil
+            self.previousFrontApp = nil
             self.isFinishing = false
             self.isActive = false
 
@@ -901,6 +1125,13 @@ final class ScrollingCaptureManager: ObservableObject {
         guard let screen else {
             cancelSession()
             return
+        }
+
+        if previousFrontApp == nil {
+            let front = NSWorkspace.shared.frontmostApplication
+            if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                previousFrontApp = front
+            }
         }
 
         let panel = ScrollingKeyablePanel(
@@ -926,9 +1157,12 @@ final class ScrollingCaptureManager: ObservableObject {
                 self.pickerPanel = nil
 
                 guard let rect = localFlippedRect else {
+                    self.previousFrontApp?.activate(options: [])
                     self.cancelSession()
                     return
                 }
+                // Restore focus to the user's target app immediately so synthetic/manual scroll reaches it cleanly
+                self.previousFrontApp?.activate(options: [])
                 self.beginScrollingCapture(on: screen, localFlippedRect: rect)
             }
         }
@@ -955,14 +1189,29 @@ final class ScrollingCaptureManager: ObservableObject {
             height: localFlippedRect.height
         )
 
-        // Quartz global center point for synthetic scroll wheel events
-        let centerQuartzX = Double(appKitRect.midX)
-        let centerQuartzY = Double(primaryHeight - appKitRect.midY)
+        // Probe points inside selection (center -> lower-center -> left-center -> right-center)
+        // in case dead-center lands on a non-scrollable element (chart, video, sticky widget)
+        let probeFractions: [(CGFloat, CGFloat)] = [
+            (0.50, 0.50),
+            (0.50, 0.72),
+            (0.28, 0.55),
+            (0.72, 0.55)
+        ]
+        func quartzProbePoint(index: Int) -> CGPoint {
+            let (fx, fy) = probeFractions[index % probeFractions.count]
+            let ax = appKitRect.minX + appKitRect.width * fx
+            let ay = appKitRect.maxY - appKitRect.height * fy
+            return CGPoint(x: ax, y: primaryHeight - ay)
+        }
+
+        // Scale smooth pixel scroll to ~30% of selection height so every frame keeps ~65%+ overlap
+        var adaptiveScrollPixels: Double = min(240.0, max(96.0, Double(appKitRect.height) * 0.30))
 
         sessionState = ScrollingCaptureSessionState()
         stitcher = ScrollingImageStitcher()
         hasAnchorMouse = false
         autoScrollDesired = true
+        needsInitialWarp = true
 
         showLiveOverlays(appKitSelection: appKitRect, on: screen)
         installKeyMonitors()
@@ -980,9 +1229,11 @@ final class ScrollingCaptureManager: ObservableObject {
                 return
             }
 
-            let axReady = await XPCHelperClient.shared.isAccessibilityAuthorized()
+            let mainAxReady = AXIsProcessTrusted() || CGPreflightPostEventAccess()
+            let xpcAxReady = mainAxReady ? true : await XPCHelperClient.shared.isAccessibilityAuthorized()
+            let canAutoScroll = mainAxReady || xpcAxReady
             await MainActor.run {
-                if !axReady {
+                if !canAutoScroll {
                     self.autoScrollDesired = false
                     self.sessionState.isAutoScrolling = false
                     self.sessionState.statusText = "手动滚轮滚动 · 滚完点完成"
@@ -993,10 +1244,13 @@ final class ScrollingCaptureManager: ObservableObject {
                 }
             }
 
-            // Small settle after picker closes
-            try? await Task.sleep(for: .milliseconds(140))
+            // Let target app regain focus and picker fully disappear before Frame 0
+            try? await Task.sleep(for: .milliseconds(160))
 
-            var sentInitialMove = false
+            var probeIndex = 0
+            var initialAutoStalls = 0
+            var scrollSign: Int32 = -1 // negative = scroll downward on macOS
+            var flippedSignOnce = false
 
             while !Task.isCancelled {
                 // Capture current frame
@@ -1010,20 +1264,21 @@ final class ScrollingCaptureManager: ObservableObject {
 
                 // Stitch on background thread
                 guard let activeStitcher = await MainActor.run(body: { self.stitcher }) else { break }
-                let stepResult: (outcome: StitchStepOutcome, totalH: Int, frames: Int, stickyTop: Int, stickyBottom: Int, streak: Int, preview: NSImage?) =
+                let stepResult: (outcome: StitchStepOutcome, totalH: Int, frames: Int, bodyH: Int, stickyTop: Int, stickyBottom: Int, streak: Int, preview: NSImage?) =
                     await Task.detached(priority: .userInitiated) {
                         let outcome = activeStitcher.appendFrame(cgImage)
                         let preview: NSImage?
                         switch outcome {
                         case .initialFrame, .stitched, .reachedLimit:
                             preview = activeStitcher.renderPreviewImage(targetWidth: 88, maxHeight: 310)
-                        case .identical, .misaligned:
+                        case .identical, .scrolledBackward, .misaligned:
                             preview = nil
                         }
                         return (
                             outcome,
                             activeStitcher.estimatedOutputHeight,
                             activeStitcher.frameCount,
+                            activeStitcher.currentBodyHeight,
                             activeStitcher.stickyTop,
                             activeStitcher.stickyBottom,
                             activeStitcher.unchangedStreak,
@@ -1049,15 +1304,36 @@ final class ScrollingCaptureManager: ObservableObject {
                         self.sessionState.statusText = "已达最大高度，自动保存…"
                         shouldAutoFinish = true
                     case .identical:
-                        if self.autoScrollDesired && stepResult.streak >= 3 && stepResult.frames >= 1 {
+                        // CRITICAL: Only auto-finish when at least 2 frames have actually been stitched!
+                        // Never auto-finish a 1-frame capture into a normal screenshot.
+                        if self.autoScrollDesired && stepResult.frames >= 2 && stepResult.streak >= 4 {
                             self.sessionState.statusText = "已滚到底部，自动完成…"
                             shouldAutoFinish = true
                         }
-                    case .stitched:
+                    case .stitched(let addedRows):
+                        let ratio = Double(addedRows) / Double(max(1, stepResult.bodyH))
+                        if ratio < 0.12 {
+                            adaptiveScrollPixels = min(320.0, adaptiveScrollPixels * 1.32)
+                        } else if ratio > 0.50 {
+                            adaptiveScrollPixels = max(72.0, adaptiveScrollPixels * 0.72)
+                        }
                         if !self.autoScrollDesired {
                             self.sessionState.statusText = "手动滚动拼接中 · 滚完点完成"
+                        } else {
+                            self.sessionState.statusText = "自动滚动拼接中 · 动鼠标可切手动"
                         }
-                    default:
+                    case .scrolledBackward:
+                        if !self.autoScrollDesired {
+                            self.sessionState.statusText = "请向下滚动页面 · 滚完点完成"
+                        }
+                    case .misaligned:
+                        if !self.autoScrollDesired {
+                            self.sessionState.statusText = "滚动稍快 · 请放慢滚轮速度"
+                        } else {
+                            // Dial down auto-scroll step if a burst jumped too far
+                            adaptiveScrollPixels = max(64.0, adaptiveScrollPixels * 0.68)
+                        }
+                    case .initialFrame:
                         break
                     }
                 }
@@ -1070,6 +1346,38 @@ final class ScrollingCaptureManager: ObservableObject {
 
                 let wantAuto = await MainActor.run { self.autoScrollDesired }
                 if wantAuto {
+                    // If auto-scroll moved the page UPWARD (e.g. third-party scroll reverser like Mos/LinearMouse),
+                    // flip scroll direction once and retry!
+                    if case .scrolledBackward = stepResult.outcome, !flippedSignOnce {
+                        flippedSignOnce = true
+                        scrollSign = -scrollSign
+                    }
+
+                    // If we still only have Frame 1 and page hasn't moved, rotate probe points & re-focus target app.
+                    // If still stalled after 5 attempts, hand over cleanly to Manual Mode instead of saving 1 frame!
+                    if case .identical = stepResult.outcome, stepResult.frames <= 1 {
+                        initialAutoStalls += 1
+                        if initialAutoStalls >= 5 {
+                            await MainActor.run {
+                                self.autoScrollDesired = false
+                                self.sessionState.isAutoScrolling = false
+                                self.sessionState.statusText = "请手动滚轮向下滚动 · 滚完点完成"
+                            }
+                            try? await Task.sleep(for: .milliseconds(150))
+                            continue
+                        } else {
+                            probeIndex += 1
+                            await MainActor.run {
+                                self.needsInitialWarp = true
+                                self.hasAnchorMouse = false
+                                self.previousFrontApp?.activate(options: [])
+                                self.sessionState.statusText = "尝试定位可滚动区域…"
+                            }
+                        }
+                    } else if case .stitched = stepResult.outcome {
+                        initialAutoStalls = 0
+                    }
+
                     // If user moved mouse significantly after our initial anchor, hand over cleanly to manual mode!
                     let movedManually = await MainActor.run { () -> Bool in
                         guard self.hasAnchorMouse else { return false }
@@ -1085,16 +1393,17 @@ final class ScrollingCaptureManager: ObservableObject {
                     }
 
                     if !movedManually {
-                        let shouldWarp = !sentInitialMove
-                        let scrolled = await XPCHelperClient.shared.sendSmoothScrollWheel(
-                            screenX: centerQuartzX,
-                            screenY: centerQuartzY,
-                            deltaLines: -5,
+                        let shouldWarp = await MainActor.run { self.needsInitialWarp }
+                        let targetPt = quartzProbePoint(index: probeIndex)
+                        let pxDelta = Int32(round(adaptiveScrollPixels)) * scrollSign
+                        let scrolled = await self.dispatchSmoothScroll(
+                            quartzPoint: targetPt,
+                            pixelDelta: pxDelta,
                             moveCursor: shouldWarp
                         )
                         if shouldWarp && scrolled {
-                            sentInitialMove = true
                             await MainActor.run {
+                                self.needsInitialWarp = false
                                 self.anchorMouseAppKit = NSEvent.mouseLocation
                                 self.hasAnchorMouse = true
                             }
@@ -1105,15 +1414,73 @@ final class ScrollingCaptureManager: ObservableObject {
                                 self.sessionState.statusText = "手动滚轮滚动 · 滚完点完成"
                             }
                         }
-                        try? await Task.sleep(for: .milliseconds(220))
+                        // Allow browser/Electron smooth-scroll easing to settle completely before capturing next frame
+                        try? await Task.sleep(for: .milliseconds(310))
                         continue
                     }
                 }
 
-                // Manual scroll quiet polling cadence
-                try? await Task.sleep(for: .milliseconds(150))
+                // Manual scroll polling cadence (responsive enough for trackpad/wheel)
+                try? await Task.sleep(for: .milliseconds(130))
             }
         }
+    }
+
+    /// Dispatches smooth pixel-unit scroll pulses with zero local-event suppression interval.
+    /// Prefers direct in-process CGEvent injection (matching KvmManager's proven path) when trusted,
+    /// falling back to the unsandboxed XPC helper otherwise.
+    private nonisolated func dispatchSmoothScroll(quartzPoint: CGPoint, pixelDelta: Int32, moveCursor: Bool) async -> Bool {
+        if AXIsProcessTrusted() || CGPreflightPostEventAccess() {
+            return await Task.detached(priority: .userInteractive) {
+                let src = CGEventSource(stateID: .hidSystemState)
+                src?.localEventsSuppressionInterval = 0.0
+
+                if moveCursor {
+                    CGWarpMouseCursorPosition(quartzPoint)
+                    CGAssociateMouseAndMouseCursorPosition(1)
+                    if let moveEv = CGEvent(
+                        mouseEventSource: src,
+                        mouseType: .mouseMoved,
+                        mouseCursorPosition: quartzPoint,
+                        mouseButton: .left
+                    ) {
+                        moveEv.post(tap: .cghidEventTap)
+                    }
+                    usleep(30_000)
+                }
+
+                let total = Int(pixelDelta)
+                guard total != 0 else { return true }
+                let sign = total < 0 ? -1 : 1
+                var remaining = abs(total)
+                while remaining > 0 {
+                    let step = min(28, remaining) * sign
+                    remaining -= abs(step)
+                    if let ev = CGEvent(
+                        scrollWheelEvent2Source: src,
+                        units: .pixel,
+                        wheelCount: 1,
+                        wheel1: Int32(step),
+                        wheel2: 0,
+                        wheel3: 0
+                    ) {
+                        ev.location = quartzPoint
+                        ev.post(tap: .cghidEventTap)
+                    }
+                    if remaining > 0 {
+                        usleep(12_000)
+                    }
+                }
+                return true
+            }.value
+        }
+
+        return await XPCHelperClient.shared.sendSmoothScrollWheel(
+            screenX: Double(quartzPoint.x),
+            screenY: Double(quartzPoint.y),
+            deltaLines: pixelDelta,
+            moveCursor: moveCursor
+        )
     }
 
     private func buildScreenCaptureContext(for screen: NSScreen, localFlippedRect: CGRect) async -> (filter: SCContentFilter, config: SCStreamConfiguration)? {

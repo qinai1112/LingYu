@@ -37,6 +37,8 @@ namespace BoringNotchWin.Interop
         public const uint SWP_NOMOVE = 0x0002;
         public const uint SWP_NOZORDER = 0x0004;
         public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint SWP_FRAMECHANGED = 0x0020;
+        public const uint WM_MOUSEWHEEL = 0x020A;
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         public static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
@@ -1002,6 +1004,9 @@ namespace BoringNotchWin.Interop
         [DllImport("user32.dll")]
         public static extern bool SetCursorPos(int X, int Y);
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT Point);
+
         [StructLayout(LayoutKind.Sequential)]
         private struct SCROLL_INPUT
         {
@@ -1049,9 +1054,9 @@ namespace BoringNotchWin.Interop
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint nInputs, [In] SCROLL_INPUT[] pInputs, int cbSize);
 
-        public static void SendScrollWheel(int wheelDelta)
+        public static bool SendScrollWheel(int wheelDelta)
         {
-            if (wheelDelta == 0) return;
+            if (wheelDelta == 0) return true;
             var inputs = new SCROLL_INPUT[1];
             inputs[0] = new SCROLL_INPUT
             {
@@ -1065,7 +1070,51 @@ namespace BoringNotchWin.Interop
                     }
                 }
             };
-            SendInput(1, inputs, Marshal.SizeOf<SCROLL_INPUT>());
+            return SendInput(1, inputs, Marshal.SizeOf<SCROLL_INPUT>()) == 1;
+        }
+
+        public static bool SendScrollWheelToPoint(int screenX, int screenY, int wheelDelta)
+        {
+            if (wheelDelta == 0) return true;
+            if (SendScrollWheel(wheelDelta))
+            {
+                return true;
+            }
+            // Fallback: post WM_MOUSEWHEEL directly to window under point when SendInput is blocked
+            IntPtr target = WindowFromPoint(new POINT { X = screenX, Y = screenY });
+            if (target == IntPtr.Zero) return false;
+            IntPtr wParam = (IntPtr)((wheelDelta << 16) & unchecked((int)0xFFFF0000));
+            IntPtr lParam = (IntPtr)(((screenY & 0xFFFF) << 16) | (screenX & 0xFFFF));
+            return PostMessage(target, WM_MOUSEWHEEL, wParam, lParam);
+        }
+
+        public static void FocusExternalWindowAtPoint(int screenX, int screenY, IntPtr fallbackHwnd)
+        {
+            try
+            {
+                uint ownPid = (uint)Environment.ProcessId;
+                IntPtr atPt = WindowFromPoint(new POINT { X = screenX, Y = screenY });
+                if (atPt != IntPtr.Zero)
+                {
+                    IntPtr root = GetAncestor(atPt, GA_ROOT);
+                    if (root == IntPtr.Zero) root = atPt;
+                    GetWindowThreadProcessId(root, out uint pid);
+                    if (pid != 0 && pid != ownPid && IsWindow(root) && IsWindowVisible(root))
+                    {
+                        SetForegroundWindow(root);
+                        return;
+                    }
+                }
+                if (fallbackHwnd != IntPtr.Zero && IsWindow(fallbackHwnd))
+                {
+                    GetWindowThreadProcessId(fallbackHwnd, out uint fbPid);
+                    if (fbPid != 0 && fbPid != ownPid)
+                    {
+                        SetForegroundWindow(fallbackHwnd);
+                    }
+                }
+            }
+            catch { }
         }
 
         private static ImageSource? ExtractIconInternal(string filePath, int pixelSize, bool large)

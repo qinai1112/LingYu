@@ -14,19 +14,31 @@ namespace BoringNotchWin.Services
         InitialFrame,
         Stitched,
         Identical,
+        ScrolledBackward,
         Misaligned,
         ReachedLimit
     }
 
     internal struct StitchRowSignature
     {
-        public float B0, B1, B2, B3, B4, B5, B6, B7;
+        public float L0, L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11;
+        public float E0, E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11;
         public float GradEnergy;
     }
 
+    internal readonly struct StitchMatchResult
+    {
+        public int Dy { get; init; }
+        public float RgbSad { get; init; }
+        public float EdgeNcc { get; init; }
+        public int Overlap { get; init; }
+        public bool Accepted { get; init; }
+    }
+
     /// <summary>
-    /// High-precision vertical image stitcher with automatic sticky header/footer anti-ghosting,
-    /// scrollbar margin exclusion, 8-bucket row fingerprint coarse search, and 2D RGB SAD verification.
+    /// High-precision vertical image stitcher with deferred sticky header/footer anti-ghosting,
+    /// scrollbar margin exclusion, 12-bucket luma+edge coarse search weighted toward textured rows,
+    /// and dual-metric (2D RGB SAD + high-pass edge NCC) verification for both opaque and fixed-wallpaper apps.
     /// Operates on tight BGRA32 buffers using safe Marshal.Copy (zero unsafe code).
     /// </summary>
     internal sealed class ScrollingImageStitcher
@@ -40,6 +52,7 @@ namespace BoringNotchWin.Services
         public int TotalBodyHeight { get; private set; }
         public int FrameCount { get; private set; }
         public int UnchangedStreak { get; private set; }
+        public int LastStitchedRows { get; private set; }
 
         private bool _stickyAnalyzed;
         private readonly List<(int Height, byte[] Bgra)> _strips = new();
@@ -50,11 +63,19 @@ namespace BoringNotchWin.Services
         private int _xEnd;
 
         public int EstimatedOutputHeight => TotalBodyHeight + (_stickyAnalyzed ? StickyBottom : 0);
+        public int CurrentBodyHeight => Math.Max(1, FrameHeight - StickyTop - StickyBottom);
 
         public StitchStepOutcome AppendFrame(Drawing.Bitmap bitmap)
         {
             byte[]? bgra = ExtractBgra32(bitmap, out int w, out int h);
-            if (bgra == null || w < 32 || h < 32)
+            if (bgra == null) return StitchStepOutcome.Misaligned;
+            return AppendBgraBuffer(bgra, w, h);
+        }
+
+        internal StitchStepOutcome AppendBgraBuffer(byte[] bgra, int w, int h)
+        {
+            LastStitchedRows = 0;
+            if (bgra == null || w < 32 || h < 32 || bgra.Length < w * h * 4)
             {
                 return StitchStepOutcome.Misaligned;
             }
@@ -63,8 +84,8 @@ namespace BoringNotchWin.Services
             {
                 Width = w;
                 FrameHeight = h;
-                _xStart = Math.Max(0, (int)(w * 0.06));
-                _xEnd = Math.Min(w, (int)(w * 0.92));
+                _xStart = Math.Max(0, (int)(w * 0.05));
+                _xEnd = Math.Min(w, (int)(w * 0.93));
                 if (_xEnd - _xStart < 24)
                 {
                     _xStart = 0;
@@ -88,121 +109,154 @@ namespace BoringNotchWin.Services
             float wholeDiff = GridMeanDiff(
                 _lastFullFrameBgra, bgra, w, h,
                 _xStart, _xEnd,
-                Math.Max(0, (int)(h * 0.10)),
-                Math.Min(h, (int)(h * 0.90)));
+                Math.Max(0, (int)(h * 0.08)),
+                Math.Min(h, (int)(h * 0.92)));
             if (wholeDiff < 1.25f)
             {
                 UnchangedStreak++;
                 return StitchStepOutcome.Identical;
             }
-            UnchangedStreak = 0;
 
-            // 2. Sticky top/bottom bar auto-detection on first scroll delta
+            // 2. First real scroll transition: test provisional sticky bars first, then fall back
+            //    to (0, 0) if needed. NEVER lock _stickyAnalyzed or trim Frame 0 until a valid
+            //    downward scroll aligns!
             if (!_stickyAnalyzed)
             {
-                DetectStickyBars(_lastFullFrameBgra, bgra);
-                _stickyAnalyzed = true;
+                var (candTop, candBottom) = DetectStickyBars(_lastFullFrameBgra, bgra, Width, FrameHeight, _xStart, _xEnd);
+                var attempts = (candTop > 0 || candBottom > 0)
+                    ? new[] { (candTop, candBottom), (0, 0) }
+                    : new[] { (0, 0) };
 
-                if (StickyBottom > 0 && _strips.Count == 1)
+                int chosenTop = 0, chosenBottom = 0;
+                byte[]? chosenCurrBody = null;
+                StitchRowSignature[]? chosenCurrSigs = null;
+                StitchMatchResult? chosenMatch = null;
+
+                foreach (var (tryTop, tryBottom) in attempts)
                 {
-                    int keepH = FrameHeight - StickyBottom;
-                    if (keepH > 0)
+                    int tryBodyH = FrameHeight - tryTop - tryBottom;
+                    if (tryBodyH < 32) continue;
+
+                    byte[] prevBody = SliceRows(_lastFullFrameBgra, Width, tryTop, tryBodyH);
+                    var prevSigs = ComputeRowSignatures(prevBody, Width, tryBodyH, _xStart, _xEnd);
+                    byte[] currBody = SliceRows(bgra, Width, tryTop, tryBodyH);
+                    var currSigs = ComputeRowSignatures(currBody, Width, tryBodyH, _xStart, _xEnd);
+
+                    var match = FindBestDownwardMatch(prevBody, prevSigs, currBody, currSigs, Width, tryBodyH, _xStart, _xEnd);
+                    if (match.HasValue && match.Value.Accepted)
                     {
-                        int keepBytes = keepH * Width * 4;
-                        var trimmed = new byte[keepBytes];
-                        Buffer.BlockCopy(_strips[0].Bgra, 0, trimmed, 0, keepBytes);
-                        _strips[0] = (keepH, trimmed);
-                        TotalBodyHeight = keepH;
+                        chosenTop = tryTop;
+                        chosenBottom = tryBottom;
+                        chosenCurrBody = currBody;
+                        chosenCurrSigs = currSigs;
+                        chosenMatch = match.Value;
+                        break;
                     }
                 }
 
-                int initBodyH = FrameHeight - StickyTop - StickyBottom;
-                _lastBodyBgra = SliceRows(_lastFullFrameBgra, Width, StickyTop, initBodyH);
-                _lastBodySignatures = ComputeRowSignatures(_lastBodyBgra, Width, initBodyH, _xStart, _xEnd);
+                if (chosenMatch.HasValue && chosenCurrBody != null && chosenCurrSigs != null)
+                {
+                    UnchangedStreak = 0;
+                    StickyTop = chosenTop;
+                    StickyBottom = chosenBottom;
+                    _stickyAnalyzed = true;
+
+                    if (StickyBottom > 0 && _strips.Count == 1)
+                    {
+                        int keepH = FrameHeight - StickyBottom;
+                        if (keepH > 0)
+                        {
+                            int keepBytes = keepH * Width * 4;
+                            var trimmed = new byte[keepBytes];
+                            Buffer.BlockCopy(_strips[0].Bgra, 0, trimmed, 0, keepBytes);
+                            _strips[0] = (keepH, trimmed);
+                            TotalBodyHeight = keepH;
+                        }
+                    }
+
+                    int initBodyH = FrameHeight - StickyTop - StickyBottom;
+                    int remAllowed = MaxOutputHeight - StickyBottom - TotalBodyHeight;
+                    if (remAllowed <= 0) return StitchStepOutcome.ReachedLimit;
+
+                    int dy = chosenMatch.Value.Dy;
+                    int addRows = Math.Min(dy, remAllowed);
+                    int srcStart = initBodyH - dy;
+                    byte[] slice = SliceRows(chosenCurrBody, Width, srcStart, addRows);
+                    _strips.Add((addRows, slice));
+                    TotalBodyHeight += addRows;
+                    FrameCount++;
+                    LastStitchedRows = addRows;
+
+                    _lastFullFrameBgra = bgra;
+                    _lastBodyBgra = chosenCurrBody;
+                    _lastBodySignatures = chosenCurrSigs;
+
+                    return (TotalBodyHeight + StickyBottom >= MaxOutputHeight)
+                        ? StitchStepOutcome.ReachedLimit
+                        : StitchStepOutcome.Stitched;
+                }
+
+                // Detect upward scroll (e.g. inverted wheel or user scrolling up)
+                var fullPrevSigs = ComputeRowSignatures(_lastFullFrameBgra, Width, FrameHeight, _xStart, _xEnd);
+                var fullCurrSigs = ComputeRowSignatures(bgra, Width, FrameHeight, _xStart, _xEnd);
+                var revMatch = FindBestDownwardMatch(bgra, fullCurrSigs, _lastFullFrameBgra, fullPrevSigs, Width, FrameHeight, _xStart, _xEnd);
+                if (revMatch.HasValue && revMatch.Value.Accepted)
+                {
+                    UnchangedStreak = 0;
+                    return StitchStepOutcome.ScrolledBackward;
+                }
+
+                // Small local change (tooltip/caret/scrollbar hover) without actual scroll -> treat as unchanged
+                if (wholeDiff < 5.5f)
+                {
+                    UnchangedStreak++;
+                    return StitchStepOutcome.Identical;
+                }
+                return StitchStepOutcome.Misaligned;
             }
 
             int bodyH = FrameHeight - StickyTop - StickyBottom;
             if (bodyH < 32) return StitchStepOutcome.Misaligned;
 
             byte[] currBodyBgra = SliceRows(bgra, Width, StickyTop, bodyH);
-            var currSigs = ComputeRowSignatures(currBodyBgra, Width, bodyH, _xStart, _xEnd);
+            var currBodySigs = ComputeRowSignatures(currBodyBgra, Width, bodyH, _xStart, _xEnd);
 
-            // 3. Coarse-to-fine overlap alignment
-            int minOverlap = Math.Max(24, bodyH / 8);
-            const int minShift = 6;
-            int maxShift = bodyH - minOverlap;
-            if (maxShift < minShift) return StitchStepOutcome.Misaligned;
-
-            var candidates = new List<(int Dy, float Score)>(8);
-            for (int dy = minShift; dy <= maxShift; dy++)
+            var bestMatch = FindBestDownwardMatch(_lastBodyBgra, _lastBodySignatures, currBodyBgra, currBodySigs, Width, bodyH, _xStart, _xEnd);
+            if (!bestMatch.HasValue || !bestMatch.Value.Accepted)
             {
-                int ov = bodyH - dy;
-                float score = CoarseOverlapScore(_lastBodySignatures, currSigs, dy, ov);
-                if (candidates.Count < 6)
+                var revMatch = FindBestDownwardMatch(currBodyBgra, currBodySigs, _lastBodyBgra, _lastBodySignatures, Width, bodyH, _xStart, _xEnd);
+                if (revMatch.HasValue && revMatch.Value.Accepted)
                 {
-                    candidates.Add((dy, score));
-                    candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
+                    UnchangedStreak = 0;
+                    return StitchStepOutcome.ScrolledBackward;
                 }
-                else if (score < candidates[^1].Score)
+
+                float bodyDiff = GridMeanDiff(_lastBodyBgra, currBodyBgra, Width, bodyH, _xStart, _xEnd, 0, bodyH);
+                if (bodyDiff < 2.2f)
                 {
-                    int nearIdx = candidates.FindIndex(c => Math.Abs(c.Dy - dy) < 5);
-                    if (nearIdx >= 0)
-                    {
-                        if (score < candidates[nearIdx].Score)
-                        {
-                            candidates[nearIdx] = (dy, score);
-                            candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
-                        }
-                    }
-                    else
-                    {
-                        candidates[^1] = (dy, score);
-                        candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
-                    }
+                    UnchangedStreak++;
+                    return StitchStepOutcome.Identical;
                 }
+                return StitchStepOutcome.Misaligned;
             }
 
-            int bestDy = -1;
-            float bestSad = float.MaxValue;
-            var tested = new HashSet<int>();
-
-            int checkCount = Math.Min(4, candidates.Count);
-            for (int i = 0; i < checkCount; i++)
-            {
-                int lo = Math.Max(minShift, candidates[i].Dy - 2);
-                int hi = Math.Min(maxShift, candidates[i].Dy + 2);
-                for (int dy = lo; dy <= hi; dy++)
-                {
-                    if (!tested.Add(dy)) continue;
-                    int ov = bodyH - dy;
-                    float sad = Fine2DSad(_lastBodyBgra, currBodyBgra, Width, dy, ov, _xStart, _xEnd);
-                    if (sad < bestSad)
-                    {
-                        bestSad = sad;
-                        bestDy = dy;
-                    }
-                }
-            }
-
-            if (bestDy < minShift) return StitchStepOutcome.Misaligned;
-
-            int overlapH = bodyH - bestDy;
-            float threshold = (overlapH >= bodyH / 3) ? 19.5f : 14.5f;
-            if (bestSad > threshold) return StitchStepOutcome.Misaligned;
+            UnchangedStreak = 0;
 
             int remainingAllowed = MaxOutputHeight - StickyBottom - TotalBodyHeight;
             if (remainingAllowed <= 0) return StitchStepOutcome.ReachedLimit;
 
+            int bestDy = bestMatch.Value.Dy;
             int rowsToAdd = Math.Min(bestDy, remainingAllowed);
             int srcStartRow = bodyH - bestDy;
             byte[] newSlice = SliceRows(currBodyBgra, Width, srcStartRow, rowsToAdd);
             _strips.Add((rowsToAdd, newSlice));
             TotalBodyHeight += rowsToAdd;
             FrameCount++;
+            LastStitchedRows = rowsToAdd;
 
             _lastFullFrameBgra = bgra;
             _lastBodyBgra = currBodyBgra;
-            _lastBodySignatures = currSigs;
+            _lastBodySignatures = currBodySigs;
 
             return (TotalBodyHeight + StickyBottom >= MaxOutputHeight)
                 ? StitchStepOutcome.ReachedLimit
@@ -337,15 +391,120 @@ namespace BoringNotchWin.Services
             return output;
         }
 
-        private void DetectStickyBars(byte[] frame0, byte[] frame1)
+        private static StitchMatchResult? FindBestDownwardMatch(
+            byte[] prevBody,
+            StitchRowSignature[] prevSigs,
+            byte[] currBody,
+            StitchRowSignature[] currSigs,
+            int width,
+            int bodyH,
+            int xStart,
+            int xEnd)
         {
-            int maxTop = Math.Min(320, (int)(FrameHeight * 0.35));
-            int maxBottom = Math.Min(240, (int)(FrameHeight * 0.25));
+            int minOverlap = Math.Max(24, bodyH / 12);
+            const int minShift = 6;
+            int maxShift = bodyH - minOverlap;
+            if (maxShift < minShift) return null;
+
+            var candidates = new List<(int Dy, float Score)>(14);
+            for (int dy = minShift; dy <= maxShift; dy++)
+            {
+                int ov = bodyH - dy;
+                float score = CoarseOverlapScore(prevSigs, currSigs, dy, ov);
+                if (candidates.Count < 12)
+                {
+                    int nearIdx = candidates.FindIndex(c => Math.Abs(c.Dy - dy) < 4);
+                    if (nearIdx >= 0)
+                    {
+                        if (score < candidates[nearIdx].Score)
+                        {
+                            candidates[nearIdx] = (dy, score);
+                            candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
+                        }
+                    }
+                    else
+                    {
+                        candidates.Add((dy, score));
+                        candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
+                    }
+                }
+                else if (score < candidates[^1].Score)
+                {
+                    int nearIdx = candidates.FindIndex(c => Math.Abs(c.Dy - dy) < 4);
+                    if (nearIdx >= 0)
+                    {
+                        if (score < candidates[nearIdx].Score)
+                        {
+                            candidates[nearIdx] = (dy, score);
+                            candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
+                        }
+                    }
+                    else
+                    {
+                        candidates[^1] = (dy, score);
+                        candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
+                    }
+                }
+            }
+
+            int bestDy = -1;
+            float bestSad = float.MaxValue;
+            float bestNcc = -1f;
+            float bestRank = float.MaxValue;
+            var tested = new HashSet<int>();
+
+            int checkCount = Math.Min(8, candidates.Count);
+            for (int i = 0; i < checkCount; i++)
+            {
+                int lo = Math.Max(minShift, candidates[i].Dy - 2);
+                int hi = Math.Min(maxShift, candidates[i].Dy + 2);
+                for (int dy = lo; dy <= hi; dy++)
+                {
+                    if (!tested.Add(dy)) continue;
+                    int ov = bodyH - dy;
+                    var (sad, ncc) = Fine2DMetrics(prevBody, currBody, width, dy, ov, xStart, xEnd);
+                    float rank = sad - 18.0f * Math.Max(0f, ncc);
+                    if (rank < bestRank)
+                    {
+                        bestRank = rank;
+                        bestSad = sad;
+                        bestNcc = ncc;
+                        bestDy = dy;
+                    }
+                }
+            }
+
+            if (bestDy < minShift) return null;
+
+            int overlapH = bodyH - bestDy;
+            float sadThreshold = (overlapH >= bodyH / 3) ? 21.0f : 15.5f;
+            bool accepted = (bestSad <= sadThreshold)
+                || (bestNcc >= 0.58f && bestSad <= 48.0f && overlapH >= Math.Max(48, bodyH / 6));
+            return new StitchMatchResult
+            {
+                Dy = bestDy,
+                RgbSad = bestSad,
+                EdgeNcc = bestNcc,
+                Overlap = overlapH,
+                Accepted = accepted
+            };
+        }
+
+        private static (int Top, int Bottom) DetectStickyBars(
+            byte[] frame0,
+            byte[] frame1,
+            int width,
+            int frameHeight,
+            int xStart,
+            int xEnd)
+        {
+            int maxTop = Math.Min(220, (int)(frameHeight * 0.25));
+            int maxBottom = Math.Min(180, (int)(frameHeight * 0.20));
 
             int top = 0;
             while (top < maxTop)
             {
-                if (RowMeanDiff(frame0, frame1, Width, top, _xStart, _xEnd) < 2.6f) top++;
+                if (RowMeanDiff(frame0, frame1, width, top, xStart, xEnd) < 2.6f) top++;
                 else break;
             }
             if (top < 8) top = 0;
@@ -353,23 +512,18 @@ namespace BoringNotchWin.Services
             int bottom = 0;
             while (bottom < maxBottom)
             {
-                int row = FrameHeight - 1 - bottom;
-                if (RowMeanDiff(frame0, frame1, Width, row, _xStart, _xEnd) < 2.6f) bottom++;
+                int row = frameHeight - 1 - bottom;
+                if (RowMeanDiff(frame0, frame1, width, row, xStart, xEnd) < 2.6f) bottom++;
                 else break;
             }
             if (bottom < 8) bottom = 0;
 
-            int remaining = FrameHeight - top - bottom;
-            if (remaining < Math.Max(48, FrameHeight / 3))
+            int remaining = frameHeight - top - bottom;
+            if (remaining < Math.Max(48, frameHeight / 2))
             {
-                StickyTop = 0;
-                StickyBottom = 0;
+                return (0, 0);
             }
-            else
-            {
-                StickyTop = top;
-                StickyBottom = bottom;
-            }
+            return (top, bottom);
         }
 
         private static byte[]? ExtractBgra32(Drawing.Bitmap bitmap, out int width, out int height)
@@ -454,10 +608,11 @@ namespace BoringNotchWin.Services
         private static StitchRowSignature[] ComputeRowSignatures(byte[] bgra, int width, int height, int xStart, int xEnd)
         {
             var sigs = new StitchRowSignature[height];
-            int span = Math.Max(8, xEnd - xStart);
-            const int samplesPerBucket = 6;
-            const int totalSamples = 8 * samplesPerBucket;
-            float[] bv = new float[8];
+            int span = Math.Max(12, xEnd - xStart);
+            const int samplesPerBucket = 4;
+            const int totalSamples = 12 * samplesPerBucket;
+            float[] lv = new float[12];
+            float[] ev = new float[12];
 
             for (int r = 0; r < height; r++)
             {
@@ -465,9 +620,10 @@ namespace BoringNotchWin.Services
                 float gradSum = 0;
                 float prevLuma = -1;
 
-                for (int b = 0; b < 8; b++)
+                for (int b = 0; b < 12; b++)
                 {
-                    float acc = 0;
+                    float lAcc = 0;
+                    float eAcc = 0;
                     for (int s = 0; s < samplesPerBucket; s++)
                     {
                         int sampleIdx = b * samplesPerBucket + s;
@@ -475,17 +631,25 @@ namespace BoringNotchWin.Services
                         int idx = rowOff + x * 4;
                         // BGRA order
                         float luma = 0.114f * bgra[idx] + 0.587f * bgra[idx + 1] + 0.299f * bgra[idx + 2];
-                        acc += luma;
-                        if (prevLuma >= 0) gradSum += Math.Abs(luma - prevLuma);
+                        lAcc += luma;
+                        if (prevLuma >= 0)
+                        {
+                            float g = Math.Abs(luma - prevLuma);
+                            eAcc += g;
+                            gradSum += g;
+                        }
                         prevLuma = luma;
                     }
-                    bv[b] = acc / samplesPerBucket;
+                    lv[b] = lAcc / samplesPerBucket;
+                    ev[b] = eAcc / samplesPerBucket;
                 }
 
                 sigs[r] = new StitchRowSignature
                 {
-                    B0 = bv[0], B1 = bv[1], B2 = bv[2], B3 = bv[3],
-                    B4 = bv[4], B5 = bv[5], B6 = bv[6], B7 = bv[7],
+                    L0 = lv[0], L1 = lv[1], L2 = lv[2], L3 = lv[3], L4 = lv[4], L5 = lv[5],
+                    L6 = lv[6], L7 = lv[7], L8 = lv[8], L9 = lv[9], L10 = lv[10], L11 = lv[11],
+                    E0 = ev[0], E1 = ev[1], E2 = ev[2], E3 = ev[3], E4 = ev[4], E5 = ev[5],
+                    E6 = ev[6], E7 = ev[7], E8 = ev[8], E9 = ev[9], E10 = ev[10], E11 = ev[11],
                     GradEnergy = gradSum / Math.Max(1, totalSamples - 1)
                 };
             }
@@ -494,44 +658,73 @@ namespace BoringNotchWin.Services
 
         private static float CoarseOverlapScore(StitchRowSignature[] prev, StitchRowSignature[] curr, int dy, int overlap)
         {
-            int probes = Math.Min(24, overlap);
-            float total = 0;
+            int probes = Math.Min(48, overlap);
+            float weightedErr = 0;
+            float weightSum = 0;
             for (int p = 0; p < probes; p++)
             {
                 int k = (p * overlap) / probes;
                 ref readonly var a = ref prev[dy + k];
                 ref readonly var b = ref curr[k];
-                float bd = Math.Abs(a.B0 - b.B0) + Math.Abs(a.B1 - b.B1)
-                    + Math.Abs(a.B2 - b.B2) + Math.Abs(a.B3 - b.B3)
-                    + Math.Abs(a.B4 - b.B4) + Math.Abs(a.B5 - b.B5)
-                    + Math.Abs(a.B6 - b.B6) + Math.Abs(a.B7 - b.B7);
-                total += (bd / 8.0f) + 0.45f * Math.Abs(a.GradEnergy - b.GradEnergy);
+                float ld = Math.Abs(a.L0 - b.L0) + Math.Abs(a.L1 - b.L1) + Math.Abs(a.L2 - b.L2)
+                    + Math.Abs(a.L3 - b.L3) + Math.Abs(a.L4 - b.L4) + Math.Abs(a.L5 - b.L5)
+                    + Math.Abs(a.L6 - b.L6) + Math.Abs(a.L7 - b.L7) + Math.Abs(a.L8 - b.L8)
+                    + Math.Abs(a.L9 - b.L9) + Math.Abs(a.L10 - b.L10) + Math.Abs(a.L11 - b.L11);
+                float ed = Math.Abs(a.E0 - b.E0) + Math.Abs(a.E1 - b.E1) + Math.Abs(a.E2 - b.E2)
+                    + Math.Abs(a.E3 - b.E3) + Math.Abs(a.E4 - b.E4) + Math.Abs(a.E5 - b.E5)
+                    + Math.Abs(a.E6 - b.E6) + Math.Abs(a.E7 - b.E7) + Math.Abs(a.E8 - b.E8)
+                    + Math.Abs(a.E9 - b.E9) + Math.Abs(a.E10 - b.E10) + Math.Abs(a.E11 - b.E11);
+                float w = 1.0f + Math.Min(4.0f, 0.30f * (a.GradEnergy + b.GradEnergy) * 0.5f);
+                weightedErr += ((ld / 12.0f) + 1.35f * (ed / 12.0f)) * w;
+                weightSum += w;
             }
-            return total / Math.Max(1, probes);
+            return weightedErr / Math.Max(1.0f, weightSum);
         }
 
-        private static float Fine2DSad(byte[] prev, byte[] curr, int width, int dy, int overlap, int xStart, int xEnd)
+        private static (float Sad, float Ncc) Fine2DMetrics(byte[] prev, byte[] curr, int width, int dy, int overlap, int xStart, int xEnd)
         {
-            int rows = Math.Min(28, overlap);
-            const int cols = 44;
+            int rows = Math.Min(40, overlap);
+            const int cols = 56;
             int xSpan = Math.Max(1, xEnd - xStart);
-            int sum = 0;
+            int sadSum = 0;
+            double dot = 0;
+            double pNormSq = 0;
+            double cNormSq = 0;
+
             for (int r = 0; r < rows; r++)
             {
                 int k = (r * overlap) / rows;
                 int pRow = (dy + k) * width * 4;
                 int cRow = k * width * 4;
+                double prevPLuma = 0;
+                double prevCLuma = 0;
                 for (int c = 0; c < cols; c++)
                 {
                     int x = xStart + (c * xSpan) / cols;
                     int pIdx = pRow + x * 4;
                     int cIdx = cRow + x * 4;
-                    sum += Math.Abs(prev[pIdx] - curr[cIdx]);
-                    sum += Math.Abs(prev[pIdx + 1] - curr[cIdx + 1]);
-                    sum += Math.Abs(prev[pIdx + 2] - curr[cIdx + 2]);
+                    int pb = prev[pIdx], pg = prev[pIdx + 1], pr = prev[pIdx + 2];
+                    int cb = curr[cIdx], cg = curr[cIdx + 1], cr = curr[cIdx + 2];
+                    sadSum += Math.Abs(pb - cb) + Math.Abs(pg - cg) + Math.Abs(pr - cr);
+
+                    double pLuma = 0.114 * pb + 0.587 * pg + 0.299 * pr;
+                    double cLuma = 0.114 * cb + 0.587 * cg + 0.299 * cr;
+                    if (c > 0)
+                    {
+                        double pHp = pLuma - prevPLuma;
+                        double cHp = cLuma - prevCLuma;
+                        dot += pHp * cHp;
+                        pNormSq += pHp * pHp;
+                        cNormSq += cHp * cHp;
+                    }
+                    prevPLuma = pLuma;
+                    prevCLuma = cLuma;
                 }
             }
-            return sum / (float)Math.Max(1, rows * cols * 3);
+            float sad = sadSum / (float)Math.Max(1, rows * cols * 3);
+            double denom = Math.Sqrt(pNormSq * cNormSq);
+            float ncc = (pNormSq > 6400.0 && cNormSq > 6400.0 && denom > 1e-6) ? (float)(dot / denom) : 0f;
+            return (sad, ncc);
         }
     }
 }

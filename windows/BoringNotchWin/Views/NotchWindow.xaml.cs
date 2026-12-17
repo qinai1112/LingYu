@@ -662,6 +662,7 @@ namespace BoringNotchWin.Views
             if (_isCapturingScreen || _activeScrollingOverlay != null) return;
             _isCapturingScreen = true;
             bool wasExpanded = _isExpanded;
+            IntPtr prevForeground = Win32Native.GetForegroundWindow();
 
             try
             {
@@ -687,12 +688,21 @@ namespace BoringNotchWin.Views
 
                         if (chosen == null || chosen.Value.Width < 60 || chosen.Value.Height < 80)
                         {
+                            if (prevForeground != IntPtr.Zero)
+                            {
+                                Win32Native.FocusExternalWindowAtPoint(0, 0, prevForeground);
+                            }
                             _isCapturingScreen = false;
                             return;
                         }
 
-                        await Task.Delay(120);
-                        var scroller = new ScrollingCaptureOverlayWindow(chosen.Value);
+                        // Hand foreground back to the window under the selected capture area BEFORE scrolling starts
+                        int cx = chosen.Value.Left + chosen.Value.Width / 2;
+                        int cy = chosen.Value.Top + chosen.Value.Height / 2;
+                        Win32Native.FocusExternalWindowAtPoint(cx, cy, prevForeground);
+
+                        await Task.Delay(140);
+                        var scroller = new ScrollingCaptureOverlayWindow(chosen.Value, prevForeground);
                         _activeScrollingOverlay = scroller;
                         scroller.SessionCompleted += savedOk =>
                         {
