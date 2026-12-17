@@ -476,6 +476,22 @@ namespace BoringNotchWin.Services
 
             if (bestDy < minShift) return null;
 
+            // Guard against non-scroll local changes (hover tooltips, blinking carets, video thumbnails):
+            // if zero shift (dy == 0) matches clearly better than the best shifted candidate, no scroll happened!
+            var (zeroSad, zeroNcc) = Fine2DMetrics(prevBody, currBody, width, 0, bodyH, xStart, xEnd);
+            float zeroRank = zeroSad - 18.0f * Math.Max(0f, zeroNcc);
+            if (zeroSad < 10.0f && zeroRank <= bestRank + 2.5f)
+            {
+                return new StitchMatchResult
+                {
+                    Dy = bestDy,
+                    RgbSad = bestSad,
+                    EdgeNcc = bestNcc,
+                    Overlap = bodyH - bestDy,
+                    Accepted = false
+                };
+            }
+
             int overlapH = bodyH - bestDy;
             float sadThreshold = (overlapH >= bodyH / 3) ? 21.0f : 15.5f;
             bool accepted = (bestSad <= sadThreshold)

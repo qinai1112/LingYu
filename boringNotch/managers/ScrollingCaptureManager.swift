@@ -476,6 +476,23 @@ private final class ScrollingImageStitcher: @unchecked Sendable {
         }
 
         guard bestDy >= minShift else { return nil }
+
+        // Guard against non-scroll local changes (hover tooltips, blinking carets, video thumbnails):
+        // if zero shift (dy == 0) matches clearly better than the best shifted candidate, no scroll happened!
+        let (zeroSAD, zeroNCC) = fine2DMetrics(
+            prev: prevBody,
+            curr: currBody,
+            width: width,
+            dy: 0,
+            overlap: bodyH,
+            xStart: xStart,
+            xEnd: xEnd
+        )
+        let zeroRank = zeroSAD - 18.0 * max(0, zeroNCC)
+        if zeroSAD < 10.0 && zeroRank <= bestRank + 2.5 {
+            return StitchMatchResult(dy: bestDy, rgbSAD: bestSAD, edgeNCC: bestNCC, overlap: bodyH - bestDy, accepted: false)
+        }
+
         let overlapH = bodyH - bestDy
         let sadThreshold: Float = (overlapH >= bodyH / 3) ? 21.0 : 15.5
         // Accept strong RGB match OR strong high-pass edge correlation (handles fixed wallpapers, translucent panes & tooltips)
