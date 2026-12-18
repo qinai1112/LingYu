@@ -8,6 +8,7 @@
 
 import AppKit
 import Combine
+import Darwin
 import Foundation
 import QuartzCore
 
@@ -300,5 +301,196 @@ final class RuntimeDiagnostics: @unchecked Sendable {
             }
         }
         return total
+    }
+}
+
+// MARK: - On-Demand Zero-Subprocess System Metrics Sampler (For Closed-Notch Micro-Widgets)
+
+@MainActor
+final class ClosedNotchMetricsSampler: ObservableObject {
+    static let shared = ClosedNotchMetricsSampler()
+
+    @Published private(set) var uploadBytesPerSec: Double = 0
+    @Published private(set) var downloadBytesPerSec: Double = 0
+    @Published private(set) var cpuPercent: Int = 0
+    @Published private(set) var memoryPercent: Int = 0
+
+    private var samplingTask: Task<Void, Never>?
+    private var prevNetIn: UInt64 = 0
+    private var prevNetOut: UInt64 = 0
+    private var prevNetTime: TimeInterval = 0
+    private var prevCpuTicks: (user: UInt64, sys: UInt64, idle: UInt64, nice: UInt64)?
+
+    private var activeNeedsNet: Bool = false
+    private var activeNeedsCpu: Bool = false
+    private var activeNeedsMem: Bool = false
+
+    private init() {}
+
+    func updateDemand(isVisible: Bool, needsNet: Bool, needsCpu: Bool, needsMem: Bool) {
+        let shouldRun = isVisible && (needsNet || needsCpu || needsMem) && !SystemDisplayVisibilityMonitor.shared.shouldPauseVisibleAnimations
+        activeNeedsNet = needsNet
+        activeNeedsCpu = needsCpu
+        activeNeedsMem = needsMem
+
+        if !shouldRun {
+            samplingTask?.cancel()
+            samplingTask = nil
+            prevNetTime = 0
+            prevCpuTicks = nil
+            return
+        }
+
+        if samplingTask == nil {
+            samplingTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.sampleOnce()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(1600))
+                    guard !Task.isCancelled else { break }
+                    if SystemDisplayVisibilityMonitor.shared.shouldPauseVisibleAnimations {
+                        break
+                    }
+                    RuntimeDiagnostics.shared.recordTimerCallback()
+                    self.sampleOnce()
+                }
+                self.samplingTask = nil
+            }
+        }
+    }
+
+    private func sampleOnce() {
+        if activeNeedsNet {
+            sampleNetwork()
+        }
+        if activeNeedsCpu {
+            sampleCpu()
+        }
+        if activeNeedsMem {
+            sampleMemory()
+        }
+    }
+
+    private func sampleNetwork() {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return }
+        defer { freeifaddrs(ifaddr) }
+
+        var physicalIn: UInt64 = 0
+        var physicalOut: UInt64 = 0
+        var tunnelIn: UInt64 = 0
+        var tunnelOut: UInt64 = 0
+        var hasPhysical = false
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = ptr {
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0
+            let isRunning = (flags & IFF_RUNNING) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            if isUp && isRunning && !isLoopback,
+               let addr = current.pointee.ifa_addr,
+               addr.pointee.sa_family == UInt8(AF_LINK),
+               let data = current.pointee.ifa_data?.assumingMemoryBound(to: if_data.self) {
+                let name = String(cString: current.pointee.ifa_name)
+                if name.hasPrefix("en") || name.hasPrefix("pdp_ip") {
+                    physicalIn &+= UInt64(data.pointee.ifi_ibytes)
+                    physicalOut &+= UInt64(data.pointee.ifi_obytes)
+                    hasPhysical = true
+                } else if name.hasPrefix("utun") {
+                    tunnelIn &+= UInt64(data.pointee.ifi_ibytes)
+                    tunnelOut &+= UInt64(data.pointee.ifi_obytes)
+                }
+            }
+            ptr = current.pointee.ifa_next
+        }
+        // Prefer physical NIC counters (en*) so TUN/VPN overlays don't double-count the same bytes
+        let totalIn = hasPhysical ? physicalIn : tunnelIn
+        let totalOut = hasPhysical ? physicalOut : tunnelOut
+
+        let now = ProcessInfo.processInfo.systemUptime
+        if prevNetTime > 0 && now > prevNetTime {
+            let dt = now - prevNetTime
+            let dIn = totalIn >= prevNetIn ? Double(totalIn - prevNetIn) : 0
+            let dOut = totalOut >= prevNetOut ? Double(totalOut - prevNetOut) : 0
+            downloadBytesPerSec = dIn / dt
+            uploadBytesPerSec = dOut / dt
+        }
+        prevNetIn = totalIn
+        prevNetOut = totalOut
+        prevNetTime = now
+    }
+
+    private func sampleCpu() {
+        var cpuLoad = host_cpu_load_info()
+        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.stride / MemoryLayout<integer_t>.stride)
+        let kr = withUnsafeMutablePointer(to: &cpuLoad) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else { return }
+        let user = UInt64(cpuLoad.cpu_ticks.0)
+        let sys = UInt64(cpuLoad.cpu_ticks.1)
+        let idle = UInt64(cpuLoad.cpu_ticks.2)
+        let nice = UInt64(cpuLoad.cpu_ticks.3)
+
+        if let prev = prevCpuTicks {
+            let dUser = user >= prev.user ? user - prev.user : 0
+            let dSys = sys >= prev.sys ? sys - prev.sys : 0
+            let dIdle = idle >= prev.idle ? idle - prev.idle : 0
+            let dNice = nice >= prev.nice ? nice - prev.nice : 0
+            let total = dUser + dSys + dIdle + dNice
+            if total > 0 {
+                let busy = Double(dUser + dSys + dNice) / Double(total) * 100.0
+                cpuPercent = max(0, min(100, Int(round(busy))))
+            }
+        }
+        prevCpuTicks = (user, sys, idle, nice)
+    }
+
+    private func sampleMemory() {
+        var vmStats = vm_statistics64()
+        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
+        let kr = withUnsafeMutablePointer(to: &vmStats) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else { return }
+        let pageSize = UInt64(vm_kernel_page_size)
+        let usedPages = UInt64(vmStats.active_count) + UInt64(vmStats.wire_count) + UInt64(vmStats.compressor_page_count)
+        let usedBytes = usedPages * pageSize
+        let totalBytes = ProcessInfo.processInfo.physicalMemory
+        if totalBytes > 0 {
+            let pct = Double(usedBytes) / Double(totalBytes) * 100.0
+            memoryPercent = max(0, min(100, Int(round(pct))))
+        }
+    }
+
+    static func formatCompactSpeed(_ bytesPerSec: Double) -> String {
+        if bytesPerSec < 1024 {
+            return "\(Int(max(0, bytesPerSec)))B"
+        } else if bytesPerSec < 1024 * 1024 {
+            let kb = bytesPerSec / 1024.0
+            return kb >= 100 ? String(format: "%.0fK", kb) : String(format: "%.0fK", kb)
+        } else if bytesPerSec < 1024 * 1024 * 1024 {
+            let mb = bytesPerSec / (1024.0 * 1024.0)
+            return mb >= 10 ? String(format: "%.0fM", mb) : String(format: "%.1fM", mb)
+        } else {
+            return String(format: "%.1fG", bytesPerSec / (1024.0 * 1024.0 * 1024.0))
+        }
+    }
+
+    static func formatCompactTokens(_ count: Int) -> String {
+        if count >= 1_000_000_000 {
+            return String(format: "%.1fB", Double(count) / 1_000_000_000.0)
+        } else if count >= 1_000_000 {
+            let m = Double(count) / 1_000_000.0
+            return m >= 100 ? String(format: "%.0fM", m) : String(format: "%.1fM", m)
+        } else if count >= 1_000 {
+            let k = Double(count) / 1_000.0
+            return k >= 100 ? String(format: "%.0fK", k) : String(format: "%.1fK", k)
+        }
+        return "\(max(0, count))"
     }
 }

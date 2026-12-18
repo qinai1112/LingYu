@@ -1229,6 +1229,45 @@ final class XPCHelperClient: NSObject {
         }
     }
 
+    nonisolated func startProviderOAuthLogin(providerId: String) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.startProviderOAuthLogin(providerId) { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func exchangeProviderOAuthCode(providerId: String, code: String, verifier: String, state: String) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.exchangeProviderOAuthCode(providerId, code: code, verifier: verifier, state: state) { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func importLocalProviderAccount(providerId: String) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.importLocalProviderAccount(providerId) { payload in
+                    continuation.resume(returning: payload)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
     nonisolated func fetchAiBillingSummary(forceRescan: Bool = false) async -> String? {
         do {
             let service = await MainActor.run { ensureRemoteService() }
@@ -1522,6 +1561,32 @@ final class XPCHelperClient: NSObject {
             }
         } catch {
             return nil
+        }
+    }
+
+    nonisolated func resolveNetEaseSongId(title: String, duration: Double) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.resolveNetEaseSongId(title, duration: duration) { songId in
+                    continuation.resume(returning: songId)
+                }
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated func triggerMediaMenuCommand(ownerPID: Int32, action: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.triggerMediaMenuCommand(ownerPID, action: action) { ok in
+                    continuation.resume(returning: ok)
+                }
+            }
+        } catch {
+            return false
         }
     }
 }

@@ -107,6 +107,9 @@ import Foundation
     func fetchAiQuotas(_ requestJSON: String, with reply: @escaping (String?) -> Void)
     func startAntigravityOAuthLogin(with reply: @escaping (String?) -> Void)
     func importCodexBarAntigravityAccounts(with reply: @escaping (String?) -> Void)
+    func startProviderOAuthLogin(_ providerId: String, with reply: @escaping (String?) -> Void)
+    func exchangeProviderOAuthCode(_ providerId: String, code: String, verifier: String, state: String, with reply: @escaping (String?) -> Void)
+    func importLocalProviderAccount(_ providerId: String, with reply: @escaping (String?) -> Void)
     func fetchAiBillingSummary(_ forceRescan: Bool, with reply: @escaping (String?) -> Void)
     // Live Activity Phase 2 helpers (unsandboxed ~/.lingyu/api.json & gh CLI token)
     func writeLiveActivityDiscoveryFile(_ jsonContent: String, with reply: @escaping (Bool) -> Void)
@@ -136,6 +139,10 @@ import Foundation
     func getPdfToolboxStatus(_ jobId: String, with reply: @escaping ([String: String]?) -> Void)
     // Fast Global File Search (unsandboxed Spotlight mdfind, zero background index)
     func searchSpotlightFiles(_ query: String, category: String, limit: Int, with reply: @escaping (String?) -> Void)
+    // NetEase Cloud Music exact songId resolver (reads unsandboxed local historyTracks SQLite read-only)
+    func resolveNetEaseSongId(_ title: String, duration: Double, with reply: @escaping (String?) -> Void)
+    // Targeted background media app menu-bar control (zero focus-steal AXUIElement dispatch by PID)
+    func triggerMediaMenuCommand(_ ownerPID: Int32, action: String, with reply: @escaping (Bool) -> Void)
 }
 
 /*

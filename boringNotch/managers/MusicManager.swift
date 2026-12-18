@@ -228,16 +228,57 @@ class MusicManager: ObservableObject {
     // MARK: - Update Methods
     @MainActor
     private func updateFromPlaybackState(_ state: PlaybackState) {
+        // Update identity metadata BEFORE toggling isPlaying / isPlayerIdle so SwiftUI never
+        // evaluates a 1-frame hybrid state (e.g. Douyin playing with stale NetEase bundleIdentifier
+        // causing a transient 3-capsule flash before snapping back to single-capsule).
+        let previousBundle = self.bundleIdentifier
+        let switchedToDifferentPausedSource = !state.isPlaying
+            && !state.bundleIdentifier.isEmpty
+            && previousBundle != nil
+            && previousBundle != state.bundleIdentifier
+
+        if state.bundleIdentifier != self.bundleIdentifier {
+            self.bundleIdentifier = state.bundleIdentifier
+            self.volumeControlSupported = activeController?.supportsVolumeControl ?? false
+        }
+        if state.title != self.songTitle {
+            self.songTitle = state.title
+        }
+        if state.artist != self.artistName {
+            self.artistName = state.artist
+        }
+        if state.album != self.album {
+            self.album = state.album
+        }
+        if state.availableSources != self.availableMediaSources {
+            self.availableMediaSources = state.availableSources
+        }
+        if state.activeSessionId != self.activeMediaSessionId {
+            self.activeMediaSessionId = state.activeSessionId
+        }
+
         // Check for playback state changes (playing/paused)
         if state.isPlaying != self.isPlaying {
             NSLog("Playback state changed: \(state.isPlaying ? "Playing" : "Paused")")
             withAnimation(.smooth) {
                 self.isPlaying = state.isPlaying
-                self.updateIdleState(state: state.isPlaying)
+                if switchedToDifferentPausedSource {
+                    // Never flash a long-paused background music app when the foreground video app exits
+                    self.debounceIdleTask?.cancel()
+                    self.isPlayerIdle = true
+                } else {
+                    self.updateIdleState(state: state.isPlaying)
+                }
             }
 
             if state.isPlaying && !state.title.isEmpty && !state.artist.isEmpty {
                 self.updateSneakPeek()
+            }
+        } else if switchedToDifferentPausedSource && !self.isPlayerIdle {
+            // Source fell back to a different already-paused app while waiting for idle debounce
+            self.debounceIdleTask?.cancel()
+            withAnimation(.smooth) {
+                self.isPlayerIdle = true
             }
         }
 
@@ -296,18 +337,6 @@ class MusicManager: ObservableObject {
         let shuffleChanged = state.isShuffled != self.isShuffled
         let repeatModeChanged = state.repeatMode != self.repeatMode
         let volumeChanged = state.volume != self.volume
-        
-        if state.title != self.songTitle {
-            self.songTitle = state.title
-        }
-
-        if state.artist != self.artistName {
-            self.artistName = state.artist
-        }
-
-        if state.album != self.album {
-            self.album = state.album
-        }
 
         if timeChanged {
             self.elapsedTime = state.currentTime
@@ -335,12 +364,6 @@ class MusicManager: ObservableObject {
             self.isShuffled = state.isShuffled
         }
 
-        if state.bundleIdentifier != self.bundleIdentifier {
-            self.bundleIdentifier = state.bundleIdentifier
-            // Update volume control support from active controller
-            self.volumeControlSupported = activeController?.supportsVolumeControl ?? false
-        }
-
         if repeatModeChanged {
             self.repeatMode = state.repeatMode
         }
@@ -350,12 +373,6 @@ class MusicManager: ObservableObject {
         
         if volumeChanged {
             self.volume = state.volume
-        }
-        if state.availableSources != self.availableMediaSources {
-            self.availableMediaSources = state.availableSources
-        }
-        if state.activeSessionId != self.activeMediaSessionId {
-            self.activeMediaSessionId = state.activeSessionId
         }
         
         self.timestampDate = state.lastUpdated
@@ -539,6 +556,15 @@ class MusicManager: ObservableObject {
         Defaults[.ignoredMediaAppLabels] = [:]
     }
 
+    /// True when the active media source is a music player / song eligible for lyrics (not Douyin, Bilibili, browser video, VLC/IINA, etc.).
+    var isLyricsEligibleMedia: Bool {
+        Self.shouldFetchLyrics(
+            bundleIdentifier: bundleIdentifier,
+            title: songTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+            artist: artistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
     private static func shouldFetchLyrics(bundleIdentifier: String?, title: String, artist: String) -> Bool {
         let bid = (bundleIdentifier ?? "").lowercased()
         let lowerTitle = title.lowercased()
@@ -609,33 +635,49 @@ class MusicManager: ObservableObject {
 
         lyricsFetchTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let fetchStart = ProcessInfo.processInfo.systemUptime
-            self.isFetchingLyrics = true
-            self.currentLyrics = ""
-            self.syncedLyrics = []
+            let retryDelays: [UInt64] = [0, 1_500_000_000, 5_000_000_000]
+            for (attempt, delayNs) in retryDelays.enumerated() {
+                if delayNs > 0 {
+                    try? await Task.sleep(nanoseconds: delayNs)
+                    guard !Task.isCancelled, self.lastFetchedLyricsKey == trackKey else { return }
+                }
 
-            let resolved = await self.fetchLyricsDualEngine(
-                title: trimmedTitle,
-                artist: trimmedArtist,
-                duration: effectiveDuration
-            )
-            let fetchEnd = ProcessInfo.processInfo.systemUptime
-            RuntimeDiagnostics.shared.recordModuleExecution(
-                id: "music.lyrics",
-                displayName: "音乐歌词匹配",
-                localMs: nil, // Only end-to-end latency is measured here.
-                totalMs: (fetchEnd - fetchStart) * 1000.0,
-                includesExternalWait: true
-            )
+                let fetchStart = ProcessInfo.processInfo.systemUptime
+                if attempt == 0 {
+                    self.isFetchingLyrics = true
+                    self.currentLyrics = ""
+                    self.syncedLyrics = []
+                }
 
-            guard !Task.isCancelled, self.lastFetchedLyricsKey == trackKey else { return }
+                let resolved = await self.fetchLyricsTripleEngine(
+                    bundleIdentifier: bundleIdentifier,
+                    title: trimmedTitle,
+                    artist: trimmedArtist,
+                    duration: effectiveDuration
+                )
+                let fetchEnd = ProcessInfo.processInfo.systemUptime
+                RuntimeDiagnostics.shared.recordModuleExecution(
+                    id: "music.lyrics",
+                    displayName: "音乐歌词匹配",
+                    localMs: nil,
+                    totalMs: (fetchEnd - fetchStart) * 1000.0,
+                    includesExternalWait: true
+                )
 
-            if let resolved {
-                self.lyricsCache[trackKey] = resolved
-                self.currentLyrics = resolved.plain
-                self.syncedLyrics = resolved.synced
-                self.isFetchingLyrics = false
-                return
+                guard !Task.isCancelled, self.lastFetchedLyricsKey == trackKey else { return }
+
+                if let resolved {
+                    self.lyricsCache[trackKey] = resolved
+                    self.currentLyrics = resolved.plain
+                    self.syncedLyrics = resolved.synced
+                    self.isFetchingLyrics = false
+                    return
+                }
+
+                if attempt == 0 {
+                    // Stop showing "正在匹配歌词…" while waiting for background retry
+                    self.isFetchingLyrics = false
+                }
             }
 
             // Last-resort fallback: Apple Music plain lyrics if playing from Apple Music
@@ -762,71 +804,136 @@ class MusicManager: ObservableObject {
         return score
     }
 
-    private func fetchLyricsDualEngine(title: String, artist: String, duration: TimeInterval) async -> CachedLyrics? {
+    /// Strips invisible Unicode format/control characters (such as U+2062 used by some NetEase uploads)
+    /// so UI labels fall back cleanly instead of showing blank space.
+    static func visibleDisplayText(_ raw: String) -> String {
+        let filtered = raw.unicodeScalars.filter { scalar in
+            let cat = scalar.properties.generalCategory
+            return cat != .format && cat != .control && cat != .unassigned
+        }
+        return String(String.UnicodeScalarView(filtered)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func fetchLyricsTripleEngine(bundleIdentifier: String?, title: String, artist: String, duration: TimeInterval) async -> CachedLyrics? {
+        // Priority 0: For NetEase Cloud Music, read exact songId from its local historyTracks SQLite DB
+        // (read-only, <1ms). Solves invisible-character titles (e.g. U+2062), remixes, live/DJ covers with 100% accuracy.
+        if (bundleIdentifier ?? "").lowercased().contains("com.netease.163music"),
+           let exactHit = await Self.queryNetEaseDirectByLocalSongId(title: title, artist: artist, duration: duration) {
+            return exactHit
+        }
+
+        // Skip text search when title contains only invisible characters
+        guard !Self.visibleDisplayText(title).isEmpty else {
+            return nil
+        }
+
         async let lrclibResult = Self.queryLRCLIB(title: title, artist: artist, duration: duration)
         async let neteaseResult = Self.queryNetEase(title: title, artist: artist, duration: duration)
+        async let kugouResult = Self.queryKugou(title: title, artist: artist, duration: duration)
 
-        let candidates = await [lrclibResult, neteaseResult].compactMap { $0 }
-        guard let best = candidates.max(by: { $0.score < $1.score }), best.score >= 60 else {
+        let candidates = await [lrclibResult, neteaseResult, kugouResult].compactMap { $0 }
+        guard let best = candidates.max(by: { $0.score < $1.score }), best.score >= 55 else {
             return nil
         }
         return CachedLyrics(plain: best.plain, synced: best.synced)
     }
 
-    private static func queryLRCLIB(title: String, artist: String, duration: TimeInterval) async -> LyricCandidate? {
-        let simpleTitle = cleanedTitleForSearch(title)
-        let mainArtist = primaryArtistName(artist)
-
-        var components = URLComponents(string: "https://lrclib.net/api/search")
-        var queryItems = [URLQueryItem(name: "track_name", value: simpleTitle.isEmpty ? title : simpleTitle)]
-        if !mainArtist.isEmpty {
-            queryItems.append(URLQueryItem(name: "artist_name", value: mainArtist))
-        }
-        components?.queryItems = queryItems
-
-        guard let url = components?.url else { return nil }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 7
-        req.setValue("BoringNotch-Custom/1.0", forHTTPHeaderField: "User-Agent")
-
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
-              let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let jsonArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-              !jsonArray.isEmpty else {
+    private static func queryNetEaseDirectByLocalSongId(title: String, artist: String, duration: TimeInterval) async -> CachedLyrics? {
+        guard let songId = await XPCHelperClient.shared.resolveNetEaseSongId(title: title, duration: duration),
+              !songId.isEmpty,
+              let url = URL(string: "https://music.163.com/api/song/lyric?id=\(songId)&lv=1&tv=-1") else {
             return nil
         }
 
-        var best: LyricCandidate?
-        for item in jsonArray.prefix(12) {
-            let syncedRaw = (item["syncedLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let plainRaw = (item["plainLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !syncedRaw.isEmpty || !plainRaw.isEmpty else { continue }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue("appver=2.9.7; os=pc", forHTTPHeaderField: "Cookie")
 
-            let parsed = syncedRaw.isEmpty ? [] : Self.parseLRC(syncedRaw)
-            let candTitle = (item["trackName"] as? String) ?? ""
-            let candArtist = (item["artistName"] as? String) ?? ""
-            let candDuration = item["duration"] as? Double
-
-            let score = candidateMatchScore(
-                candTitle: candTitle,
-                candArtist: candArtist,
-                candDuration: candDuration,
-                targetTitle: title,
-                targetArtist: artist,
-                targetDuration: duration,
-                hasSynced: !parsed.isEmpty
-            )
-
-            let candidate = LyricCandidate(
-                plain: plainRaw.isEmpty ? syncedRaw : plainRaw,
-                synced: parsed,
-                score: score
-            )
-            if best == nil || candidate.score > best!.score {
-                best = candidate
-            }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let lrcObj = json["lrc"] as? [String: Any],
+              let rawLrc = lrcObj["lyric"] as? String,
+              !rawLrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
         }
-        return best
+
+        let parsed = Self.parseLRC(rawLrc)
+        if !parsed.isEmpty {
+            let plainText = parsed.map(\.text).joined(separator: "\n")
+            return CachedLyrics(plain: plainText, synced: parsed)
+        }
+        return CachedLyrics(plain: rawLrc, synced: [])
+    }
+
+    private static func queryLRCLIB(title: String, artist: String, duration: TimeInterval) async -> LyricCandidate? {
+        let simpleTitle = cleanedTitleForSearch(title)
+        let mainArtist = primaryArtistName(artist)
+        let queryTitle = simpleTitle.isEmpty ? title : simpleTitle
+
+        func runSearch(includeArtist: Bool) async -> LyricCandidate? {
+            var components = URLComponents(string: "https://lrclib.net/api/search")
+            var queryItems = [URLQueryItem(name: "track_name", value: queryTitle)]
+            if includeArtist && !mainArtist.isEmpty {
+                queryItems.append(URLQueryItem(name: "artist_name", value: mainArtist))
+            }
+            components?.queryItems = queryItems
+
+            guard let url = components?.url else { return nil }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 9
+            req.setValue("BoringNotch-Custom/1.0", forHTTPHeaderField: "User-Agent")
+
+            guard let (data, response) = try? await URLSession.shared.data(for: req),
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let jsonArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+                  !jsonArray.isEmpty else {
+                return nil
+            }
+
+            var best: LyricCandidate?
+            for item in jsonArray.prefix(15) {
+                let syncedRaw = (item["syncedLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let plainRaw = (item["plainLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !syncedRaw.isEmpty || !plainRaw.isEmpty else { continue }
+
+                let parsed = syncedRaw.isEmpty ? [] : Self.parseLRC(syncedRaw)
+                let candTitle = (item["trackName"] as? String) ?? ""
+                let candArtist = (item["artistName"] as? String) ?? ""
+                let candDuration = item["duration"] as? Double
+
+                let score = candidateMatchScore(
+                    candTitle: candTitle,
+                    candArtist: candArtist,
+                    candDuration: candDuration,
+                    targetTitle: title,
+                    targetArtist: artist,
+                    targetDuration: duration,
+                    hasSynced: !parsed.isEmpty
+                )
+
+                let candidate = LyricCandidate(
+                    plain: plainRaw.isEmpty ? syncedRaw : plainRaw,
+                    synced: parsed,
+                    score: score
+                )
+                if best == nil || candidate.score > best!.score {
+                    best = candidate
+                }
+            }
+            return best
+        }
+
+        if let hit = await runSearch(includeArtist: true), hit.score >= 60 {
+            return hit
+        }
+        // Fallback when artist alias differs (e.g. "Eason Chan" vs "陈奕迅", or Traditional vs Simplified)
+        if !mainArtist.isEmpty {
+            return await runSearch(includeArtist: false)
+        }
+        return nil
     }
 
     private static func queryNetEase(title: String, artist: String, duration: TimeInterval) async -> LyricCandidate? {
@@ -834,35 +941,69 @@ class MusicManager: ObservableObject {
         let mainArtist = primaryArtistName(artist)
         let keyword = mainArtist.isEmpty ? simpleTitle : "\(simpleTitle) \(mainArtist)"
 
-        var searchComp = URLComponents(string: "https://music.163.com/api/search/get/web")
-        searchComp?.queryItems = [
-            URLQueryItem(name: "s", value: keyword),
-            URLQueryItem(name: "type", value: "1"),
-            URLQueryItem(name: "limit", value: "6")
-        ]
-        guard let searchURL = searchComp?.url else { return nil }
+        func fetchNetEaseSongs() async -> [[String: Any]] {
+            // Primary: POST /api/cloudsearch/pc with PC cookie (avoids intermittent HTTP 406 throttling on /api/search/get/web)
+            if let postURL = URL(string: "https://music.163.com/api/cloudsearch/pc") {
+                var postReq = URLRequest(url: postURL)
+                postReq.httpMethod = "POST"
+                postReq.timeoutInterval = 9
+                postReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+                postReq.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+                postReq.setValue("appver=2.9.7; os=pc", forHTTPHeaderField: "Cookie")
+                postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                var form = URLComponents()
+                form.queryItems = [
+                    URLQueryItem(name: "s", value: keyword),
+                    URLQueryItem(name: "type", value: "1"),
+                    URLQueryItem(name: "limit", value: "10"),
+                    URLQueryItem(name: "offset", value: "0")
+                ]
+                postReq.httpBody = (form.percentEncodedQuery ?? "").data(using: .utf8)
 
-        var searchReq = URLRequest(url: searchURL)
-        searchReq.timeoutInterval = 7
-        searchReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-        searchReq.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+                if let (data, resp) = try? await URLSession.shared.data(for: postReq),
+                   let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let resultObj = json["result"] as? [String: Any],
+                   let songs = resultObj["songs"] as? [[String: Any]],
+                   !songs.isEmpty {
+                    return songs
+                }
+            }
 
-        guard let (searchData, searchResp) = try? await URLSession.shared.data(for: searchReq),
-              let http = searchResp as? HTTPURLResponse, http.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: searchData) as? [String: Any],
-              let resultObj = json["result"] as? [String: Any],
-              let songs = resultObj["songs"] as? [[String: Any]],
-              !songs.isEmpty else {
-            return nil
+            // Fallback: legacy web search endpoint
+            var searchComp = URLComponents(string: "https://music.163.com/api/search/get/web")
+            searchComp?.queryItems = [
+                URLQueryItem(name: "s", value: keyword),
+                URLQueryItem(name: "type", value: "1"),
+                URLQueryItem(name: "limit", value: "10")
+            ]
+            guard let searchURL = searchComp?.url else { return [] }
+            var searchReq = URLRequest(url: searchURL)
+            searchReq.timeoutInterval = 9
+            searchReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+            searchReq.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            searchReq.setValue("appver=2.9.7; os=pc", forHTTPHeaderField: "Cookie")
+
+            guard let (searchData, searchResp) = try? await URLSession.shared.data(for: searchReq),
+                  let http = searchResp as? HTTPURLResponse, http.statusCode == 200,
+                  let json = try? JSONSerialization.jsonObject(with: searchData) as? [String: Any],
+                  let resultObj = json["result"] as? [String: Any],
+                  let songs = resultObj["songs"] as? [[String: Any]] else {
+                return []
+            }
+            return songs
         }
 
-        // Rank top songs before querying lyrics endpoint (minimize extra requests)
+        let songs = await fetchNetEaseSongs()
+        guard !songs.isEmpty else { return nil }
+
+        // Rank songs before querying lyrics endpoint (handles both cloudsearch ar/dt and legacy artists/duration)
         let rankedSongs: [(id: Int, score: Double)] = songs.compactMap { song in
             guard let id = song["id"] as? Int else { return nil }
             let sName = (song["name"] as? String) ?? ""
-            let artistsArr = (song["artists"] as? [[String: Any]]) ?? []
+            let artistsArr = (song["ar"] as? [[String: Any]]) ?? (song["artists"] as? [[String: Any]]) ?? []
             let aName = artistsArr.compactMap { $0["name"] as? String }.joined(separator: "/")
-            let durMs = song["duration"] as? Double
+            let durMs = (song["dt"] as? Double) ?? (song["duration"] as? Double)
             let durSec = durMs.map { $0 / 1000.0 }
             let sc = candidateMatchScore(
                 candTitle: sName,
@@ -876,18 +1017,106 @@ class MusicManager: ObservableObject {
             return (id: id, score: sc)
         }.sorted { $0.score > $1.score }
 
-        for entry in rankedSongs.prefix(3) {
+        for entry in rankedSongs.prefix(5) {
+            guard entry.score >= 45 else { break }
             guard let lyricURL = URL(string: "https://music.163.com/api/song/lyric?id=\(entry.id)&lv=1&tv=-1") else { continue }
             var lyricReq = URLRequest(url: lyricURL)
-            lyricReq.timeoutInterval = 6
+            lyricReq.timeoutInterval = 8
             lyricReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
             lyricReq.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            lyricReq.setValue("appver=2.9.7; os=pc", forHTTPHeaderField: "Cookie")
 
             guard let (lData, lResp) = try? await URLSession.shared.data(for: lyricReq),
                   let lHttp = lResp as? HTTPURLResponse, lHttp.statusCode == 200,
                   let lJson = try? JSONSerialization.jsonObject(with: lData) as? [String: Any],
                   let lrcDict = lJson["lrc"] as? [String: Any],
                   let rawLrc = lrcDict["lyric"] as? String,
+                  !rawLrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                continue
+            }
+
+            let parsed = Self.parseLRC(rawLrc)
+            if !parsed.isEmpty {
+                let plainText = parsed.map(\.text).joined(separator: "\n")
+                return LyricCandidate(plain: plainText, synced: parsed, score: entry.score)
+            }
+        }
+        return nil
+    }
+
+    private static func queryKugou(title: String, artist: String, duration: TimeInterval) async -> LyricCandidate? {
+        let simpleTitle = cleanedTitleForSearch(title)
+        let mainArtist = primaryArtistName(artist)
+        let keyword = mainArtist.isEmpty ? simpleTitle : "\(simpleTitle) \(mainArtist)"
+
+        var searchComp = URLComponents(string: "https://krcs.kugou.com/search")
+        var items = [
+            URLQueryItem(name: "ver", value: "1"),
+            URLQueryItem(name: "man", value: "yes"),
+            URLQueryItem(name: "client", value: "mobi"),
+            URLQueryItem(name: "keyword", value: keyword)
+        ]
+        if duration > 10 {
+            items.append(URLQueryItem(name: "duration", value: String(Int(round(duration * 1000.0)))))
+        }
+        searchComp?.queryItems = items
+        guard let searchURL = searchComp?.url else { return nil }
+
+        var req = URLRequest(url: searchURL)
+        req.timeoutInterval = 8
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let candidates = json["candidates"] as? [[String: Any]],
+              !candidates.isEmpty else {
+            return nil
+        }
+
+        let ranked: [(id: String, accesskey: String, score: Double)] = candidates.compactMap { item in
+            guard let id = item["id"] as? String, !id.isEmpty,
+                  let accesskey = item["accesskey"] as? String, !accesskey.isEmpty else {
+                return nil
+            }
+            let cTitle = (item["song"] as? String) ?? ""
+            let cArtist = (item["singer"] as? String) ?? ""
+            let durMs = (item["duration"] as? Double) ?? Double((item["duration"] as? Int) ?? 0)
+            let durSec: Double? = durMs > 1000 ? (durMs / 1000.0) : nil
+            let sc = candidateMatchScore(
+                candTitle: cTitle,
+                candArtist: cArtist,
+                candDuration: durSec,
+                targetTitle: title,
+                targetArtist: artist,
+                targetDuration: duration,
+                hasSynced: true
+            )
+            return (id: id, accesskey: accesskey, score: sc)
+        }.sorted { $0.score > $1.score }
+
+        for entry in ranked.prefix(3) {
+            guard entry.score >= 50 else { break }
+            var dlComp = URLComponents(string: "https://krcs.kugou.com/download")
+            dlComp?.queryItems = [
+                URLQueryItem(name: "ver", value: "1"),
+                URLQueryItem(name: "client", value: "pc"),
+                URLQueryItem(name: "id", value: entry.id),
+                URLQueryItem(name: "accesskey", value: entry.accesskey),
+                URLQueryItem(name: "fmt", value: "lrc"),
+                URLQueryItem(name: "charset", value: "utf8")
+            ]
+            guard let dlURL = dlComp?.url else { continue }
+            var dlReq = URLRequest(url: dlURL)
+            dlReq.timeoutInterval = 8
+            dlReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+
+            guard let (dlData, dlResp) = try? await URLSession.shared.data(for: dlReq),
+                  let dlHttp = dlResp as? HTTPURLResponse, dlHttp.statusCode == 200,
+                  let dlJson = try? JSONSerialization.jsonObject(with: dlData) as? [String: Any],
+                  let contentB64 = dlJson["content"] as? String,
+                  let rawBytes = Data(base64Encoded: contentB64),
+                  let rawLrc = String(data: rawBytes, encoding: .utf8),
                   !rawLrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 continue
             }
@@ -1268,6 +1497,10 @@ class MusicManager: ObservableObject {
     }
 
     private func updateSneakPeek() {
+        // When detached pop-out lyrics capsule is active, never widen or drop down the center island for music track changes
+        if Defaults[.closedLyricsDisplayMode] == .detached {
+            return
+        }
         if isPlaying && Defaults[.enableSneakPeek] {
             if Defaults[.sneakPeekStyles] == .standard {
                 coordinator.toggleSneakPeek(status: true, type: .music)

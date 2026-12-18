@@ -28,6 +28,7 @@ let tabs = [
 
 struct TabSelectionView: View {
     var showLabels: Bool = false
+    var minimalStyle: Bool = false
     var compact: Bool = false
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
@@ -40,7 +41,7 @@ struct TabSelectionView: View {
     @AppStorage("island.order") private var order = ""
     @AppStorage("island.hidden") private var hidden = ""
     var body: some View {
-        HStack(spacing: showLabels ? (compact ? 1.0 : 1.5) : 0) {
+        HStack(spacing: minimalStyle ? 2.0 : (showLabels ? (compact ? 1.0 : 1.5) : 0)) {
             let sorted = IslandTabs.ordered(order)
             let keys = Set(hidden.split(separator:",").map(String.init))
             ForEach(sorted.filter { !keys.contains($0.view.rawValue) }) { tab in
@@ -60,7 +61,21 @@ struct TabSelectionView: View {
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多")
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(minimalStyle ? 2 : 0)
+        .background {
+            if minimalStyle {
+                Capsule()
+                    .fill(Color.white.opacity(0.06))
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                IslandStyle.liquidGlassBorder(topLeadingOpacity: 0.20, midOpacity: 0.04, bottomTrailingOpacity: 0.10),
+                                lineWidth: 0.75
+                            )
+                    )
+            }
+        }
+        .clipShape(Capsule())
     }
 
     private func isLive(for tab: TabModel) -> Bool {
@@ -86,34 +101,38 @@ struct TabSelectionView: View {
             icon: tab.icon,
             selected: isSelected,
             showLabel: showLabels,
+            expandLabelOnHover: minimalStyle,
             compact: compact,
             badgeCount: 0,
             isLiveIndicator: isLive(for: tab),
             liveIndicatorColor: liveColor(for: tab)
         ) {
-            if tab.view != .converter {
-                archiveManager.releaseKeyboardFocus()
+            if tab.view != .home && NotchInteractionCoordinator.shared.isHomeEditMode {
+                NotchInteractionCoordinator.shared.setHomeEditMode(false)
             }
-            if tab.view != .calculator {
-                TimerManager.shared.releaseKeyboardFocus()
+            if coordinator.currentView != tab.view {
+                vm.releaseAllKeyboardFocus()
+                NotchInteractionCoordinator.shared.setLock(.textSelection, active: false)
+                NotchInteractionCoordinator.shared.setLock(.scrolling, active: false)
             }
-            if tab.view != .clipboard {
-                QuickNotesManager.shared.wantsKeyboardFocus = false
-            }
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
                 coordinator.currentView = tab.view
             }
         }
-        .frame(height: 26)
+        .frame(height: 25)
         .foregroundStyle(isSelected ? Color.white : IslandStyle.secondary)
         .background {
             if isSelected {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(IslandStyle.selected)
+                Capsule()
+                    .fill(minimalStyle ? Color.white.opacity(0.18) : IslandStyle.selected)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(IslandStyle.hairline, lineWidth: IslandStyle.stroke)
+                        Capsule()
+                            .strokeBorder(
+                                IslandStyle.liquidGlassBorder(topLeadingOpacity: 0.36, midOpacity: 0.08, bottomTrailingOpacity: 0.16),
+                                lineWidth: 0.85
+                            )
                     )
+                    .shadow(color: Color.black.opacity(0.24), radius: 4, y: 1.5)
                     .matchedGeometryEffect(id: "capsule", in: animation)
             }
         }

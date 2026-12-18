@@ -57,7 +57,6 @@ private struct PerfPanelSnapshot {
 }
 
 struct PerformancePanel: View {
-    @Environment(\.scenePhase) private var phase
     @State private var awake = true
     @State private var unlocked = true
     @State private var visible = false
@@ -78,7 +77,15 @@ struct PerformancePanel: View {
     @State private var copiedFeedback: Bool = false
     @State private var showModuleStats: Bool = false
 
-    private var enabled: Bool { awake && unlocked && visible && phase != .background }
+    // Do NOT gate on @Environment(\.scenePhase): SettingsWindowController hosts this view in a custom
+    // NSWindow/NSHostingView where macOS accessory apps report .background even while the window is on screen!
+    private var enabled: Bool { awake && unlocked && visible }
+
+    private func isSettingsWindow(_ notif: Notification) -> Bool {
+        guard let target = SettingsWindowController.shared.window,
+              let sender = notif.object as? NSWindow else { return false }
+        return sender === target
+    }
 
     var body: some View {
         Form {
@@ -89,21 +96,32 @@ struct PerformancePanel: View {
         }
         .formStyle(.grouped)
         .onAppear {
-            visible = SettingsWindowController.shared.window?.isVisible == true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: SettingsWindowController.shared.window)) { _ in
             visible = true
+            // Populate read-only local diagnostics & feature statuses immediately so the UI is live on frame 1
+            snap.diagnostics = RuntimeDiagnostics.shared.snapshot()
+            snap.imageCacheCount = ScreenshotManager.shared.cachedItemCount + ScreenRecorderManager.shared.cachedItemCount
+            snap.imageCacheBytes = ScreenshotManager.shared.estimatedCacheBytes + ScreenRecorderManager.shared.estimatedCacheBytes
+            snap.lyricsCacheCount = MusicManager.shared.cachedItemCount
+            snap.policyLabel = SystemDisplayVisibilityMonitor.shared.activePolicyLabel
+            snap.features = collectReadOnlyFeatureStatuses()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification, object: SettingsWindowController.shared.window)) { _ in
-            visible = true
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notif in
+            if isSettingsWindow(notif) { visible = true }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification, object: SettingsWindowController.shared.window)) { _ in
-            handleSamplingInterrupted(reason: "窗口最小化")
-            visible = false
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification)) { notif in
+            if isSettingsWindow(notif) { visible = true }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: SettingsWindowController.shared.window)) { _ in
-            handleSamplingInterrupted(reason: "设置窗口关闭")
-            visible = false
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { notif in
+            if isSettingsWindow(notif) {
+                handleSamplingInterrupted(reason: "窗口最小化")
+                visible = false
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notif in
+            if isSettingsWindow(notif) {
+                handleSamplingInterrupted(reason: "设置窗口关闭")
+                visible = false
+            }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in
             handleSamplingInterrupted(reason: "显示器休眠")

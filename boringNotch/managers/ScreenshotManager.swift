@@ -49,6 +49,7 @@ final class ScreenshotManager: ObservableObject {
     private var pollingTask: Task<Void, Never>?
     private var ingestionTask: Task<Void, Never>?
     private var defaultsCancellable: AnyCancellable?
+    private var maxCountCancellable: AnyCancellable?
     private var inFlightFileNames: Set<String> = []
     private var isStarted: Bool = false
 
@@ -86,6 +87,12 @@ final class ScreenshotManager: ObservableObject {
     private init() {
         loadSavedScreenshots()
         SafeFileUndoManager.shared.retireOrphans(in: screenshotsTrashStagingDirectory)
+        maxCountCancellable = Defaults.publisher(.screenshotMaxCount)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.loadSavedScreenshots()
+            }
     }
 
 
@@ -365,11 +372,26 @@ final class ScreenshotManager: ObservableObject {
         }
     }
 
-    private func enforceMaxCount() {
+    /// Display-only cap: keeps all favorited screenshots plus the newest `screenshotMaxCount` items in LingYu's UI
+    /// without ever deleting or moving older files on disk.
+    private func applyDisplayLimit(_ sortedItems: [ScreenshotItem]) -> [ScreenshotItem] {
         let limit = max(5, Defaults[.screenshotMaxCount])
-        guard items.count > limit else { return }
-        let overflow = items.filter { !MediaCatalog.shared.isFavorite($0.url) }.dropFirst(limit)
-        removeMedia(overflow.map(\.url), silent: true)
+        guard sortedItems.count > limit else { return sortedItems }
+        var kept: [ScreenshotItem] = []
+        var nonFavCount = 0
+        for item in sortedItems {
+            if MediaCatalog.shared.isFavorite(item.url) {
+                kept.append(item)
+            } else if nonFavCount < limit {
+                kept.append(item)
+                nonFavCount += 1
+            }
+        }
+        return kept
+    }
+
+    private func enforceMaxCount() {
+        items = applyDisplayLimit(items)
     }
 
     func loadSavedScreenshots() {
@@ -394,7 +416,7 @@ final class ScreenshotManager: ObservableObject {
         }
 
         loaded.sort { $0.createdAt > $1.createdAt }
-        items = loaded
+        items = applyDisplayLimit(loaded)
     }
 
     // MARK: - Ingestion ("Sucked into Notch") Animation

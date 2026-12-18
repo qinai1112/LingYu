@@ -286,12 +286,26 @@ private struct ClipboardCardView: View {
     let item: ClipboardItem
 
     @ObservedObject var manager = ClipboardManager.shared
+    @Default(.notchExpandedSize) private var expandedSize
     @State private var thumbnail: NSImage?
     @State private var isHovering: Bool = false
     @State private var copiedFeedback: Bool = false
 
-    private let cardWidth: CGFloat = 166
-    private let cardHeight: CGFloat = 96
+    private var cardWidth: CGFloat {
+        switch expandedSize {
+        case .standard: return 166
+        case .large: return 202
+        case .extraLarge: return 242
+        }
+    }
+
+    private var cardHeight: CGFloat {
+        switch expandedSize {
+        case .standard: return 96
+        case .large: return 124
+        case .extraLarge: return 154
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -479,9 +493,9 @@ private struct ClipboardCardView: View {
             }
 
             Text(item.previewText)
-                .font(.system(size: 11.5))
+                .font(.system(size: expandedSize == .standard ? 11.5 : (expandedSize == .large ? 12.5 : 13.5)))
                 .foregroundStyle(.white.opacity(0.92))
-                .lineLimit(3)
+                .lineLimit(expandedSize == .standard ? 3 : (expandedSize == .large ? 5 : 6))
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }

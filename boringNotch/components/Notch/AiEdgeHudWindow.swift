@@ -277,6 +277,8 @@ final class AiEdgeHudController: NSObject {
     private var popoverOcclusionObserver: NSObjectProtocol?
     private var spaceChangeObserver: NSObjectProtocol?
     private var lastRelayoutItemCount: Int = -1
+    private var dragGrabOffset: NSPoint = .zero
+    private var dragGrabSide: AiEdgeHudDockSide? = nil
 
     // Layout constants shared between SwiftUI rail & mathematical hit-tester
     static let slotPitch: CGFloat = 40.0
@@ -287,12 +289,19 @@ final class AiEdgeHudController: NSObject {
     static let capsulePadding: CGFloat = 7.0 // Inner padding inside capsule around icons
     static let popoverMargin: CGFloat = 12.0 // Transparent margin inside popoverPanel so shadow never clips
 
+    var hudScale: CGFloat { Defaults[.aiEdgeHudSize].scaleFactor }
+    var effectiveSlotPitch: CGFloat { round(Self.slotPitch * hudScale) }
+    var effectivePercentRowWidth: CGFloat { round(Self.percentRowWidth * hudScale) }
+    var effectiveRingOnlyWidth: CGFloat { round(Self.ringOnlyWidth * hudScale) }
+    var effectiveBottomPercentPitch: CGFloat { round(Self.bottomPercentPitch * hudScale) }
+    var effectiveCapsulePadding: CGFloat { round(Self.capsulePadding * hudScale) }
+
     private override init() {
         super.init()
     }
 
     var currentItems: [AiQuotaSnapshotItem] {
-        Array(AiQuotaManager.shared.visibleSnapshots.prefix(8))
+        Array(AiQuotaManager.shared.visibleSnapshots.prefix(12))
     }
 
     var currentDockSide: AiEdgeHudDockSide {
@@ -344,6 +353,18 @@ final class AiEdgeHudController: NSObject {
             }
             .store(in: &observers)
 
+        Defaults.publisher(.aiEdgeHudSize)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                    self?.state.objectWillChange.send()
+                }
+                self?.relayoutRailPanel(animated: true)
+                self?.relayoutPopoverPanel(animated: true)
+            }
+            .store(in: &observers)
+
         Defaults.publisher(.hideFromScreenRecording)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -365,10 +386,11 @@ final class AiEdgeHudController: NSObject {
             }
             .store(in: &observers)
 
-        Publishers.Merge3(
+        Publishers.Merge4(
             AiQuotaManager.shared.$snapshots.map { _ in () },
             AiQuotaManager.shared.$providerConfigs.map { _ in () },
-            AiQuotaManager.shared.$antigravityAccounts.map { _ in () }
+            AiQuotaManager.shared.$antigravityAccounts.map { _ in () },
+            AiQuotaManager.shared.$providerAccounts.map { _ in () }
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in
@@ -602,27 +624,30 @@ final class AiEdgeHudController: NSObject {
         let count = max(1, currentItems.count)
         let side = currentDockSide
         let showPercent = Defaults[.aiEdgeHudShowPercent]
+        let s = hudScale
 
         if !state.isExpandedRail {
             // Ultra-thin glowing edge strip (Default B)
+            let stripThickness = round(16.0 * s)
+            let stripLength = round(max(76.0 * s, CGFloat(count) * (18.0 * s) + 24.0 * s))
             if side == .bottom {
-                return CGSize(width: max(76, CGFloat(count) * 18.0 + 24.0), height: 16.0)
+                return CGSize(width: stripLength, height: stripThickness)
             } else {
-                return CGSize(width: 16.0, height: max(76, CGFloat(count) * 18.0 + 24.0))
+                return CGSize(width: stripThickness, height: stripLength)
             }
         }
 
-        // Floating rounded capsule (exact agent-hud-open geometry)
+        // Floating rounded capsule (scaled cleanly with aiEdgeHudSize)
         let margin = Self.capsuleInset * 2.0
-        let pad = Self.capsulePadding * 2.0
+        let pad = effectiveCapsulePadding * 2.0
         if side == .bottom {
-            let pitch = showPercent ? Self.bottomPercentPitch : Self.slotPitch
+            let pitch = showPercent ? effectiveBottomPercentPitch : effectiveSlotPitch
             let w = CGFloat(count) * pitch + pad + margin
-            let h = Self.ringOnlyWidth + margin
+            let h = effectiveRingOnlyWidth + margin
             return CGSize(width: w, height: h)
         } else {
-            let w = (showPercent ? Self.percentRowWidth : Self.ringOnlyWidth) + margin
-            let h = CGFloat(count) * Self.slotPitch + pad + margin
+            let w = (showPercent ? effectivePercentRowWidth : effectiveRingOnlyWidth) + margin
+            let h = CGFloat(count) * effectiveSlotPitch + pad + margin
             return CGSize(width: w, height: h)
         }
     }
@@ -660,11 +685,12 @@ final class AiEdgeHudController: NSObject {
     // MARK: - Panel 2 (Popover) Geometry — Pixel-Aligned to Exact Icon Row/Column!
 
     private func desiredPopoverContentSize(for mode: EdgeHudPopoverMode) -> CGSize {
+        let s = hudScale
         switch mode {
         case .none:
             return .zero
         case .hoverPill:
-            return CGSize(width: 280, height: 34)
+            return CGSize(width: ceil(300 * s), height: ceil(36 * s))
         case .detailCard(let itemId, _):
             let items = currentItems
             let item = items.first(where: { $0.id == itemId })
@@ -673,15 +699,15 @@ final class AiEdgeHudController: NSObject {
                 guard let item, let sum = AiQuotaManager.shared.billingSummary else { return false }
                 return sum.daily30(forProvider: item.providerId) != nil
             }()
-            let baseH: CGFloat = hasProviderTokens ? 294 : 196
-            return CGSize(width: 296, height: baseH + (hasLiveAgent ? 44 : 0))
+            let baseH: CGFloat = hasProviderTokens ? 304 : 206
+            return CGSize(width: ceil(296 * s), height: ceil((baseH + (hasLiveAgent ? 46 : 0)) * s))
         case .agentReplyPill:
-            return CGSize(width: 288, height: 82)
+            return CGSize(width: ceil(288 * s), height: ceil(88 * s))
         case .agentCard:
-            return CGSize(width: 296, height: 176)
+            return CGSize(width: ceil(292 * s), height: ceil(184 * s))
         case .agentInbox:
             let count = min(5, max(1, AgentCompletionInbox.shared.records.count))
-            return CGSize(width: 296, height: CGFloat(78 + count * 46))
+            return CGSize(width: ceil(296 * s), height: ceil(CGFloat(84 + count * 48) * s))
         }
     }
 
@@ -741,19 +767,19 @@ final class AiEdgeHudController: NSObject {
         switch side {
         case .left:
             x = rf.maxX + 4 - pad
-            let topOfIcons = rf.maxY - Self.capsuleInset - Self.capsulePadding
-            let iconCenterY = topOfIcons - (CGFloat(idx) + 0.5) * Self.slotPitch
+            let topOfIcons = rf.maxY - Self.capsuleInset - effectiveCapsulePadding
+            let iconCenterY = topOfIcons - (CGFloat(idx) + 0.5) * effectiveSlotPitch
             let rawY = iconCenterY - panelH / 2.0
             y = max(vf.minY + 8, min(vf.maxY - panelH - 8, rawY))
         case .right:
             x = rf.minX - 4 - contentSize.width - pad
-            let topOfIcons = rf.maxY - Self.capsuleInset - Self.capsulePadding
-            let iconCenterY = topOfIcons - (CGFloat(idx) + 0.5) * Self.slotPitch
+            let topOfIcons = rf.maxY - Self.capsuleInset - effectiveCapsulePadding
+            let iconCenterY = topOfIcons - (CGFloat(idx) + 0.5) * effectiveSlotPitch
             let rawY = iconCenterY - panelH / 2.0
             y = max(vf.minY + 8, min(vf.maxY - panelH - 8, rawY))
         case .bottom:
-            let pitch = showPercent ? Self.bottomPercentPitch : Self.slotPitch
-            let leftOfIcons = rf.minX + Self.capsuleInset + Self.capsulePadding
+            let pitch = showPercent ? effectiveBottomPercentPitch : effectiveSlotPitch
+            let leftOfIcons = rf.minX + Self.capsuleInset + effectiveCapsulePadding
             let iconCenterX = leftOfIcons + (CGFloat(idx) + 0.5) * pitch
             let rawX = iconCenterX - panelW / 2.0
             x = max(vf.minX + 8, min(vf.maxX - panelW - 8, rawX))
@@ -781,15 +807,15 @@ final class AiEdgeHudController: NSObject {
         let showPercent = Defaults[.aiEdgeHudShowPercent]
 
         if side == .bottom {
-            let pitch = showPercent ? Self.bottomPercentPitch : Self.slotPitch
-            let localX = pt.x - (rf.minX + Self.capsuleInset + Self.capsulePadding)
+            let pitch = showPercent ? effectiveBottomPercentPitch : effectiveSlotPitch
+            let localX = pt.x - (rf.minX + Self.capsuleInset + effectiveCapsulePadding)
             let idx = Int(floor(localX / pitch))
             guard idx >= 0 && idx < items.count else { return nil }
             return idx
         } else {
-            let topOfIcons = rf.maxY - Self.capsuleInset - Self.capsulePadding
+            let topOfIcons = rf.maxY - Self.capsuleInset - effectiveCapsulePadding
             let localYFromTop = topOfIcons - pt.y
-            let idx = Int(floor(localYFromTop / Self.slotPitch))
+            let idx = Int(floor(localYFromTop / effectiveSlotPitch))
             guard idx >= 0 && idx < items.count else { return nil }
             return idx
         }
@@ -1012,7 +1038,7 @@ final class AiEdgeHudController: NSObject {
 
     // MARK: - Drag Anywhere on Capsule to Left / Right / Bottom Edge
 
-    func handleDragChanged(screenPoint: NSPoint) {
+    func handleDragChanged(screenPoint: NSPoint, startPoint: NSPoint? = nil) {
         guard let screen = targetScreen() else { return }
         let vf = screen.visibleFrame
         if !state.isDraggingEdge {
@@ -1021,6 +1047,14 @@ final class AiEdgeHudController: NSObject {
             state.hoveredItemId = nil
             state.popoverMode = .none
             relayoutPopoverPanel()
+            if let rf = railPanel?.frame {
+                let anchor = startPoint ?? screenPoint
+                dragGrabOffset = NSPoint(x: anchor.x - rf.midX, y: anchor.y - rf.midY)
+                dragGrabSide = currentDockSide
+            } else {
+                dragGrabOffset = .zero
+                dragGrabSide = currentDockSide
+            }
         }
 
         // Determine nearest allowed edge: Left, Right, or Bottom (never Top so we stay clear of Dynamic Island)
@@ -1035,15 +1069,22 @@ final class AiEdgeHudController: NSObject {
             newSide = distLeft <= distRight ? .left : .right
         }
 
+        // Preserve exact pointer grab offset along the same axis; reset only if rotating between vertical and horizontal dock
+        let wasBottom = (dragGrabSide == .bottom)
+        let nowBottom = (newSide == .bottom)
+        let effectiveOffset = (wasBottom == nowBottom) ? dragGrabOffset : .zero
+
         if Defaults[.aiEdgeHudSide] != newSide.rawValue {
             Defaults[.aiEdgeHudSide] = newSide.rawValue
         }
 
+        let targetCenterX = screenPoint.x - effectiveOffset.x
+        let targetCenterY = screenPoint.y - effectiveOffset.y
         if newSide == .bottom {
-            let normX = (screenPoint.x - vf.minX) / max(1, vf.width)
+            let normX = (targetCenterX - vf.minX) / max(1, vf.width)
             Defaults[.aiEdgeHudVerticalRatio] = min(0.86, max(0.14, Double(normX)))
         } else {
-            let normFromTop = 1.0 - ((screenPoint.y - vf.minY) / max(1, vf.height))
+            let normFromTop = 1.0 - ((targetCenterY - vf.minY) / max(1, vf.height))
             Defaults[.aiEdgeHudVerticalRatio] = min(0.86, max(0.14, Double(normFromTop)))
         }
         relayoutRailPanel(animated: false)
@@ -1051,6 +1092,8 @@ final class AiEdgeHudController: NSObject {
 
     func handleDragEnded() {
         state.isDraggingEdge = false
+        dragGrabOffset = .zero
+        dragGrabSide = nil
         relayoutRailPanel(animated: false)
         handlePointerMoved(screenPoint: NSEvent.mouseLocation)
     }
@@ -1076,6 +1119,19 @@ final class AiEdgeHudController: NSObject {
         )
         styleItem.target = self
         menu.addItem(styleItem)
+
+        let sizeMenu = NSMenu()
+        let currentSize = Defaults[.aiEdgeHudSize]
+        for preset in AiEdgeHudSizePreset.allCases {
+            let item = NSMenuItem(title: preset.displayName, action: #selector(menuSelectHudSize(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = preset.rawValue
+            item.state = (preset == currentSize) ? .on : .off
+            sizeMenu.addItem(item)
+        }
+        let sizeParent = NSMenuItem(title: "HUD 尺寸（当前：\(currentSize.displayName)）", action: nil, keyEquivalent: "")
+        sizeParent.submenu = sizeMenu
+        menu.addItem(sizeParent)
 
         menu.addItem(.separator())
 
@@ -1107,6 +1163,13 @@ final class AiEdgeHudController: NSObject {
     @objc private func menuToggleStyle() {
         let isGlow = (AiEdgeHudDisplayStyle(rawValue: Defaults[.aiEdgeHudStyle]) ?? .glowBar) == .glowBar
         Defaults[.aiEdgeHudStyle] = isGlow ? AiEdgeHudDisplayStyle.iconRail.rawValue : AiEdgeHudDisplayStyle.glowBar.rawValue
+    }
+
+    @objc private func menuSelectHudSize(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String,
+           let preset = AiEdgeHudSizePreset(rawValue: raw) {
+            Defaults[.aiEdgeHudSize] = preset
+        }
     }
 
     @objc private func menuRefresh() {
@@ -1322,15 +1385,18 @@ private struct AiEdgeHudRailRootView: View {
     @Default(.aiEdgeHudSide) private var sideRaw
     @Default(.aiEdgeHudShowPercent) private var showPercent
     @Default(.aiEdgeHudShowAgents) private var showAgents
+    @Default(.aiEdgeHudSize) private var hudSize
     @Default(.aiQuotaShowRemaining) private var showRemaining
     @Default(.enableShadow) private var enableShadow
+
+    private var s: CGFloat { hudSize.scaleFactor }
 
     private var side: AiEdgeHudDockSide {
         AiEdgeHudDockSide(rawValue: sideRaw) ?? .left
     }
 
     private var items: [AiQuotaSnapshotItem] {
-        Array(quota.visibleSnapshots.prefix(8))
+        Array(quota.visibleSnapshots.prefix(12))
     }
 
     private var activeAgents: [LiveActivityItem] {
@@ -1407,17 +1473,21 @@ private struct AiEdgeHudRailRootView: View {
 
     @ViewBuilder
     private func glowSegments(horizontal: Bool) -> some View {
+        let barThick = round(3.5 * s * 2) / 2
+        let barLen = round(14.0 * s)
+        let emptyLen = round(18.0 * s)
+        let dotSize = round(5.0 * s)
         if items.isEmpty {
             Capsule()
                 .fill(Color.cyan.opacity(0.75))
-                .frame(width: horizontal ? 18 : 3.5, height: horizontal ? 3.5 : 18)
+                .frame(width: horizontal ? emptyLen : barThick, height: horizontal ? barThick : emptyLen)
         } else {
             ForEach(items) { item in
                 let col = AiQuotaHealthHelper.glowSegmentColor(for: item)
                 Capsule()
                     .fill(col)
-                    .frame(width: horizontal ? 14 : 3.5, height: horizontal ? 3.5 : 14)
-                    .shadow(color: col.opacity(0.75), radius: 2.5)
+                    .frame(width: horizontal ? barLen : barThick, height: horizontal ? barThick : barLen)
+                    .shadow(color: col.opacity(0.75), radius: 2.5 * s)
             }
         }
         if !activeAgents.isEmpty {
@@ -1428,8 +1498,8 @@ private struct AiEdgeHudRailRootView: View {
                     let wave = 0.55 + 0.45 * sin(tl.date.timeIntervalSinceReferenceDate * 4.2)
                     Circle()
                         .fill(dotCol.opacity(wave))
-                        .frame(width: 5, height: 5)
-                        .shadow(color: dotCol.opacity(0.85), radius: 3)
+                        .frame(width: dotSize, height: dotSize)
+                        .shadow(color: dotCol.opacity(0.85), radius: 3 * s)
                 }
                 .padding(horizontal ? .leading : .top, 2)
             } else {
@@ -1437,7 +1507,7 @@ private struct AiEdgeHudRailRootView: View {
                     nsColor: waiting ? NSColor.systemOrange : NSColor.systemCyan,
                     isActive: state.isRailVisuallyActive
                 )
-                .frame(width: 5, height: 5)
+                .frame(width: dotSize, height: dotSize)
                 .padding(horizontal ? .leading : .top, 2)
             }
         }
@@ -1447,35 +1517,42 @@ private struct AiEdgeHudRailRootView: View {
 
     private var floatingCapsuleView: some View {
         let isBottom = (side == .bottom)
-        let cornerRadius: CGFloat = (showPercent && !isBottom) ? 18 : 23
+        let cornerRadius: CGFloat = round(((showPercent && !isBottom) ? 18 : 23) * s)
 
         return Group {
             if isBottom {
                 HStack(spacing: 0) {
                     capsuleIcons(horizontal: true)
                 }
-                .padding(.horizontal, AiEdgeHudController.capsulePadding)
-                .frame(height: AiEdgeHudController.ringOnlyWidth)
+                .padding(.horizontal, controller.effectiveCapsulePadding)
+                .frame(height: controller.effectiveRingOnlyWidth)
             } else {
                 VStack(spacing: 0) {
                     capsuleIcons(horizontal: false)
                 }
-                .padding(.vertical, AiEdgeHudController.capsulePadding)
-                .frame(width: showPercent ? AiEdgeHudController.percentRowWidth : AiEdgeHudController.ringOnlyWidth)
+                .padding(.vertical, controller.effectiveCapsulePadding)
+                .frame(width: showPercent ? controller.effectivePercentRowWidth : controller.effectiveRingOnlyWidth)
             }
         }
         .background(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(Color(red: 0.05, green: 0.05, blue: 0.06).opacity(0.96))
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(
-                            state.isDraggingEdge ? Color.white.opacity(0.72) : Color.white.opacity(0.15),
-                            style: state.isDraggingEdge
-                                ? StrokeStyle(lineWidth: 1.2, dash: [4, 3])
-                                : StrokeStyle(lineWidth: 0.9)
-                        )
-                )
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color(red: 0.04, green: 0.05, blue: 0.07).opacity(0.84))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        state.isDraggingEdge
+                            ? AnyShapeStyle(Color.white.opacity(0.72))
+                            : AnyShapeStyle(IslandStyle.liquidGlassBorder(topLeadingOpacity: 0.36, midOpacity: 0.06, bottomTrailingOpacity: 0.18)),
+                        style: state.isDraggingEdge
+                            ? StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                            : StrokeStyle(lineWidth: 0.95)
+                    )
+            )
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.24) : .clear,
@@ -1490,9 +1567,9 @@ private struct AiEdgeHudRailRootView: View {
     private func capsuleIcons(horizontal: Bool) -> some View {
         if items.isEmpty {
             Image(systemName: "gauge.with.dots.needle.67percent")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: round(14 * s), weight: .semibold))
                 .foregroundStyle(Color.cyan)
-                .frame(width: AiEdgeHudController.slotPitch, height: AiEdgeHudController.slotPitch)
+                .frame(width: controller.effectiveSlotPitch, height: controller.effectiveSlotPitch)
         } else {
             ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                 EdgeHudRingSlotView(
@@ -1504,7 +1581,11 @@ private struct AiEdgeHudRailRootView: View {
                     showRemaining: showRemaining,
                     showPercent: showPercent,
                     horizontal: horizontal,
-                    isHudVisible: state.isRailVisuallyActive
+                    isHudVisible: state.isRailVisuallyActive,
+                    scale: s,
+                    slotPitch: controller.effectiveSlotPitch,
+                    percentRowWidth: controller.effectivePercentRowWidth,
+                    bottomPercentPitch: controller.effectiveBottomPercentPitch
                 )
                 .equatable()
             }
@@ -1524,6 +1605,10 @@ private struct EdgeHudRingSlotView: View, Equatable {
     let showPercent: Bool
     let horizontal: Bool
     let isHudVisible: Bool
+    let scale: CGFloat
+    let slotPitch: CGFloat
+    let percentRowWidth: CGFloat
+    let bottomPercentPitch: CGFloat
 
     static func == (lhs: EdgeHudRingSlotView, rhs: EdgeHudRingSlotView) -> Bool {
         lhs.item.id == rhs.item.id
@@ -1539,6 +1624,8 @@ private struct EdgeHudRingSlotView: View, Equatable {
             && lhs.showPercent == rhs.showPercent
             && lhs.horizontal == rhs.horizontal
             && lhs.isHudVisible == rhs.isHudVisible
+            && lhs.scale == rhs.scale
+            && lhs.slotPitch == rhs.slotPitch
     }
 
     var body: some View {
@@ -1552,38 +1639,49 @@ private struct EdgeHudRingSlotView: View, Equatable {
         let brand = item.provider?.brandColor ?? Color.cyan
         let numColor = AiQuotaHealthHelper.percentTextColor(for: item, showRemaining: showRemaining)
 
+        let hoverDiam = round(36 * scale)
+        let outerDiam = round(31 * scale)
+        let outerLine = 2.5 * scale
+        let innerDiam = round(23 * scale)
+        let innerLine = 1.5 * scale
+        let orbitDiam = round(35 * scale)
+        let iconSize = round(13 * scale)
+        let dotDiam = round(6.5 * scale)
+        let dotOffset = round(12 * scale)
+        let badgeDiam = round(11 * scale)
+
         let ringView = ZStack {
             if isSelected || isHovered {
                 Circle()
                     .fill(Color.white.opacity(isSelected ? 0.14 : 0.08))
-                    .frame(width: 36, height: 36)
+                    .frame(width: hoverDiam, height: hoverDiam)
             }
 
             // Outer 5h / primary ring (subtle track so luminous arc pops like agent-hud-open)
             Circle()
-                .stroke(Color.white.opacity(0.10), lineWidth: 2.5)
-                .frame(width: 31, height: 31)
+                .stroke(Color.white.opacity(0.10), lineWidth: outerLine)
+                .frame(width: outerDiam, height: outerDiam)
 
             if primaryVal > 0.5 {
                 Circle()
                     .trim(from: 0, to: CGFloat(min(1.0, max(0.0, primaryVal / 100.0))))
-                    .stroke(ringColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .stroke(ringColor, style: StrokeStyle(lineWidth: outerLine, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .frame(width: 31, height: 31)
+                    .frame(width: outerDiam, height: outerDiam)
                     .animation(.spring(response: 0.40, dampingFraction: 0.85), value: primaryVal)
             }
 
             // Inner 7d / secondary ring
             if let sec = secVal {
                 Circle()
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1.5)
-                    .frame(width: 23, height: 23)
+                    .stroke(Color.white.opacity(0.08), lineWidth: innerLine)
+                    .frame(width: innerDiam, height: innerDiam)
                 if sec > 0.5 {
                     Circle()
                         .trim(from: 0, to: CGFloat(min(1.0, max(0.0, sec / 100.0))))
-                        .stroke(brand.opacity(0.86), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .stroke(brand.opacity(0.86), style: StrokeStyle(lineWidth: innerLine, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .frame(width: 23, height: 23)
+                        .frame(width: innerDiam, height: innerDiam)
                         .animation(.spring(response: 0.40, dampingFraction: 0.85), value: sec)
                 }
             }
@@ -1602,9 +1700,9 @@ private struct EdgeHudRingSlotView: View, Equatable {
                                     colors: [arcColor.opacity(0.0), arcColor.opacity(0.95)],
                                     center: .center
                                 ),
-                                style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
+                                style: StrokeStyle(lineWidth: 2.2 * scale, lineCap: .round)
                             )
-                            .frame(width: 35, height: 35)
+                            .frame(width: orbitDiam, height: orbitDiam)
                             .rotationEffect(.degrees(angle))
                     }
                 } else {
@@ -1613,14 +1711,14 @@ private struct EdgeHudRingSlotView: View, Equatable {
                         nsColor: isWaiting ? NSColor.systemOrange : NSColor.systemCyan,
                         isActive: isHudVisible
                     )
-                    .frame(width: 35, height: 35)
+                    .frame(width: orbitDiam, height: orbitDiam)
                     .allowsHitTesting(false)
                 }
             }
 
             // Provider brand icon centered cleanly inside ring
             if let p = item.provider {
-                AiProviderIconView(provider: p, size: 13)
+                AiProviderIconView(provider: p, size: iconSize)
             }
 
             // Live Agent status dot (top-right) when active
@@ -1637,33 +1735,34 @@ private struct EdgeHudRingSlotView: View, Equatable {
                 }()
                 Circle()
                     .fill(dotColor)
-                    .frame(width: 6.5, height: 6.5)
+                    .frame(width: dotDiam, height: dotDiam)
                     .overlay(Circle().strokeBorder(Color.black, lineWidth: 1))
-                    .offset(x: 12, y: -12)
+                    .offset(x: dotOffset, y: -dotOffset)
             }
 
             // Multi-account tiny badge ("1" / "2") at bottom-right so duplicate providers are distinct
             if let badge = accountIndexBadge {
                 Text("\(badge)")
-                    .font(.system(size: 7.5, weight: .bold, design: .rounded))
+                    .font(.system(size: round(7.5 * scale), weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                    .frame(width: 11, height: 11)
+                    .frame(width: badgeDiam, height: badgeDiam)
                     .background(Circle().fill(Color(red: 0.14, green: 0.14, blue: 0.17)))
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.30), lineWidth: 0.6))
-                    .offset(x: 12, y: 12)
+                    .offset(x: dotOffset, y: dotOffset)
             }
         }
-        .frame(width: 36, height: 36)
+        .frame(width: hoverDiam, height: hoverDiam)
         .scaleEffect(isHovered && !isSelected ? 1.07 : 1.0)
         .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isHovered)
         .animation(.spring(response: 0.24, dampingFraction: 0.76), value: isSelected)
 
         if showPercent {
-            HStack(spacing: 5) {
+            HStack(spacing: round(5 * scale)) {
                 ringView
                 Text(item.available ? item.formattedCenterText(showRemaining: showRemaining) : "--")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(.system(size: round(12 * scale), weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(numColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -1671,14 +1770,14 @@ private struct EdgeHudRingSlotView: View, Equatable {
                     Spacer(minLength: 0)
                 }
             }
-            .padding(.horizontal, horizontal ? 4 : 7)
+            .padding(.horizontal, round((horizontal ? 4 : 7) * scale))
             .frame(
-                width: horizontal ? AiEdgeHudController.bottomPercentPitch : AiEdgeHudController.percentRowWidth,
-                height: AiEdgeHudController.slotPitch
+                width: horizontal ? bottomPercentPitch : percentRowWidth,
+                height: slotPitch
             )
         } else {
             ringView
-                .frame(width: AiEdgeHudController.slotPitch, height: AiEdgeHudController.slotPitch)
+                .frame(width: slotPitch, height: slotPitch)
         }
     }
 }
@@ -2170,7 +2269,7 @@ private struct EdgeHudRailInteractionOverlay: NSViewRepresentable {
             }
             if isDragging {
                 Task { @MainActor [weak self] in
-                    self?.controller?.handleDragChanged(screenPoint: now)
+                    self?.controller?.handleDragChanged(screenPoint: now, startPoint: start)
                 }
             }
         }
@@ -2213,6 +2312,7 @@ private struct AiEdgeHudPopoverRootView: View {
     @ObservedObject var hub = LiveActivityHub.shared
     @Default(.aiQuotaShowRemaining) private var showRemaining
     @Default(.aiEdgeHudSide) private var sideRaw
+    @Default(.aiEdgeHudSize) private var hudSize
     @Default(.enableShadow) private var enableShadow
 
     private var side: AiEdgeHudDockSide {
@@ -2236,7 +2336,7 @@ private struct AiEdgeHudPopoverRootView: View {
     }
 
     private var items: [AiQuotaSnapshotItem] {
-        Array(quota.visibleSnapshots.prefix(8))
+        Array(quota.visibleSnapshots.prefix(12))
     }
 
     private func isMultiAccount(_ item: AiQuotaSnapshotItem) -> Bool {
@@ -2257,7 +2357,8 @@ private struct AiEdgeHudPopoverRootView: View {
                         showRemaining: showRemaining,
                         enableShadow: enableShadow,
                         side: side,
-                        isPopoverVisible: state.isPopoverVisuallyActive
+                        isPopoverVisible: state.isPopoverVisuallyActive,
+                        scale: hudSize.scaleFactor
                     )
                     .id("hover-\(item.id)")
                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: popAnchor)))
@@ -2275,6 +2376,7 @@ private struct AiEdgeHudPopoverRootView: View {
                         enableShadow: enableShadow,
                         popAnchor: popAnchor,
                         isPopoverVisible: state.isPopoverVisuallyActive,
+                        scale: hudSize.scaleFactor,
                         onAgentAction: { act, actId in
                             if act.type == .focusApp { controller.dismissPopover(collapseRail: true) }
                             hub.performAction(act, activityId: actId)
@@ -2299,6 +2401,7 @@ private struct AiEdgeHudPopoverRootView: View {
                     EdgeHudAgentReplyPill(
                         activity: act,
                         enableShadow: enableShadow,
+                        scale: hudSize.scaleFactor,
                         onFocusApp: {
                             controller.openAgentReply(activityId: activityId, anchorIndex: anchorIndex)
                         },
@@ -2317,6 +2420,7 @@ private struct AiEdgeHudPopoverRootView: View {
                         activity: act,
                         enableShadow: enableShadow,
                         isPopoverVisible: state.isPopoverVisuallyActive,
+                        scale: hudSize.scaleFactor,
                         onAction: { action in
                             // Validate approval action is still live before executing callback
                             if action.type == .callback {
@@ -2342,6 +2446,7 @@ private struct AiEdgeHudPopoverRootView: View {
             case .agentInbox:
                 EdgeHudAgentInboxCard(
                     enableShadow: enableShadow,
+                    scale: hudSize.scaleFactor,
                     onFocusRecord: { rec in
                         AgentCompletionInbox.shared.focusApp(for: rec)
                         controller.dismissPopover(collapseRail: true)
@@ -2368,25 +2473,28 @@ private struct EdgeHudHoverQuickPill: View {
     let enableShadow: Bool
     let side: AiEdgeHudDockSide
     let isPopoverVisible: Bool
+    var scale: CGFloat = 1.0
 
     @State private var appeared = false
+
+    private func fs(_ base: CGFloat) -> CGFloat { (base * scale * 2).rounded() / 2 }
 
     var body: some View {
         let color = AiQuotaHealthHelper.percentTextColor(for: item, showRemaining: showRemaining)
 
-        HStack(spacing: 8) {
+        HStack(spacing: round(8 * scale)) {
             if showAccountName {
-                HStack(spacing: 4) {
+                HStack(spacing: round(4 * scale)) {
                     Text(item.cardTitle)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: fs(11), weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
                     if item.isActiveAccount == true {
                         Text("当前")
-                            .font(.system(size: 8.5, weight: .bold))
+                            .font(.system(size: fs(8.5), weight: .bold))
                             .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1)
+                            .padding(.horizontal, round(4.5 * scale))
+                            .padding(.vertical, round(1 * scale))
                             .background(Capsule().fill(Color.green.opacity(0.18)))
                     }
                 }
@@ -2394,31 +2502,31 @@ private struct EdgeHudHoverQuickPill: View {
 
             if !item.available {
                 Text(item.cardTitle)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: fs(11), weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1)
                 Text("未连接")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: fs(10.5)))
                     .foregroundStyle(.white.opacity(0.48))
             } else if item.isBalanceBased {
                 Text(item.cardTitle)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: fs(10.5), weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
                     .lineLimit(1)
                 Text(item.formattedCenterText(showRemaining: true))
-                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .font(.system(size: fs(11.5), weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(color)
                     .fixedSize(horizontal: true, vertical: false)
             } else {
                 if let p = item.primary {
                     let pVal = Int(round(showRemaining ? p.remainingPercent : p.usedPercent))
-                    HStack(spacing: 3) {
+                    HStack(spacing: round(3 * scale)) {
                         Text(shortWindowLabel(p.label))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: fs(10.5), weight: .medium))
                             .foregroundStyle(.white.opacity(0.50))
                         Text("\(pVal)%")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .font(.system(size: fs(11.5), weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(color)
                     }
@@ -2427,12 +2535,12 @@ private struct EdgeHudHoverQuickPill: View {
 
                 if let s = item.secondary {
                     let sVal = Int(round(showRemaining ? s.remainingPercent : s.usedPercent))
-                    HStack(spacing: 3) {
+                    HStack(spacing: round(3 * scale)) {
                         Text(shortWindowLabel(s.label))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: fs(10.5), weight: .medium))
                             .foregroundStyle(.white.opacity(0.50))
                         Text("\(sVal)%")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .font(.system(size: fs(11.5), weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.92))
                     }
@@ -2442,43 +2550,48 @@ private struct EdgeHudHoverQuickPill: View {
 
             if let act = liveAgent, act.status == .running || act.status == .waiting {
                 let tint: Color = act.status == .waiting ? .orange : .cyan
-                HStack(spacing: 4) {
-                    Circle().fill(tint).frame(width: 5, height: 5)
+                HStack(spacing: round(4 * scale)) {
+                    Circle().fill(tint).frame(width: round(5 * scale), height: round(5 * scale))
                     if act.status == .running, let started = act.startedAt {
                         if isPopoverVisible {
                             TimelineView(.periodic(from: .now, by: 1.0)) { tl in
                                 Text(formatLiveElapsed(since: started, at: tl.date))
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .font(.system(size: fs(10), weight: .bold, design: .monospaced))
                                     .foregroundStyle(tint)
                                     .fixedSize(horizontal: true, vertical: false)
                             }
                         } else {
                             Text(formatLiveElapsed(since: started, at: Date()))
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .font(.system(size: fs(10), weight: .bold, design: .monospaced))
                                 .foregroundStyle(tint)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     } else {
                         Text("待确认")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: fs(10), weight: .bold))
                             .foregroundStyle(tint)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, round(6 * scale))
+                .padding(.vertical, round(2 * scale))
                 .background(Capsule().fill(tint.opacity(0.16)))
             }
         }
-        .padding(.horizontal, 11)
-        .frame(height: 30)
+        .padding(.horizontal, round(11 * scale))
+        .frame(height: round(30 * scale))
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(red: 0.06, green: 0.06, blue: 0.07).opacity(0.96))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.85)
-                )
+            ZStack {
+                RoundedRectangle(cornerRadius: round(12 * scale), style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+                RoundedRectangle(cornerRadius: round(12 * scale), style: .continuous)
+                    .fill(Color(red: 0.05, green: 0.06, blue: 0.08).opacity(0.84))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: round(12 * scale), style: .continuous)
+                    .strokeBorder(IslandStyle.liquidGlassBorder(topLeadingOpacity: 0.34, midOpacity: 0.06, bottomTrailingOpacity: 0.16), lineWidth: 0.9)
+            )
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.22) : .clear,
@@ -2516,6 +2629,7 @@ private struct EdgeHudDetailCardView: View {
     let enableShadow: Bool
     let popAnchor: UnitPoint
     let isPopoverVisible: Bool
+    var scale: CGFloat = 1.0
     let onAgentAction: (LiveActivityAction, String) -> Void
     let onOpenInbox: () -> Void
     let onOpenStatistics: () -> Void
@@ -2526,11 +2640,14 @@ private struct EdgeHudDetailCardView: View {
     @Namespace private var modeToggleNS
     @State private var appeared = false
 
+    private func fs(_ base: CGFloat) -> CGFloat { (base * scale * 2).rounded() / 2 }
+
     var body: some View {
         let brand = item.provider?.brandColor ?? Color.cyan
         let health = AiQuotaHealthHelper.healthColor(for: item)
+        let cardR = round(16 * scale)
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: round(10 * scale)) {
             cardHeader
             if let act = liveAgent {
                 liveAgentBar(act)
@@ -2539,15 +2656,20 @@ private struct EdgeHudDetailCardView: View {
             tokenChartSection(brand: brand)
             footerIconsBar
         }
-        .padding(12)
-        .frame(width: 296)
+        .padding(round(12 * scale))
+        .frame(width: round(296 * scale))
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(red: 0.055, green: 0.055, blue: 0.065).opacity(0.97))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.9)
-                )
+            ZStack {
+                RoundedRectangle(cornerRadius: cardR, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+                RoundedRectangle(cornerRadius: cardR, style: .continuous)
+                    .fill(Color(red: 0.05, green: 0.06, blue: 0.08).opacity(0.86))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: cardR, style: .continuous)
+                    .strokeBorder(IslandStyle.liquidGlassBorder(topLeadingOpacity: 0.34, midOpacity: 0.06, bottomTrailingOpacity: 0.16), lineWidth: 0.95)
+            )
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.24) : .clear,
@@ -2564,18 +2686,18 @@ private struct EdgeHudDetailCardView: View {
     }
 
     private var cardHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: round(8 * scale)) {
             if let p = item.provider {
-                AiProviderIconView(provider: p, size: 16)
+                AiProviderIconView(provider: p, size: round(16 * scale))
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.cardTitle)
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(.system(size: fs(12.5), weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if let sub = item.planLabel ?? item.accountLabel, !sub.isEmpty {
                     Text(sub)
-                        .font(.system(size: 9.5))
+                        .font(.system(size: fs(9.5)))
                         .foregroundStyle(.white.opacity(0.46))
                         .lineLimit(1)
                 }
@@ -2603,9 +2725,9 @@ private struct EdgeHudDetailCardView: View {
                 }
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: fs(10), weight: .semibold))
                     .foregroundStyle(.white.opacity(0.58))
-                    .frame(width: 22, height: 22)
+                    .frame(width: round(22 * scale), height: round(22 * scale))
                     .background(Circle().fill(Color.white.opacity(0.06)))
             }
             .buttonStyle(.plain)
@@ -2616,9 +2738,9 @@ private struct EdgeHudDetailCardView: View {
     private func modeToggleButton(icon: String, active: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: fs(9.5), weight: .semibold))
                 .foregroundStyle(active ? Color.white : Color.white.opacity(0.45))
-                .frame(width: 22, height: 18)
+                .frame(width: round(22 * scale), height: round(18 * scale))
                 .background {
                     if active {
                         Capsule()
@@ -2643,20 +2765,20 @@ private struct EdgeHudDetailCardView: View {
             case .running: return .cyan
             }
         }()
-        return HStack(spacing: 6) {
-            Circle().fill(tint).frame(width: 6, height: 6)
+        return HStack(spacing: round(6 * scale)) {
+            Circle().fill(tint).frame(width: round(6 * scale), height: round(6 * scale))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     Text(act.title)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: fs(10.5), weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if liveAgentCount > 1 {
                         Text("\(liveAgentCount) 会话")
-                            .font(.system(size: 8.5, weight: .bold))
+                            .font(.system(size: fs(8.5), weight: .bold))
                             .foregroundStyle(tint)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, round(4 * scale))
                             .padding(.vertical, 1)
                             .background(Capsule().fill(tint.opacity(0.16)))
                             .fixedSize(horizontal: true, vertical: false)
@@ -2665,7 +2787,7 @@ private struct EdgeHudDetailCardView: View {
                 if (act.status == .quiet || act.status == .unknown), let lp = act.lastProgressAt {
                     let secs = max(1, Int(Date().timeIntervalSince(lp)))
                     Text(secs >= 60 ? "上次进展 \(secs / 60) 分钟前" : "上次进展 \(secs) 秒前")
-                        .font(.system(size: 8.5))
+                        .font(.system(size: fs(8.5)))
                         .foregroundStyle(.white.opacity(0.48))
                 }
             }
@@ -2674,13 +2796,13 @@ private struct EdgeHudDetailCardView: View {
                 if isPopoverVisible && act.status == .running {
                     TimelineView(.periodic(from: .now, by: 1.0)) { tl in
                         Text(formatLiveElapsed(since: started, at: tl.date))
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .font(.system(size: fs(9.5), weight: .bold, design: .monospaced))
                             .foregroundStyle(tint)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 } else {
                     Text(formatLiveElapsed(since: started, at: Date()))
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: fs(9.5), weight: .bold, design: .monospaced))
                         .foregroundStyle(tint)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -2690,22 +2812,22 @@ private struct EdgeHudDetailCardView: View {
                     onAgentAction(primaryAct, act.id)
                 } label: {
                     Text(primaryAct.label)
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: fs(9.5), weight: .semibold))
                         .foregroundStyle(.black)
-                        .padding(.horizontal, 7)
-                        .frame(height: 19)
+                        .padding(.horizontal, round(7 * scale))
+                        .frame(height: round(19 * scale))
                         .background(Capsule().fill(tint))
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, round(8 * scale))
+        .padding(.vertical, round(6 * scale))
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: round(9 * scale), style: .continuous)
                 .fill(tint.opacity(0.11))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: round(9 * scale), style: .continuous)
                         .strokeBorder(tint.opacity(0.28), lineWidth: 0.7)
                 )
         )
@@ -2713,21 +2835,21 @@ private struct EdgeHudDetailCardView: View {
 
     @ViewBuilder
     private func quotaSection(brand: Color, health: Color) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: round(7 * scale)) {
             if !item.available {
                 Text(item.statusMessage ?? "暂未获取到该平台数据，请检查登录态或密钥")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: fs(10.5)))
                     .foregroundStyle(.white.opacity(0.60))
-                    .padding(.vertical, 4)
+                    .padding(.vertical, round(4 * scale))
             } else if item.isBalanceBased {
-                HStack(spacing: 8) {
-                    Circle().fill(health).frame(width: 6, height: 6)
+                HStack(spacing: round(8 * scale)) {
+                    Circle().fill(health).frame(width: round(6 * scale), height: round(6 * scale))
                     Text("可用余额")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: fs(11), weight: .medium))
                         .foregroundStyle(.white.opacity(0.82))
                     Spacer()
                     Text(item.formattedCenterText(showRemaining: true))
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .font(.system(size: fs(14), weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(health)
                 }
@@ -2762,16 +2884,16 @@ private struct EdgeHudDetailCardView: View {
         let pctInt = Int(round(showRemaining ? window.remainingPercent : window.usedPercent))
         let burn = AiQuotaHealthHelper.burnRateSummary(for: window)
 
-        return HStack(spacing: 7) {
+        return HStack(spacing: round(7 * scale)) {
             Circle()
                 .fill(tint)
-                .frame(width: 6, height: 6)
+                .frame(width: round(6 * scale), height: round(6 * scale))
 
             Text(window.label)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: fs(11), weight: .medium))
                 .foregroundStyle(.white.opacity(0.86))
                 .lineLimit(1)
-                .frame(width: 54, alignment: .leading)
+                .frame(width: round(54 * scale), alignment: .leading)
 
             GeometryReader { geo in
                 let clamped = min(1.0, max(0.0, ratio))
@@ -2785,33 +2907,37 @@ private struct EdgeHudDetailCardView: View {
                     }
                 }
             }
-            .frame(width: 58, height: 4.5)
+            .frame(width: round(58 * scale), height: max(4.5, 4.5 * scale))
 
             Spacer(minLength: 2)
 
             if showBurnRate {
                 Text(burn.rateText)
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .font(.system(size: fs(10.5), weight: .bold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(burn.isRisky ? Color.orange : Color(red: 0.26, green: 0.84, blue: 0.52))
                     .contentTransition(.numericText())
                     .fixedSize(horizontal: true, vertical: false)
                 Text(burn.etaText)
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: fs(9.5), design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.50))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             } else {
                 Text("\(pctInt)%")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .font(.system(size: fs(11), weight: .bold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(tint)
                     .contentTransition(.numericText())
-                    .frame(width: 34, alignment: .trailing)
+                    .frame(width: round(36 * scale), alignment: .trailing)
                     .fixedSize(horizontal: true, vertical: false)
                 Text(compactResetLabel(window))
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: fs(9.5), design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.48))
                     .lineLimit(1)
-                    .frame(minWidth: 44, alignment: .trailing)
+                    .frame(minWidth: round(44 * scale), alignment: .trailing)
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
@@ -2830,23 +2956,25 @@ private struct EdgeHudDetailCardView: View {
             let hoveredBucket = slice.first(where: { $0.id == hoveredBucketId })
             let summaryTokens = prov30?.tokens ?? slice.reduce(0) { $0 + $1.tokens }
             let summaryCost = prov30?.costUSD ?? slice.reduce(0) { $0 + $1.costUSD }
+            let chartH = round(46 * scale)
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: round(6 * scale)) {
+                HStack(spacing: round(6 * scale)) {
                     Text("Tokens")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: fs(10.5), weight: .semibold))
                         .foregroundStyle(.white.opacity(0.62))
                         .fixedSize(horizontal: true, vertical: false)
                     Spacer(minLength: 4)
                     Text("30天 \(manager.formatTokenCount(summaryTokens)) · \(manager.formatBillingCost(summaryCost))")
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .font(.system(size: fs(9.5), weight: .medium, design: .rounded))
+                        .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.68))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
 
                 GeometryReader { chartGeo in
-                    HStack(alignment: .bottom, spacing: 2.5) {
+                    HStack(alignment: .bottom, spacing: max(2, 2.5 * scale)) {
                         ForEach(Array(slice.enumerated()), id: \.element.id) { idx, bucket in
                             let metric = bucket.tokens > 0 ? Double(bucket.tokens) : bucket.costUSD * 100_000
                             let ratio = metric > 0 ? max(0.08, min(1.0, metric / maxVal)) : 0.04
@@ -2858,10 +2986,10 @@ private struct EdgeHudDetailCardView: View {
                                     ? Color(red: 0.45, green: 0.74, blue: 1.0)
                                     : (metric > 0 ? Color(red: 0.56, green: 0.44, blue: 0.94).opacity(0.78) : Color.white.opacity(0.09)))
 
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            RoundedRectangle(cornerRadius: round(2 * scale), style: .continuous)
                                 .fill(barColor)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: max(3, 42.0 * CGFloat(ratio)))
+                                .frame(height: max(3, (chartH - 4) * CGFloat(ratio)))
                                 .scaleEffect(y: isHov ? 1.08 : 1.0, anchor: .bottom)
                                 .animation(.spring(response: 0.20, dampingFraction: 0.76), value: isHov)
                         }
@@ -2883,62 +3011,65 @@ private struct EdgeHudDetailCardView: View {
                         }
                     }
                 }
-                .frame(height: 46)
+                .frame(height: chartH)
 
                 // A single permanent readout keeps the chart and pointer coordinates stable.
                 let shortDate = hoveredBucket.map { String($0.date.suffix(5)) } ?? "今日"
                 let tokens = hoveredBucket?.tokens ?? provToday?.tokens ?? 0
                 let cost = hoveredBucket?.costUSD ?? provToday?.costUSD ?? 0
-                HStack(spacing: 8) {
+                HStack(spacing: round(8 * scale)) {
                     VStack(alignment: .leading, spacing: 1.5) {
                         Text(shortDate)
-                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                            .font(.system(size: fs(8.5), weight: .medium, design: .rounded))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.55))
-                        HStack(spacing: 4) {
-                            Circle().fill(brand).frame(width: 5, height: 5)
+                        HStack(spacing: round(4 * scale)) {
+                            Circle().fill(brand).frame(width: round(5 * scale), height: round(5 * scale))
                             Text("\(manager.formatTokenCount(tokens)) tokens")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .font(.system(size: fs(10), weight: .bold, design: .rounded))
+                                .monospacedDigit()
                                 .foregroundStyle(.white)
                         }
                     }
                     Spacer(minLength: 4)
                     Text(manager.formatBillingCost(cost))
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: fs(10.5), weight: .bold, design: .rounded))
+                        .monospacedDigit()
                         .foregroundStyle(Color.cyan)
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, round(8 * scale))
                 .lineLimit(1)
-                .frame(height: 34)
+                .frame(height: round(34 * scale))
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: round(7 * scale), style: .continuous)
                         .fill(Color(red: 0.10, green: 0.10, blue: 0.12).opacity(0.96))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: round(7 * scale), style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
                         )
                 )
                 .allowsHitTesting(false)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 8)
+            .padding(.horizontal, round(9 * scale))
+            .padding(.vertical, round(8 * scale))
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: round(10 * scale), style: .continuous)
                     .fill(Color.white.opacity(0.045))
             )
         } else {
-            HStack(spacing: 6) {
+            HStack(spacing: round(6 * scale)) {
                 Text("Tokens")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: fs(10), weight: .semibold))
                     .foregroundStyle(.white.opacity(0.55))
                 Spacer()
                 Text("该平台暂无本地 Token 日志")
-                    .font(.system(size: 9.5))
+                    .font(.system(size: fs(9.5)))
                     .foregroundStyle(.white.opacity(0.42))
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 8)
+            .padding(.horizontal, round(9 * scale))
+            .padding(.vertical, round(8 * scale))
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: round(10 * scale), style: .continuous)
                     .fill(Color.white.opacity(0.04))
             )
         }
@@ -2948,9 +3079,9 @@ private struct EdgeHudDetailCardView: View {
         HStack {
             Button(action: onOpenSettings) {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: fs(11), weight: .medium))
                     .foregroundStyle(.white.opacity(0.50))
-                    .frame(width: 24, height: 20)
+                    .frame(width: round(24 * scale), height: round(20 * scale))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2959,21 +3090,21 @@ private struct EdgeHudDetailCardView: View {
             Spacer()
 
             Button(action: onOpenInbox) {
-                HStack(spacing: 4) {
+                HStack(spacing: round(4 * scale)) {
                     Image(systemName: "tray.full")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: fs(10), weight: .medium))
                     if inbox.unreadCount > 0 {
                         Text("\(inbox.unreadCount)")
-                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .font(.system(size: fs(9), weight: .bold, design: .rounded))
                             .foregroundStyle(.black)
-                            .padding(.horizontal, 4.5)
+                            .padding(.horizontal, round(4.5 * scale))
                             .padding(.vertical, 0.5)
                             .background(Capsule().fill(Color.cyan))
                     }
                 }
                 .foregroundStyle(inbox.unreadCount > 0 ? .white.opacity(0.88) : .white.opacity(0.46))
-                .frame(height: 20)
-                .padding(.horizontal, 5)
+                .frame(height: round(20 * scale))
+                .padding(.horizontal, round(5 * scale))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2983,9 +3114,9 @@ private struct EdgeHudDetailCardView: View {
 
             Button(action: onOpenStatistics) {
                 Image(systemName: "chart.bar.fill")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: fs(11), weight: .medium))
                     .foregroundStyle(.white.opacity(0.65))
-                    .frame(width: 24, height: 20)
+                    .frame(width: round(24 * scale), height: round(20 * scale))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2999,49 +3130,52 @@ private struct EdgeHudDetailCardView: View {
 private struct EdgeHudAgentReplyPill: View {
     let activity: LiveActivityItem
     let enableShadow: Bool
+    var scale: CGFloat = 1.0
     let onFocusApp: () -> Void
     let onViewLater: () -> Void
     let onOpenInbox: () -> Void
 
     @ObservedObject private var inbox = AgentCompletionInbox.shared
 
+    private func fs(_ base: CGFloat) -> CGFloat { (base * scale * 2).rounded() / 2 }
+
     var body: some View {
         let isError = activity.status == .error
         let accent: Color = isError ? Color(red: 0.94, green: 0.27, blue: 0.27) : Color(red: 0.18, green: 0.80, blue: 0.44)
 
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: round(7 * scale)) {
+            HStack(spacing: round(6 * scale)) {
                 Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: fs(11), weight: .semibold))
                     .foregroundStyle(accent)
                 Text(activity.title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: fs(11), weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
                 Text("刚刚")
-                    .font(.system(size: 9.5))
+                    .font(.system(size: fs(9.5)))
                     .foregroundStyle(.white.opacity(0.45))
             }
 
-            HStack(spacing: 7) {
+            HStack(spacing: round(7 * scale)) {
                 Button(action: onFocusApp) {
                     Text("切回应用")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: fs(10), weight: .semibold))
                         .foregroundStyle(.black)
-                        .padding(.horizontal, 9)
-                        .frame(height: 23)
+                        .padding(.horizontal, round(9 * scale))
+                        .frame(height: round(23 * scale))
                         .background(Capsule().fill(accent))
                 }
                 .buttonStyle(.plain)
 
                 Button(action: onViewLater) {
                     Text("稍后查看")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: fs(10), weight: .medium))
                         .foregroundStyle(.white.opacity(0.82))
-                        .padding(.horizontal, 9)
-                        .frame(height: 23)
+                        .padding(.horizontal, round(9 * scale))
+                        .frame(height: round(23 * scale))
                         .background(Capsule().fill(Color.white.opacity(0.11)))
                 }
                 .buttonStyle(.plain)
@@ -3051,21 +3185,21 @@ private struct EdgeHudAgentReplyPill: View {
                 if inbox.unreadCount > 1 {
                     Button(action: onOpenInbox) {
                         Text("近期 \(inbox.unreadCount)")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: fs(9.5), weight: .semibold))
                             .foregroundStyle(Color.cyan)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .frame(width: 288)
+        .padding(.horizontal, round(11 * scale))
+        .padding(.vertical, round(9 * scale))
+        .frame(width: round(288 * scale))
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: round(12 * scale), style: .continuous)
                 .fill(Color(red: 0.06, green: 0.06, blue: 0.07).opacity(0.97))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: round(12 * scale), style: .continuous)
                         .strokeBorder(accent.opacity(0.32), lineWidth: 0.85)
                 )
         )
@@ -3081,31 +3215,35 @@ private struct EdgeHudAgentReplyPill: View {
 
 private struct EdgeHudAgentInboxCard: View {
     let enableShadow: Bool
+    var scale: CGFloat = 1.0
     let onFocusRecord: (AgentCompletionRecord) -> Void
     let onClose: () -> Void
 
     @ObservedObject private var inbox = AgentCompletionInbox.shared
 
+    private func fs(_ base: CGFloat) -> CGFloat { (base * scale * 2).rounded() / 2 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        let cardR = round(16 * scale)
+        VStack(alignment: .leading, spacing: round(8 * scale)) {
+            HStack(spacing: round(6 * scale)) {
                 Text("近期完成")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: fs(12), weight: .bold))
                     .foregroundStyle(.white)
                 if inbox.unreadCount > 0 {
                     Text("\(inbox.unreadCount)")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .font(.system(size: fs(9.5), weight: .bold, design: .rounded))
                         .foregroundStyle(.black)
-                        .padding(.horizontal, 5.5)
+                        .padding(.horizontal, round(5.5 * scale))
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.cyan))
                 }
                 Spacer()
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: fs(9), weight: .bold))
                         .foregroundStyle(.white.opacity(0.52))
-                        .frame(width: 20, height: 20)
+                        .frame(width: round(20 * scale), height: round(20 * scale))
                         .background(Circle().fill(Color.white.opacity(0.07)))
                 }
                 .buttonStyle(.plain)
@@ -3113,29 +3251,29 @@ private struct EdgeHudAgentInboxCard: View {
 
             if inbox.records.isEmpty {
                 Text("近 24 小时暂无已完成的 Agent 任务")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: fs(10.5)))
                     .foregroundStyle(.white.opacity(0.48))
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+                    .frame(maxWidth: .infinity, minHeight: round(44 * scale), alignment: .center)
             } else {
                 ScrollView(.vertical) {
-                    VStack(spacing: 5) {
+                    VStack(spacing: round(5 * scale)) {
                         ForEach(inbox.records) { rec in
-                            HStack(spacing: 7) {
+                            HStack(spacing: round(7 * scale)) {
                                 Circle()
                                     .fill(rec.isError ? Color.red : (rec.isUnread ? Color.cyan : Color.white.opacity(0.22)))
-                                    .frame(width: 5.5, height: 5.5)
+                                    .frame(width: round(5.5 * scale), height: round(5.5 * scale))
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 4) {
                                         Text(rec.agentLabel)
-                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .font(.system(size: fs(10.5), weight: .semibold))
                                             .foregroundStyle(.white.opacity(rec.isUnread ? 0.96 : 0.72))
                                         Spacer(minLength: 4)
                                         Text(relativeTimeString(from: rec.completedAt))
-                                            .font(.system(size: 9))
+                                            .font(.system(size: fs(9)))
                                             .foregroundStyle(.white.opacity(0.45))
                                     }
                                     Text(rec.summary)
-                                        .font(.system(size: 10))
+                                        .font(.system(size: fs(10)))
                                         .foregroundStyle(rec.isError ? Color(red: 0.98, green: 0.55, blue: 0.55) : .white.opacity(0.68))
                                         .lineLimit(1)
                                         .truncationMode(.tail)
@@ -3144,17 +3282,17 @@ private struct EdgeHudAgentInboxCard: View {
                                     inbox.remove(rec.id)
                                 } label: {
                                     Image(systemName: "xmark")
-                                        .font(.system(size: 8, weight: .bold))
+                                        .font(.system(size: fs(8), weight: .bold))
                                         .foregroundStyle(.white.opacity(0.38))
-                                        .frame(width: 16, height: 16)
+                                        .frame(width: round(16 * scale), height: round(16 * scale))
                                 }
                                 .buttonStyle(.plain)
                                 .help("删除此条记录")
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, round(8 * scale))
+                            .padding(.vertical, round(6 * scale))
                             .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                RoundedRectangle(cornerRadius: round(8 * scale), style: .continuous)
                                     .fill(Color.white.opacity(rec.isUnread ? 0.08 : 0.04))
                             )
                             .contentShape(Rectangle())
@@ -3165,7 +3303,7 @@ private struct EdgeHudAgentInboxCard: View {
                     }
                 }
                 .scrollIndicators(.never)
-                .frame(maxHeight: 230)
+                .frame(maxHeight: round(230 * scale))
             }
 
             HStack {
@@ -3173,7 +3311,7 @@ private struct EdgeHudAgentInboxCard: View {
                     inbox.markAllRead()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: fs(10), weight: .medium))
                 .foregroundStyle(inbox.unreadCount > 0 ? Color.cyan : .white.opacity(0.35))
                 .disabled(inbox.unreadCount == 0)
 
@@ -3183,20 +3321,25 @@ private struct EdgeHudAgentInboxCard: View {
                     inbox.clearAll()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: fs(10), weight: .medium))
                 .foregroundStyle(inbox.records.isEmpty ? .white.opacity(0.35) : .white.opacity(0.68))
                 .disabled(inbox.records.isEmpty)
             }
         }
-        .padding(12)
-        .frame(width: 296)
+        .padding(round(12 * scale))
+        .frame(width: round(296 * scale))
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(red: 0.055, green: 0.055, blue: 0.065).opacity(0.97))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.9)
-                )
+            ZStack {
+                RoundedRectangle(cornerRadius: cardR, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+                RoundedRectangle(cornerRadius: cardR, style: .continuous)
+                    .fill(Color(red: 0.05, green: 0.06, blue: 0.08).opacity(0.86))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: cardR, style: .continuous)
+                    .strokeBorder(IslandStyle.liquidGlassBorder(topLeadingOpacity: 0.34, midOpacity: 0.06, bottomTrailingOpacity: 0.16), lineWidth: 0.95)
+            )
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.24) : .clear,
@@ -3219,41 +3362,45 @@ private struct EdgeHudAgentActionCard: View {
     let activity: LiveActivityItem
     let enableShadow: Bool
     let isPopoverVisible: Bool
+    var scale: CGFloat = 1.0
     let onAction: (LiveActivityAction) -> Void
     let onViewUsage: () -> Void
     let onClose: () -> Void
+
+    private func fs(_ base: CGFloat) -> CGFloat { (base * scale * 2).rounded() / 2 }
 
     var body: some View {
         let isWaiting = activity.status == .waiting
         let accent: Color = isWaiting
             ? Color(red: 0.96, green: 0.62, blue: 0.04)
             : (activity.status == .error ? Color(red: 0.94, green: 0.27, blue: 0.27) : Color(red: 0.18, green: 0.80, blue: 0.44))
+        let cardR = round(16 * scale)
 
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-                Circle().fill(accent).frame(width: 6.5, height: 6.5)
+        VStack(alignment: .leading, spacing: round(9 * scale)) {
+            HStack(spacing: round(6 * scale)) {
+                Circle().fill(accent).frame(width: round(6.5 * scale), height: round(6.5 * scale))
                 Text(isWaiting ? "等待审批" : (activity.status == .success ? "新回复" : "运行中"))
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: fs(11), weight: .bold))
                     .foregroundStyle(isWaiting ? accent : .white)
                 Spacer()
                 if activity.status == .running, let started = activity.startedAt {
                     if isPopoverVisible {
                         TimelineView(.periodic(from: .now, by: 1.0)) { tl in
                             Text(formatLiveElapsed(since: started, at: tl.date))
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .font(.system(size: fs(10), weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.65))
                         }
                     } else {
                         Text(formatLiveElapsed(since: started, at: Date()))
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .font(.system(size: fs(10), weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.65))
                     }
                 }
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: fs(9), weight: .bold))
                         .foregroundStyle(.white.opacity(0.52))
-                        .frame(width: 20, height: 20)
+                        .frame(width: round(20 * scale), height: round(20 * scale))
                         .background(Circle().fill(Color.white.opacity(0.07)))
                 }
                 .buttonStyle(.plain)
@@ -3262,29 +3409,29 @@ private struct EdgeHudAgentActionCard: View {
             // Code/Summary box
             VStack(alignment: .leading, spacing: 4) {
                 Text(activity.title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: fs(11.5), weight: .semibold))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(2)
                 if !activity.compactText.isEmpty && !activity.title.contains(activity.compactText) {
                     Text(activity.compactText)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: fs(10), design: .monospaced))
                         .foregroundStyle(.white.opacity(0.68))
                         .lineLimit(2)
                 }
             }
-            .padding(9)
+            .padding(round(9 * scale))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: round(9 * scale), style: .continuous)
                     .fill(Color.white.opacity(0.05))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: round(9 * scale), style: .continuous)
                             .strokeBorder(isWaiting ? accent.opacity(0.35) : Color.white.opacity(0.08), lineWidth: 0.8)
                     )
             )
 
             // Bottom action row
-            HStack(spacing: 8) {
+            HStack(spacing: round(8 * scale)) {
                 if !activity.actions.isEmpty {
                     ForEach(activity.actions.prefix(2)) { act in
                         let isDeny = act.label.contains("拒绝") || act.label.lowercased().contains("deny")
@@ -3293,12 +3440,12 @@ private struct EdgeHudAgentActionCard: View {
                             onAction(act)
                         } label: {
                             Text(act.label)
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.system(size: fs(10.5), weight: .semibold))
                                 .foregroundStyle(isDeny ? Color(red: 0.98, green: 0.45, blue: 0.45) : (isAllow ? .black : .white))
-                                .padding(.horizontal, 10)
-                                .frame(height: 26)
+                                .padding(.horizontal, round(10 * scale))
+                                .frame(height: round(26 * scale))
                                 .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    RoundedRectangle(cornerRadius: round(7 * scale), style: .continuous)
                                         .fill(isAllow ? Color(red: 0.24, green: 0.84, blue: 0.46) : (isDeny ? Color.red.opacity(0.18) : Color.white.opacity(0.12)))
                                 )
                         }
@@ -3309,29 +3456,39 @@ private struct EdgeHudAgentActionCard: View {
                     Button(action: onViewUsage) {
                         HStack(spacing: 4) {
                             Image(systemName: "chart.bar")
-                                .font(.system(size: 9.5))
+                                .font(.system(size: fs(9.5)))
                             Text("查看用量")
-                                .font(.system(size: 10, weight: .medium))
+                                .font(.system(size: fs(10), weight: .medium))
                         }
                         .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.07)))
+                        .padding(.horizontal, round(8 * scale))
+                        .frame(height: round(24 * scale))
+                        .background(RoundedRectangle(cornerRadius: round(6 * scale)).fill(Color.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
                     Spacer()
                 }
             }
         }
-        .padding(12)
-        .frame(width: 292)
+        .padding(round(12 * scale))
+        .frame(width: round(292 * scale))
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(red: 0.055, green: 0.055, blue: 0.065).opacity(0.97))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(isWaiting ? accent.opacity(0.45) : Color.white.opacity(0.14), lineWidth: 0.9)
-                )
+            ZStack {
+                RoundedRectangle(cornerRadius: cardR, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+                RoundedRectangle(cornerRadius: cardR, style: .continuous)
+                    .fill(Color(red: 0.05, green: 0.06, blue: 0.08).opacity(0.86))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: cardR, style: .continuous)
+                    .strokeBorder(
+                        isWaiting
+                            ? AnyShapeStyle(accent.opacity(0.50))
+                            : AnyShapeStyle(IslandStyle.liquidGlassBorder(topLeadingOpacity: 0.34, midOpacity: 0.06, bottomTrailingOpacity: 0.16)),
+                        lineWidth: 0.95
+                    )
+            )
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.26) : .clear,

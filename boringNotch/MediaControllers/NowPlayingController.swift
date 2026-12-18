@@ -192,8 +192,84 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     }
 
     // MARK: - Targeted Command Dispatch
+    private func currentTargetInfo() -> (multi: Bool, pid: Int32, activePid: Int32, bundleId: String) {
+        stateLock.withLock {
+            let bid = selectedPid > 0 ? (clientRecordsByPid[selectedPid]?.bundleIdentifier ?? "") : ""
+            return (usingMultiClientBridge, selectedPid, lastSystemActivePid, bid)
+        }
+    }
+
     private func currentTargetPid() -> (multi: Bool, pid: Int32) {
         stateLock.withLock { (usingMultiClientBridge, selectedPid) }
+    }
+
+    /// On macOS 15.4+ / 26.x, `mediaremoted` ignores target `MRPlayerPath` for unentitled
+    /// callers and routes MediaRemote commands to the system active client (e.g. Douyin).
+    /// When the user is viewing/controlling a background client (`selectedPid != lastSystemActivePid`),
+    /// dispatch directly to that exact app via AppleScript (Music/Spotify) or unsandboxed XPC
+    /// AXMenuBar control (NetEase Cloud Music, QQ Music, Kugou, IINA, VLC, etc.) with zero focus steal.
+    private func dispatchTargetedBackgroundCommand(action: String) async -> Bool {
+        let info = currentTargetInfo()
+        guard info.multi, info.pid > 0, info.activePid > 0, info.pid != info.activePid else {
+            return false
+        }
+
+        // Tier 1: Direct AppleScript for Apple Music & Spotify (background-safe, zero focus steal)
+        if info.bundleId == "com.apple.Music" {
+            let cmd: String? = {
+                switch action {
+                case "play": return "play"
+                case "pause": return "pause"
+                case "togglePlay": return "playpause"
+                case "next": return "next track"
+                case "previous": return "previous track"
+                default: return nil
+                }
+            }()
+            if let cmd, !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty {
+                do {
+                    try await AppleScriptHelper.executeVoid("tell application \"Music\" to \(cmd)")
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .milliseconds(140))
+                        await self?.sendBridgeAction("refresh")
+                    }
+                    return true
+                } catch {}
+            }
+        } else if info.bundleId == "com.spotify.client" {
+            let cmd: String? = {
+                switch action {
+                case "play": return "play"
+                case "pause": return "pause"
+                case "togglePlay": return "playpause"
+                case "next": return "next track"
+                case "previous": return "previous track"
+                default: return nil
+                }
+            }()
+            if let cmd, !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty {
+                do {
+                    try await AppleScriptHelper.executeVoid("tell application \"Spotify\" to \(cmd)")
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .milliseconds(140))
+                        await self?.sendBridgeAction("refresh")
+                    }
+                    return true
+                } catch {}
+            }
+        }
+
+        // Tier 2: Unsandboxed XPC AXUIElement menu-bar dispatch by exact PID
+        let axOk = await XPCHelperClient.shared.triggerMediaMenuCommand(ownerPID: info.pid, action: action)
+        if axOk {
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(140))
+                await self?.sendBridgeAction("refresh")
+            }
+            return true
+        }
+
+        return false
     }
 
     private func writeBridgeJSON(_ payload: [String: Any]) -> Bool {
@@ -233,30 +309,35 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
 
     // MARK: - Protocol Implementation
     func play() async {
+        if await dispatchTargetedBackgroundCommand(action: "play") { return }
         if !sendBridgeCommand(0) {
             MRMediaRemoteSendCommandFunction(0, nil)
         }
     }
 
     func pause() async {
+        if await dispatchTargetedBackgroundCommand(action: "pause") { return }
         if !sendBridgeCommand(1) {
             MRMediaRemoteSendCommandFunction(1, nil)
         }
     }
 
     func togglePlay() async {
+        if await dispatchTargetedBackgroundCommand(action: "togglePlay") { return }
         if !sendBridgeCommand(2) {
             MRMediaRemoteSendCommandFunction(2, nil)
         }
     }
 
     func nextTrack() async {
+        if await dispatchTargetedBackgroundCommand(action: "next") { return }
         if !sendBridgeCommand(4) {
             MRMediaRemoteSendCommandFunction(4, nil)
         }
     }
 
     func previousTrack() async {
+        if await dispatchTargetedBackgroundCommand(action: "previous") { return }
         if !sendBridgeCommand(5) {
             MRMediaRemoteSendCommandFunction(5, nil)
         }
@@ -329,7 +410,8 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
 
     func toggleShuffle() async {
         let nextMode = playbackState.isShuffled ? 1 : 3
-        if !sendBridgeCommand(26, extra: ["shuffleMode": nextMode]) {
+        let handled = await dispatchTargetedBackgroundCommand(action: "shuffle")
+        if !handled && !sendBridgeCommand(26, extra: ["shuffleMode": nextMode]) {
             MRMediaRemoteSetShuffleModeFunction(nextMode)
         }
         await MainActor.run {
@@ -341,7 +423,8 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
 
     func toggleRepeat() async {
         let newRepeatMode = (playbackState.repeatMode == .off) ? 3 : (playbackState.repeatMode.rawValue - 1)
-        if !sendBridgeCommand(25, extra: ["repeatMode": newRepeatMode]) {
+        let handled = await dispatchTargetedBackgroundCommand(action: "repeat")
+        if !handled && !sendBridgeCommand(25, extra: ["repeatMode": newRepeatMode]) {
             MRMediaRemoteSetRepeatModeFunction(newRepeatMode)
         }
         await MainActor.run {
@@ -632,7 +715,16 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     private func buildPublishedStateLocked() -> PlaybackState {
         let allOrdered = orderedPids.compactMap { clientRecordsByPid[$0] }
             .filter { !MusicManager.isIgnoredMediaApp(bundleIdentifier: $0.bundleIdentifier, displayName: $0.displayName) }
-        let meaningful = allOrdered.filter { !$0.title.isEmpty || $0.isPlaying }
+        // Keep clients that were recently playing or currently selected/system-active even if
+        // their title clears to "" on pause (e.g. Douyin desktop clears title when paused,
+        // which otherwise drops it and forces an unwanted jump back to a long-paused music app).
+        let meaningful = allOrdered.filter {
+            !$0.title.isEmpty
+                || $0.isPlaying
+                || $0.pid == selectedPid
+                || $0.pid == lastSystemActivePid
+                || $0.lastPlayingAt > .distantPast
+        }
         let candidates = meaningful.isEmpty ? allOrdered : meaningful
 
         guard !candidates.isEmpty else {
@@ -743,29 +835,53 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
         systemActivePid: Int32,
         previousSelectedPid: Int32
     ) -> ClientRecord? {
-        let tiers: [[ClientRecord]] = [
-            candidates.filter { $0.isPlaying && $0.isMusicApp },     // Tier 1: Playing Music App
-            candidates.filter { $0.isPlaying && !$0.isMusicApp },    // Tier 2: Playing Video/Browser/Other
-            candidates.filter { !$0.isPlaying && $0.isMusicApp },    // Tier 3: Paused Music App
-            candidates.filter { !$0.isPlaying && !$0.isMusicApp }    // Tier 4: Paused Other
-        ]
-
-        guard let tier = tiers.first(where: { !$0.isEmpty }) else { return nil }
-        if tier.count == 1 { return tier[0] }
-
-        // Within the same tier: prefer macOS active client, else most recently playing, else current selection
-        if let active = tier.first(where: { $0.pid == systemActivePid }) {
-            return active
+        let playingMusic = candidates.filter { $0.isPlaying && $0.isMusicApp }
+        if !playingMusic.isEmpty {
+            if playingMusic.count == 1 { return playingMusic[0] }
+            if let active = playingMusic.first(where: { $0.pid == systemActivePid }) {
+                return active
+            }
+            return playingMusic.sorted { lhs, rhs in
+                if lhs.lastPlayingAt != rhs.lastPlayingAt { return lhs.lastPlayingAt > rhs.lastPlayingAt }
+                if lhs.pid == previousSelectedPid { return true }
+                if rhs.pid == previousSelectedPid { return false }
+                return false
+            }.first
         }
-        let sortedByRecent = tier.sorted { lhs, rhs in
-            if lhs.lastPlayingAt != rhs.lastPlayingAt {
+
+        let playingOther = candidates.filter { $0.isPlaying && !$0.isMusicApp }
+        if !playingOther.isEmpty {
+            if playingOther.count == 1 { return playingOther[0] }
+            if let active = playingOther.first(where: { $0.pid == systemActivePid }) {
+                return active
+            }
+            return playingOther.sorted { lhs, rhs in
+                if lhs.lastPlayingAt != rhs.lastPlayingAt { return lhs.lastPlayingAt > rhs.lastPlayingAt }
+                if lhs.pid == previousSelectedPid { return true }
+                if rhs.pid == previousSelectedPid { return false }
+                return false
+            }.first
+        }
+
+        // All candidates are paused: stay on whichever client was most recently playing or
+        // currently selected (so pausing Douyin NEVER jumps back to a long-paused NetEase
+        // and flashes the 3-capsule music layout).
+        let paused = candidates.filter { !$0.isPlaying }
+        guard !paused.isEmpty else { return nil }
+        if paused.count == 1 { return paused[0] }
+
+        return paused.sorted { lhs, rhs in
+            let dt = lhs.lastPlayingAt.timeIntervalSince(rhs.lastPlayingAt)
+            if abs(dt) > 0.5 {
                 return lhs.lastPlayingAt > rhs.lastPlayingAt
             }
-            if lhs.pid == previousSelectedPid { return true }
-            if rhs.pid == previousSelectedPid { return false }
+            if lhs.pid == previousSelectedPid && rhs.pid != previousSelectedPid { return true }
+            if rhs.pid == previousSelectedPid && lhs.pid != previousSelectedPid { return false }
+            if lhs.pid == systemActivePid && rhs.pid != systemActivePid { return true }
+            if rhs.pid == systemActivePid && lhs.pid != systemActivePid { return false }
+            if lhs.isMusicApp != rhs.isMusicApp { return lhs.isMusicApp }
             return false
-        }
-        return sortedByRecent.first
+        }.first
     }
 
     // MARK: - Legacy Single-Client Fallback Handler

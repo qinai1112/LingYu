@@ -14,7 +14,11 @@ struct BoringHeader: View {
     @ObservedObject var mediaDeck = MediaDeckManager.shared
     @ObservedObject var aiQuota = AiQuotaManager.shared
     @ObservedObject var kvm = KvmManager.shared
+    @ObservedObject var interaction = NotchInteractionCoordinator.shared
     @Default(.kvmEnabled) var kvmEnabled
+    @Default(.notchMinimalHeaderStyle) var minimalHeaderStyle
+    @Default(.homeWidgetDockEnabled) var homeWidgetDockEnabled
+    @Default(.notchShowFloatingLock) var showHeaderLock
     @StateObject var tvm = ShelfStateViewModel.shared
 
     private var hasHardwareNotch: Bool {
@@ -23,10 +27,15 @@ struct BoringHeader: View {
 
     var body: some View {
         let kvmActive = kvmEnabled && kvm.isActiveSession
+        let useMinimalTabs = minimalHeaderStyle && !hasHardwareNotch
         HStack(spacing: hasHardwareNotch ? 0 : (kvmActive ? 4 : 8)) {
-            HStack {
+            HStack(spacing: 6) {
                 if coordinator.alwaysShowTabs || !tvm.isEmpty || !ScreenshotManager.shared.items.isEmpty || Defaults[.enableScreenshotCapture] || Defaults[.enableClipboardHistory] {
-                    TabSelectionView(showLabels: !hasHardwareNotch, compact: kvmActive && !hasHardwareNotch)
+                    TabSelectionView(
+                        showLabels: !hasHardwareNotch && !useMinimalTabs,
+                        minimalStyle: useMinimalTabs,
+                        compact: kvmActive && !hasHardwareNotch
+                    )
                 } else if vm.notchState == .open {
                     EmptyView()
                 }
@@ -54,6 +63,49 @@ struct BoringHeader: View {
                         OpenNotchHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon)
                             .transition(.scale(scale: 0.8).combined(with: .opacity))
                     } else {
+                        if coordinator.currentView == .home && homeWidgetDockEnabled && !hasHardwareNotch {
+                            if interaction.isHomeEditMode {
+                                Button {
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                        interaction.setHomeEditMode(false)
+                                    }
+                                } label: {
+                                    HStack(spacing: 3.5) {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10, weight: .bold))
+                                        Text("完成")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 8.5)
+                                    .frame(height: 24)
+                                    .background(
+                                        Capsule().fill(Color(red: 0.20, green: 0.83, blue: 0.60))
+                                    )
+                                }
+                                .buttonStyle(NotchTactileButtonStyle(pressedScale: 0.95))
+                                .help("完成首页组件编辑（也可按 Esc）")
+                            } else {
+                                NotchHeaderCircleButton(action: {
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                        interaction.setHomeEditMode(true)
+                                    }
+                                }) {
+                                    Image(systemName: "square.grid.2x2")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.88))
+                                }
+                                .help("编辑首页组件（调整排序与显隐）")
+                            }
+
+                            Capsule()
+                                .fill(Color.white.opacity(0.14))
+                                .frame(width: 1, height: 12)
+                                .padding(.horizontal, 2)
+                        }
+
                         if Defaults[.showMirror] {
                             NotchHeaderCircleButton(action: {
                                 vm.toggleCameraPreview()
@@ -154,6 +206,30 @@ struct BoringHeader: View {
                                 .foregroundColor(coordinator.currentView == .mediaDeck ? Color.effectiveAccent : .white)
                         }
                         .help("外接屏与音频控制台")
+
+                        if showHeaderLock {
+                            NotchHeaderCircleButton(isActive: interaction.isManualPinned, action: {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                    interaction.toggleManualPin()
+                                }
+                            }) {
+                                Image(systemName: interaction.isManualPinned ? "lock.fill" : "lock.open")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(
+                                        interaction.isManualPinned
+                                            ? Color(red: 1.0, green: 0.78, blue: 0.26)
+                                            : .white.opacity(0.86)
+                                    )
+                            }
+                            .overlay {
+                                if interaction.isManualPinned {
+                                    Circle()
+                                        .stroke(Color(red: 1.0, green: 0.76, blue: 0.24).opacity(0.65), lineWidth: 1)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .help(interaction.isManualPinned ? "已固定展开（点击取消或按 Esc 收起）" : "固定展开状态（移开鼠标不自动收起）")
+                        }
 
                         NotchHeaderCircleButton(action: {
                             TranslationManager.shared.releaseKeyboardFocus(reactivateFrontmostApp: true)

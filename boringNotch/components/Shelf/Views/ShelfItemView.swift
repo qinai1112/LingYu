@@ -18,14 +18,43 @@ struct ShelfItemView: View {
     @ObservedObject var selection = ShelfSelectionModel.shared
     @StateObject private var viewModel: ShelfItemViewModel
     @EnvironmentObject private var quickLookService: QuickLookService
+    @Default(.notchExpandedSize) private var expandedSize
     @State private var showStack = false
     @State private var cachedPreviewImage: NSImage?
     @State private var debouncedDropTarget = false
 
-    // Four cards and three 8pt gaps fit beside the sharing target at 668pt.
-    private let cardWidth: CGFloat = 118
-    private let cardHeight: CGFloat = 94
-    private let captionHeight: CGFloat = 25
+    // Responsive card dimensions matching standard (668x190), large (760x220), extraLarge (860x252)
+    private var cardWidth: CGFloat {
+        switch expandedSize {
+        case .standard: return 118
+        case .large: return 144
+        case .extraLarge: return 172
+        }
+    }
+
+    private var cardHeight: CGFloat {
+        switch expandedSize {
+        case .standard: return 94
+        case .large: return 122
+        case .extraLarge: return 152
+        }
+    }
+
+    private var captionHeight: CGFloat {
+        switch expandedSize {
+        case .standard: return 25
+        case .large: return 26
+        case .extraLarge: return 28
+        }
+    }
+
+    private var fallbackIconSize: CGFloat {
+        switch expandedSize {
+        case .standard: return 52
+        case .large: return 62
+        case .extraLarge: return 74
+        }
+    }
     private var isSelected: Bool { viewModel.isSelected }
     private var shouldHideDuringDrag: Bool { selection.isDragging && selection.isSelected(item.id) && false }
     
@@ -106,8 +135,9 @@ struct ShelfItemView: View {
     private var iconView: some View {
         let type = mediaType
         let movie = type?.conforms(to: .movie) == true
+        let image = type?.conforms(to: .image) == true
         return ZStack {
-            if let preview = viewModel.thumbnail, movie || type?.conforms(to: .image) == true {
+            if let preview = viewModel.thumbnail, movie || image {
                 Image(nsImage: preview)
                     .resizable()
                     .scaledToFill()
@@ -115,15 +145,21 @@ struct ShelfItemView: View {
                     .clipped()
                 if movie {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: expandedSize == .standard ? 10 : 12, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 24, height: 24)
+                        .frame(width: expandedSize == .standard ? 24 : 28, height: expandedSize == .standard ? 24 : 28)
                         .background(Circle().fill(.black.opacity(0.6)))
                 }
+            } else if movie || image {
+                // Avoid flashing generic white macOS document icon while thumbnail loads
+                Color.white.opacity(0.04)
+                Image(systemName: movie ? "film" : "photo")
+                    .font(.system(size: expandedSize == .standard ? 18 : 22, weight: .light))
+                    .foregroundStyle(.white.opacity(0.35))
             } else {
                 Image(nsImage: viewModel.thumbnail ?? item.icon)
                     .resizable().scaledToFit()
-                    .frame(width: 52, height: 52)
+                    .frame(width: fallbackIconSize, height: fallbackIconSize)
             }
         }
         .frame(width: cardWidth, height: cardHeight - captionHeight)

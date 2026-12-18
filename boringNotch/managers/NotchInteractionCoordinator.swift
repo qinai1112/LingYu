@@ -20,6 +20,8 @@ enum NotchInteractionLock: String, Hashable, CaseIterable {
     case scrolling
     case contextMenu
     case popover
+    case manualPin
+    case homeWidgetEdit
 }
 
 enum NotchHoverIntentDecision: Equatable {
@@ -35,6 +37,10 @@ final class NotchInteractionCoordinator: ObservableObject {
     static let unifiedLeaveToleranceMs: Int = 200
 
     @Published private(set) var activeLocks: Set<NotchInteractionLock> = []
+    @Published var isManualPinned: Bool = false
+    @Published var isHomeEditMode: Bool = false
+    @Published var floatingHintText: String? = nil
+    private var floatingHintTask: Task<Void, Never>?
     private var lockCounts: [NotchInteractionLock: Int] = [:]
 
     /// Incremented every time the notch transitions to `.open` so stale timers can never close a new session.
@@ -92,12 +98,59 @@ final class NotchInteractionCoordinator: ObservableObject {
         scrollReleaseTask = nil
         // Release transient open-only locks on explicit close
         let transient: [NotchInteractionLock] = [
-            .musicSliderDrag, .volumeDrag, .textSelection, .scrolling, .contextMenu
+            .musicSliderDrag, .volumeDrag, .textSelection, .scrolling, .contextMenu, .manualPin, .homeWidgetEdit
         ]
         for lock in transient {
             lockCounts.removeValue(forKey: lock)
         }
+        if isManualPinned { isManualPinned = false }
+        if isHomeEditMode { isHomeEditMode = false }
+        dismissFloatingHint()
         rebuildActiveLocks(notifyIfEmpty: false)
+    }
+
+    func toggleManualPin() {
+        setManualPinned(!isManualPinned)
+    }
+
+    func setManualPinned(_ pinned: Bool) {
+        guard isManualPinned != pinned else { return }
+        isManualPinned = pinned
+        setLock(.manualPin, active: pinned)
+        if pinned {
+            showFloatingHint("已固定当前展开姿态 · 按 Esc 可随时解除", duration: 3.0)
+        } else {
+            showFloatingHint("已解除固定 · 鼠标移出后自动收起", duration: 1.8)
+        }
+    }
+
+    func setHomeEditMode(_ editing: Bool) {
+        guard isHomeEditMode != editing else { return }
+        isHomeEditMode = editing
+        setLock(.homeWidgetEdit, active: editing)
+        if editing {
+            showFloatingHint("岛内编辑模式 · 点卡片下方 ‹ › 换序或 − 移除，按 Esc 完成", duration: 3.2)
+        } else {
+            dismissFloatingHint()
+        }
+    }
+
+    func showFloatingHint(_ text: String, duration: TimeInterval = 3.0) {
+        floatingHintTask?.cancel()
+        floatingHintText = text
+        floatingHintTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled else { return }
+            self?.floatingHintText = nil
+        }
+    }
+
+    func dismissFloatingHint() {
+        floatingHintTask?.cancel()
+        floatingHintTask = nil
+        if floatingHintText != nil {
+            floatingHintText = nil
+        }
     }
 
     // MARK: - Nested Interaction Locks

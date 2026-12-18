@@ -320,6 +320,19 @@ extension Defaults.Keys {
     static let enableAlbumAmbientGlow = Key<Bool>("enableAlbumAmbientGlow", default: true)
     static let enableLyricsMarquee = Key<Bool>("enableLyricsMarquee", default: true)
     static let lyricsTimeOffset = Key<Double>("lyricsTimeOffset", default: 0.0)
+
+    // MARK: Nook X Inspired Visuals & Home Widget Dock
+    static let notchSurfaceMaterial = Key<NotchSurfaceMaterial>("notchSurfaceMaterial", default: .smoked)
+    static let closedLyricsDisplayMode = Key<ClosedLyricsDisplayMode>("closedLyricsDisplayMode", default: .detached)
+    static let notchMinimalHeaderStyle = Key<Bool>("notchMinimalHeaderStyle", default: true)
+    static let notchShowFloatingLock = Key<Bool>("notchShowFloatingLock", default: true)
+    static let homeWidgetDockEnabled = Key<Bool>("homeWidgetDockEnabled", default: true)
+    static let homePlayerSkin = Key<HomePlayerSkin>("homePlayerSkin", default: .cassette)
+    static let homeClockSkin = Key<HomeClockSkin>("homeClockSkin", default: .saturn)
+    static let homeWidgetOrder = Key<[String]>("homeWidgetOrder", default: ["player", "lyrics", "ai", "launcher", "clock", "notes", "pomodoro", "system", "shortcuts"])
+    static let homeWidgetHidden = Key<[String]>("homeWidgetHidden", default: [])
+    static let homeLauncherAppPaths = Key<[String]>("homeLauncherAppPaths", default: [])
+    static let hasSeenFloatingLockHint = Key<Bool>("hasSeenFloatingLockHint", default: false)
     static let musicControlSlots = Key<[MusicControlButton]>(
         "musicControlSlots",
         default: MusicControlButton.defaultLayout
@@ -475,6 +488,10 @@ extension Defaults.Keys {
     static let aiEdgeHudShowPercent = Key<Bool>("aiEdgeHudShowPercent", default: false)
     static let aiEdgeHudShowAgents = Key<Bool>("aiEdgeHudShowAgents", default: true)
     static let aiEdgeHudHideInFullscreen = Key<Bool>("aiEdgeHudHideInFullscreen", default: true)
+    static let aiEdgeHudSize = Key<AiEdgeHudSizePreset>("aiEdgeHudSize", default: .standard)
+
+    // MARK: Notch Expanded Size Preset
+    static let notchExpandedSize = Key<NotchExpandedSizePreset>("notchExpandedSize", default: .standard)
 
     // MARK: Live Activity Local HTTP API & GitHub CI Monitor (Phase 2)
     static let liveActivityApiEnabled = Key<Bool>("liveActivityApiEnabled", default: true)
@@ -485,4 +502,200 @@ extension Defaults.Keys {
     // MARK: AI Coding Agent Live Capsules (Phase 3)
     static let codingAgentMonitorEnabled = Key<Bool>("codingAgentMonitorEnabled", default: true)
     static let claudeInlineApprovalEnabled = Key<Bool>("claudeInlineApprovalEnabled", default: true)
+
+    // MARK: Closed Notch Micro-Widgets (Dual Slots & Center/Right Capsule Customization)
+    static let closedNotchCenterStyle = Key<ClosedNotchCenterStyle>("closedNotchCenterStyle", default: .floatingCapsule)
+    static let closedNotchCenterMicroWidget = Key<ClosedNotchMicroWidget>("closedNotchCenterMicroWidget", default: .clock)
+    static let closedNotchLeftMicroWidget = Key<ClosedNotchMicroWidget>("closedNotchLeftMicroWidget", default: .aiTodayTokens)
+    static let closedNotchRightMicroWidget = Key<ClosedNotchMicroWidget>("closedNotchRightMicroWidget", default: .aiTodayCost)
+    static let closedNotchRightCapsuleIndependent = Key<Bool>("closedNotchRightCapsuleIndependent", default: false)
+    static let closedNotchRightCapsuleLeftWidget = Key<ClosedNotchMicroWidget>("closedNotchRightCapsuleLeftWidget", default: .aiTodayTokens)
+    static let closedNotchRightCapsuleRightWidget = Key<ClosedNotchMicroWidget>("closedNotchRightCapsuleRightWidget", default: .aiTodayCost)
+}
+
+enum NotchExpandedSizePreset: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case standard = "standard"
+    case large = "large"
+    case extraLarge = "extraLarge"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .standard: return "标准"
+        case .large: return "大号"
+        case .extraLarge: return "超大"
+        }
+    }
+
+    var openSize: CGSize {
+        switch self {
+        case .standard: return CGSize(width: 668, height: 190)
+        case .large: return CGSize(width: 760, height: 220)
+        case .extraLarge: return CGSize(width: 860, height: 252)
+        }
+    }
+
+    /// Concentric outer bottom corner radius (Apple concentric formula: cardRadius = outerRadius - padding).
+    var outerBottomCornerRadius: CGFloat {
+        switch self {
+        case .standard: return 26
+        case .large: return 28
+        case .extraLarge: return 30
+        }
+    }
+
+    var cardCornerRadius: CGFloat {
+        switch self {
+        case .standard: return 16
+        case .large: return 18
+        case .extraLarge: return 20
+        }
+    }
+
+    var innerControlCornerRadius: CGFloat {
+        switch self {
+        case .standard: return 10
+        case .large: return 11
+        case .extraLarge: return 12
+        }
+    }
+}
+
+enum AiEdgeHudSizePreset: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case standard = "standard"
+    case large = "large"
+    case extraLarge = "extraLarge"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .standard: return "标准"
+        case .large: return "大号"
+        case .extraLarge: return "超大"
+        }
+    }
+
+    var scaleFactor: CGFloat {
+        switch self {
+        case .standard: return 1.0
+        case .large: return 1.18
+        case .extraLarge: return 1.36
+        }
+    }
+}
+
+enum NotchSurfaceMaterial: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case pure = "pure"
+    case smoked = "smoked"
+    case liquid = "liquid"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .pure: return "纯黑经典"
+        case .smoked: return "烟熏毛玻璃"
+        case .liquid: return "液态玻璃"
+        }
+    }
+}
+
+enum ClosedLyricsDisplayMode: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case detached = "detached"
+    case merged = "merged"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .detached: return "左右对称双副岛"
+        case .merged: return "合并在主岛内"
+        }
+    }
+}
+
+enum HomePlayerSkin: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case cassette = "cassette"
+    case album = "album"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .cassette: return "复古磁带机"
+        case .album: return "极简专辑"
+        }
+    }
+}
+
+enum HomeClockSkin: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case saturn = "saturn"
+    case sky = "sky"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .saturn: return "星空土星"
+        case .sky: return "晴朗天空"
+        }
+    }
+}
+
+enum ClosedNotchCenterStyle: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case floatingCapsule = "floatingCapsule"
+    case topNotch = "topNotch"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .floatingCapsule: return "悬浮胶囊（推荐）"
+        case .topNotch: return "贴顶刘海"
+        }
+    }
+}
+
+enum ClosedNotchMicroWidget: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case aiTodayTokens = "aiTodayTokens"
+    case aiTodayCost = "aiTodayCost"
+    case aiLowestQuota = "aiLowestQuota"
+    case clock = "clock"
+    case dateClock = "dateClock"
+    case netSpeed = "netSpeed"
+    case cpuUsage = "cpuUsage"
+    case memoryUsage = "memoryUsage"
+    case activeInputSource = "activeInputSource"
+    case clipboardCount = "clipboardCount"
+    case pendingNotes = "pendingNotes"
+    case pomodoro = "pomodoro"
+    case dayProgress = "dayProgress"
+    case weekProgress = "weekProgress"
+    case yearProgress = "yearProgress"
+    case none = "none"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .aiTodayTokens: return "AI 今日 Tokens"
+        case .aiTodayCost: return "AI 今日花费"
+        case .aiLowestQuota: return "AI 最低额度"
+        case .clock: return "极简时钟"
+        case .dateClock: return "日期与时间"
+        case .netSpeed: return "实时网速 ↑↓"
+        case .cpuUsage: return "CPU 占用"
+        case .memoryUsage: return "内存占用"
+        case .activeInputSource: return "当前输入法"
+        case .clipboardCount: return "剪贴板条目数"
+        case .pendingNotes: return "待办便签数"
+        case .pomodoro: return "番茄倒计时"
+        case .dayProgress: return "今日进度条"
+        case .weekProgress: return "本周进度条"
+        case .yearProgress: return "今年进度条"
+        case .none: return "留白（不显示）"
+        }
+    }
 }

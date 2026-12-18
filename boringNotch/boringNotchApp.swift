@@ -106,6 +106,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowScreenDidChangeObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
     private var workspaceObservers: [NSObjectProtocol] = []
     private var dragDetectors: [String: DragDetector] = [:] // UUID -> DragDetector
+    private var expandedSizeObservation: AnyCancellable?
     private var cursorFollowTimer: Timer?
     private var pendingFollowScreenUUID: String?
     private var pendingFollowSince: Date?
@@ -424,11 +425,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let screenFrame = screen.frame
-        window.setFrameOrigin(
-            NSPoint(
-                x: screenFrame.origin.x + (screenFrame.width / 2) - window.frame.width / 2,
-                y: screenFrame.origin.y + screenFrame.height - window.frame.height
-            ))
+        let targetSize = windowSize
+        let targetFrame = NSRect(
+            x: screenFrame.origin.x + (screenFrame.width / 2) - targetSize.width / 2,
+            y: screenFrame.origin.y + screenFrame.height - targetSize.height,
+            width: targetSize.width,
+            height: targetSize.height
+        )
+        if window.frame != targetFrame {
+            window.setFrame(targetFrame, display: true)
+        }
         window.alphaValue = 1
     }
 
@@ -437,6 +443,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menuObservation = Defaults.publisher(.menubarIcon)
             .receive(on: RunLoop.main)
             .sink { [weak self] change in self?.updateMenuBar(change.newValue) }
+
+        expandedSizeObservation = Defaults.publisher(.notchExpandedSize)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                Task { @MainActor in
+                    if self.vm.notchState == .open {
+                        self.vm.notchSize = openNotchSize
+                    }
+                    for viewModel in self.viewModels.values where viewModel.notchState == .open {
+                        viewModel.notchSize = openNotchSize
+                    }
+                    self.adjustWindowPosition()
+                    self.setupDragDetectors()
+                }
+            }
 
 
         NotificationCenter.default.addObserver(
@@ -964,6 +987,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
 
                 if let window = windows[uuid], let viewModel = viewModels[uuid] {
+                    let closedSize = getClosedNotchSize(screenUUID: uuid)
+                    viewModel.closedNotchSize = closedSize
+                    if viewModel.notchState == .open {
+                        viewModel.notchSize = openNotchSize
+                    }
                     positionWindow(window, on: screen, changeAlpha: changeAlpha)
 
                     if viewModel.notchState == .closed {

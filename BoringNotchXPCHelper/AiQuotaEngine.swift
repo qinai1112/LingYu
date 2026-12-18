@@ -30,6 +30,7 @@ struct AiQuotaFetchRequestItem: Codable {
     let budgetReference: Double?
     let baseUrl: String?
     let antigravityAccounts: [AntigravityAccountPayload]?
+    let accounts: [AntigravityAccountPayload]?
 }
 
 struct AiQuotaFetchRequest: Codable {
@@ -195,15 +196,15 @@ final class AiQuotaEngine {
     private func fetchSingle(item: AiQuotaFetchRequestItem) -> [AiQuotaProviderResult] {
         switch item.providerId {
         case "claude":
-            return [fetchClaude()]
+            return fetchClaudeAll(accounts: item.accounts ?? [])
         case "codex":
-            return [fetchCodex()]
+            return fetchCodexAll(accounts: item.accounts ?? [])
         case "antigravity":
-            return fetchAntigravityAll(accounts: item.antigravityAccounts ?? [])
+            return fetchAntigravityAll(accounts: item.antigravityAccounts ?? item.accounts ?? [])
         case "gemini_web":
             return [fetchGeminiWeb(manualCookie: item.apiKey)]
         case "gemini":
-            return [fetchGeminiCli()]
+            return fetchGeminiCliAll(accounts: item.accounts ?? [])
         case "deepseek":
             return [fetchDeepSeek(apiKey: item.apiKey, budgetRef: item.budgetReference ?? 100)]
         case "glm":
@@ -219,9 +220,9 @@ final class AiQuotaEngine {
         case "doubao":
             return [fetchDoubao(apiKey: item.apiKey, budgetRef: item.budgetReference ?? 100)]
         case "copilot":
-            return [fetchCopilot(apiKey: item.apiKey)]
+            return fetchCopilotAll(accounts: item.accounts ?? [], manualKey: item.apiKey)
         case "cursor":
-            return [fetchCursor(manualCookie: item.apiKey)]
+            return fetchCursorAll(accounts: item.accounts ?? [], manualCookie: item.apiKey)
         case "openrouter":
             return [fetchOpenRouter(apiKey: item.apiKey, budgetRef: item.budgetReference ?? 20)]
         case "custom_relay":
@@ -256,40 +257,152 @@ final class AiQuotaEngine {
         )
     }
 
-    // MARK: - 1. Claude (Anthropic OAuth Usage)
+    // MARK: - 1. Claude (Anthropic OAuth Usage · Multi-Account + Auto-Refresh)
 
-    private func readClaudeToken() -> String? {
+    private static let claudeOAuthClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+    private static let claudeOAuthRedirectURI = "https://console.anthropic.com/oauth/code/callback"
+    private static let codexOAuthClientID = "app_EMoamEEZ73f0CkXaXp7hrann"
+
+    private func readClaudeRawCredentials() -> String? {
         if let raw = runCommand("/usr/bin/security", args: ["find-generic-password", "-s", "Claude Code-credentials", "-w"]),
-           let token = extractClaudeAccessToken(from: raw) {
-            return token
+           !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return raw.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let path = NSHomeDirectory() + "/.claude/.credentials.json"
         if let raw = try? String(contentsOfFile: path, encoding: .utf8),
-           let token = extractClaudeAccessToken(from: raw) {
-            return token
+           !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return raw.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return nil
     }
 
-    private func extractClaudeAccessToken(from jsonStr: String) -> String? {
-        guard let data = jsonStr.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+    private func readClaudeToken() -> String? {
+        guard let raw = readClaudeRawCredentials() else { return nil }
+        return extractClaudeCredentials(from: raw)?.accessToken
+    }
+
+    private func extractClaudeCredentials(from rawStr: String) -> (accessToken: String, refreshToken: String?, email: String?, root: [String: Any])? {
+        let trimmed = rawStr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let data = trimmed.data(using: .utf8),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let oauth = root["claudeAiOauth"] as? [String: Any],
+               let tok = (oauth["accessToken"] as? String) ?? (oauth["access_token"] as? String), !tok.isEmpty {
+                let ref = (oauth["refreshToken"] as? String) ?? (oauth["refresh_token"] as? String)
+                let email = (oauth["email"] as? String) ?? (root["email"] as? String)
+                return (tok, ref, email, root)
+            }
+            if let tok = (root["accessToken"] as? String) ?? (root["access_token"] as? String), !tok.isEmpty {
+                let ref = (root["refreshToken"] as? String) ?? (root["refresh_token"] as? String)
+                let email = root["email"] as? String
+                return (tok, ref, email, root)
+            }
         }
-        if let oauth = root["claudeAiOauth"] as? [String: Any],
-           let tok = oauth["accessToken"] as? String, !tok.isEmpty {
-            return tok
-        }
-        if let tok = root["accessToken"] as? String, !tok.isEmpty {
-            return tok
+        // Fallback: user pasted a raw bearer/OAuth token string directly
+        if !trimmed.contains("{") && trimmed.count >= 20 {
+            return (trimmed, nil, nil, ["accessToken": trimmed])
         }
         return nil
+    }
+
+    private func refreshClaudeOAuthToken(refreshToken: String) -> (accessToken: String, refreshToken: String?, expiresAtMs: Double?)? {
+        let payload: [String: Any] = [
+            "grant_type": "refresh_token",
+            "refresh_token": refreshToken,
+            "client_id": Self.claudeOAuthClientID
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload),
+              let (status, data) = httpRequest(
+                url: "https://console.anthropic.com/v1/oauth/token",
+                method: "POST",
+                headers: ["Content-Type": "application/json", "Accept": "application/json"],
+                body: body
+              ),
+              status == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let newAccess = json["access_token"] as? String, !newAccess.isEmpty else {
+            return nil
+        }
+        let newRefresh = (json["refresh_token"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let expiresIn = numberDouble(json["expires_in"])
+        let expiresAtMs = expiresIn.map { (Date().timeIntervalSince1970 + $0) * 1000.0 }
+        return (newAccess, newRefresh, expiresAtMs)
+    }
+
+    private func fetchClaudeAll(accounts: [AntigravityAccountPayload]) -> [AiQuotaProviderResult] {
+        guard !accounts.isEmpty else {
+            return [fetchClaude()]
+        }
+        let localAccess = readClaudeToken()
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var ordered: [(Int, AiQuotaProviderResult)] = []
+
+        for (idx, acct) in accounts.enumerated() {
+            group.enter()
+            queue.async { [weak self] in
+                defer { group.leave() }
+                guard let self else { return }
+                let res = self.fetchClaudeAccount(acct, activeLocalToken: localAccess)
+                lock.lock()
+                ordered.append((idx, res))
+                lock.unlock()
+            }
+        }
+        _ = group.wait(timeout: .now() + 14.0)
+        ordered.sort { $0.0 < $1.0 }
+        return ordered.map { $0.1 }
+    }
+
+    private func fetchClaudeAccount(_ acct: AntigravityAccountPayload, activeLocalToken: String?) -> AiQuotaProviderResult {
+        let fallbackLabel = acct.label ?? "Claude"
+        guard let parsed = extractClaudeCredentials(from: acct.credentialsJSON) else {
+            return unavailable("claude", isBalance: false, message: "凭据格式无效", accountId: acct.id, accountLabel: fallbackLabel)
+        }
+        let isActive = (activeLocalToken != nil && activeLocalToken == parsed.accessToken)
+        var res = fetchClaudeWithToken(
+            token: parsed.accessToken,
+            accountId: acct.id,
+            accountLabel: acct.label ?? parsed.email,
+            isActive: isActive,
+            updatedCredsJSON: nil
+        )
+        if !res.available,
+           let ref = parsed.refreshToken, !ref.isEmpty,
+           let refreshed = refreshClaudeOAuthToken(refreshToken: ref) {
+            var updatedRoot = parsed.root
+            var oauth = (updatedRoot["claudeAiOauth"] as? [String: Any]) ?? [:]
+            oauth["accessToken"] = refreshed.accessToken
+            oauth["refreshToken"] = refreshed.refreshToken ?? ref
+            if let exp = refreshed.expiresAtMs { oauth["expiresAt"] = exp }
+            if let email = acct.label ?? parsed.email { oauth["email"] = email }
+            updatedRoot["claudeAiOauth"] = oauth
+            let updatedJSON = (try? JSONSerialization.data(withJSONObject: updatedRoot)).flatMap { String(data: $0, encoding: .utf8) }
+            res = fetchClaudeWithToken(
+                token: refreshed.accessToken,
+                accountId: acct.id,
+                accountLabel: acct.label ?? parsed.email,
+                isActive: isActive,
+                updatedCredsJSON: updatedJSON
+            )
+        }
+        return res
     }
 
     private func fetchClaude() -> AiQuotaProviderResult {
         guard let token = readClaudeToken() else {
             return unavailable("claude", isBalance: false, message: "未检测到 Claude Code 登录")
         }
+        return fetchClaudeWithToken(token: token, accountId: nil, accountLabel: nil, isActive: nil, updatedCredsJSON: nil)
+    }
+
+    private func fetchClaudeWithToken(
+        token: String,
+        accountId: String?,
+        accountLabel: String?,
+        isActive: Bool?,
+        updatedCredsJSON: String?
+    ) -> AiQuotaProviderResult {
         let headers = [
             "Authorization": "Bearer \(token)",
             "anthropic-beta": "oauth-2025-04-20",
@@ -297,14 +410,14 @@ final class AiQuotaEngine {
             "Accept": "application/json"
         ]
         guard let (status, data) = httpRequest(url: "https://api.anthropic.com/api/oauth/usage", method: "GET", headers: headers) else {
-            return unavailable("claude", isBalance: false, message: "网络不可达")
+            return unavailable("claude", isBalance: false, message: "网络不可达", accountId: accountId, accountLabel: accountLabel)
         }
         if status == 401 || status == 403 {
-            return unavailable("claude", isBalance: false, message: "令牌已过期，打开一次 claude 续期")
+            return unavailable("claude", isBalance: false, message: "令牌已过期，重新授权或打开 claude 续期", accountId: accountId, accountLabel: accountLabel)
         }
         guard status == 200,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return unavailable("claude", isBalance: false, message: "HTTP \(status)")
+            return unavailable("claude", isBalance: false, message: "HTTP \(status)", accountId: accountId, accountLabel: accountLabel)
         }
 
         func parseWindow(_ key: String, label: String) -> AiQuotaWindowResult? {
@@ -320,12 +433,12 @@ final class AiQuotaEngine {
         let five = parseWindow("five_hour", label: "5小时")
         let seven = parseWindow("seven_day", label: "7天")
         guard five != nil || seven != nil else {
-            return unavailable("claude", isBalance: false, message: "暂无窗口额度数据")
+            return unavailable("claude", isBalance: false, message: "暂无窗口额度数据", accountId: accountId, accountLabel: accountLabel)
         }
         return AiQuotaProviderResult(
             providerId: "claude",
-            accountId: nil,
-            accountLabel: nil,
+            accountId: accountId,
+            accountLabel: accountLabel,
             available: true,
             isBalanceBased: false,
             primary: five ?? seven,
@@ -336,60 +449,189 @@ final class AiQuotaEngine {
             planLabel: "Pro / Max",
             statusMessage: nil,
             updatedEpoch: Date().timeIntervalSince1970,
-            updatedCredentialsJSON: nil
+            updatedCredentialsJSON: updatedCredsJSON,
+            isActiveAccount: isActive
         )
     }
 
-    // MARK: - 2. Codex (ChatGPT WHAM Usage)
+    // MARK: - 2. Codex (ChatGPT WHAM Usage · Multi-Account + Auto-Refresh)
 
-    private func readCodexAuth() -> (token: String, accountId: String?)? {
+    private struct ParsedCodexAuth {
+        let accessToken: String
+        let refreshToken: String?
+        let idToken: String?
+        let accountId: String?
+        let email: String?
+        let root: [String: Any]
+    }
+
+    private func readCodexRawAuth() -> String? {
         let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? (NSHomeDirectory() + "/.codex")
         let authPath = (codexHome as NSString).appendingPathComponent("auth.json")
         if let raw = try? String(contentsOfFile: authPath, encoding: .utf8),
-           let parsed = extractCodexAuth(from: raw) {
-            return parsed
+           !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return raw
         }
         if let raw = runCommand("/usr/bin/security", args: ["find-generic-password", "-s", "Codex Auth", "-w"]),
-           let parsed = extractCodexAuth(from: raw) {
-            return parsed
+           !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return raw
         }
         return nil
     }
 
-    private func extractCodexAuth(from jsonStr: String) -> (token: String, accountId: String?)? {
+    private func extractCodexAuthFull(from jsonStr: String) -> ParsedCodexAuth? {
         guard let data = jsonStr.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tokens = root["tokens"] as? [String: Any] else {
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil
         }
+        let tokens = (root["tokens"] as? [String: Any]) ?? root
         let tok = (tokens["access_token"] as? String) ?? (tokens["accessToken"] as? String)
         guard let access = tok, !access.isEmpty else { return nil }
+        let ref = (tokens["refresh_token"] as? String) ?? (tokens["refreshToken"] as? String)
+        let idTok = (tokens["id_token"] as? String) ?? (tokens["idToken"] as? String)
         let acc = (tokens["account_id"] as? String) ?? (tokens["accountId"] as? String)
-        return (access, acc)
+            ?? extractCodexAccountIdFromJWT(idTok)
+            ?? extractCodexAccountIdFromJWT(access)
+        let email = (root["email"] as? String)
+            ?? (tokens["email"] as? String)
+            ?? extractEmailFromJWT(idTok)
+            ?? extractEmailFromJWT(access)
+        return ParsedCodexAuth(accessToken: access, refreshToken: ref, idToken: idTok, accountId: acc, email: email, root: root)
+    }
+
+    private func refreshCodexOAuthToken(refreshToken: String) -> (accessToken: String, refreshToken: String?, idToken: String?)? {
+        let form = formURLEncoded([
+            ("grant_type", "refresh_token"),
+            ("client_id", Self.codexOAuthClientID),
+            ("refresh_token", refreshToken)
+        ])
+        guard let (status, data) = httpRequest(
+            url: "https://auth.openai.com/oauth/token",
+            method: "POST",
+            headers: ["Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"],
+            body: form.data(using: .utf8)
+        ), status == 200,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let newAccess = json["access_token"] as? String, !newAccess.isEmpty else {
+            return nil
+        }
+        let newRefresh = (json["refresh_token"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let newId = (json["id_token"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return (newAccess, newRefresh, newId)
+    }
+
+    private func fetchCodexAll(accounts: [AntigravityAccountPayload]) -> [AiQuotaProviderResult] {
+        guard !accounts.isEmpty else {
+            return [fetchCodex()]
+        }
+        let localAuth = readCodexRawAuth().flatMap { extractCodexAuthFull(from: $0) }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var ordered: [(Int, AiQuotaProviderResult)] = []
+
+        for (idx, acct) in accounts.enumerated() {
+            group.enter()
+            queue.async { [weak self] in
+                defer { group.leave() }
+                guard let self else { return }
+                let res = self.fetchCodexAccount(acct, localAuth: localAuth)
+                lock.lock()
+                ordered.append((idx, res))
+                lock.unlock()
+            }
+        }
+        _ = group.wait(timeout: .now() + 14.0)
+        ordered.sort { $0.0 < $1.0 }
+        return ordered.map { $0.1 }
+    }
+
+    private func fetchCodexAccount(_ acct: AntigravityAccountPayload, localAuth: ParsedCodexAuth?) -> AiQuotaProviderResult {
+        let fallbackLabel = acct.label ?? "Codex"
+        guard let parsed = extractCodexAuthFull(from: acct.credentialsJSON) else {
+            return unavailable("codex", isBalance: false, message: "凭据格式无效", accountId: acct.id, accountLabel: fallbackLabel)
+        }
+        let label = acct.label ?? parsed.email
+        let isActive: Bool = {
+            guard let local = localAuth else { return false }
+            if let a1 = local.accountId, let a2 = parsed.accountId, !a1.isEmpty, a1 == a2 { return true }
+            if let e1 = local.email?.lowercased(), let e2 = (parsed.email ?? acct.label)?.lowercased(), !e1.isEmpty, e1 == e2 { return true }
+            return false
+        }()
+
+        var res = fetchCodexWithToken(
+            accessToken: parsed.accessToken,
+            chatgptAccountId: parsed.accountId,
+            accountId: acct.id,
+            accountLabel: label,
+            isActive: isActive,
+            updatedCredsJSON: nil
+        )
+        if !res.available,
+           let ref = parsed.refreshToken, !ref.isEmpty,
+           let refreshed = refreshCodexOAuthToken(refreshToken: ref) {
+            var updatedRoot = parsed.root
+            var tokens = (updatedRoot["tokens"] as? [String: Any]) ?? [:]
+            tokens["access_token"] = refreshed.accessToken
+            tokens["refresh_token"] = refreshed.refreshToken ?? ref
+            if let idTok = refreshed.idToken ?? parsed.idToken { tokens["id_token"] = idTok }
+            let newAccId = parsed.accountId ?? extractCodexAccountIdFromJWT(refreshed.idToken) ?? extractCodexAccountIdFromJWT(refreshed.accessToken)
+            if let newAccId { tokens["account_id"] = newAccId }
+            updatedRoot["tokens"] = tokens
+            if let email = label ?? extractEmailFromJWT(refreshed.idToken) { updatedRoot["email"] = email }
+            let updatedJSON = (try? JSONSerialization.data(withJSONObject: updatedRoot)).flatMap { String(data: $0, encoding: .utf8) }
+            res = fetchCodexWithToken(
+                accessToken: refreshed.accessToken,
+                chatgptAccountId: newAccId,
+                accountId: acct.id,
+                accountLabel: label,
+                isActive: isActive,
+                updatedCredsJSON: updatedJSON
+            )
+        }
+        return res
     }
 
     private func fetchCodex() -> AiQuotaProviderResult {
-        guard let auth = readCodexAuth() else {
+        guard let raw = readCodexRawAuth(),
+              let auth = extractCodexAuthFull(from: raw) else {
             return unavailable("codex", isBalance: false, message: "未检测到 Codex 登录")
         }
+        return fetchCodexWithToken(
+            accessToken: auth.accessToken,
+            chatgptAccountId: auth.accountId,
+            accountId: nil,
+            accountLabel: auth.email,
+            isActive: nil,
+            updatedCredsJSON: nil
+        )
+    }
+
+    private func fetchCodexWithToken(
+        accessToken: String,
+        chatgptAccountId: String?,
+        accountId: String?,
+        accountLabel: String?,
+        isActive: Bool?,
+        updatedCredsJSON: String?
+    ) -> AiQuotaProviderResult {
         var headers = [
-            "Authorization": "Bearer \(auth.token)",
+            "Authorization": "Bearer \(accessToken)",
             "User-Agent": "codex-cli",
             "Accept": "application/json"
         ]
-        if let acc = auth.accountId, !acc.isEmpty {
+        if let acc = chatgptAccountId, !acc.isEmpty {
             headers["ChatGPT-Account-Id"] = acc
         }
         guard let (status, data) = httpRequest(url: "https://chatgpt.com/backend-api/wham/usage", method: "GET", headers: headers) else {
-            return unavailable("codex", isBalance: false, message: "网络不可达")
+            return unavailable("codex", isBalance: false, message: "网络不可达", accountId: accountId, accountLabel: accountLabel)
         }
         if status == 401 || status == 403 {
-            return unavailable("codex", isBalance: false, message: "登录已过期，打开 Codex 续期")
+            return unavailable("codex", isBalance: false, message: "登录已过期，请重新授权", accountId: accountId, accountLabel: accountLabel)
         }
         guard status == 200,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rl = root["rate_limit"] as? [String: Any] else {
-            return unavailable("codex", isBalance: false, message: "HTTP \(status)")
+            return unavailable("codex", isBalance: false, message: "HTTP \(status)", accountId: accountId, accountLabel: accountLabel)
         }
 
         let now = Date().timeIntervalSince1970
@@ -416,13 +658,13 @@ final class AiQuotaEngine {
         }
 
         guard fiveHour != nil || weekly != nil else {
-            return unavailable("codex", isBalance: false, message: "暂无窗口额度数据")
+            return unavailable("codex", isBalance: false, message: "暂无窗口额度数据", accountId: accountId, accountLabel: accountLabel)
         }
         let plan = (root["plan_type"] as? String)?.capitalized
         return AiQuotaProviderResult(
             providerId: "codex",
-            accountId: nil,
-            accountLabel: nil,
+            accountId: accountId,
+            accountLabel: accountLabel,
             available: true,
             isBalanceBased: false,
             primary: fiveHour ?? weekly,
@@ -433,7 +675,8 @@ final class AiQuotaEngine {
             planLabel: plan,
             statusMessage: nil,
             updatedEpoch: now,
-            updatedCredentialsJSON: nil
+            updatedCredentialsJSON: updatedCredsJSON,
+            isActiveAccount: isActive
         )
     }
 
@@ -1259,6 +1502,327 @@ final class AiQuotaEngine {
         return (try? JSONEncoder().encode(okReply)).flatMap { String(data: $0, encoding: .utf8) } ?? "{\"ok\":false}"
     }
 
+    // MARK: - 3c. Universal Multi-Account OAuth Login & Local Account Import (Codex / Claude / Gemini / Copilot / Cursor)
+
+    private func encodeOAuthReply(_ reply: AntigravityOAuthLoginReply) -> String {
+        (try? JSONEncoder().encode(reply)).flatMap { String(data: $0, encoding: .utf8) } ?? "{\"ok\":false}"
+    }
+
+    private func base64URLEncode(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private func sha256Base64URL(_ text: String) -> String {
+        let input = Data(text.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        input.withUnsafeBytes { rawBuf in
+            _ = CC_SHA256(rawBuf.baseAddress, CC_LONG(input.count), &digest)
+        }
+        return base64URLEncode(Data(digest))
+    }
+
+    private func randomPKCEVerifier() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return base64URLEncode(Data(bytes))
+    }
+
+    func startProviderOAuthLogin(providerId: String) -> String {
+        switch providerId {
+        case "antigravity", "gemini":
+            return startAntigravityOAuthLogin()
+        case "codex":
+            return startCodexOAuthLogin()
+        default:
+            return encodeOAuthReply(AntigravityOAuthLoginReply(ok: false, email: nil, credentialsJSON: nil, error: "该平台不支持本地回调 OAuth，请使用本机导入或手动添加"))
+        }
+    }
+
+    private func startCodexOAuthLogin() -> String {
+        func replyErr(_ msg: String) -> String {
+            encodeOAuthReply(AntigravityOAuthLoginReply(ok: false, email: nil, credentialsJSON: nil, error: msg))
+        }
+
+        // OpenAI Codex CLI registered redirect URI uses localhost:1455/auth/callback
+        let serverFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard serverFD >= 0 else { return replyErr("无法创建本地回调端口") }
+        defer { Darwin.close(serverFD) }
+
+        var yes: Int32 = 1
+        Darwin.setsockopt(serverFD, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = UInt16(1455).bigEndian
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(serverFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRes == 0 else {
+            return replyErr("回调端口 1455 被占用（请先关闭正在登录中的 Codex CLI 后重试）")
+        }
+        guard Darwin.listen(serverFD, 4) == 0 else {
+            return replyErr("无法监听本地回调端口 1455")
+        }
+
+        let verifier = randomPKCEVerifier()
+        let challenge = sha256Base64URL(verifier)
+        let state = randomPKCEVerifier()
+        let redirectURI = "http://localhost:1455/auth/callback"
+        let query = formURLEncoded([
+            ("response_type", "code"),
+            ("client_id", Self.codexOAuthClientID),
+            ("redirect_uri", redirectURI),
+            ("scope", "openid profile email offline_access"),
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
+            ("id_token_add_organizations", "true"),
+            ("codex_cli_simplified_flow", "true"),
+            ("state", state)
+        ])
+        let authURL = "https://auth.openai.com/oauth/authorize?\(query)"
+        _ = runCommand("/usr/bin/open", args: [authURL])
+
+        let deadline = Date().addingTimeInterval(150)
+        var authCode: String? = nil
+
+        while Date() < deadline {
+            var pfd = pollfd(fd: serverFD, events: Int16(POLLIN), revents: 0)
+            let pr = Darwin.poll(&pfd, 1, 1000)
+            if pr <= 0 { continue }
+
+            var clientAddr = sockaddr_in()
+            var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let cfd = withUnsafeMutablePointer(to: &clientAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.accept(serverFD, $0, &clientLen)
+                }
+            }
+            if cfd < 0 { continue }
+
+            var buf = [UInt8](repeating: 0, count: 8192)
+            let n = Darwin.read(cfd, &buf, buf.count - 1)
+            let reqText = n > 0 ? (String(bytes: buf[0..<n], encoding: .utf8) ?? "") : ""
+            let firstLine = reqText.components(separatedBy: "\r\n").first ?? ""
+            let parts = firstLine.split(separator: " ")
+            let pathPart = parts.count >= 2 ? String(parts[1]) : "/"
+
+            if pathPart.hasPrefix("/auth/callback"),
+               let comps = URLComponents(string: "http://localhost:1455\(pathPart)") {
+                let items = comps.queryItems ?? []
+                let retState = items.first(where: { $0.name == "state" })?.value
+                let code = items.first(where: { $0.name == "code" })?.value
+                let errParam = items.first(where: { $0.name == "error" })?.value
+
+                if let code, !code.isEmpty, retState == state {
+                    authCode = code
+                    let html = "<!doctype html><html><meta charset='utf-8'><body style='background:#111;color:#fff;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>✅ 灵屿授权成功</h2><p style='opacity:.7'>Codex 账号已添加到灵屿，可关闭此标签页。</p></div></body></html>"
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\(html)"
+                    _ = resp.withCString { Darwin.write(cfd, $0, strlen($0)) }
+                    Darwin.close(cfd)
+                    break
+                } else if let errParam {
+                    let html = "<!doctype html><html><meta charset='utf-8'><body style='background:#111;color:#fff;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div><h2>授权已取消 (\(errParam))</h2></div></body></html>"
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\(html)"
+                    _ = resp.withCString { Darwin.write(cfd, $0, strlen($0)) }
+                    Darwin.close(cfd)
+                    return replyErr("授权未完成：\(errParam)")
+                }
+            }
+
+            let resp404 = "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"
+            _ = resp404.withCString { Darwin.write(cfd, $0, strlen($0)) }
+            Darwin.close(cfd)
+        }
+
+        guard let code = authCode else {
+            return replyErr("等待 Codex 登录超时（150 秒）")
+        }
+
+        let form = formURLEncoded([
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", redirectURI),
+            ("client_id", Self.codexOAuthClientID),
+            ("code_verifier", verifier)
+        ])
+        guard let (status, data) = httpRequest(
+            url: "https://auth.openai.com/oauth/token",
+            method: "POST",
+            headers: ["Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"],
+            body: form.data(using: .utf8)
+        ), status == 200,
+           let tokenJSON = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let accessToken = tokenJSON["access_token"] as? String, !accessToken.isEmpty else {
+            return replyErr("交换 OpenAI 令牌失败")
+        }
+
+        let refreshToken = (tokenJSON["refresh_token"] as? String) ?? ""
+        let idToken = tokenJSON["id_token"] as? String
+        let email = extractEmailFromJWT(idToken) ?? extractEmailFromJWT(accessToken) ?? "Codex 账号"
+        let accountId = extractCodexAccountIdFromJWT(idToken) ?? extractCodexAccountIdFromJWT(accessToken)
+
+        var tokensDict: [String: Any] = [
+            "access_token": accessToken,
+            "refresh_token": refreshToken
+        ]
+        if let idToken { tokensDict["id_token"] = idToken }
+        if let accountId { tokensDict["account_id"] = accountId }
+        let credDict: [String: Any] = [
+            "auth_mode": "chatgpt",
+            "email": email,
+            "tokens": tokensDict
+        ]
+        guard let credData = try? JSONSerialization.data(withJSONObject: credDict),
+              let credStr = String(data: credData, encoding: .utf8) else {
+            return replyErr("序列化 Codex 凭据失败")
+        }
+        return encodeOAuthReply(AntigravityOAuthLoginReply(ok: true, email: email, credentialsJSON: credStr, error: nil))
+    }
+
+    func exchangeProviderOAuthCode(providerId: String, code: String, verifier: String, state: String) -> String {
+        func replyErr(_ msg: String) -> String {
+            encodeOAuthReply(AntigravityOAuthLoginReply(ok: false, email: nil, credentialsJSON: nil, error: msg))
+        }
+        guard providerId == "claude" else {
+            return replyErr("不支持的授权码交换平台")
+        }
+
+        let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return replyErr("授权码不能为空") }
+        let parts = cleaned.split(separator: "#", maxSplits: 1).map(String.init)
+        let rawCode = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawState = (parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : state)
+
+        let payload: [String: Any] = [
+            "grant_type": "authorization_code",
+            "code": rawCode,
+            "state": rawState,
+            "client_id": Self.claudeOAuthClientID,
+            "redirect_uri": Self.claudeOAuthRedirectURI,
+            "code_verifier": verifier
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload),
+              let (status, data) = httpRequest(
+                url: "https://console.anthropic.com/v1/oauth/token",
+                method: "POST",
+                headers: ["Content-Type": "application/json", "Accept": "application/json"],
+                body: body
+              ) else {
+            return replyErr("网络请求 Anthropic OAuth 失败")
+        }
+        guard status == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let accessToken = json["access_token"] as? String, !accessToken.isEmpty else {
+            return replyErr("交换 Claude 令牌失败（HTTP \(status)），请确认粘贴了完整授权码")
+        }
+
+        let refreshToken = (json["refresh_token"] as? String) ?? ""
+        let expiresIn = numberDouble(json["expires_in"]) ?? 28800
+        let expiresAtMs = (Date().timeIntervalSince1970 + expiresIn) * 1000.0
+        let accountObj = json["account"] as? [String: Any]
+        let email = (accountObj?["email_address"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? (json["email"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? "Claude 账号"
+
+        var oauthDict: [String: Any] = [
+            "accessToken": accessToken,
+            "refreshToken": refreshToken,
+            "expiresAt": expiresAtMs,
+            "email": email
+        ]
+        if let scope = json["scope"] as? String { oauthDict["scopes"] = scope.split(separator: " ").map(String.init) }
+        let credDict: [String: Any] = [
+            "email": email,
+            "claudeAiOauth": oauthDict
+        ]
+        guard let credData = try? JSONSerialization.data(withJSONObject: credDict),
+              let credStr = String(data: credData, encoding: .utf8) else {
+            return replyErr("序列化 Claude 凭据失败")
+        }
+        return encodeOAuthReply(AntigravityOAuthLoginReply(ok: true, email: email, credentialsJSON: credStr, error: nil))
+    }
+
+    func importLocalProviderAccount(providerId: String) -> String {
+        func replyErr(_ msg: String) -> String {
+            encodeOAuthReply(AntigravityOAuthLoginReply(ok: false, email: nil, credentialsJSON: nil, error: msg))
+        }
+
+        switch providerId {
+        case "codex":
+            guard let raw = readCodexRawAuth(),
+                  let parsed = extractCodexAuthFull(from: raw) else {
+                return replyErr("未检测到本机 Codex 登录（~/.codex/auth.json）")
+            }
+            let email = parsed.email ?? parsed.accountId ?? "Codex 本机账号"
+            return encodeOAuthReply(AntigravityOAuthLoginReply(ok: true, email: email, credentialsJSON: raw, error: nil))
+
+        case "claude":
+            guard let raw = readClaudeRawCredentials(),
+                  let parsed = extractClaudeCredentials(from: raw) else {
+                return replyErr("未检测到本机 Claude Code 登录凭据")
+            }
+            let label = parsed.email ?? "Claude 本机账号"
+            return encodeOAuthReply(AntigravityOAuthLoginReply(ok: true, email: label, credentialsJSON: raw, error: nil))
+
+        case "gemini":
+            let credsPath = NSHomeDirectory() + "/.gemini/oauth_creds.json"
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: credsPath)),
+                  var dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let access = dict["access_token"] as? String, !access.isEmpty else {
+                return replyErr("未检测到本机 Gemini CLI 登录（~/.gemini/oauth_creds.json）")
+            }
+            var email = (dict["email"] as? String) ?? extractEmailFromJWT(dict["id_token"] as? String)
+            if email == nil,
+               let (st, udata) = httpRequest(url: "https://www.googleapis.com/oauth2/v2/userinfo", method: "GET", headers: ["Authorization": "Bearer \(access)"]),
+               st == 200,
+               let ujson = try? JSONSerialization.jsonObject(with: udata) as? [String: Any],
+               let e = ujson["email"] as? String, !e.isEmpty {
+                email = e
+            }
+            if let email { dict["email"] = email }
+            let outJSON = (try? JSONSerialization.data(withJSONObject: dict)).flatMap { String(data: $0, encoding: .utf8) } ?? String(data: data, encoding: .utf8)
+            return encodeOAuthReply(AntigravityOAuthLoginReply(ok: true, email: email ?? "Gemini CLI 账号", credentialsJSON: outJSON, error: nil))
+
+        case "copilot":
+            guard let tok = resolveCopilotToken(manualKey: nil) else {
+                return replyErr("未检测到本机 GitHub Copilot / gh 登录令牌")
+            }
+            var login = "GitHub Copilot"
+            if let (st, udata) = httpRequest(
+                url: "https://api.github.com/user",
+                method: "GET",
+                headers: ["Authorization": "token \(tok)", "Accept": "application/json", "User-Agent": "LingYu-Quota/1.0"]
+            ), st == 200,
+               let ujson = try? JSONSerialization.jsonObject(with: udata) as? [String: Any],
+               let l = ujson["login"] as? String, !l.isEmpty {
+                login = l
+            }
+            let obj: [String: Any] = ["token": tok, "email": login]
+            let jsonStr = (try? JSONSerialization.data(withJSONObject: obj)).flatMap { String(data: $0, encoding: .utf8) } ?? tok
+            return encodeOAuthReply(AntigravityOAuthLoginReply(ok: true, email: login, credentialsJSON: jsonStr, error: nil))
+
+        case "cursor":
+            guard let resolved = resolveCursorCookie(manualCookie: nil) else {
+                return replyErr("未检测到本机 Cursor 客户端登录状态")
+            }
+            let label = resolved.email ?? "Cursor 本机账号"
+            let obj: [String: Any] = ["cookie": resolved.cookie, "email": label]
+            let jsonStr = (try? JSONSerialization.data(withJSONObject: obj)).flatMap { String(data: $0, encoding: .utf8) } ?? resolved.cookie
+            return encodeOAuthReply(AntigravityOAuthLoginReply(ok: true, email: label, credentialsJSON: jsonStr, error: nil))
+
+        default:
+            return replyErr("该平台不支持本机导入")
+        }
+    }
+
     private func discoverAntigravityOAuthClient() -> (clientId: String, clientSecret: String)? {
         cacheLock.lock()
         if let cached = cachedAntigravityClient {
@@ -1834,7 +2398,84 @@ final class AiQuotaEngine {
         return String(data: plainData, encoding: .utf8)
     }
 
-    // MARK: - 5. Gemini CLI (Local OAuth Credentials)
+    // MARK: - 5. Gemini CLI (Local OAuth Credentials · Multi-Account + Auto-Refresh)
+
+    private func fetchGeminiCliAll(accounts: [AntigravityAccountPayload]) -> [AiQuotaProviderResult] {
+        guard !accounts.isEmpty else {
+            return [fetchGeminiCli()]
+        }
+        let localCreds: [String: Any]? = {
+            let p = NSHomeDirectory() + "/.gemini/oauth_creds.json"
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: p)),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            return obj
+        }()
+        let localEmail = (localCreds?["email"] as? String) ?? extractEmailFromJWT(localCreds?["id_token"] as? String)
+        let localAccess = localCreds?["access_token"] as? String
+
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var ordered: [(Int, AiQuotaProviderResult)] = []
+
+        for (idx, acct) in accounts.enumerated() {
+            group.enter()
+            queue.async { [weak self] in
+                defer { group.leave() }
+                guard let self else { return }
+                let res = self.fetchGeminiCliAccount(acct, localEmail: localEmail, localAccess: localAccess)
+                lock.lock()
+                ordered.append((idx, res))
+                lock.unlock()
+            }
+        }
+        _ = group.wait(timeout: .now() + 14.0)
+        ordered.sort { $0.0 < $1.0 }
+        return ordered.map { $0.1 }
+    }
+
+    private func fetchGeminiCliAccount(_ acct: AntigravityAccountPayload, localEmail: String?, localAccess: String?) -> AiQuotaProviderResult {
+        let fallbackLabel = acct.label ?? "Gemini CLI"
+        guard let data = acct.credentialsJSON.data(using: .utf8),
+              var cred = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return unavailable("gemini", isBalance: false, message: "凭据格式无效", accountId: acct.id, accountLabel: fallbackLabel)
+        }
+        var accessToken = (cred["access_token"] as? String) ?? (cred["accessToken"] as? String) ?? ""
+        let refreshToken = (cred["refresh_token"] as? String) ?? (cred["refreshToken"] as? String)
+        let expiryMs = numberDouble(cred["expiry_date"]) ?? numberDouble(cred["expiryDate"]) ?? 0
+        var updatedJSON: String? = nil
+
+        let nowMs = Date().timeIntervalSince1970 * 1000.0
+        if (accessToken.isEmpty || (expiryMs > 0 && expiryMs < nowMs + 120_000)),
+           let ref = refreshToken, !ref.isEmpty,
+           let refreshed = refreshGoogleOAuthToken(cred: cred, refreshToken: ref) {
+            accessToken = refreshed.accessToken
+            cred["access_token"] = refreshed.accessToken
+            if let exp = refreshed.expiryMs { cred["expiry_date"] = exp }
+            if let idTok = refreshed.idToken { cred["id_token"] = idTok }
+            updatedJSON = (try? JSONSerialization.data(withJSONObject: cred)).flatMap { String(data: $0, encoding: .utf8) }
+        }
+        guard !accessToken.isEmpty else {
+            return unavailable("gemini", isBalance: false, message: "令牌已失效，请重新登录", accountId: acct.id, accountLabel: fallbackLabel)
+        }
+        let email = (cred["email"] as? String) ?? extractEmailFromJWT(cred["id_token"] as? String) ?? acct.label
+        let isActive: Bool = {
+            if let le = localEmail?.lowercased(), let e = email?.lowercased(), !le.isEmpty, le == e { return true }
+            if let la = localAccess, !la.isEmpty, la == accessToken { return true }
+            return false
+        }()
+
+        var res = fetchGeminiCliWithToken(accessToken, accountId: acct.id, accountLabel: email ?? fallbackLabel, isActive: isActive, updatedCredsJSON: updatedJSON)
+        if !res.available,
+           let ref = refreshToken, !ref.isEmpty, updatedJSON == nil,
+           let refreshed = refreshGoogleOAuthToken(cred: cred, refreshToken: ref) {
+            cred["access_token"] = refreshed.accessToken
+            if let exp = refreshed.expiryMs { cred["expiry_date"] = exp }
+            if let idTok = refreshed.idToken { cred["id_token"] = idTok }
+            updatedJSON = (try? JSONSerialization.data(withJSONObject: cred)).flatMap { String(data: $0, encoding: .utf8) }
+            res = fetchGeminiCliWithToken(refreshed.accessToken, accountId: acct.id, accountLabel: email ?? fallbackLabel, isActive: isActive, updatedCredsJSON: updatedJSON)
+        }
+        return res
+    }
 
     private func fetchGeminiCli() -> AiQuotaProviderResult {
         let credsPath = NSHomeDirectory() + "/.gemini/oauth_creds.json"
@@ -1843,7 +2484,17 @@ final class AiQuotaEngine {
               let token = root["access_token"] as? String, !token.isEmpty else {
             return unavailable("gemini", isBalance: false, message: "未检测到 Gemini CLI 登录")
         }
+        let email = (root["email"] as? String) ?? extractEmailFromJWT(root["id_token"] as? String)
+        return fetchGeminiCliWithToken(token, accountId: nil, accountLabel: email, isActive: nil, updatedCredsJSON: nil)
+    }
 
+    private func fetchGeminiCliWithToken(
+        _ token: String,
+        accountId: String?,
+        accountLabel: String?,
+        isActive: Bool?,
+        updatedCredsJSON: String?
+    ) -> AiQuotaProviderResult {
         let headers = [
             "Authorization": "Bearer \(token)",
             "Content-Type": "application/json",
@@ -1855,15 +2506,15 @@ final class AiQuotaEngine {
             headers: headers,
             body: Data("{}".utf8)
         ) else {
-            return unavailable("gemini", isBalance: false, message: "网络不可达")
+            return unavailable("gemini", isBalance: false, message: "网络不可达", accountId: accountId, accountLabel: accountLabel)
         }
         if status == 401 || status == 403 {
-            return unavailable("gemini", isBalance: false, message: "令牌已过期，运行 gemini 续期")
+            return unavailable("gemini", isBalance: false, message: "令牌已过期，请重新登录或运行 gemini 续期", accountId: accountId, accountLabel: accountLabel)
         }
         guard status == 200,
               let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
               let buckets = json["buckets"] as? [[String: Any]], !buckets.isEmpty else {
-            return unavailable("gemini", isBalance: false, message: "HTTP \(status)")
+            return unavailable("gemini", isBalance: false, message: "HTTP \(status)", accountId: accountId, accountLabel: accountLabel)
         }
 
         var minPct = 100.0
@@ -1892,8 +2543,8 @@ final class AiQuotaEngine {
 
         return AiQuotaProviderResult(
             providerId: "gemini",
-            accountId: nil,
-            accountLabel: nil,
+            accountId: accountId,
+            accountLabel: accountLabel,
             available: true,
             isBalanceBased: false,
             primary: primary,
@@ -1904,7 +2555,8 @@ final class AiQuotaEngine {
             planLabel: "Gemini CLI",
             statusMessage: nil,
             updatedEpoch: Date().timeIntervalSince1970,
-            updatedCredentialsJSON: nil
+            updatedCredentialsJSON: updatedCredsJSON,
+            isActiveAccount: isActive
         )
     }
 
@@ -2271,11 +2923,35 @@ final class AiQuotaEngine {
         let rem = payload.count % 4
         if rem > 0 { payload += String(repeating: "=", count: 4 - rem) }
         guard let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let email = json["email"] as? String, !email.isEmpty else {
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil
         }
-        return email
+        if let email = json["email"] as? String, !email.isEmpty {
+            return email
+        }
+        if let profile = json["https://api.openai.com/profile"] as? [String: Any],
+           let email = profile["email"] as? String, !email.isEmpty {
+            return email
+        }
+        return nil
+    }
+
+    private func extractCodexAccountIdFromJWT(_ jwt: String?) -> String? {
+        guard let jwt else { return nil }
+        let parts = jwt.components(separatedBy: ".")
+        guard parts.count >= 2 else { return nil }
+        var payload = parts[1]
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = payload.count % 4
+        if rem > 0 { payload += String(repeating: "=", count: 4 - rem) }
+        guard let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let auth = json["https://api.openai.com/auth"] as? [String: Any],
+              let acc = auth["chatgpt_account_id"] as? String, !acc.isEmpty else {
+            return nil
+        }
+        return acc
     }
 
     private func urlQueryEncode(_ s: String) -> String? {
@@ -2607,9 +3283,45 @@ final class AiQuotaEngine {
         return nil
     }
 
-    private func fetchCopilot(apiKey: String?) -> AiQuotaProviderResult {
+    private func fetchCopilotAll(accounts: [AntigravityAccountPayload], manualKey: String?) -> [AiQuotaProviderResult] {
+        guard !accounts.isEmpty else {
+            return [fetchCopilot(apiKey: manualKey)]
+        }
+        let localTok = resolveCopilotToken(manualKey: nil)
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var ordered: [(Int, AiQuotaProviderResult)] = []
+
+        for (idx, acct) in accounts.enumerated() {
+            group.enter()
+            queue.async { [weak self] in
+                defer { group.leave() }
+                guard let self else { return }
+                let raw = acct.credentialsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+                let tok: String = {
+                    if let d = raw.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                       let t = (obj["token"] as? String) ?? (obj["oauth_token"] as? String) ?? (obj["access_token"] as? String),
+                       !t.isEmpty {
+                        return t
+                    }
+                    return raw
+                }()
+                let isActive = (localTok != nil && localTok == tok)
+                let res = self.fetchCopilot(apiKey: tok, accountId: acct.id, accountLabel: acct.label, isActive: isActive)
+                lock.lock()
+                ordered.append((idx, res))
+                lock.unlock()
+            }
+        }
+        _ = group.wait(timeout: .now() + 14.0)
+        ordered.sort { $0.0 < $1.0 }
+        return ordered.map { $0.1 }
+    }
+
+    private func fetchCopilot(apiKey: String?, accountId: String? = nil, accountLabel: String? = nil, isActive: Bool? = nil) -> AiQuotaProviderResult {
         guard let token = resolveCopilotToken(manualKey: apiKey) else {
-            return unavailable("copilot", isBalance: false, message: "未检测到本机 Copilot / gh 凭据")
+            return unavailable("copilot", isBalance: false, message: "未检测到本机 Copilot / gh 凭据", accountId: accountId, accountLabel: accountLabel)
         }
 
         let headers = [
@@ -2621,14 +3333,14 @@ final class AiQuotaEngine {
             "X-Github-Api-Version": "2025-04-01"
         ]
         guard let (status, data) = httpRequest(url: "https://api.github.com/copilot_internal/user", method: "GET", headers: headers, body: nil) else {
-            return unavailable("copilot", isBalance: false, message: "网络请求失败")
+            return unavailable("copilot", isBalance: false, message: "网络请求失败", accountId: accountId, accountLabel: accountLabel)
         }
         if status == 401 || status == 403 {
-            return unavailable("copilot", isBalance: false, message: "Copilot 令牌无效或无订阅")
+            return unavailable("copilot", isBalance: false, message: "Copilot 令牌无效或无订阅", accountId: accountId, accountLabel: accountLabel)
         }
         guard status == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return unavailable("copilot", isBalance: false, message: "HTTP \(status)")
+            return unavailable("copilot", isBalance: false, message: "HTTP \(status)", accountId: accountId, accountLabel: accountLabel)
         }
 
         let plan = (json["copilot_plan"] as? String) ?? "Copilot"
@@ -2660,13 +3372,13 @@ final class AiQuotaEngine {
         }
 
         guard let p = primaryWin else {
-            return unavailable("copilot", isBalance: false, message: "未返回配额信息")
+            return unavailable("copilot", isBalance: false, message: "未返回配额信息", accountId: accountId, accountLabel: accountLabel)
         }
 
         return AiQuotaProviderResult(
             providerId: "copilot",
-            accountId: nil,
-            accountLabel: json["login"] as? String,
+            accountId: accountId,
+            accountLabel: accountLabel ?? (json["login"] as? String),
             available: true,
             isBalanceBased: false,
             primary: p,
@@ -2677,7 +3389,8 @@ final class AiQuotaEngine {
             planLabel: plan.capitalized,
             statusMessage: nil,
             updatedEpoch: Date().timeIntervalSince1970,
-            updatedCredentialsJSON: nil
+            updatedCredentialsJSON: nil,
+            isActiveAccount: isActive
         )
     }
 
@@ -2737,9 +3450,45 @@ final class AiQuotaEngine {
         return ("WorkosCursorSessionToken=\(userId)%3A%3A\(tok)", email)
     }
 
-    private func fetchCursor(manualCookie: String?) -> AiQuotaProviderResult {
+    private func fetchCursorAll(accounts: [AntigravityAccountPayload], manualCookie: String?) -> [AiQuotaProviderResult] {
+        guard !accounts.isEmpty else {
+            return [fetchCursor(manualCookie: manualCookie)]
+        }
+        let localResolved = resolveCursorCookie(manualCookie: nil)
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var ordered: [(Int, AiQuotaProviderResult)] = []
+
+        for (idx, acct) in accounts.enumerated() {
+            group.enter()
+            queue.async { [weak self] in
+                defer { group.leave() }
+                guard let self else { return }
+                let raw = acct.credentialsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cookieStr: String = {
+                    if let d = raw.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                       let c = obj["cookie"] as? String, !c.isEmpty {
+                        return c
+                    }
+                    return raw
+                }()
+                let isActive = (localResolved?.email != nil && acct.label?.lowercased() == localResolved?.email?.lowercased())
+                    || (localResolved?.cookie == cookieStr)
+                let res = self.fetchCursor(manualCookie: cookieStr, accountId: acct.id, accountLabel: acct.label, isActive: isActive)
+                lock.lock()
+                ordered.append((idx, res))
+                lock.unlock()
+            }
+        }
+        _ = group.wait(timeout: .now() + 14.0)
+        ordered.sort { $0.0 < $1.0 }
+        return ordered.map { $0.1 }
+    }
+
+    private func fetchCursor(manualCookie: String?, accountId: String? = nil, accountLabel: String? = nil, isActive: Bool? = nil) -> AiQuotaProviderResult {
         guard let resolved = resolveCursorCookie(manualCookie: manualCookie) else {
-            return unavailable("cursor", isBalance: false, message: "未检测到 Cursor 登录状态")
+            return unavailable("cursor", isBalance: false, message: "未检测到 Cursor 登录状态", accountId: accountId, accountLabel: accountLabel)
         }
 
         let headers = [
@@ -2749,14 +3498,14 @@ final class AiQuotaEngine {
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
         ]
         guard let (status, data) = httpRequest(url: "https://cursor.com/api/usage-summary", method: "GET", headers: headers, body: nil) else {
-            return unavailable("cursor", isBalance: false, message: "网络请求失败")
+            return unavailable("cursor", isBalance: false, message: "网络请求失败", accountId: accountId, accountLabel: accountLabel)
         }
         if status == 401 || status == 403 {
-            return unavailable("cursor", isBalance: false, message: "Cursor 会话已过期")
+            return unavailable("cursor", isBalance: false, message: "Cursor 会话已过期", accountId: accountId, accountLabel: accountLabel)
         }
         guard status == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return unavailable("cursor", isBalance: false, message: "HTTP \(status)")
+            return unavailable("cursor", isBalance: false, message: "HTTP \(status)", accountId: accountId, accountLabel: accountLabel)
         }
 
         let plan = (json["membershipType"] as? String)?.capitalized ?? "Cursor"
@@ -2774,13 +3523,13 @@ final class AiQuotaEngine {
         }
 
         guard let used = usedPct else {
-            return unavailable("cursor", isBalance: false, message: "未解析到 Cursor 套餐配额")
+            return unavailable("cursor", isBalance: false, message: "未解析到 Cursor 套餐配额", accountId: accountId, accountLabel: accountLabel)
         }
         let remPct = max(0, min(100, 100.0 - used))
         return AiQuotaProviderResult(
             providerId: "cursor",
-            accountId: nil,
-            accountLabel: resolved.email,
+            accountId: accountId,
+            accountLabel: accountLabel ?? resolved.email,
             available: true,
             isBalanceBased: false,
             primary: AiQuotaWindowResult(label: "月度", remainingPercent: remPct, resetEpoch: resetEpoch, resetText: nil),
@@ -2791,7 +3540,8 @@ final class AiQuotaEngine {
             planLabel: plan,
             statusMessage: nil,
             updatedEpoch: Date().timeIntervalSince1970,
-            updatedCredentialsJSON: nil
+            updatedCredentialsJSON: nil,
+            isActiveAccount: isActive
         )
     }
 
@@ -2927,24 +3677,6 @@ final class AiQuotaEngine {
 
     func fetchBillingSummary(forceRescan: Bool = false) -> String {
         let now = Date()
-        var state = loadBillingLedger()
-        if state.version < 2 {
-            state = BillingLedgerFile(version: 2, ledger: [:], fileCache: [:])
-        }
-        if forceRescan {
-            state.fileCache.removeAll()
-        }
-
-        let claudeDaily = scanClaudeBilling(fileCache: &state.fileCache)
-        let codexDaily = scanCodexBilling(fileCache: &state.fileCache)
-        let agyDaily = scanAntigravityBilling(fileCache: &state.fileCache)
-
-        mergeProviderDaily(providerId: "claude", scanned: claudeDaily, overwriteScanned: forceRescan, into: &state.ledger)
-        mergeProviderDaily(providerId: "codex", scanned: codexDaily, overwriteScanned: forceRescan, into: &state.ledger)
-        mergeProviderDaily(providerId: "antigravity", scanned: agyDaily, overwriteScanned: forceRescan, into: &state.ledger)
-
-        saveBillingLedger(state)
-
         let cal = Calendar.current
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
@@ -2952,6 +3684,28 @@ final class AiQuotaEngine {
         let todayKey = df.string(from: now)
         let start30Date = cal.date(byAdding: .day, value: -29, to: cal.startOfDay(for: now)) ?? now
         let start30Key = df.string(from: start30Date)
+
+        var state = loadBillingLedger()
+        var needsFullRebuild = forceRescan
+        if state.version < 3 {
+            // Version 3 fixes Antigravity per-step timestamp attribution via steps.metadata
+            // and removes cross-day double-counting caused by file mtime fallback.
+            state = BillingLedgerFile(version: 3, ledger: [:], fileCache: [:])
+            needsFullRebuild = true
+        }
+        if needsFullRebuild {
+            state.fileCache.removeAll()
+        }
+
+        let claudeDaily = scanClaudeBilling(fileCache: &state.fileCache)
+        let codexDaily = scanCodexBilling(fileCache: &state.fileCache)
+        let agyDaily = scanAntigravityBilling(fileCache: &state.fileCache)
+
+        mergeProviderDaily(providerId: "claude", scanned: claudeDaily, overwriteScanned: needsFullRebuild, recentCutoffDay: start30Key, into: &state.ledger)
+        mergeProviderDaily(providerId: "codex", scanned: codexDaily, overwriteScanned: needsFullRebuild, recentCutoffDay: start30Key, into: &state.ledger)
+        mergeProviderDaily(providerId: "antigravity", scanned: agyDaily, overwriteScanned: needsFullRebuild, recentCutoffDay: start30Key, into: &state.ledger)
+
+        saveBillingLedger(state)
 
         func aggregate(filter: (String) -> Bool) -> AiBillingPeriodTotals {
             var totalCost = 0.0
@@ -3022,7 +3776,7 @@ final class AiQuotaEngine {
     private func loadBillingLedger() -> BillingLedgerFile {
         guard let data = try? Data(contentsOf: billingLedgerURL),
               let decoded = try? JSONDecoder().decode(BillingLedgerFile.self, from: data) else {
-            return BillingLedgerFile(version: 2, ledger: [:], fileCache: [:])
+            return BillingLedgerFile(version: 3, ledger: [:], fileCache: [:])
         }
         return decoded
     }
@@ -3039,12 +3793,26 @@ final class AiQuotaEngine {
         providerId: String,
         scanned: [String: BillingDayStat],
         overwriteScanned: Bool,
+        recentCutoffDay: String,
         into ledger: inout [String: [String: BillingDayStat]]
     ) {
+        if overwriteScanned {
+            ledger[providerId] = scanned
+            return
+        }
         var existing = ledger[providerId] ?? [:]
+        // For recent days (within 30-day active window), trust the freshly scanned data
+        // so corrected timestamps or moved files never leave phantom stale days behind.
+        for day in Array(existing.keys) where day >= recentCutoffDay {
+            if scanned[day] == nil {
+                existing.removeValue(forKey: day)
+            }
+        }
         for (day, stat) in scanned {
-            if !overwriteScanned, let prev = existing[day] {
-                // Keep max so historical days never shrink if logs are pruned
+            if day >= recentCutoffDay {
+                existing[day] = stat
+            } else if let prev = existing[day] {
+                // Keep max for archived days older than 30 days in case old logs were pruned
                 existing[day] = BillingDayStat(
                     tokens: max(prev.tokens, stat.tokens),
                     costUSD: max(prev.costUSD, stat.costUSD)
@@ -3393,6 +4161,7 @@ final class AiQuotaEngine {
         let home = NSHomeDirectory()
         let dirs = [
             home + "/.gemini/antigravity/conversations",
+            home + "/.gemini/antigravity-ide/conversations",
             home + "/.gemini/antigravity-cli/conversations"
         ]
         let fm = FileManager.default
@@ -3459,6 +4228,26 @@ final class AiQuotaEngine {
         }
         defer { sqlite3_close(db) }
 
+        // First read step timestamps from `steps` table so every gen_metadata row is attributed
+        // to the exact calendar day it occurred (matches agy-beautify telemetry.mjs).
+        var stepTimeByIdx: [Int: Double] = [:]
+        var lastStepSec: Double = 0
+        var stepStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT idx, metadata FROM steps", -1, &stepStmt, nil) == SQLITE_OK, let stepStmt {
+            defer { sqlite3_finalize(stepStmt) }
+            while sqlite3_step(stepStmt) == SQLITE_ROW {
+                let idx = Int(sqlite3_column_int64(stepStmt, 0))
+                guard let ptr = sqlite3_column_blob(stepStmt, 1) else { continue }
+                let len = Int(sqlite3_column_bytes(stepStmt, 1))
+                guard len > 0, len <= 2 * 1024 * 1024 else { continue }
+                let bytes = Array(UnsafeBufferPointer(start: ptr.assumingMemoryBound(to: UInt8.self), count: len))
+                if let tsSec = decodeAntigravityStepTimestamp(bytes), tsSec > 1_500_000_000 {
+                    stepTimeByIdx[idx] = tsSec
+                    if tsSec > lastStepSec { lastStepSec = tsSec }
+                }
+            }
+        }
+
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT data FROM gen_metadata", -1, &stmt, nil) == SQLITE_OK, let stmt else {
             return [:]
@@ -3467,7 +4256,7 @@ final class AiQuotaEngine {
 
         var daily: [String: BillingDayStat] = [:]
         var seenResponseIDs = Set<String>()
-        let fallbackDay = billingDayKey(fromEpoch: fallbackMtime)
+        let fallbackDay = billingDayKey(fromEpoch: lastStepSec > 1_500_000_000 ? lastStepSec : fallbackMtime)
 
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let ptr = sqlite3_column_blob(stmt, 0) else { continue }
@@ -3478,16 +4267,26 @@ final class AiQuotaEngine {
             if let rid = turn.responseId, !rid.isEmpty {
                 if !seenResponseIDs.insert(rid).inserted { continue }
             }
-            let sumTok = turn.newInput + turn.cacheRead + turn.output + turn.reasoning
+            let effectiveOut = turn.totalOut > 0 ? turn.totalOut : (turn.output + turn.reasoning)
+            let sumTok = turn.newInput + turn.cacheRead + effectiveOut
             guard sumTok > 0 else { continue }
 
             let modelKey = turn.label.isEmpty ? turn.model : turn.label
             let rates = antigravityPricingPerToken(model: modelKey)
             let cost = Double(turn.newInput) * rates.input
                 + Double(turn.cacheRead) * rates.cacheRead
-                + Double(turn.output + turn.reasoning) * rates.output
+                + Double(effectiveOut) * rates.output
 
-            let day = turn.timestampSec.map { billingDayKey(fromEpoch: Double($0)) } ?? fallbackDay
+            var resolvedEpoch: Double? = nil
+            for si in turn.stepIndices {
+                if let ts = stepTimeByIdx[si], ts > (resolvedEpoch ?? 0) {
+                    resolvedEpoch = ts
+                }
+            }
+            if resolvedEpoch == nil, let sec = turn.timestampSec {
+                resolvedEpoch = Double(sec)
+            }
+            let day = resolvedEpoch.map { billingDayKey(fromEpoch: $0) } ?? fallbackDay
             var cur = daily[day] ?? BillingDayStat(tokens: 0, costUSD: 0)
             cur.tokens += sumTok
             cur.costUSD += cost
@@ -3497,14 +4296,91 @@ final class AiQuotaEngine {
     }
 
     private struct AgyProtoTurn {
+        var stepIndices: [Int] = []
         var newInput = 0
         var cacheRead = 0
+        var totalOut = 0
         var output = 0
         var reasoning = 0
         var responseId: String? = nil
         var model = ""
         var label = ""
         var timestampSec: Int64? = nil
+    }
+
+    private func decodeAntigravityStepTimestamp(_ bytes: [UInt8]) -> Double? {
+        func readVarint(_ slice: ArraySlice<UInt8>, idx: inout Int) -> UInt64? {
+            var res: UInt64 = 0
+            for shift in 0..<10 {
+                guard idx < slice.endIndex else { return nil }
+                let b = slice[idx]
+                idx += 1
+                res |= UInt64(b & 0x7F) << (shift * 7)
+                if b & 0x80 == 0 { return res }
+            }
+            return nil
+        }
+
+        func readTimestampMsg(_ slice: ArraySlice<UInt8>) -> Double? {
+            var idx = slice.startIndex
+            var sec: UInt64 = 0
+            var nano: UInt64 = 0
+            while idx < slice.endIndex {
+                guard let tag = readVarint(slice, idx: &idx) else { break }
+                let num = Int(tag >> 3)
+                let wire = Int(tag & 7)
+                if wire == 0 {
+                    guard let v = readVarint(slice, idx: &idx) else { break }
+                    if num == 1 { sec = v }
+                    else if num == 2 { nano = v }
+                } else if wire == 1 {
+                    guard idx + 8 <= slice.endIndex else { break }
+                    idx += 8
+                } else if wire == 2 {
+                    guard let len64 = readVarint(slice, idx: &idx),
+                          let len = Int(exactly: len64),
+                          len >= 0, idx + len <= slice.endIndex else { break }
+                    idx += len
+                } else if wire == 5 {
+                    guard idx + 4 <= slice.endIndex else { break }
+                    idx += 4
+                } else {
+                    break
+                }
+            }
+            guard sec > 1_500_000_000, sec < 2_500_000_000 else { return nil }
+            return Double(sec) + Double(nano) / 1e9
+        }
+
+        var idx = bytes.startIndex
+        var best: Double = 0
+        let slice = bytes[...]
+        while idx < slice.endIndex {
+            guard let tag = readVarint(slice, idx: &idx) else { break }
+            let num = Int(tag >> 3)
+            let wire = Int(tag & 7)
+            if wire == 0 {
+                guard readVarint(slice, idx: &idx) != nil else { break }
+            } else if wire == 1 {
+                guard idx + 8 <= slice.endIndex else { break }
+                idx += 8
+            } else if wire == 2 {
+                guard let len64 = readVarint(slice, idx: &idx),
+                      let len = Int(exactly: len64),
+                      len >= 0, idx + len <= slice.endIndex else { break }
+                let sub = slice[idx..<(idx + len)]
+                idx += len
+                if num == 1 || num == 7 || num == 8, let ts = readTimestampMsg(sub) {
+                    if ts > best { best = ts }
+                }
+            } else if wire == 5 {
+                guard idx + 4 <= slice.endIndex else { break }
+                idx += 4
+            } else {
+                break
+            }
+        }
+        return best > 0 ? best : nil
     }
 
     private func decodeAntigravityGenMetadata(_ bytes: [UInt8]) -> AgyProtoTurn? {
@@ -3551,7 +4427,19 @@ final class AiQuotaEngine {
         var turn = AgyProtoTurn()
         var foundChat = false
 
-        walkFields(bytes[...]) { num, wire, _, sub in
+        walkFields(bytes[...]) { num, wire, val, sub in
+            if num == 2 {
+                if wire == 0, let v = val, let iv = Int(exactly: v) {
+                    turn.stepIndices.append(iv)
+                } else if wire == 2, let packed = sub {
+                    var pIdx = packed.startIndex
+                    while pIdx < packed.endIndex {
+                        guard let v = readVarint(packed, idx: &pIdx), let iv = Int(exactly: v) else { break }
+                        turn.stepIndices.append(iv)
+                    }
+                }
+                return
+            }
             guard num == 1, wire == 2, let chatSlice = sub else { return }
             foundChat = true
             walkFields(chatSlice) { cNum, cWire, _, cSub in
@@ -3562,6 +4450,7 @@ final class AiQuotaEngine {
                         if uWire == 0, let v = uVal, let iv = Int(exactly: v) {
                             switch uNum {
                             case 2: turn.newInput = iv
+                            case 3: turn.totalOut = iv
                             case 5: turn.cacheRead = iv
                             case 9: turn.reasoning = iv
                             case 10: turn.output = iv
@@ -3572,7 +4461,7 @@ final class AiQuotaEngine {
                             turn.responseId = s
                         }
                     }
-                case 9: // Generation -> field 4 Timestamp -> field 1 seconds
+                case 9: // Generation -> optional Timestamp
                     walkFields(data) { gNum, gWire, _, gSub in
                         guard gNum == 4, gWire == 2, let tSub = gSub else { return }
                         walkFields(tSub) { tNum, tWire, tVal, _ in

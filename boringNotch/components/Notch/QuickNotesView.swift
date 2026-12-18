@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import Defaults
 import SwiftUI
 
 private enum QuickReminderPreset: String, CaseIterable {
@@ -215,8 +216,25 @@ struct QuickNotesPanelView: View {
 private struct QuickNoteCardView: View {
     let note: QuickNoteItem
     @ObservedObject var manager = QuickNotesManager.shared
+    @Default(.notchExpandedSize) private var expandedSize
     @State private var isHovering = false
     @State private var copied = false
+
+    private var cardWidth: CGFloat {
+        switch expandedSize {
+        case .standard: return 166
+        case .large: return 202
+        case .extraLarge: return 242
+        }
+    }
+
+    private var cardHeight: CGFloat {
+        switch expandedSize {
+        case .standard: return 96
+        case .large: return 124
+        case .extraLarge: return 154
+        }
+    }
 
     private static let todayTimeFormatter: DateFormatter = {
         let df = DateFormatter()
@@ -326,17 +344,17 @@ private struct QuickNoteCardView: View {
             .frame(height: 15)
 
             Text(note.text)
-                .font(.system(size: 11, weight: .regular))
+                .font(.system(size: expandedSize == .standard ? 11 : (expandedSize == .large ? 12 : 13), weight: .regular))
                 .foregroundStyle(note.isCompleted ? Color.white.opacity(0.40) : Color.white.opacity(0.92))
                 .strikethrough(note.isCompleted, color: .white.opacity(0.45))
-                .lineLimit(4)
+                .lineLimit(expandedSize == .standard ? 4 : (expandedSize == .large ? 5 : 7))
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .frame(width: 166, height: 96, alignment: .topLeading)
+        .frame(width: cardWidth, height: cardHeight, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(note.isCompleted ? IslandStyle.inset : IslandStyle.card)
@@ -366,7 +384,7 @@ private struct QuickNoteCardView: View {
 
 // MARK: - AppKit Single-Line TextField with Non-Activating Panel Focus & Chinese IME Support
 
-private struct QuickNoteFocusableField: NSViewRepresentable {
+struct QuickNoteFocusableField: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
     let focusTrigger: Int

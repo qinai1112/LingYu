@@ -119,6 +119,7 @@ final class ScreenRecorderManager: ObservableObject {
     private var windowPicker: WindowSelectionOverlayController?
     private var clickHighlightOverlay: ClickHighlightOverlayController?
     private var countdownOverlay: RecordingCountdownOverlayController?
+    private var maxCountCancellable: AnyCancellable?
 
     nonisolated private static let supportedExtensions: Set<String> = ["mp4", "mov", "gif", "m4v"]
 
@@ -159,6 +160,12 @@ final class ScreenRecorderManager: ObservableObject {
     private init() {
         loadSavedRecordings()
         SafeFileUndoManager.shared.retireOrphans(in: recordingsTrashStagingDirectory)
+        maxCountCancellable = Defaults.publisher(.recordingMaxCount)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.loadSavedRecordings()
+            }
     }
 
 
@@ -309,7 +316,6 @@ final class ScreenRecorderManager: ObservableObject {
 
                 let resolvedURL = finalURL ?? outputURL
                 if let url = resolvedURL, FileManager.default.fileExists(atPath: url.path) {
-                    self.pruneOldRawRecordingsIfNeeded()
                     self.loadSavedRecordings { [weak self] in
                     guard let self else { return }
                     if let saved = self.items.first(where: { $0.url == url }) {
@@ -733,10 +739,29 @@ final class ScreenRecorderManager: ObservableObject {
             }
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
             guard let self, !Task.isCancelled else { return }
-            self.items = result.0.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+            let existing = result.0.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+            self.items = self.applyDisplayLimit(existing)
             self.knownFiles = result.1
             onLoaded?()
         }
+    }
+
+    /// Display-only cap: keeps all favorited recordings plus the newest `recordingMaxCount` items in LingYu's UI
+    /// without ever deleting or moving older files on disk.
+    private func applyDisplayLimit(_ sortedItems: [RecordingItem]) -> [RecordingItem] {
+        let limit = max(3, Defaults[.recordingMaxCount])
+        guard sortedItems.count > limit else { return sortedItems }
+        var kept: [RecordingItem] = []
+        var nonFavCount = 0
+        for item in sortedItems {
+            if MediaCatalog.shared.isFavorite(item.url) {
+                kept.append(item)
+            } else if nonFavCount < limit {
+                kept.append(item)
+                nonFavCount += 1
+            }
+        }
+        return kept
     }
 
     private nonisolated static func scan(_ dir: URL, old: [URL: RecordingItem], dates: [URL: Date], omit: URL?) async -> ([RecordingItem], [URL: Date]) {
@@ -909,31 +934,9 @@ final class ScreenRecorderManager: ObservableObject {
     }
 
     private func pruneOldRawRecordingsIfNeeded() {
-        let maxRaw = max(3, Defaults[.recordingMaxCount])
-        let dir = recordingsDirectory
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.creationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-
-        // Only auto-prune raw recordings ("录屏_*.mp4" without export suffix); preserve exported works!
-        let rawRecordings = urls.filter { url in
-            let name = url.lastPathComponent
-            return !MediaCatalog.shared.isFavorite(url) && name.hasPrefix("录屏_")
-                && url.pathExtension.lowercased() == "mp4"
-                && !name.contains("_精剪")
-                && !name.contains("_压缩")
-                && !name.contains("_演示")
-        }.sorted { a, b in
-            let da = (try? a.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
-            let db = (try? b.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
-            return da > db
-        }
-
-        if rawRecordings.count > maxRaw {
-            removeMedia(Array(rawRecordings.dropFirst(maxRaw)), silent: true)
-        }
+        // Non-destructive policy: never delete or move older recordings on disk.
+        // Display limit is enforced purely on the in-memory UI list via `applyDisplayLimit(_:)`.
+        items = applyDisplayLimit(items)
     }
 
     private func showSavedBanner(for item: RecordingItem) {

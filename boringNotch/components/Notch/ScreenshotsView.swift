@@ -267,13 +267,27 @@ private struct ScreenshotCardView: View {
     let onQuickLook: () -> Void
 
     @ObservedObject var manager = ScreenshotManager.shared
+    @Default(.notchExpandedSize) private var expandedSize
     @State private var thumbnail: NSImage?
     @State private var isHovering: Bool = false
     @State private var copiedFeedback: Bool = false
     @State private var savedFeedback: Bool = false
 
-    private let cardWidth: CGFloat = 152
-    private let cardHeight: CGFloat = 96
+    private var cardWidth: CGFloat {
+        switch expandedSize {
+        case .standard: return 152
+        case .large: return 196
+        case .extraLarge: return 242
+        }
+    }
+
+    private var cardHeight: CGFloat {
+        switch expandedSize {
+        case .standard: return 96
+        case .large: return 124
+        case .extraLarge: return 154
+        }
+    }
 
     var body: some View {
         ZStack {

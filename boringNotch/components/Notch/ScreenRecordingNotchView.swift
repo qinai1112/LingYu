@@ -373,12 +373,26 @@ private struct RecordingCardView: View {
     let onOpenEditor: () -> Void
 
     @ObservedObject var recorder = ScreenRecorderManager.shared
+    @Default(.notchExpandedSize) private var expandedSize
     @State private var thumbnail: NSImage?
     @State private var isHovering: Bool = false
     @State private var savedFeedback: Bool = false
 
-    private let cardWidth: CGFloat = 156
-    private let cardHeight: CGFloat = 94
+    private var cardWidth: CGFloat {
+        switch expandedSize {
+        case .standard: return 156
+        case .large: return 198
+        case .extraLarge: return 244
+        }
+    }
+
+    private var cardHeight: CGFloat {
+        switch expandedSize {
+        case .standard: return 94
+        case .large: return 122
+        case .extraLarge: return 152
+        }
+    }
 
     var body: some View {
         ZStack {

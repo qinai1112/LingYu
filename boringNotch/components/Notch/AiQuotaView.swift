@@ -23,6 +23,7 @@ struct AiProviderIconView: View {
     var body: some View {
         Image(provider.iconAssetName)
             .renderingMode(.template)
+            .interpolation(.high)
             .resizable()
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
@@ -847,11 +848,18 @@ struct AiQuotaSettingsView: View {
     @Default(.aiEdgeHudShowPercent) var edgeHudShowPercent
     @Default(.aiEdgeHudShowAgents) var edgeHudShowAgents
     @Default(.aiEdgeHudHideInFullscreen) var edgeHudHideInFullscreen
+    @Default(.aiEdgeHudSize) var edgeHudSize
 
     @State private var draftKeys: [String: String] = [:]
     @State private var draftBaseUrls: [String: String] = [:]
     @State private var showGeminiLoginSheet: Bool = false
     @State private var showManualCookieBox: Bool = false
+    @State private var claudeOAuthSession: (verifier: String, state: String)? = nil
+    @State private var claudeAuthCodeDraft: String = ""
+    @State private var claudeAccountLabelDraft: String = ""
+    @State private var manualAccountExpandedProvider: String? = nil
+    @State private var manualAccountLabelDraft: String = ""
+    @State private var manualAccountCredDraft: String = ""
 
     var body: some View {
         Form {
@@ -935,6 +943,39 @@ struct AiQuotaSettingsView: View {
                                 Text(side.title).tag(side.rawValue)
                             }
                         }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("悬浮 HUD 尺寸")
+                                .font(.callout.weight(.medium))
+                            HStack(spacing: 10) {
+                                ForEach(AiEdgeHudSizePreset.allCases) { preset in
+                                    let ringSize: CGFloat = preset == .standard ? 16 : (preset == .large ? 20 : 24)
+                                    let scaleLabel = String(format: "%.2f×", preset.scaleFactor)
+                                    SettingsVisualOptionCard(
+                                        title: preset.displayName,
+                                        subtitle: scaleLabel,
+                                        isSelected: edgeHudSize == preset,
+                                        action: {
+                                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                                edgeHudSize = preset
+                                            }
+                                        }
+                                    ) {
+                                        ZStack {
+                                            Color(red: 0.06, green: 0.07, blue: 0.10)
+                                            HStack(spacing: 6) {
+                                                ForEach(0..<3, id: \.self) { idx in
+                                                    Circle()
+                                                        .stroke(idx == 0 ? Color.green : (idx == 1 ? Color.cyan : Color.orange), lineWidth: 2)
+                                                        .frame(width: ringSize, height: ringSize)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
 
                         Toggle("图标列优先显示百分比 / 余额数字", isOn: $edgeHudShowPercent)
                         Toggle("贴边同步显示 AI Agent 实时动态与审批卡片", isOn: $edgeHudShowAgents)
@@ -1028,7 +1069,7 @@ struct AiQuotaSettingsView: View {
             }
 
             if provider.supportsMultiAccount {
-                antigravityAccountsBox
+                multiAccountBox(for: provider)
             }
 
             if provider.supportsWebLogin {
@@ -1131,15 +1172,21 @@ struct AiQuotaSettingsView: View {
         .padding(.vertical, 4)
     }
 
-    private var antigravityAccountsBox: some View {
+    @ViewBuilder
+    private func multiAccountBox(for provider: AiQuotaProviderId) -> some View {
+        let pid = provider.rawValue
+        let accounts = manager.accounts(for: pid)
+        let isBusy = (pid == "antigravity" && manager.isLoggingInAntigravity) || (manager.loggingInProviderId == pid)
+
         VStack(alignment: .leading, spacing: 6) {
-            if !manager.antigravityAccounts.isEmpty {
-                let accounts = manager.antigravityAccounts
+            if !accounts.isEmpty {
                 ForEach(Array(accounts.enumerated()), id: \.element.id) { index, acct in
                     HStack(spacing: 8) {
-                        Image(systemName: "person.crop.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(AiQuotaProviderId.antigravity.brandColor)
+                        Text("\(index + 1)")
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(width: 15, height: 15)
+                            .background(Circle().fill(provider.brandColor.opacity(0.85)))
                         Text(acct.email)
                             .font(.caption)
                             .lineLimit(1)
@@ -1147,7 +1194,7 @@ struct AiQuotaSettingsView: View {
                         if accounts.count > 1 {
                             HStack(spacing: 2) {
                                 Button {
-                                    manager.moveAntigravityAccount(acct.id, delta: -1)
+                                    manager.moveAccount(providerId: pid, accountId: acct.id, delta: -1)
                                 } label: {
                                     Image(systemName: "arrow.up")
                                         .font(.system(size: 10, weight: .semibold))
@@ -1158,7 +1205,7 @@ struct AiQuotaSettingsView: View {
                                 .help("上移账号顺序（同步灵动岛、贴边 HUD 与桌面小组件）")
 
                                 Button {
-                                    manager.moveAntigravityAccount(acct.id, delta: 1)
+                                    manager.moveAccount(providerId: pid, accountId: acct.id, delta: 1)
                                 } label: {
                                     Image(systemName: "arrow.down")
                                         .font(.system(size: 10, weight: .semibold))
@@ -1170,7 +1217,7 @@ struct AiQuotaSettingsView: View {
                             }
                         }
                         Button("移除") {
-                            manager.removeAntigravityAccount(acct.id)
+                            manager.removeAccount(providerId: pid, accountId: acct.id)
                         }
                         .buttonStyle(.borderless)
                         .font(.caption)
@@ -1186,17 +1233,150 @@ struct AiQuotaSettingsView: View {
             }
 
             HStack(spacing: 8) {
-                Button {
-                    Task { await manager.addAntigravityAccountViaOAuth() }
-                } label: {
-                    Label(
-                        manager.isLoggingInAntigravity ? "等待浏览器授权…" : "登录添加账号",
-                        systemImage: "plus.circle.fill"
-                    )
+                if provider.supportsBrowserOAuthLogin {
+                    Button {
+                        Task { await manager.addAccountViaOAuth(providerId: pid) }
+                    } label: {
+                        Label(
+                            isBusy ? "等待浏览器授权…" : "登录添加账号",
+                            systemImage: "plus.circle.fill"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isBusy)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(manager.isLoggingInAntigravity)
+
+                if provider.supportsCodePasteOAuthLogin {
+                    Button {
+                        if let sess = manager.beginClaudeOAuthPKCE() {
+                            claudeOAuthSession = sess
+                            claudeAuthCodeDraft = ""
+                            claudeAccountLabelDraft = ""
+                        }
+                    } label: {
+                        Label(
+                            isBusy ? "正在验证授权…" : "浏览器登录添加",
+                            systemImage: "plus.circle.fill"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isBusy)
+                }
+
+                if provider.supportsLocalAccountImport {
+                    Button {
+                        Task { await manager.importLocalAccount(providerId: pid) }
+                    } label: {
+                        Label("导入本机账号", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isBusy)
+                }
+
+                if provider.supportsManualAccountAdd {
+                    Button {
+                        if manualAccountExpandedProvider == pid {
+                            manualAccountExpandedProvider = nil
+                        } else {
+                            manualAccountExpandedProvider = pid
+                            manualAccountLabelDraft = ""
+                            manualAccountCredDraft = ""
+                        }
+                    } label: {
+                        Label(
+                            manualAccountExpandedProvider == pid ? "收起手动添加" : "凭据添加",
+                            systemImage: "key.fill"
+                        )
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                }
+            }
+
+            if provider == .claude, let sess = claudeOAuthSession {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("在浏览器完成 Claude 登录后，复制页面上的授权码粘贴到下方：")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        TextField("账号备注（可选，如 work）", text: $claudeAccountLabelDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 140)
+                        TextField("粘贴 Claude 页面返回的授权码（code#state）", text: $claudeAuthCodeDraft)
+                            .textFieldStyle(.roundedBorder)
+                        Button("确认绑定") {
+                            let code = claudeAuthCodeDraft
+                            let lbl = claudeAccountLabelDraft
+                            Task {
+                                let ok = await manager.completeClaudeOAuthPKCE(
+                                    code: code,
+                                    verifier: sess.verifier,
+                                    state: sess.state,
+                                    customLabel: lbl
+                                )
+                                if ok {
+                                    claudeOAuthSession = nil
+                                    claudeAuthCodeDraft = ""
+                                    claudeAccountLabelDraft = ""
+                                }
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(claudeAuthCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBusy)
+                        Button("取消") {
+                            claudeOAuthSession = nil
+                            claudeAuthCodeDraft = ""
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
+                }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(provider.brandColor.opacity(0.08))
+                )
+            }
+
+            if manualAccountExpandedProvider == pid {
+                let credPlaceholder: String = {
+                    switch provider {
+                    case .copilot: return "粘贴 GitHub Token（gho_ / ghp_）"
+                    case .cursor: return "粘贴 Cursor Cookie 或 WorkosCursorSessionToken"
+                    case .codex: return "粘贴 auth.json 全文"
+                    case .claude: return "粘贴 Claude OAuth Token 或 .credentials.json"
+                    default: return "粘贴账号凭据"
+                    }
+                }()
+                HStack(spacing: 6) {
+                    TextField("账号名 / 备注", text: $manualAccountLabelDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 120)
+                    SecureField(credPlaceholder, text: $manualAccountCredDraft)
+                        .textFieldStyle(.roundedBorder)
+                    Button("添加") {
+                        let lbl = manualAccountLabelDraft
+                        let cred = manualAccountCredDraft
+                        manualAccountExpandedProvider = nil
+                        manualAccountLabelDraft = ""
+                        manualAccountCredDraft = ""
+                        Task {
+                            await manager.addManualAccount(providerId: pid, label: lbl, credential: cred)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(manualAccountCredDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.secondary.opacity(0.08))
+                )
             }
         }
         .padding(.vertical, 2)

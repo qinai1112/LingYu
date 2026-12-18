@@ -11,6 +11,7 @@ import CoreServices
 import ApplicationServices
 import IOKit
 import CoreGraphics
+import SQLite3
 
 class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
     
@@ -1278,6 +1279,27 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         }
     }
 
+    @objc func startProviderOAuthLogin(_ providerId: String, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let response = AiQuotaEngine.shared.startProviderOAuthLogin(providerId: providerId)
+            reply(response)
+        }
+    }
+
+    @objc func exchangeProviderOAuthCode(_ providerId: String, code: String, verifier: String, state: String, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let response = AiQuotaEngine.shared.exchangeProviderOAuthCode(providerId: providerId, code: code, verifier: verifier, state: state)
+            reply(response)
+        }
+    }
+
+    @objc func importLocalProviderAccount(_ providerId: String, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let response = AiQuotaEngine.shared.importLocalProviderAccount(providerId: providerId)
+            reply(response)
+        }
+    }
+
     @objc func fetchAiBillingSummary(_ forceRescan: Bool, with reply: @escaping (String?) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             let response = AiQuotaEngine.shared.fetchBillingSummary(forceRescan: forceRescan)
@@ -2330,6 +2352,244 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
 
             let rc = Darwin.kill(pid, SIGTERM)
             reply(rc == 0)
+        }
+    }
+
+    // MARK: - NetEase Cloud Music Exact Local SongId Resolver (Unsandboxed Read-Only SQLite)
+
+    @objc func resolveNetEaseSongId(_ title: String, duration: Double, with reply: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let candidatePaths = [
+                "\(home)/Library/Application Support/com.netease.163music/Documents/storage/sqlite_storage.sqlite3",
+                "\(home)/Library/Containers/com.netease.163music/Data/Documents/storage/sqlite_storage.sqlite3"
+            ]
+
+            let existing = candidatePaths.compactMap { path -> (String, Date)? in
+                guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+                      let mtime = attrs[.modificationDate] as? Date else { return nil }
+                return (path, mtime)
+            }
+            guard let newestPath = existing.max(by: { $0.1 < $1.1 })?.0 else {
+                reply(nil)
+                return
+            }
+
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(newestPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
+                  let db else {
+                if let db { sqlite3_close(db) }
+                reply(nil)
+                return
+            }
+            defer { sqlite3_close(db) }
+
+            var stmt: OpaquePointer?
+            let sql = "SELECT id, jsonStr FROM historyTracks ORDER BY playtime DESC LIMIT 6;"
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+                reply(nil)
+                return
+            }
+            defer { sqlite3_finalize(stmt) }
+
+            struct Row {
+                let id: String
+                let name: String
+                let durationSec: Double
+            }
+
+            var rows: [Row] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let idCStr = sqlite3_column_text(stmt, 0) else { continue }
+                let id = String(cString: idCStr).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !id.isEmpty else { continue }
+
+                var name = ""
+                var durSec: Double = 0
+                if let jsonCStr = sqlite3_column_text(stmt, 1) {
+                    let jsonStr = String(cString: jsonCStr)
+                    if let data = jsonStr.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        name = (obj["name"] as? String) ?? ""
+                        if let dMs = obj["duration"] as? Double {
+                            durSec = dMs / 1000.0
+                        } else if let dMsInt = obj["duration"] as? Int {
+                            durSec = Double(dMsInt) / 1000.0
+                        }
+                    }
+                }
+                rows.append(Row(id: id, name: name, durationSec: durSec))
+            }
+
+            func cleanKey(_ s: String) -> String {
+                s.lowercased()
+                    .replacingOccurrences(of: "\\([^)]*\\)", with: "", options: .regularExpression)
+                    .replacingOccurrences(of: "（[^）]*）", with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            // 1. Exact raw name match + duration agreement (handles invisible Unicode titles like U+2062!)
+            for row in rows {
+                if row.name == title && (duration <= 10 || row.durationSec <= 10 || abs(row.durationSec - duration) <= 4.0) {
+                    reply(row.id)
+                    return
+                }
+            }
+            // 2. Normalized title match + duration agreement
+            let normTarget = cleanKey(title)
+            if !normTarget.isEmpty {
+                for row in rows {
+                    let normCand = cleanKey(row.name)
+                    if !normCand.isEmpty && (normCand == normTarget || normCand.contains(normTarget) || normTarget.contains(normCand)) {
+                        if duration <= 10 || row.durationSec <= 10 || abs(row.durationSec - duration) <= 5.0 {
+                            reply(row.id)
+                            return
+                        }
+                    }
+                }
+            }
+            // 3. Most recently played row with tight duration match (within 2.5s)
+            if let top = rows.first, duration > 10, top.durationSec > 10, abs(top.durationSec - duration) <= 2.5 {
+                reply(top.id)
+                return
+            }
+            reply(nil)
+        }
+    }
+
+    // MARK: - Targeted Background Media App Menu-Bar Control (AXUIElement by PID)
+
+    /// Triggers a playback command directly on a specific app PID's macOS menu bar
+    /// (e.g. NetEase Cloud Music's "控制 -> 暂停/播放/下一个/上一个/随机播放/循环播放")
+    /// without stealing focus or sending MediaRemote commands to macOS's system active client (e.g. Douyin).
+    func triggerMediaMenuCommand(_ ownerPID: Int32, action: String, with reply: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard ownerPID > 0, AXIsProcessTrusted() else {
+                reply(false)
+                return
+            }
+
+            let appElem = AXUIElementCreateApplication(ownerPID)
+            var menuBarRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(appElem, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+                  let menuBarRef,
+                  CFGetTypeID(menuBarRef) == AXUIElementGetTypeID() else {
+                reply(false)
+                return
+            }
+            let menuBar = unsafeBitCast(menuBarRef, to: AXUIElement.self)
+
+            var topItemsRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(menuBar, kAXChildrenAttribute as CFString, &topItemsRef) == .success,
+                  let topItems = topItemsRef as? [AXUIElement], !topItems.isEmpty else {
+                reply(false)
+                return
+            }
+
+            func titleOf(_ el: AXUIElement) -> String {
+                var val: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(el, kAXTitleAttribute as CFString, &val) == .success,
+                      let s = val as? String else { return "" }
+                return s.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            func isEnabled(_ el: AXUIElement) -> Bool {
+                var val: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(el, kAXEnabledAttribute as CFString, &val) == .success,
+                      let b = val as? Bool else { return true }
+                return b
+            }
+
+            // Priority menus first ("控制", "播放", "Controls", "Playback"), then remaining non-system menus
+            let priorityMenuTokens = ["控制", "播放", "control", "playback", "music", "音乐"]
+            let excludedMenuTokens = ["apple", "编辑", "edit", "窗口", "window", "帮助", "help", "文件", "file", "显示", "view"]
+
+            var orderedTopItems: [AXUIElement] = []
+            var secondaryTopItems: [AXUIElement] = []
+            for item in topItems {
+                let t = titleOf(item).lowercased()
+                if t.isEmpty || excludedMenuTokens.contains(where: { t == $0 }) { continue }
+                if priorityMenuTokens.contains(where: { t.contains($0) }) {
+                    orderedTopItems.append(item)
+                } else {
+                    secondaryTopItems.append(item)
+                }
+            }
+            orderedTopItems.append(contentsOf: secondaryTopItems)
+
+            let exactCandidates: [String]
+            let prefixCandidates: [String]
+            switch action {
+            case "play":
+                exactCandidates = ["播放", "继续播放", "播放/暂停", "play", "resume", "play/pause", "play / pause"]
+                prefixCandidates = ["播放", "play"]
+            case "pause":
+                exactCandidates = ["暂停", "暂停播放", "播放/暂停", "pause", "play/pause", "play / pause"]
+                prefixCandidates = ["暂停", "pause"]
+            case "togglePlay":
+                exactCandidates = ["暂停", "播放", "播放/暂停", "暂停/播放", "pause", "play", "play/pause", "play / pause"]
+                prefixCandidates = ["暂停", "播放", "pause", "play"]
+            case "next":
+                exactCandidates = ["下一个", "下一首", "下一曲", "切歌", "next", "next track", "next song"]
+                prefixCandidates = ["下一个", "下一首", "下一曲", "next track", "next song"]
+            case "previous":
+                exactCandidates = ["上一个", "上一首", "上一曲", "previous", "previous track", "previous song"]
+                prefixCandidates = ["上一个", "上一首", "上一曲", "previous track", "previous song"]
+            case "shuffle":
+                exactCandidates = ["随机播放", "开启随机播放", "关闭随机播放", "shuffle", "toggle shuffle"]
+                prefixCandidates = ["随机播放", "shuffle"]
+            case "repeat":
+                exactCandidates = ["循环播放", "列表循环", "单曲循环", "repeat", "toggle repeat"]
+                prefixCandidates = ["循环播放", "repeat"]
+            default:
+                reply(false)
+                return
+            }
+
+            func findMatchingItem(in topBarItem: AXUIElement) -> AXUIElement? {
+                var childrenRef: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(topBarItem, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+                      let subMenus = childrenRef as? [AXUIElement], let menu = subMenus.first else {
+                    return nil
+                }
+                var menuItemsRef: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(menu, kAXChildrenAttribute as CFString, &menuItemsRef) == .success,
+                      let menuItems = menuItemsRef as? [AXUIElement] else {
+                    return nil
+                }
+
+                // Pass 1: exact title match
+                for mi in menuItems {
+                    let raw = titleOf(mi).lowercased()
+                    guard !raw.isEmpty, isEnabled(mi) else { continue }
+                    if exactCandidates.contains(raw) {
+                        return mi
+                    }
+                }
+                // Pass 2: prefix match (excluding unrelated items like "播放列表", "播放历史", "播放队列")
+                let blockedWords = ["列表", "历史", "队列", "歌词", "窗口", "模式", "设置", "音量", "playlist", "history", "queue", "lyrics", "volume"]
+                for mi in menuItems {
+                    let raw = titleOf(mi).lowercased()
+                    guard !raw.isEmpty, isEnabled(mi) else { continue }
+                    if blockedWords.contains(where: { raw.contains($0) }) { continue }
+                    if prefixCandidates.contains(where: { raw.hasPrefix($0) }) {
+                        return mi
+                    }
+                }
+                return nil
+            }
+
+            for topItem in orderedTopItems {
+                if let targetItem = findMatchingItem(in: topItem) {
+                    let err = AXUIElementPerformAction(targetItem, kAXPressAction as CFString)
+                    if err == .success {
+                        reply(true)
+                        return
+                    }
+                }
+            }
+
+            reply(false)
         }
     }
 }

@@ -12,10 +12,13 @@ import SwiftUI
 let downloadSneakSize: CGSize = .init(width: 65, height: 1)
 let batterySneakSize: CGSize = .init(width: 160, height: 1)
 
-let horizontalShadowPadding: CGFloat = 24
-let shadowPadding: CGFloat = 24
-let openNotchSize: CGSize = .init(width: 668, height: 190)
-let windowSize: CGSize = .init(width: openNotchSize.width + horizontalShadowPadding * 2, height: openNotchSize.height + shadowPadding)
+let horizontalShadowPadding: CGFloat = 28
+let shadowPadding: CGFloat = 32
+var openNotchSize: CGSize { Defaults[.notchExpandedSize].openSize }
+var windowSize: CGSize {
+    let open = openNotchSize
+    return CGSize(width: open.width + horizontalShadowPadding * 2, height: open.height + shadowPadding)
+}
 let cornerRadiusInsets: (opened: (top: CGFloat, bottom: CGFloat), closed: (top: CGFloat, bottom: CGFloat)) = (opened: (top: 19, bottom: 24), closed: (top: 6, bottom: 14))
 
 enum MusicPlayerImageSizes {

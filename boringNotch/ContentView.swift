@@ -64,6 +64,22 @@ struct ContentView: View {
     @Default(.enableAlbumAmbientGlow) var enableAlbumAmbientGlow
     @Default(.enableLyricsMarquee) var enableLyricsMarquee
     @Default(.enableShadow) var enableShadow
+    @Default(.notchSurfaceMaterial) var surfaceMaterial
+    @Default(.notchExpandedSize) var notchExpandedSize
+    @Default(.closedLyricsDisplayMode) var closedLyricsDisplayMode
+    @Default(.notchShowFloatingLock) var showFloatingLock
+    @Default(.closedNotchCenterStyle) var closedNotchCenterStyle
+    @Default(.closedNotchCenterMicroWidget) var centerMicroWidget
+    @Default(.closedNotchLeftMicroWidget) var leftMicroWidget
+    @Default(.closedNotchRightMicroWidget) var rightMicroWidget
+    @Default(.closedNotchRightCapsuleIndependent) var rightCapsuleIndependent
+    @Default(.closedNotchRightCapsuleLeftWidget) var rightCapsuleLeftWidget
+    @Default(.closedNotchRightCapsuleRightWidget) var rightCapsuleRightWidget
+
+    @ObservedObject private var interaction = NotchInteractionCoordinator.shared
+    @State private var isAbsorbingSubIsland: Bool = false
+    @State private var absorbOpenTask: Task<Void, Never>?
+    @State private var closedJellyPulse: Bool = false
 
     // Unified Phase 1 interactive spring parameters: snappy micro-bounce on open, crisp zero-overshoot on close
     private let openSpring = Animation.spring(response: 0.34, dampingFraction: 0.80, blendDuration: 0)
@@ -94,14 +110,24 @@ struct ContentView: View {
     }
 
     private var hasNotchKeyboardFocus: Bool {
-        translationManager.wantsKeyboardFocus
-            || calculatorManager.wantsKeyboardFocus
-            || timerManager.wantsKeyboardFocus
-            || transferManager.wantsKeyboardFocus
-            || archiveManager.wantsKeyboardFocus
-            || quickNotesManager.wantsKeyboardFocus
-            || fileSearchManager.wantsKeyboardFocus
-            || smartFileManager.wantsKeyboardFocus
+        switch coordinator.currentView {
+        case .translation:
+            return translationManager.wantsKeyboardFocus
+        case .calculator:
+            return calculatorManager.wantsKeyboardFocus || timerManager.wantsKeyboardFocus
+        case .transfer:
+            return transferManager.wantsKeyboardFocus
+        case .converter:
+            return archiveManager.wantsKeyboardFocus || smartFileManager.wantsKeyboardFocus
+        case .clipboard:
+            return quickNotesManager.wantsKeyboardFocus
+        case .home:
+            return quickNotesManager.wantsKeyboardFocus
+        case .shelf:
+            return fileSearchManager.wantsKeyboardFocus
+        default:
+            return false
+        }
     }
 
     private var hasVisiblePopupMenu: Bool {
@@ -279,8 +305,9 @@ struct ContentView: View {
             ))
         }
 
-        if isMusicLiveActivityShowing {
-            let title = musicManager.songTitle.isEmpty ? "正在播放" : musicManager.songTitle
+        if isMusicLiveActivityShowing && !shouldUseThreeCapsuleMusicMode {
+            let visibleTitle = MusicManager.visibleDisplayText(musicManager.songTitle)
+            let title = visibleTitle.isEmpty ? "正在播放" : visibleTitle
             items.append(LiveActivityItem(
                 id: "builtin.music",
                 source: .builtin,
@@ -343,7 +370,7 @@ struct ContentView: View {
         enableAlbumAmbientGlow
             && musicManager.isPlaying
             && !vm.hideOnClosed
-            && (vm.notchState == .open || resolvedLiveSlots.primary?.builtinKind == .music)
+            && (vm.notchState == .open || resolvedLiveSlots.primary?.builtinKind == .music || shouldShowDetachedLyricsSubIsland)
     }
 
     @ViewBuilder
@@ -370,15 +397,22 @@ struct ContentView: View {
                 startRadius: 2,
                 endRadius: isOpen ? 220 : 120
             )
-            // Hairline inner rim stroke along bottom & sides (1.5pt clipped -> crisp 0.75pt inner rim on 1x & 2x displays)
+            // Hairline inner rim stroke along sides & bottom (fades to clear at y=0 when top-flared so no top black bar is needed)
             currentNotchShape
                 .stroke(
                     LinearGradient(
-                        colors: [
-                            glowColor.opacity(0.18),
-                            glowColor.opacity(isOpen ? 0.42 : 0.48),
-                            glowColor.opacity(isOpen ? 0.54 : 0.62)
-                        ],
+                        stops: useFloatingClosedCenterCapsule
+                            ? [
+                                .init(color: glowColor.opacity(0.24), location: 0.0),
+                                .init(color: glowColor.opacity(0.48), location: 0.55),
+                                .init(color: glowColor.opacity(0.62), location: 1.0)
+                            ]
+                            : [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: glowColor.opacity(0.22), location: 0.14),
+                                .init(color: glowColor.opacity(isOpen ? 0.42 : 0.48), location: 0.58),
+                                .init(color: glowColor.opacity(isOpen ? 0.54 : 0.62), location: 1.0)
+                            ],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
@@ -402,18 +436,91 @@ struct ContentView: View {
         && !(coordinator.expandingView.show && coordinator.expandingView.type == .music && Defaults[.sneakPeekStyles] == .inline)
     }
 
+    private var isDetachedMusicModeEnabled: Bool {
+        !hasHardwareNotch && closedLyricsDisplayMode == .detached
+    }
+
+    /// Only dedicated music players / lyric-eligible tracks expand into the 3-capsule layout.
+    /// Douyin, Bilibili, YouTube, browser videos, VLC/IINA automatically stay in the clean single-capsule layout!
+    private var shouldUseThreeCapsuleMusicMode: Bool {
+        isDetachedMusicModeEnabled && musicManager.isLyricsEligibleMedia
+    }
+
+    private var useFloatingClosedCenterCapsule: Bool {
+        !hasHardwareNotch && vm.notchState == .closed && closedNotchCenterStyle == .floatingCapsule
+    }
+
+    private var closedWingTopOffset: CGFloat {
+        3
+    }
+
+    private var closedWingCapsuleHeight: CGFloat {
+        max(26, vm.effectiveClosedNotchHeight - closedWingTopOffset)
+    }
+
+    private var effectiveRightPodLeftWidget: ClosedNotchMicroWidget {
+        rightCapsuleIndependent ? rightCapsuleLeftWidget : leftMicroWidget
+    }
+
+    private var effectiveRightPodRightWidget: ClosedNotchMicroWidget {
+        rightCapsuleIndependent ? rightCapsuleRightWidget : rightMicroWidget
+    }
+
+    private var shouldShowDetachedLyricsSubIsland: Bool {
+        shouldUseThreeCapsuleMusicMode
+        && vm.notchState == .closed
+        && !vm.hideOnClosed
+        && isMusicLiveActivityShowing
+        && !coordinator.helloAnimationRunning
+    }
+
+    private var shouldShowMergedClosedNotchLyrics: Bool {
+        shouldShowClosedNotchLyrics && !shouldShowDetachedLyricsSubIsland
+    }
+
+    private var hasConfiguredMicroWidgets: Bool {
+        leftMicroWidget != .none || rightMicroWidget != .none
+    }
+
+    private var detachedCenterLyricsWidth: CGFloat {
+        248
+    }
+
+    private var detachedLyricsSubIslandWidth: CGFloat {
+        // Golden Pyramid 3-capsule proportion: symmetric compact wings (148pt) flanking a hero C-position center (248pt),
+        // dynamically adapting if a wider live activity (Recording/KVM) occupies the center.
+        let estimatedCenterWidth: CGFloat = {
+            if inputSourceManager.closedNotchBadge != nil {
+                return 170
+            }
+            if resolvedLiveSlots.primary != nil {
+                return min(260, max(165, computedChinWidth))
+            }
+            return detachedCenterLyricsWidth + 24
+        }()
+        let maxFit = (windowSize.width - estimatedCenterWidth - 40) * 0.5
+        return min(152, max(128, min(148, maxFit)))
+    }
+
     private var topCornerRadius: CGFloat {
        ((vm.notchState == .open) && Defaults[.cornerRadiusScaling])
                 ? cornerRadiusInsets.opened.top
                 : cornerRadiusInsets.closed.top
     }
 
-    private var currentNotchShape: NotchShape {
-        NotchShape(
+    private var currentNotchShape: LingYuMorphingNotchShape {
+        let isFloating = useFloatingClosedCenterCapsule
+        let closedBottom = cornerRadiusInsets.closed.bottom
+        let openBottom = notchExpandedSize.outerBottomCornerRadius
+        return LingYuMorphingNotchShape(
             topCornerRadius: topCornerRadius,
-            bottomCornerRadius: ((vm.notchState == .open) && Defaults[.cornerRadiusScaling])
-                ? cornerRadiusInsets.opened.bottom
-                : cornerRadiusInsets.closed.bottom
+            bottomCornerRadius: isFloating
+                ? closedWingCapsuleHeight / 2
+                : (((vm.notchState == .open) && Defaults[.cornerRadiusScaling])
+                    ? openBottom
+                    : closedBottom),
+            flareProgress: isFloating ? 0.0 : 1.0,
+            topInset: isFloating ? closedWingTopOffset : 0.0
         )
     }
 
@@ -446,12 +553,18 @@ struct ContentView: View {
                 case .aiLowQuota:
                     chinWidth += 126
                 case .music:
-                    chinWidth += (2 * max(0, vm.effectiveClosedNotchHeight - 12) + 20)
-                    if shouldShowClosedNotchLyrics {
-                        chinWidth += max(0, effectiveClosedLyricsWidth - vm.closedNotchSize.width)
-                    }
-                    if shouldCoexistTimerWithMusic {
-                        chinWidth += 64
+                    if shouldShowDetachedLyricsSubIsland {
+                        if shouldCoexistTimerWithMusic {
+                            chinWidth += 64
+                        }
+                    } else {
+                        chinWidth += (2 * max(0, vm.effectiveClosedNotchHeight - 12) + 20)
+                        if shouldShowMergedClosedNotchLyrics {
+                            chinWidth += max(0, effectiveClosedLyricsWidth - vm.closedNotchSize.width)
+                        }
+                        if shouldCoexistTimerWithMusic {
+                            chinWidth += 64
+                        }
                     }
                 case .timer:
                     chinWidth += 86
@@ -481,74 +594,140 @@ struct ContentView: View {
         
         let slots = resolvedLiveSlots
         let showSideBubble = isSideBubbleVisible
+        let showDetachedLyrics = shouldShowDetachedLyricsSubIsland
+        // Plan 3: Symmetric right micro-status floating capsule automatically slides out alongside left lyrics capsule when playing music
+        let showRightMicroPod = showDetachedLyrics && !showSideBubble
+        let wingCapsuleHeight = closedWingCapsuleHeight
+        let wingTopOffset = closedWingTopOffset
+        let leftCounterweightWidth: CGFloat = showSideBubble && !showDetachedLyrics ? sideBubbleDiameter : 0
+        let rightCounterweightWidth: CGFloat = {
+            guard showDetachedLyrics && !showRightMicroPod else { return 0 }
+            let needed = detachedLyricsSubIslandWidth - (showSideBubble ? (sideBubbleDiameter + 8) : 0)
+            return max(0, needed)
+        }()
 
         ZStack(alignment: .top) {
-            HStack(alignment: .top, spacing: 8) {
-                // Symmetric invisible left counterweight keeps MainPill locked to exact horizontal center
-                // (never shifts hardware notch), while strictly preserving alpha==0 click-through.
-                if showSideBubble {
-                    Color.clear
-                        .frame(width: sideBubbleDiameter, height: 1)
-                        .allowsHitTesting(false)
-                }
+            VStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    if showDetachedLyrics {
+                        DetachedLyricsSubIslandView(
+                            width: detachedLyricsSubIslandWidth,
+                            height: wingCapsuleHeight,
+                            lyricsTimeOffset: lyricsTimeOffset,
+                            marqueeEnabled: enableLyricsMarquee,
+                            isAbsorbing: isAbsorbingSubIsland,
+                            enableAmbientGlow: shouldShowAlbumAmbientGlow,
+                            ambientGlowColor: Color(nsColor: musicManager.ambientGlowColor),
+                            enableShadow: enableShadow,
+                            useMusicVisualizer: useMusicVisualizer,
+                            onTap: { doOpen() }
+                        )
+                        .padding(.top, wingTopOffset)
+                        .onHover { hovering in
+                            handleHover(hovering)
+                        }
+                        .transition(.asymmetric(
+                            insertion: .offset(x: 24).combined(with: .scale(scale: 0.78, anchor: .trailing)).combined(with: .opacity),
+                            removal: .offset(x: 28).combined(with: .scale(scale: 0.72, anchor: .trailing)).combined(with: .opacity)
+                        ))
+                    } else if leftCounterweightWidth > 0 {
+                        // Symmetric invisible left counterweight keeps MainPill locked to exact horizontal center
+                        // (never shifts hardware notch), while strictly preserving alpha==0 click-through.
+                        Color.clear
+                            .frame(width: leftCounterweightWidth, height: 1)
+                            .allowsHitTesting(false)
+                    }
 
-                VStack(spacing: 0) {
-                    let openHorizontalInset = topCornerRadius + 12
-                    let mainLayout = NotchLayout(slots: slots)
-                        .frame(
-                            maxWidth: vm.notchState == .open ? .infinity : nil,
-                            maxHeight: vm.notchState == .open ? .infinity : nil,
-                            alignment: .top
-                        )
-                        .padding(
-                            .horizontal,
-                            vm.notchState == .open ? openHorizontalInset : cornerRadiusInsets.closed.bottom
-                        )
-                        .padding(.bottom, vm.notchState == .open ? 12 : 0)
-                        .frame(
-                            width: vm.notchState == .open ? vm.notchSize.width : nil,
-                            height: vm.notchState == .open ? vm.notchSize.height : nil,
-                            alignment: .top
-                        )
-                        .background(vm.notchState == .open ? IslandStyle.shell : Color.black)
-                        .overlay {
-                            albumAmbientGlowOverlay
-                        }
-                        .overlay {
-                            if !shouldShowAlbumAmbientGlow {
-                                currentNotchShape
-                                    .stroke(
-                                        LinearGradient(
-                                            colors: [
-                                                Color.white.opacity(0.08),
-                                                Color.white.opacity(vm.notchState == .open ? 0.16 : 0.12),
-                                                Color.white.opacity(vm.notchState == .open ? 0.20 : 0.14)
-                                            ],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        ),
-                                        lineWidth: 1.4
-                                    )
+                    VStack(spacing: 0) {
+                        let openHorizontalInset = topCornerRadius + 12
+                        let mainLayout = NotchLayout(slots: slots)
+                            .frame(
+                                maxWidth: vm.notchState == .open ? .infinity : nil,
+                                maxHeight: vm.notchState == .open ? .infinity : nil,
+                                alignment: .top
+                            )
+                            .padding(.top, useFloatingClosedCenterCapsule ? closedWingTopOffset : 0)
+                            .padding(
+                                .horizontal,
+                                vm.notchState == .open
+                                    ? openHorizontalInset
+                                    : (useFloatingClosedCenterCapsule ? 12 : cornerRadiusInsets.closed.bottom)
+                            )
+                            .padding(.bottom, vm.notchState == .open ? 12 : 0)
+                            .frame(
+                                width: vm.notchState == .open ? vm.notchSize.width : nil,
+                                height: vm.notchState == .open ? vm.notchSize.height : nil,
+                                alignment: .top
+                            )
+                            .background {
+                                NotchSurfaceBackground(
+                                    material: surfaceMaterial,
+                                    isOpen: vm.notchState == .open
+                                )
                             }
-                        }
-                        .clipShape(currentNotchShape)
-                        .overlay(alignment: .top) {
-                            Rectangle()
-                                .fill(.black)
-                                .frame(height: 1.5)
-                                .padding(.horizontal, topCornerRadius)
-                        }
-                        .shadow(
-                            color: ((vm.notchState == .open || isHovering) && enableShadow)
-                                ? .black.opacity(vm.notchState == .open ? 0.40 : 0.68) : .clear,
-                            radius: Defaults[.cornerRadiusScaling] ? 8 : 5,
-                            x: 0,
-                            y: 4
-                        )
-                        .padding(
-                            .bottom,
-                            vm.effectiveClosedNotchHeight == 0 ? 10 : 0
-                        )
+                            .overlay {
+                                albumAmbientGlowOverlay
+                            }
+                            .overlay {
+                                if !shouldShowAlbumAmbientGlow {
+                                    // 45° diagonal Fresnel Liquid Glass specular rim (fades cleanly to clear at y=0 when top-flared)
+                                    let isLiquid = surfaceMaterial == .liquid
+                                    let isSmoked = surfaceMaterial == .smoked
+                                    let topLeftAlpha: Double = vm.notchState == .open
+                                        ? (isLiquid ? 0.42 : (isSmoked ? 0.28 : 0.16))
+                                        : (isLiquid ? 0.34 : 0.20)
+                                    let midAlpha: Double = vm.notchState == .open
+                                        ? (isLiquid ? 0.07 : (isSmoked ? 0.06 : 0.05))
+                                        : 0.06
+                                    let bottomRightAlpha: Double = vm.notchState == .open
+                                        ? (isLiquid ? 0.26 : (isSmoked ? 0.18 : 0.12))
+                                        : (isLiquid ? 0.20 : 0.14)
+                                    currentNotchShape
+                                        .stroke(
+                                            LinearGradient(
+                                                stops: [
+                                                    .init(color: Color.white.opacity(topLeftAlpha), location: 0.0),
+                                                    .init(color: Color.white.opacity(midAlpha), location: 0.44),
+                                                    .init(color: Color.white.opacity(midAlpha * 0.7), location: 0.68),
+                                                    .init(color: Color.white.opacity(bottomRightAlpha), location: 1.0)
+                                                ],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            ),
+                                            lineWidth: isLiquid ? 1.45 : 1.25
+                                        )
+                                        .mask {
+                                            if useFloatingClosedCenterCapsule {
+                                                Rectangle()
+                                            } else {
+                                                LinearGradient(
+                                                    stops: [
+                                                        .init(color: .clear, location: 0.0),
+                                                        .init(color: .white, location: 0.10),
+                                                        .init(color: .white, location: 1.0)
+                                                    ],
+                                                    startPoint: .top,
+                                                    endPoint: .bottom
+                                                )
+                                            }
+                                        }
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .clipShape(currentNotchShape)
+                            .scaleEffect(vm.notchState == .closed && closedJellyPulse ? 1.032 : 1.0, anchor: .top)
+                            .animation(.spring(response: 0.24, dampingFraction: 0.56), value: closedJellyPulse)
+                            .shadow(
+                                color: ((vm.notchState == .open || isHovering) && enableShadow)
+                                    ? .black.opacity(vm.notchState == .open ? 0.42 : 0.68) : .clear,
+                                radius: Defaults[.cornerRadiusScaling] ? 9 : 5,
+                                x: 0,
+                                y: 4
+                            )
+                            .padding(
+                                .bottom,
+                                vm.effectiveClosedNotchHeight == 0 ? 10 : 0
+                            )
                     
                     mainLayout
                         .animation(vm.notchState == .open ? openSpring : closeSpring, value: vm.notchState)
@@ -562,6 +741,7 @@ struct ContentView: View {
                         .gesture(
                             TapGesture().onEnded {
                                 guard vm.notchState == .closed else { return }
+                                triggerClosedJellyTap()
                                 if let primary = slots.primary {
                                     openActivityDetail(primary)
                                 } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty {
@@ -590,6 +770,9 @@ struct ContentView: View {
                         }
                         .onChange(of: vm.notchState) { _, newState in
                             if newState == .closed {
+                                absorbOpenTask?.cancel()
+                                absorbOpenTask = nil
+                                isAbsorbingSubIsland = false
                                 openHoverWatchdog.stop()
                                 NotchInteractionCoordinator.shared.markNotchClosed()
                                 NotchInteractionCoordinator.shared.onAllLocksReleased = nil
@@ -602,6 +785,7 @@ struct ContentView: View {
                                     }
                                 }
                             } else {
+                                isAbsorbingSubIsland = false
                                 isHoveringClosedActionButton = false
                                 NotchInteractionCoordinator.shared.markNotchOpened()
                                 NotchInteractionCoordinator.shared.onAllLocksReleased = {
@@ -632,6 +816,33 @@ struct ContentView: View {
                         }
                         .sensoryFeedback(.alignment, trigger: haptics)
                         .contextMenu {
+                            Menu("收起态中间胶囊内容") {
+                                ForEach(ClosedNotchMicroWidget.allCases) { item in
+                                    Button {
+                                        centerMicroWidget = item
+                                    } label: {
+                                        if centerMicroWidget == item {
+                                            Label(item.displayName, systemImage: "checkmark")
+                                        } else {
+                                            Text(item.displayName)
+                                        }
+                                    }
+                                }
+                            }
+                            Menu("收起态形态") {
+                                ForEach(ClosedNotchCenterStyle.allCases) { style in
+                                    Button {
+                                        closedNotchCenterStyle = style
+                                    } label: {
+                                        if closedNotchCenterStyle == style {
+                                            Label(style.displayName, systemImage: "checkmark")
+                                        } else {
+                                            Text(style.displayName)
+                                        }
+                                    }
+                                }
+                            }
+                            Divider()
                             Button("设置") {
                                 DispatchQueue.main.async {
                                     SettingsWindowController.shared.showWindow()
@@ -674,7 +885,97 @@ struct ContentView: View {
                     )
                     .padding(.top, max(0, (vm.effectiveClosedNotchHeight - sideBubbleDiameter) / 2))
                 }
+
+                if showRightMicroPod {
+                    DetachedMicroStatusSubIslandView(
+                        width: detachedLyricsSubIslandWidth,
+                        height: wingCapsuleHeight,
+                        leftWidget: effectiveRightPodLeftWidget,
+                        rightWidget: effectiveRightPodRightWidget,
+                        isAbsorbing: isAbsorbingSubIsland,
+                        enableAmbientGlow: shouldShowAlbumAmbientGlow,
+                        ambientGlowColor: Color(nsColor: musicManager.ambientGlowColor),
+                        enableShadow: enableShadow,
+                        onTap: {
+                            let l = effectiveRightPodLeftWidget
+                            let r = effectiveRightPodRightWidget
+                            if l == .aiTodayTokens || l == .aiTodayCost || l == .aiLowestQuota
+                                || r == .aiTodayTokens || r == .aiTodayCost || r == .aiLowestQuota {
+                                aiQuotaManager.activeDeckSubMode = .aiQuota
+                                coordinator.currentView = .mediaDeck
+                            }
+                            doOpen()
+                        }
+                    )
+                    .padding(.top, wingTopOffset)
+                    .onHover { hovering in
+                        handleHover(hovering)
+                    }
+                    .contextMenu {
+                        Menu("右侧胶囊 · 左槽") {
+                            ForEach(ClosedNotchMicroWidget.allCases) { item in
+                                Button {
+                                    if rightCapsuleIndependent {
+                                        rightCapsuleLeftWidget = item
+                                    } else {
+                                        leftMicroWidget = item
+                                    }
+                                } label: {
+                                    if effectiveRightPodLeftWidget == item {
+                                        Label(item.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(item.displayName)
+                                    }
+                                }
+                            }
+                        }
+                        Menu("右侧胶囊 · 右槽") {
+                            ForEach(ClosedNotchMicroWidget.allCases) { item in
+                                Button {
+                                    if rightCapsuleIndependent {
+                                        rightCapsuleRightWidget = item
+                                    } else {
+                                        rightMicroWidget = item
+                                    }
+                                } label: {
+                                    if effectiveRightPodRightWidget == item {
+                                        Label(item.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(item.displayName)
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button(rightCapsuleIndependent ? "切换为与空闲主岛共用" : "切换为右侧胶囊独立配置") {
+                            rightCapsuleIndependent.toggle()
+                        }
+                        Button("打开外观设置…") {
+                            DispatchQueue.main.async {
+                                SettingsWindowController.shared.showWindow()
+                            }
+                        }
+                    }
+                    .transition(.asymmetric(
+                        insertion: .offset(x: -24).combined(with: .scale(scale: 0.78, anchor: .leading)).combined(with: .opacity),
+                        removal: .offset(x: -28).combined(with: .scale(scale: 0.72, anchor: .leading)).combined(with: .opacity)
+                    ))
+                } else if rightCounterweightWidth > 0 {
+                    // Symmetric invisible right counterweight keeps MainPill locked to exact horizontal center
+                    // when the detached left lyrics sub-island is visible alongside a trailing side bubble.
+                    Color.clear
+                        .frame(width: rightCounterweightWidth, height: 1)
+                        .allowsHitTesting(false)
+                }
             }
+            .animation(.spring(response: 0.34, dampingFraction: 0.84), value: showDetachedLyrics)
+
+            if vm.notchState == .open, let hint = interaction.floatingHintText {
+                NotchFloatingHintPill(text: hint)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: interaction.floatingHintText)
         }
         .padding(.bottom, 8)
         .frame(width: windowSize.width, height: windowSize.height, alignment: .top)
@@ -740,6 +1041,13 @@ struct ContentView: View {
                     vm.close()
                 }
             }
+        }
+    }
+
+    private func triggerClosedJellyTap() {
+        closedJellyPulse = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+            closedJellyPulse = false
         }
     }
 
@@ -905,10 +1213,28 @@ struct ContentView: View {
                                 Rectangle().fill(.clear).frame(width: vm.closedNotchSize.width - 20, height: vm.effectiveClosedNotchHeight)
                             }
                         }
+                    } else if shouldShowDetachedLyricsSubIsland {
+                        DetachedMusicCenterPillView(
+                            width: detachedCenterLyricsWidth,
+                            height: useFloatingClosedCenterCapsule ? closedWingCapsuleHeight : vm.effectiveClosedNotchHeight,
+                            lyricsTimeOffset: lyricsTimeOffset,
+                            marqueeEnabled: enableLyricsMarquee,
+                            useMusicVisualizer: useMusicVisualizer,
+                            isActive: vm.notchState == .closed && !isAbsorbingSubIsland
+                        )
+                        .transition(.opacity)
                     } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty && vm.notchState == .closed && !vm.hideOnClosed {
                         AiQuotaIdleRingsBanner(
                             items: aiQuotaManager.idleMiniRingSnapshots,
                             alertThreshold: Double(Defaults[.aiQuotaAlertThreshold])
+                        )
+                        .transition(.opacity)
+                    } else if !coordinator.expandingView.show && vm.notchState == .closed && !vm.hideOnClosed && !hasHardwareNotch && hasConfiguredMicroWidgets {
+                        ClosedNotchMicroStatusBar(
+                            leftWidget: leftMicroWidget,
+                            rightWidget: rightMicroWidget,
+                            minWidth: useFloatingClosedCenterCapsule ? 116 : max(136, vm.closedNotchSize.width - 20),
+                            height: useFloatingClosedCenterCapsule ? closedWingCapsuleHeight : vm.effectiveClosedNotchHeight
                         )
                         .transition(.opacity)
                     } else if !coordinator.expandingView.show && vm.notchState == .closed && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace] && !vm.hideOnClosed  {
@@ -919,7 +1245,10 @@ struct ContentView: View {
                             .frame(height: max(24, vm.effectiveClosedNotchHeight))
                             .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
                     } else {
-                        Rectangle().fill(.clear).frame(width: vm.closedNotchSize.width - 20, height: vm.effectiveClosedNotchHeight)
+                        Rectangle().fill(.clear).frame(
+                            width: useFloatingClosedCenterCapsule ? 72 : vm.closedNotchSize.width - 20,
+                            height: useFloatingClosedCenterCapsule ? closedWingCapsuleHeight : vm.effectiveClosedNotchHeight
+                        )
                     }
 
                       if coordinator.sneakPeek.show {
@@ -943,8 +1272,8 @@ struct ContentView: View {
                               .padding(.leading, 4)
                               .padding(.trailing, 8)
                           }
-                          // Old sneak peek music
-                          else if coordinator.sneakPeek.type == .music {
+                          // Old sneak peek music (suppressed when detached pop-out lyrics capsule is active)
+                          else if coordinator.sneakPeek.type == .music && !isDetachedMusicModeEnabled {
                               if vm.notchState == .closed && !vm.hideOnClosed && Defaults[.sneakPeekStyles] == .standard {
                                   HStack(alignment: .center) {
                                       Image(systemName: "music.note")
@@ -994,8 +1323,8 @@ struct ContentView: View {
                         .padding(.bottom, 4)
                 }
                 .id(coordinator.currentView)
-                .transition(.opacity)
-                .animation(.easeOut(duration: 0.16), value: coordinator.currentView)
+                .modifier(NotchBlurScaleRevealModifier())
+                .transition(.identity)
                 .zIndex(1)
                 .allowsHitTesting(vm.notchState == .open)
                 .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
@@ -1129,27 +1458,28 @@ struct ContentView: View {
 
     @ViewBuilder
     func MusicLiveActivity() -> some View {
-        HStack {
+        let activeHeight = useFloatingClosedCenterCapsule ? closedWingCapsuleHeight : vm.effectiveClosedNotchHeight
+        let artDim = max(16, activeHeight - 10)
+        HStack(spacing: useFloatingClosedCenterCapsule ? 8 : 6) {
             Image(nsImage: musicManager.albumArt)
                 .resizable()
+                .aspectRatio(contentMode: .fill)
                 .clipped()
                 .clipShape(
                     RoundedRectangle(
-                        cornerRadius: MusicPlayerImageSizes.cornerRadiusInset.closed)
+                        cornerRadius: useFloatingClosedCenterCapsule ? artDim / 2 : MusicPlayerImageSizes.cornerRadiusInset.closed)
                 )
                 .matchedGeometryEffect(id: "albumArt", in: albumArtNamespace)
-                .frame(
-                    width: max(0, vm.effectiveClosedNotchHeight - 12),
-                    height: max(0, vm.effectiveClosedNotchHeight - 12)
-                )
+                .frame(width: artDim, height: artDim)
 
             Rectangle()
-                .fill(.black)
+                .fill(useFloatingClosedCenterCapsule ? Color.clear : Color.black)
                 .overlay(
                     Group {
                         if coordinator.expandingView.show
                             && coordinator.expandingView.type == .music
                             && Defaults[.sneakPeekStyles] == .inline
+                            && !isDetachedMusicModeEnabled
                         {
                             HStack(alignment: .center) {
                                 MarqueeText(
@@ -1169,26 +1499,42 @@ struct ContentView: View {
                                             : Color.gray
                                     )
                             }
-                        } else if shouldShowClosedNotchLyrics {
+                        } else if shouldShowMergedClosedNotchLyrics {
                             ClosedNotchSyncedLyricsView(
                                 containerWidth: max(120, effectiveClosedLyricsWidth - 16),
                                 lyricsTimeOffset: lyricsTimeOffset,
                                 marqueeEnabled: enableLyricsMarquee,
                                 isActive: vm.notchState == .closed
                             )
+                        } else if useFloatingClosedCenterCapsule && !musicManager.isLyricsEligibleMedia {
+                            // Clean single-capsule mode for Douyin / Bilibili / browser video / local video players
+                            let cleanTitle = MusicManager.visibleDisplayText(musicManager.songTitle)
+                            ClosedLyricsMarqueeView(
+                                text: cleanTitle.isEmpty ? "媒体播放中" : cleanTitle,
+                                fontSize: 11.5,
+                                fontWeight: .medium,
+                                textColor: Color.white.opacity(0.90),
+                                containerWidth: 146,
+                                lineDuration: 6.0,
+                                marqueeEnabled: enableLyricsMarquee
+                            )
+                            .id(cleanTitle)
                         }
                     }
                 )
                 .frame(
                     width: (coordinator.expandingView.show
                         && coordinator.expandingView.type == .music
-                        && Defaults[.sneakPeekStyles] == .inline)
+                        && Defaults[.sneakPeekStyles] == .inline
+                        && !isDetachedMusicModeEnabled)
                         ? 380
-                        : (shouldShowClosedNotchLyrics
+                        : (shouldShowMergedClosedNotchLyrics
                             ? effectiveClosedLyricsWidth
-                            : vm.closedNotchSize.width + -cornerRadiusInsets.closed.top)
+                            : (useFloatingClosedCenterCapsule && !musicManager.isLyricsEligibleMedia
+                                ? 150
+                                : vm.closedNotchSize.width + -cornerRadiusInsets.closed.top))
                 )
-                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: shouldShowClosedNotchLyrics)
+                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: shouldShowMergedClosedNotchLyrics)
                 .animation(.spring(response: 0.34, dampingFraction: 0.84), value: effectiveClosedLyricsWidth)
 
             if shouldCoexistTimerWithMusic {
@@ -1280,12 +1626,37 @@ struct ContentView: View {
     }
 
     private func doOpen() {
+        guard vm.notchState == .closed else { return }
         if screenshotManager.isShowingIngestion {
             screenshotManager.dismissIngestionImmediately()
             coordinator.currentView = .screenshots
         }
-        withAnimation(openSpring) {
-            vm.open()
+        absorbOpenTask?.cancel()
+        absorbOpenTask = nil
+
+        let performOpen = { [self] in
+            withAnimation(openSpring) {
+                isAbsorbingSubIsland = false
+                vm.open()
+            }
+            if showFloatingLock && !Defaults[.hasSeenFloatingLockHint] {
+                Defaults[.hasSeenFloatingLockHint] = true
+                interaction.showFloatingHint("点击顶栏锁图标可固定灵屿，按 Esc 随时收起", duration: 3.6)
+            }
+        }
+
+        if shouldShowDetachedLyricsSubIsland {
+            // Beat 1: detach left lyrics sub-island absorbs smoothly into the main pill before Beat 2 spring open
+            withAnimation(.easeIn(duration: 0.095)) {
+                isAbsorbingSubIsland = true
+            }
+            absorbOpenTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(85))
+                guard !Task.isCancelled, vm.notchState == .closed else { return }
+                performOpen()
+            }
+        } else {
+            performOpen()
         }
     }
 
@@ -1471,7 +1842,9 @@ struct ContentView: View {
 
     private func handleOutsideClickWhileOpen() {
         guard vm.notchState == .open else { return }
-        guard !vm.isMouseInsideOpenNotch(margin: 10) else { return }
+        guard !interaction.isManualPinned,
+              !interaction.isHomeEditMode else { return }
+        guard !vm.isMouseInsideOpenNotch(margin: 14) else { return }
         guard !SharingStateManager.shared.preventNotchClose,
               !vm.isBatteryPopoverActive,
               !hasVisiblePopupMenu,
@@ -1500,9 +1873,19 @@ struct ContentView: View {
             || (NSEvent.pressedMouseButtons & 1) != 0 {
             return false
         }
+        if interaction.isHomeEditMode {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                interaction.setHomeEditMode(false)
+            }
+            return true
+        }
         if hasNotchKeyboardFocus {
             vm.releaseAllKeyboardFocus()
         }
+        if interaction.isManualPinned {
+            interaction.setManualPinned(false)
+        }
+        interaction.dismissFloatingHint()
         hoverTask?.cancel()
         hoverTask = nil
         withAnimation(closeSpring) {
@@ -1820,9 +2203,14 @@ private struct ClosedNotchSyncedLyricsView: View {
         )
     }
 
+    private var fallbackTitleText: String {
+        let visible = MusicManager.visibleDisplayText(musicManager.songTitle)
+        return visible.isEmpty ? "♪ 正在播放" : "♪ \(visible)"
+    }
+
     var body: some View {
         ClosedLyricsMarqueeView(
-            text: displayLine.isEmpty ? "♪ \(musicManager.songTitle)" : displayLine,
+            text: displayLine.isEmpty ? fallbackTitleText : displayLine,
             fontSize: isIntro ? 11.5 : 12.5,
             fontWeight: isIntro ? .regular : .medium,
             textColor: isIntro ? Color.white.opacity(0.75) : Color.white,
@@ -1844,7 +2232,7 @@ private struct ClosedNotchSyncedLyricsView: View {
         let state = musicManager.lyricState(at: elapsed)
         let intro = state.current.isEmpty
         isIntro = intro
-        displayLine = intro ? "♪ \(musicManager.songTitle)" : state.current
+        displayLine = intro ? fallbackTitleText : state.current
         lineDuration = musicManager.lyricLineDuration(at: elapsed)
     }
 
@@ -1861,6 +2249,717 @@ private struct ClosedNotchSyncedLyricsView: View {
             RuntimeDiagnostics.shared.recordTimerCallback()
             updateLine(at: Date())
         }
+    }
+}
+
+// MARK: - Smooth Morphing Floating-Capsule <-> Top-Notch Shape
+
+private struct LingYuMorphingNotchShape: Shape {
+    var topCornerRadius: CGFloat
+    var bottomCornerRadius: CGFloat
+    var flareProgress: CGFloat // 0 = floating rounded capsule, 1 = top-flush concave notch
+    var topInset: CGFloat
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+        get {
+            AnimatablePair(
+                AnimatablePair(topCornerRadius, bottomCornerRadius),
+                AnimatablePair(flareProgress, topInset)
+            )
+        }
+        set {
+            topCornerRadius = newValue.first.first
+            bottomCornerRadius = newValue.first.second
+            flareProgress = newValue.second.first
+            topInset = newValue.second.second
+        }
+    }
+
+    private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + (b - a) * t
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let t = max(0, min(1, flareProgress))
+        let y0 = topInset
+        let availH = max(2, rect.height - y0)
+        let rCap = min(bottomCornerRadius, availH / 2, rect.width / 2)
+        let rBot = lerp(rCap, min(bottomCornerRadius, availH / 2), t)
+        let rTop = topCornerRadius
+
+        let xL = lerp(rect.minX, rect.minX + rTop, t)
+        let xR = lerp(rect.maxX, rect.maxX - rTop, t)
+
+        let tlStart = CGPoint(x: lerp(rect.minX + rCap, rect.minX, t), y: lerp(y0, rect.minY, t))
+        let tlCtrl  = CGPoint(x: lerp(rect.minX, rect.minX + rTop, t), y: lerp(y0, rect.minY, t))
+        let tlEnd   = CGPoint(x: xL, y: lerp(y0 + rCap, rect.minY + rTop, t))
+
+        let trStart = CGPoint(x: xR, y: lerp(y0 + rCap, rect.minY + rTop, t))
+        let trCtrl  = CGPoint(x: lerp(rect.maxX, rect.maxX - rTop, t), y: lerp(y0, rect.minY, t))
+        let trEnd   = CGPoint(x: lerp(rect.maxX - rCap, rect.maxX, t), y: lerp(y0, rect.minY, t))
+
+        var path = Path()
+        path.move(to: tlStart)
+        path.addQuadCurve(to: tlEnd, control: tlCtrl)
+        path.addLine(to: CGPoint(x: xL, y: rect.maxY - rBot))
+        path.addQuadCurve(to: CGPoint(x: xL + rBot, y: rect.maxY), control: CGPoint(x: xL, y: rect.maxY))
+        path.addLine(to: CGPoint(x: xR - rBot, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: xR, y: rect.maxY - rBot), control: CGPoint(x: xR, y: rect.maxY))
+        path.addLine(to: trStart)
+        path.addQuadCurve(to: trEnd, control: trCtrl)
+        path.closeSubpath()
+        return path
+    }
+}
+
+// MARK: - Surface Material, Symmetric Dual Sub-Islands & Customizable Micro-Widgets
+
+private struct NotchSurfaceBackground: View {
+    let material: NotchSurfaceMaterial
+    let isOpen: Bool
+
+    var body: some View {
+        ZStack {
+            // Single stable SwiftUI native material identity: clips smoothly at 120fps with NotchShape
+            // during open/close springs (zero AppKit NSVisualEffectView boxy corners or rectangular ghosting).
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .environment(\.colorScheme, .dark)
+                .opacity(isOpen && material != .pure ? 1.0 : 0.0)
+
+            LinearGradient(
+                colors: scrimColors,
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            // iOS 26 Liquid Glass top-leading specular sheen
+            RadialGradient(
+                colors: [
+                    Color.white.opacity(isOpen && material == .liquid ? 0.13 : (isOpen && material == .smoked ? 0.05 : 0.0)),
+                    Color.clear
+                ],
+                center: .topLeading,
+                startRadius: 4,
+                endRadius: 280
+            )
+        }
+    }
+
+    private var scrimColors: [Color] {
+        guard isOpen else {
+            return [.black, .black, .black]
+        }
+        switch material {
+        case .pure:
+            return [.black, .black, .black]
+        case .smoked:
+            return [
+                Color.black.opacity(0.95),
+                Color.black.opacity(0.76),
+                Color(red: 0.04, green: 0.05, blue: 0.08).opacity(0.64)
+            ]
+        case .liquid:
+            return [
+                Color.black.opacity(0.88),
+                Color(red: 0.06, green: 0.08, blue: 0.13).opacity(0.50),
+                Color(red: 0.08, green: 0.11, blue: 0.18).opacity(0.38)
+            ]
+        }
+    }
+}
+
+private struct NotchBlurScaleRevealModifier: ViewModifier {
+    @State private var revealed: Bool = false
+
+    func body(content: Content) -> some View {
+        let reduceMotion = SystemDisplayVisibilityMonitor.shared.reduceMotionEnabled
+        content
+            .scaleEffect(revealed || reduceMotion ? 1.0 : 0.96, anchor: .top)
+            .blur(radius: revealed || reduceMotion ? 0 : 4.0)
+            .opacity(revealed || reduceMotion ? 1.0 : 0.0)
+            .onAppear {
+                if reduceMotion {
+                    revealed = true
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                        revealed = true
+                    }
+                }
+            }
+    }
+}
+
+private struct ClosedSubIslandShellModifier: ViewModifier {
+    let enableAmbientGlow: Bool
+    let ambientGlowColor: Color
+    let enableShadow: Bool
+
+    func body(content: Content) -> some View {
+        let material = Defaults[.notchSurfaceMaterial]
+        content
+            .background {
+                ZStack {
+                    if material != .pure {
+                        Capsule()
+                            .fill(.ultraThinMaterial)
+                            .environment(\.colorScheme, .dark)
+                    }
+                    Capsule()
+                        .fill(
+                            material == .pure
+                                ? Color.black
+                                : (material == .liquid
+                                    ? Color(red: 0.05, green: 0.07, blue: 0.12).opacity(0.66)
+                                    : Color.black.opacity(0.82))
+                        )
+                }
+            }
+            .overlay {
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            ambientGlowColor.opacity(0.0),
+                            ambientGlowColor.opacity(0.14),
+                            ambientGlowColor.opacity(0.24)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    RadialGradient(
+                        colors: [ambientGlowColor.opacity(0.22), ambientGlowColor.opacity(0.0)],
+                        center: .leading,
+                        startRadius: 2,
+                        endRadius: 120
+                    )
+                    Capsule()
+                        .stroke(
+                            LinearGradient(
+                                colors: [
+                                    ambientGlowColor.opacity(0.32),
+                                    ambientGlowColor.opacity(0.16),
+                                    ambientGlowColor.opacity(0.56)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.35
+                        )
+                }
+                .opacity(enableAmbientGlow ? 1.0 : 0.0)
+                .allowsHitTesting(false)
+                .animation(.easeInOut(duration: 0.45), value: enableAmbientGlow)
+                .animation(.easeInOut(duration: 0.45), value: ambientGlowColor)
+            }
+            .overlay {
+                if !enableAmbientGlow {
+                    Capsule()
+                        .stroke(
+                            IslandStyle.liquidGlassBorder(
+                                topLeadingOpacity: material == .liquid ? 0.38 : 0.22,
+                                midOpacity: 0.06,
+                                bottomTrailingOpacity: material == .liquid ? 0.20 : 0.14
+                            ),
+                            lineWidth: 1.15
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
+            .clipShape(Capsule())
+            .shadow(
+                color: enableShadow ? .black.opacity(0.46) : .clear,
+                radius: 6,
+                x: 0,
+                y: 3
+            )
+    }
+}
+
+/// Left compact floating pill capsule hosting album cover + song title (Golden Pyramid left wing: ~148pt).
+private struct DetachedLyricsSubIslandView: View {
+    @ObservedObject private var musicManager = MusicManager.shared
+    let width: CGFloat
+    let height: CGFloat
+    let lyricsTimeOffset: Double
+    let marqueeEnabled: Bool
+    let isAbsorbing: Bool
+    let enableAmbientGlow: Bool
+    let ambientGlowColor: Color
+    let enableShadow: Bool
+    let useMusicVisualizer: Bool
+    let onTap: () -> Void
+
+    private var displayTrackTitle: String {
+        let cleanTitle = MusicManager.visibleDisplayText(musicManager.songTitle)
+        if !cleanTitle.isEmpty { return cleanTitle }
+        let cleanArtist = MusicManager.visibleDisplayText(musicManager.artistName)
+        if !cleanArtist.isEmpty { return cleanArtist }
+        return "正在播放"
+    }
+
+    var body: some View {
+        let artSize = max(16, height - 10)
+        let titleWidth = max(68, width - artSize - 26)
+        HStack(spacing: 6) {
+            Image(nsImage: musicManager.albumArt)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: artSize, height: artSize)
+                .clipShape(Circle())
+                .overlay(
+                    Circle()
+                        .stroke(Color.white.opacity(0.22), lineWidth: 0.8)
+                )
+
+            ClosedLyricsMarqueeView(
+                text: displayTrackTitle,
+                fontSize: 11.5,
+                fontWeight: .semibold,
+                textColor: Color.white.opacity(0.92),
+                containerWidth: titleWidth,
+                lineDuration: 6.0,
+                marqueeEnabled: marqueeEnabled
+            )
+            .id(displayTrackTitle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 9)
+        .frame(width: width, height: height, alignment: .center)
+        .modifier(
+            ClosedSubIslandShellModifier(
+                enableAmbientGlow: enableAmbientGlow,
+                ambientGlowColor: ambientGlowColor,
+                enableShadow: enableShadow
+            )
+        )
+        .contentShape(Capsule())
+        .onTapGesture {
+            onTap()
+        }
+        .offset(x: isAbsorbing ? 32 : 0)
+        .scaleEffect(isAbsorbing ? 0.72 : 1.0, anchor: .trailing)
+        .opacity(isAbsorbing ? 0.0 : 1.0)
+    }
+}
+
+/// Center hero main capsule hosting live synced lyrics + animated spectrum equalizer (Golden Pyramid C-position: ~248pt).
+private struct DetachedMusicCenterPillView: View {
+    @ObservedObject private var musicManager = MusicManager.shared
+    let width: CGFloat
+    let height: CGFloat
+    let lyricsTimeOffset: Double
+    let marqueeEnabled: Bool
+    let useMusicVisualizer: Bool
+    let isActive: Bool
+
+    private var fallbackCenterText: String {
+        if musicManager.isFetchingLyrics {
+            return "正在匹配歌词…"
+        }
+        // Left wing already shows album art + song title; never repeat the exact same title here!
+        let cleanTitle = MusicManager.visibleDisplayText(musicManager.songTitle)
+        let cleanArtist = MusicManager.visibleDisplayText(musicManager.artistName)
+        if !cleanArtist.isEmpty && cleanArtist.lowercased() != cleanTitle.lowercased() {
+            return "♪ \(cleanArtist)"
+        }
+        return "纯音乐 · 欣赏中"
+    }
+
+    var body: some View {
+        let lyricWidth = max(120, width - (useMusicVisualizer ? 34 : 12))
+        HStack(spacing: 8) {
+            if Defaults[.enableLyrics] && Defaults[.showClosedNotchLyrics] && !musicManager.syncedLyrics.isEmpty {
+                ClosedNotchSyncedLyricsView(
+                    containerWidth: lyricWidth,
+                    lyricsTimeOffset: lyricsTimeOffset,
+                    marqueeEnabled: marqueeEnabled,
+                    isActive: isActive
+                )
+                .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                ClosedLyricsMarqueeView(
+                    text: fallbackCenterText,
+                    fontSize: 11.5,
+                    fontWeight: .medium,
+                    textColor: Color.white.opacity(0.84),
+                    containerWidth: lyricWidth,
+                    lineDuration: 6.0,
+                    marqueeEnabled: marqueeEnabled
+                )
+                .id(fallbackCenterText)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+
+            if useMusicVisualizer {
+                Rectangle()
+                    .fill(
+                        Defaults[.coloredSpectrogram]
+                            ? Color(nsColor: musicManager.avgColor).gradient
+                            : Color.gray.gradient
+                    )
+                    .frame(width: 16, height: 12)
+                    .mask {
+                        AudioSpectrumView(isPlaying: $musicManager.isPlaying)
+                            .frame(width: 16, height: 12)
+                    }
+            }
+        }
+        .frame(width: width, height: height, alignment: .center)
+    }
+}
+
+/// Right symmetric floating pill capsule showing user-configured dual micro-widgets when music plays (Plan 3).
+private struct DetachedMicroStatusSubIslandView: View {
+    let width: CGFloat
+    let height: CGFloat
+    let leftWidget: ClosedNotchMicroWidget
+    let rightWidget: ClosedNotchMicroWidget
+    let isAbsorbing: Bool
+    let enableAmbientGlow: Bool
+    let ambientGlowColor: Color
+    let enableShadow: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        ClosedNotchMicroStatusBar(
+            leftWidget: leftWidget == .none && rightWidget == .none ? .aiTodayTokens : leftWidget,
+            rightWidget: leftWidget == .none && rightWidget == .none ? .aiTodayCost : rightWidget,
+            minWidth: max(120, width - 20),
+            height: height
+        )
+        .padding(.horizontal, 10)
+        .frame(width: width, height: height, alignment: .center)
+        .modifier(
+            ClosedSubIslandShellModifier(
+                enableAmbientGlow: enableAmbientGlow,
+                ambientGlowColor: ambientGlowColor,
+                enableShadow: enableShadow
+            )
+        )
+        .contentShape(Capsule())
+        .onTapGesture {
+            onTap()
+        }
+        .offset(x: isAbsorbing ? -32 : 0)
+        .scaleEffect(isAbsorbing ? 0.72 : 1.0, anchor: .leading)
+        .opacity(isAbsorbing ? 0.0 : 1.0)
+    }
+}
+
+/// Reusable dual-slot micro-widget bar shown inside the idle single main pill (when no music)
+/// OR inside the symmetric right sub-island (when music is playing in Plan 3).
+private struct ClosedNotchMicroStatusBar: View {
+    @ObservedObject private var aiQuota = AiQuotaManager.shared
+    @ObservedObject private var metrics = ClosedNotchMetricsSampler.shared
+    @ObservedObject private var notes = QuickNotesManager.shared
+    @ObservedObject private var clipboard = ClipboardManager.shared
+    @ObservedObject private var inputSource = InputSourceManager.shared
+    @ObservedObject private var timerManager = TimerManager.shared
+    @ObservedObject private var displayMonitor = SystemDisplayVisibilityMonitor.shared
+
+    let leftWidget: ClosedNotchMicroWidget
+    let rightWidget: ClosedNotchMicroWidget
+    let minWidth: CGFloat
+    let height: CGFloat
+
+    private var needsNet: Bool { leftWidget == .netSpeed || rightWidget == .netSpeed }
+    private var needsCpu: Bool { leftWidget == .cpuUsage || rightWidget == .cpuUsage }
+    private var needsMem: Bool { leftWidget == .memoryUsage || rightWidget == .memoryUsage }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if leftWidget != .none {
+                microSlotView(for: leftWidget)
+            }
+            if leftWidget != .none && rightWidget != .none {
+                Circle()
+                    .fill(Color.white.opacity(0.24))
+                    .frame(width: 2.5, height: 2.5)
+            }
+            if rightWidget != .none {
+                microSlotView(for: rightWidget)
+            }
+        }
+        .frame(minWidth: minWidth)
+        .frame(height: height, alignment: .center)
+        .onAppear {
+            metrics.updateDemand(isVisible: true, needsNet: needsNet, needsCpu: needsCpu, needsMem: needsMem)
+            if (leftWidget == .aiTodayTokens || leftWidget == .aiTodayCost || rightWidget == .aiTodayTokens || rightWidget == .aiTodayCost),
+               aiQuota.billingSummary == nil {
+                Task { await aiQuota.refreshBilling(forceRescan: false) }
+            }
+        }
+        .onChange(of: leftWidget) { _, _ in
+            metrics.updateDemand(isVisible: true, needsNet: needsNet, needsCpu: needsCpu, needsMem: needsMem)
+        }
+        .onChange(of: rightWidget) { _, _ in
+            metrics.updateDemand(isVisible: true, needsNet: needsNet, needsCpu: needsCpu, needsMem: needsMem)
+        }
+        .onChange(of: displayMonitor.shouldPauseVisibleAnimations) { _, paused in
+            metrics.updateDemand(isVisible: !paused, needsNet: needsNet, needsCpu: needsCpu, needsMem: needsMem)
+        }
+        .onDisappear {
+            metrics.updateDemand(isVisible: false, needsNet: false, needsCpu: false, needsMem: false)
+        }
+    }
+
+    @ViewBuilder
+    private func microSlotView(for widget: ClosedNotchMicroWidget) -> some View {
+        switch widget {
+        case .aiTodayTokens:
+            let tokens = aiQuota.billingSummary?.today.tokens ?? 0
+            HStack(spacing: 3.5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 9, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Color(red: 0.35, green: 0.80, blue: 1.0))
+                Text(ClosedNotchMetricsSampler.formatCompactTokens(tokens))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+            }
+
+        case .aiTodayCost:
+            let cost = aiQuota.billingSummary?.today.costUSD ?? 0
+            HStack(spacing: 2) {
+                Text(String(format: "$%.2f", cost))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(Color(red: 0.40, green: 0.88, blue: 0.65))
+                    .lineLimit(1)
+            }
+
+        case .aiLowestQuota:
+            let lowest = aiQuota.visibleSnapshots.filter(\.available).map(\.primaryRemainingPercent).min()
+            let pct = Int(round(lowest ?? 100))
+            let color: Color = pct <= 15 ? .red : (pct <= 35 ? .orange : Color(red: 0.32, green: 0.84, blue: 0.56))
+            HStack(spacing: 3) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(color)
+                Text(lowest == nil ? "—" : "\(pct)%")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+            }
+
+        case .clock:
+            TimelineView(.everyMinute) { context in
+                Text(Self.clockFormatter.string(from: context.date))
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+            }
+
+        case .dateClock:
+            TimelineView(.everyMinute) { context in
+                Text(Self.dateClockFormatter.string(from: context.date))
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(.white.opacity(0.90))
+                    .lineLimit(1)
+            }
+
+        case .netSpeed:
+            HStack(spacing: 6) {
+                HStack(spacing: 2) {
+                    Text("↑")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(Color(red: 0.98, green: 0.68, blue: 0.24))
+                    Text(ClosedNotchMetricsSampler.formatCompactSpeed(metrics.uploadBytesPerSec))
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .foregroundStyle(.white.opacity(0.88))
+                }
+                HStack(spacing: 2) {
+                    Text("↓")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(Color(red: 0.24, green: 0.80, blue: 0.98))
+                    Text(ClosedNotchMetricsSampler.formatCompactSpeed(metrics.downloadBytesPerSec))
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .foregroundStyle(.white.opacity(0.94))
+                }
+            }
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+
+        case .cpuUsage:
+            HStack(spacing: 3) {
+                Image(systemName: "cpu")
+                    .font(.system(size: 9, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(metrics.cpuPercent >= 80 ? .orange : Color.cyan.opacity(0.88))
+                Text("\(metrics.cpuPercent)%")
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(.white.opacity(0.90))
+                    .lineLimit(1)
+            }
+
+        case .memoryUsage:
+            HStack(spacing: 3) {
+                Image(systemName: "memorychip")
+                    .font(.system(size: 9, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(metrics.memoryPercent >= 85 ? .orange : Color(red: 0.66, green: 0.56, blue: 1.0))
+                Text("\(metrics.memoryPercent)%")
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(.white.opacity(0.90))
+                    .lineLimit(1)
+            }
+
+        case .activeInputSource:
+            let isCN = inputSource.currentLanguage == .chinese
+            Text(inputSource.currentLanguage.shortBadge)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(
+                    Capsule().fill(isCN ? Color(red: 0.98, green: 0.64, blue: 0.18) : Color(red: 0.25, green: 0.76, blue: 0.98))
+                )
+
+        case .clipboardCount:
+            HStack(spacing: 3) {
+                Image(systemName: "doc.on.clipboard")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+                Text("\(clipboard.items.count)")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.90))
+            }
+
+        case .pendingNotes:
+            let pending = notes.notes.filter { !$0.isCompleted }.count
+            HStack(spacing: 3) {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.99, green: 0.76, blue: 0.30))
+                Text("\(pending)")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.90))
+            }
+
+        case .pomodoro:
+            let running = timerManager.countdownPhase == .running
+            HStack(spacing: 3) {
+                Image(systemName: "timer")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(running ? Color(red: 0.98, green: 0.45, blue: 0.09) : .white.opacity(0.65))
+                Text(TimerManager.formatCountdown(running ? timerManager.countdownRemaining() : 1500))
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.90))
+                    .lineLimit(1)
+            }
+
+        case .dayProgress:
+            TimelineView(.everyMinute) { context in
+                let cal = Calendar.current
+                let start = cal.startOfDay(for: context.date)
+                let frac = max(0, min(1, context.date.timeIntervalSince(start) / 86400.0))
+                timeProgressMicroView(label: "日", fraction: frac, tint: Color(red: 0.28, green: 0.78, blue: 0.98))
+            }
+
+        case .weekProgress:
+            TimelineView(.everyMinute) { context in
+                let cal = Calendar.current
+                let weekday = cal.component(.weekday, from: context.date) // 1=Sun, 2=Mon...
+                let mondayBasedDay = (weekday + 5) % 7 // 0=Mon ... 6=Sun
+                let startOfDay = cal.startOfDay(for: context.date)
+                let secsToday = context.date.timeIntervalSince(startOfDay)
+                let frac = max(0, min(1, (Double(mondayBasedDay) * 86400.0 + secsToday) / (7.0 * 86400.0)))
+                timeProgressMicroView(label: "周", fraction: frac, tint: Color(red: 0.34, green: 0.86, blue: 0.62))
+            }
+
+        case .yearProgress:
+            TimelineView(.everyMinute) { context in
+                let cal = Calendar.current
+                let year = cal.component(.year, from: context.date)
+                let startOfYear = cal.date(from: DateComponents(year: year, month: 1, day: 1)) ?? context.date
+                let nextYear = cal.date(from: DateComponents(year: year + 1, month: 1, day: 1)) ?? context.date.addingTimeInterval(365 * 86400)
+                let span = max(86400, nextYear.timeIntervalSince(startOfYear))
+                let frac = max(0, min(1, context.date.timeIntervalSince(startOfYear) / span))
+                timeProgressMicroView(label: "年", fraction: frac, tint: Color(red: 0.98, green: 0.72, blue: 0.28))
+            }
+
+        case .none:
+            EmptyView()
+        }
+    }
+
+    private func timeProgressMicroView(label: String, fraction: Double, tint: Color) -> some View {
+        let pct = Int(round(fraction * 100))
+        return HStack(spacing: 4) {
+            Text("\(label) \(pct)%")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.90))
+                .lineLimit(1)
+            Capsule()
+                .fill(Color.white.opacity(0.16))
+                .frame(width: 24, height: 3.5)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: max(3, 24 * fraction), height: 3.5)
+                }
+        }
+    }
+
+    private static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static let dateClockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "M/d HH:mm"
+        return f
+    }()
+}
+
+private struct NotchFloatingHintPill: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.75))
+            Text(text)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.88))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background {
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .environment(\.colorScheme, .dark)
+                .overlay(Capsule().fill(Color.black.opacity(0.62)))
+        }
+        .overlay(
+            Capsule()
+                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.38), radius: 8, x: 0, y: 3)
+        .allowsHitTesting(false)
     }
 }
 
