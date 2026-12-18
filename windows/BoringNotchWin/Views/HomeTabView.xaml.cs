@@ -29,6 +29,9 @@ namespace BoringNotchWin.Views
         public event Action? RequestKeyboardActivation;
         public event Action? OpenAiQuotaDeckRequested;
         public event Action? CloseNotchRequested;
+        public event Action? StartScreenshotRequested;
+        public event Action? StartScrollingCaptureRequested;
+        public event Action? StartRecordingRequested;
         public event Action<bool>? EditModeChanged;
 
         private static readonly (string Id, string Label)[] WidgetCatalog =
@@ -39,7 +42,9 @@ namespace BoringNotchWin.Views
             ("notes", "随手便签"),
             ("pomodoro", "番茄专注"),
             ("aiQuota", "AI 额度"),
-            ("launcher", "快捷启动")
+            ("launcher", "快捷启动"),
+            ("system", "系统监控"),
+            ("shortcuts", "快捷动作")
         };
 
         private static readonly string[] LunarMonths = { "正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月" };
@@ -96,6 +101,15 @@ namespace BoringNotchWin.Views
         private double _pomoDialSize = 60;
         private Path? _pomoPlayIcon;
         private Ellipse? _pomoStatusDot;
+        private Border? _albumCardAmbientOverlay;
+        private TextBlock? _sysCpuText;
+        private TextBlock? _sysMemText;
+        private TextBlock? _sysNetText;
+        private long _sysLastRx;
+        private long _sysLastTx;
+        private long _sysLastMs;
+        private TimeSpan _sysLastCpu;
+        private long _sysLastCpuMs;
 
         public bool IsEditMode => _isEditMode;
 
@@ -172,6 +186,7 @@ namespace BoringNotchWin.Views
             if (!IsVisible) return;
             UpdateClockLive();
             UpdatePomodoroLive();
+            UpdateSystemMonitorLive();
         }
 
         private string SizePreset => (SettingsService.Shared.Current.NotchExpandedSize ?? "standard").ToLowerInvariant();
@@ -220,6 +235,10 @@ namespace BoringNotchWin.Views
             _pomoProgressArc = null;
             _pomoPlayIcon = null;
             _pomoStatusDot = null;
+            _albumCardAmbientOverlay = null;
+            _sysCpuText = null;
+            _sysMemText = null;
+            _sysNetText = null;
         }
 
         private void RebuildSlots(bool force)
@@ -255,6 +274,8 @@ namespace BoringNotchWin.Views
                 "pomodoro" => BuildPomodoroCard(cardRadius),
                 "aiquota" => BuildAiQuotaCard(cardRadius),
                 "launcher" => BuildFramelessLauncherCard(),
+                "system" => BuildSystemMonitorCard(cardRadius),
+                "shortcuts" => BuildShortcutsCard(cardRadius),
                 _ => BuildClockCard(cardRadius)
             };
             host.Children.Add(content);
@@ -614,6 +635,14 @@ namespace BoringNotchWin.Views
                     45)
             };
 
+            var cardHost = new Grid();
+            _albumCardAmbientOverlay = new Border
+            {
+                IsHitTestVisible = false,
+                Opacity = 0.0
+            };
+            cardHost.Children.Add(_albumCardAmbientOverlay);
+
             var root = new Grid { Margin = new Thickness(Math.Round(11 * sc), Math.Round(9 * sc), Math.Round(11 * sc), Math.Round(9 * sc)) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -782,7 +811,8 @@ namespace BoringNotchWin.Views
             Grid.SetRow(_playerSeekSlider, 4);
             root.Children.Add(_playerSeekSlider);
 
-            card.Child = root;
+            cardHost.Children.Add(root);
+            card.Child = cardHost;
             AttachAlbumIgnoreMenu(card);
             return card;
         }
@@ -1837,6 +1867,154 @@ namespace BoringNotchWin.Views
             return grid;
         }
 
+        // MARK: - 8. System Monitor Card (CPU / Memory / Horizontal NetSpeed, 1:1 macOS)
+
+        private UIElement BuildSystemMonitorCard(double cardRadius)
+        {
+            double sc = SizeScale;
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(cardRadius),
+                BorderBrush = MakeGlassBorder(76, 14, 34),
+                BorderThickness = new Thickness(0.95),
+                ClipToBounds = true,
+                Background = new LinearGradientBrush(
+                    Color.FromArgb(242, 18, 28, 36),
+                    Color.FromArgb(246, 11, 15, 22),
+                    45)
+            };
+
+            var root = new Grid { Margin = new Thickness(Math.Round(11 * sc)) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var hdr = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            hdr.Children.Add(new Ellipse { Width = 5.5, Height = 5.5, Fill = new SolidColorBrush(Color.FromRgb(56, 189, 248)), Margin = new Thickness(0, 0, 5, 0) });
+            hdr.Children.Add(new TextBlock
+            {
+                Text = "系统状态",
+                FontFamily = (FontFamily)FindResource("NotchFont"),
+                FontSize = Math.Round(11 * sc, 1),
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White
+            });
+            Grid.SetRow(hdr, 0);
+            root.Children.Add(hdr);
+
+            var metrics = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            _sysCpuText = new TextBlock { Text = "CPU   --%", FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = Math.Round(12 * sc, 1), FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36)), Margin = new Thickness(0, 2, 0, 4) };
+            _sysMemText = new TextBlock { Text = "MEM   -- MB", FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = Math.Round(11.5 * sc, 1), FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252)), Margin = new Thickness(0, 0, 0, 4) };
+            _sysNetText = new TextBlock { Text = "↑0B  ↓0B", FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = Math.Round(11 * sc, 1), FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)) };
+            metrics.Children.Add(_sysCpuText);
+            metrics.Children.Add(_sysMemText);
+            metrics.Children.Add(_sysNetText);
+            Grid.SetRow(metrics, 1);
+            root.Children.Add(metrics);
+
+            card.Child = root;
+            UpdateSystemMonitorLive();
+            return card;
+        }
+
+        private void UpdateSystemMonitorLive()
+        {
+            if (_sysCpuText == null) return;
+            long nowMs = Environment.TickCount64;
+            try
+            {
+                using var proc = Process.GetCurrentProcess();
+                var cpu = proc.TotalProcessorTime;
+                double pct = 0;
+                if (_sysLastCpuMs > 0 && nowMs > _sysLastCpuMs)
+                {
+                    pct = Math.Clamp((cpu - _sysLastCpu).TotalMilliseconds / ((nowMs - _sysLastCpuMs) * Environment.ProcessorCount) * 100.0, 0, 100);
+                }
+                _sysLastCpu = cpu;
+                _sysLastCpuMs = nowMs;
+                _sysCpuText.Text = $"CPU   {pct:0.0}%";
+                if (_sysMemText != null) _sysMemText.Text = $"MEM   {proc.WorkingSet64 / (1024.0 * 1024.0):0} MB";
+            }
+            catch { }
+
+            try
+            {
+                long rx = 0, tx = 0;
+                foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType is System.Net.NetworkInformation.NetworkInterfaceType.Loopback
+                        or System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                    string desc = $"{ni.Name} {ni.Description}".ToLowerInvariant();
+                    if (desc.Contains("wintun") || desc.Contains("tailscale") || desc.Contains("clash") || desc.Contains("mihomo")
+                        || desc.Contains("sing-box") || desc.Contains("wireguard") || desc.Contains("zerotier")
+                        || desc.Contains("virtual") || desc.Contains("vethernet") || desc.Contains("vmware") || desc.Contains("tap"))
+                        continue;
+                    var stats = ni.GetIPStatistics();
+                    rx += stats.BytesReceived;
+                    tx += stats.BytesSent;
+                }
+                if (_sysLastMs > 0 && nowMs > _sysLastMs && rx >= _sysLastRx && tx >= _sysLastTx && _sysNetText != null)
+                {
+                    double dt = (nowMs - _sysLastMs) / 1000.0;
+                    double rxBps = (rx - _sysLastRx) / dt;
+                    double txBps = (tx - _sysLastTx) / dt;
+                    static string Fmt(double b) => b < 1024 ? $"{Math.Round(b):0}B" : (b < 1048576 ? $"{b / 1024.0:0.0}K" : $"{b / 1048576.0:0.1}M");
+                    _sysNetText.Text = $"↑{Fmt(txBps)}  ↓{Fmt(rxBps)}";
+                }
+                _sysLastRx = rx;
+                _sysLastTx = tx;
+                _sysLastMs = nowMs;
+            }
+            catch { }
+        }
+
+        // MARK: - 9. Quick Shortcuts Card (1:1 macOS)
+
+        private UIElement BuildShortcutsCard(double cardRadius)
+        {
+            double sc = SizeScale;
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(cardRadius),
+                BorderBrush = MakeGlassBorder(76, 14, 34),
+                BorderThickness = new Thickness(0.95),
+                ClipToBounds = true,
+                Background = new LinearGradientBrush(
+                    Color.FromArgb(242, 24, 24, 34),
+                    Color.FromArgb(246, 14, 14, 20),
+                    45)
+            };
+
+            var grid = new UniformGrid { Columns = 2, Rows = 2, Margin = new Thickness(Math.Round(9 * sc)) };
+
+            Button MakeAction(string label, Color tint, Action onClick)
+            {
+                var b = new Button
+                {
+                    Content = label,
+                    Style = (Style)FindResource("NotchPillButton"),
+                    Height = double.NaN,
+                    Margin = new Thickness(3),
+                    FontSize = Math.Round(10.5 * sc, 1),
+                    FontWeight = FontWeights.SemiBold,
+                    Background = new SolidColorBrush(Color.FromArgb(40, tint.R, tint.G, tint.B)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(95, tint.R, tint.G, tint.B)),
+                    BorderThickness = new Thickness(0.8),
+                    Foreground = Brushes.White
+                };
+                b.Click += (_, _) => onClick();
+                return b;
+            }
+
+            grid.Children.Add(MakeAction("框选截屏", Color.FromRgb(56, 189, 248), () => StartScreenshotRequested?.Invoke()));
+            grid.Children.Add(MakeAction("滚动长截", Color.FromRgb(34, 197, 94), () => StartScrollingCaptureRequested?.Invoke()));
+            grid.Children.Add(MakeAction("一键录屏", Color.FromRgb(239, 68, 68), () => StartRecordingRequested?.Invoke()));
+            grid.Children.Add(MakeAction("随手速记", Color.FromRgb(252, 194, 76), () => QuickNoteRequested?.Invoke()));
+
+            card.Child = grid;
+            return card;
+        }
+
         // MARK: - Live Music & Lyrics Updates
 
         public void UpdateTrackUi(MusicTrackInfo track)
@@ -1869,6 +2047,27 @@ namespace BoringNotchWin.Views
             var art = track.AlbumArt ?? track.AppIcon;
             if (_playerAlbumArt != null) _playerAlbumArt.Source = art;
             if (_playerPlaceholderIcon != null) _playerPlaceholderIcon.Visibility = art != null ? Visibility.Collapsed : Visibility.Visible;
+            if (_albumCardAmbientOverlay != null)
+            {
+                if (s.PlayerColorTinting && track.HasTrack)
+                {
+                    var c = track.AccentColor;
+                    _albumCardAmbientOverlay.Background = new RadialGradientBrush(
+                        Color.FromArgb(92, c.R, c.G, c.B),
+                        Colors.Transparent)
+                    {
+                        Center = new Point(0.22, 0.28),
+                        GradientOrigin = new Point(0.22, 0.28),
+                        RadiusX = 0.85,
+                        RadiusY = 0.85
+                    };
+                    _albumCardAmbientOverlay.Opacity = track.IsPlaying ? 0.92 : 0.45;
+                }
+                else
+                {
+                    _albumCardAmbientOverlay.Opacity = 0.0;
+                }
+            }
             if (_playerPlayIcon != null) _playerPlayIcon.Data = (Geometry)FindResource(track.IsPlaying ? "IconPause" : "IconPlay");
 
             int elSec = Math.Max(0, (int)Math.Floor(track.PositionSeconds));

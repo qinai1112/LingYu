@@ -450,6 +450,48 @@
                             </Grid>
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="音乐右胶囊使用独立微状态" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="关闭时右胶囊自动同步空闲主岛左右槽；开启后可单独配置听歌时右侧显示内容" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ClosedRightCapIndepToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <StackPanel x:Name="ClosedRightCapIndepGroup" Visibility="Collapsed">
+                                <Border Style="{StaticResource RowDivider}"/>
+                                <Grid>
+                                    <StackPanel Margin="0,0,165,0">
+                                        <TextBlock Text="音乐右胶囊 · 左槽 / 右槽" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock Text="三胶囊播放音乐时独立显示在右侧副胶囊中" Style="{StaticResource RowSubtitle}"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <ComboBox x:Name="ClosedRightCapLeftCombo" Style="{StaticResource NotchComboBox}" Width="108" Margin="0,0,6,0" SelectionChanged="OnSettingChanged">
+                                            <ComboBoxItem Content="AI Tokens" Tag="aiTodayTokens"/>
+                                            <ComboBoxItem Content="AI 花费" Tag="aiTodayCost"/>
+                                            <ComboBoxItem Content="AI 额度" Tag="aiLowestQuota"/>
+                                            <ComboBoxItem Content="时钟" Tag="clock"/>
+                                            <ComboBoxItem Content="实时网速" Tag="netSpeed"/>
+                                            <ComboBoxItem Content="CPU" Tag="cpuUsage"/>
+                                            <ComboBoxItem Content="内存" Tag="memoryUsage"/>
+                                            <ComboBoxItem Content="番茄" Tag="pomodoro"/>
+                                            <ComboBoxItem Content="留白" Tag="none"/>
+                                        </ComboBox>
+                                        <ComboBox x:Name="ClosedRightCapRightCombo" Style="{StaticResource NotchComboBox}" Width="108" SelectionChanged="OnSettingChanged">
+                                            <ComboBoxItem Content="AI 花费" Tag="aiTodayCost"/>
+                                            <ComboBoxItem Content="AI Tokens" Tag="aiTodayTokens"/>
+                                            <ComboBoxItem Content="AI 额度" Tag="aiLowestQuota"/>
+                                            <ComboBoxItem Content="时钟" Tag="clock"/>
+                                            <ComboBoxItem Content="实时网速" Tag="netSpeed"/>
+                                            <ComboBoxItem Content="CPU" Tag="cpuUsage"/>
+                                            <ComboBoxItem Content="内存" Tag="memoryUsage"/>
+                                            <ComboBoxItem Content="番茄" Tag="pomodoro"/>
+                                            <ComboBoxItem Content="留白" Tag="none"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
                                 <StackPanel Margin="0,0,165,0">
                                     <TextBlock Text="首页播放器与时钟外观" Style="{StaticResource RowTitle}"/>
                                     <TextBlock Text="在复古磁带机 / 极简专辑与星空土星 / 晴朗天空之间自由切换" Style="{StaticResource RowSubtitle}"/>

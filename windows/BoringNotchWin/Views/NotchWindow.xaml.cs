@@ -27,6 +27,8 @@ namespace BoringNotchWin.Views
 
         private bool _isExpandedLocked;
         private readonly DispatcherTimer _microWidgetTimer;
+        private readonly DispatcherTimer _waveAnimTimer;
+        private int _wavePhase;
         private long _lastNetRxBytes;
         private long _lastNetTxBytes;
         private long _lastNetSampleMs;
@@ -128,6 +130,9 @@ namespace BoringNotchWin.Views
                 SelectTab(NotchTab.MediaDeck);
             };
             HomeView.CloseNotchRequested += () => SetExpanded(false);
+            HomeView.StartScreenshotRequested += StartInteractiveScreenshot;
+            HomeView.StartScrollingCaptureRequested += StartScrollingCapture;
+            HomeView.StartRecordingRequested += StartFullscreenRecording;
             HomeView.EditModeChanged += editing => UpdateHomeEditButtonVisual(editing);
             ShelfView.SwitchToTransferRequested += () => SelectTab(NotchTab.Transfer);
             ShelfView.SwitchToArchiveRequested += () =>
@@ -269,6 +274,25 @@ namespace BoringNotchWin.Views
                 UpdateClosedBanner();
             };
             _microWidgetTimer.Start();
+
+            _waveAnimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(185) };
+            _waveAnimTimer.Tick += (_, _) =>
+            {
+                if (_isExpanded || _isHiddenForFullscreen || ClosedWaveBarsHost.Visibility != Visibility.Visible)
+                {
+                    _waveAnimTimer.Stop();
+                    return;
+                }
+                _wavePhase = (_wavePhase + 1) % 6;
+                double[] h0 = { 5.0, 11.0, 7.5, 12.5, 6.0, 9.5 };
+                double[] h1 = { 11.5, 6.0, 12.5, 7.0, 11.0, 5.5 };
+                double[] h2 = { 7.0, 12.0, 5.5, 10.5, 8.0, 12.0 };
+                double[] h3 = { 9.5, 5.0, 10.0, 6.0, 12.0, 7.0 };
+                WaveBar0.Height = h0[_wavePhase];
+                WaveBar1.Height = h1[_wavePhase];
+                WaveBar2.Height = h2[_wavePhase];
+                WaveBar3.Height = h3[_wavePhase];
+            };
 
             _spring.AfterFrameCallback = () =>
             {
@@ -436,6 +460,7 @@ namespace BoringNotchWin.Views
             _liveElapsedTick.Stop();
             _cursorFollowTimer.Stop();
             _microWidgetTimer.Stop();
+            _waveAnimTimer.Stop();
             _aiAlertTimer.Stop();
             StopLyricsMarquee();
             _spring.Dispose();
@@ -1199,6 +1224,7 @@ namespace BoringNotchWin.Views
             {
                 _closedTimerTick.Stop();
                 _liveElapsedTick.Stop();
+                _waveAnimTimer.Stop();
                 StopLyricsMarquee();
                 HideSideBubbleImmediate();
                 LeftMusicCapsule.Visibility = Visibility.Collapsed;
@@ -1684,6 +1710,8 @@ namespace BoringNotchWin.Views
             ClosedTimerDismissBtn.Visibility = Visibility.Collapsed;
             ClosedAiIdleRingsPanel.Visibility = Visibility.Collapsed;
             ClosedMicroWidgetsPanel.Visibility = Visibility.Collapsed;
+            ClosedWaveBarsHost.Visibility = Visibility.Collapsed;
+            _waveAnimTimer.Stop();
             ClosedStopRecBtn.Visibility = Visibility.Collapsed;
             ClosedKvmBtn.Visibility = Visibility.Collapsed;
             ClosedExternalActionsPanel.Children.Clear();
@@ -2499,7 +2527,8 @@ namespace BoringNotchWin.Views
                                 }
 
                                 string bannerText;
-                                bool showingLyricsLine = s.EnableLyrics && s.ShowClosedLyrics && !track.PositionUnavailable;
+                                bool showingLyricsLine = s.EnableLyrics && s.ShowClosedLyrics
+                                    && (!track.PositionUnavailable || LyricsService.Shared.CurrentLines.Count > 0);
                                 double lineDur = 4.5;
                                 if (showingLyricsLine)
                                 {
@@ -2524,12 +2553,23 @@ namespace BoringNotchWin.Views
                                 {
                                     var mode = timer.GetPrimaryClosedMode(nowUtc);
                                     ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                    ClosedWaveBarsHost.Visibility = Visibility.Collapsed;
+                                    _waveAnimTimer.Stop();
                                     ClosedTimerCoexistChip.Visibility = Visibility.Visible;
                                     RenderClosedTimerMiniRing(leftHost: false, mode, nowUtc);
                                 }
                                 else
                                 {
-                                    ClosedRightBadge.Visibility = Visibility.Visible;
+                                    ClosedRightBadge.Visibility = Visibility.Collapsed;
+                                    ClosedWaveBarsHost.Visibility = Visibility.Visible;
+                                    if (track.IsPlaying && !_isExpanded && !_isHiddenForFullscreen && !_waveAnimTimer.IsEnabled)
+                                    {
+                                        _waveAnimTimer.Start();
+                                    }
+                                    else if (!track.IsPlaying)
+                                    {
+                                        _waveAnimTimer.Stop();
+                                    }
                                 }
                                 break;
                             }
@@ -2701,24 +2741,28 @@ namespace BoringNotchWin.Views
                 if (activeView.RenderTransform is TranslateTransform tt) tt.Y = 0;
             }
 
-            var tabButtons = new Dictionary<NotchTab, Button>
+            var tabMeta = new Dictionary<NotchTab, (Button Btn, FrameworkElement Icon, TextBlock Label)>
             {
-                [NotchTab.Home] = TabHome,
-                [NotchTab.Shelf] = TabShelf,
-                [NotchTab.Capture] = TabCapture,
-                [NotchTab.Translate] = TabTranslate,
-                [NotchTab.Clipboard] = TabClipboard,
-                [NotchTab.Calculator] = TabCalc,
-                [NotchTab.Convert] = TabConvert,
-                [NotchTab.Transfer] = TabTransfer
+                [NotchTab.Home] = (TabHome, TabHomeIcon, TabHomeText),
+                [NotchTab.Shelf] = (TabShelf, TabShelfIcon, TabShelfText),
+                [NotchTab.Capture] = (TabCapture, TabCaptureIcon, TabCaptureText),
+                [NotchTab.Translate] = (TabTranslate, TabTranslateIcon, TabTranslateText),
+                [NotchTab.Clipboard] = (TabClipboard, TabClipboardIcon, TabClipboardText),
+                [NotchTab.Calculator] = (TabCalc, TabCalcIcon, TabCalcText),
+                [NotchTab.Convert] = (TabConvert, TabConvertIcon, TabConvertText),
+                [NotchTab.Transfer] = (TabTransfer, TabTransferIcon, TabTransferText)
             };
 
-            foreach (var (t, btn) in tabButtons)
+            foreach (var (t, meta) in tabMeta)
             {
                 bool active = t == tab;
-                // iOS 26 Liquid Glass active sliding pill highlight
-                btn.Background = new SolidColorBrush(active ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
-                btn.BorderBrush = active
+                // 1:1 macOS TabButton: inactive tabs show icon-only; ONLY active tab expands its text inside a Liquid Glass capsule!
+                meta.Label.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                meta.Icon.Margin = active ? new Thickness(0, 0, 4, 0) : new Thickness(0);
+                meta.Btn.MinWidth = active ? 0 : 30;
+                meta.Btn.Padding = active ? new Thickness(9, 0, 9, 0) : new Thickness(8, 0, 8, 0);
+                meta.Btn.Background = new SolidColorBrush(active ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
+                meta.Btn.BorderBrush = active
                     ? new LinearGradientBrush(
                         new GradientStopCollection
                         {
@@ -2729,13 +2773,13 @@ namespace BoringNotchWin.Views
                         new Point(0, 0),
                         new Point(1, 1))
                     : Brushes.Transparent;
-                btn.BorderThickness = new Thickness(active ? 0.9 : 0);
-                btn.Padding = new Thickness(7, 0, 7, 0);
-                btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(166, 170, 180));
-                btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+                meta.Btn.BorderThickness = new Thickness(active ? 0.9 : 0);
+                meta.Btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(166, 170, 180));
+                meta.Btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
 
             HomeEditWidgetsBtn.Visibility = tab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
+            HomeEditDivider.Visibility = tab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
             if (tab != NotchTab.Home) HomeView.ExitEditMode();
             UpdateHomeEditButtonVisual(HomeView.IsEditMode);
 
@@ -3018,10 +3062,12 @@ namespace BoringNotchWin.Views
 
         private void UpdateHomeEditButtonVisual(bool editing)
         {
+            HomeEditWidgetsIcon.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
             HomeEditWidgetsLabel.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
-            HomeEditWidgetsBtn.Background = new SolidColorBrush(editing ? Color.FromArgb(190, 56, 189, 248) : Color.FromArgb(24, 255, 255, 255));
-            HomeEditWidgetsBtn.Foreground = editing ? new SolidColorBrush(Color.FromRgb(6, 12, 18)) : Brushes.White;
-            HomeEditWidgetsIcon.Stroke = editing ? new SolidColorBrush(Color.FromRgb(6, 12, 18)) : Brushes.White;
+            HomeEditWidgetsBtn.Background = new SolidColorBrush(editing ? Color.FromRgb(51, 212, 153) : Colors.Transparent);
+            HomeEditWidgetsBtn.Foreground = editing ? new SolidColorBrush(Color.FromRgb(8, 16, 12)) : Brushes.White;
+            HomeEditWidgetsBtn.Padding = editing ? new Thickness(9, 0, 9, 0) : new Thickness(7, 0, 7, 0);
+            HomeEditWidgetsBtn.ToolTip = editing ? "完成首页组件编辑" : "编辑首页 3 槽位组件布局";
         }
 
         private void OnExpandedLockClick(object sender, RoutedEventArgs e)

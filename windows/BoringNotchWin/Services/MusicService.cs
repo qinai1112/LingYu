@@ -422,6 +422,7 @@ namespace BoringNotchWin.Services
                 if (_lastTrackKey != next.PlaybackKey)
                 {
                     _lastTrackKey = next.PlaybackKey;
+                    _estimatedPosition = 0;
                     Interlocked.Increment(ref _seekGeneration);
                 }
                 if (_usingFallbackWindowPlayer || !next.HasTrack) _timeline.Reset();
@@ -457,13 +458,20 @@ namespace BoringNotchWin.Services
                         if (sample.Duration > 1) next.DurationSeconds = sample.Duration;
                         next.PlayerFraction = sample.Fraction;
                         next.PositionSeconds = sample.Fraction * next.DurationSeconds;
+                        _estimatedPosition = next.PositionSeconds;
                         next.PositionUnavailable = next.DurationSeconds <= 1;
                         next.HasExactTimeline = !next.PositionUnavailable;
                     }
                     else if (!next.HasExactTimeline)
                     {
-                        next.PositionUnavailable = true;
-                        next.PositionSeconds = 0;
+                        // When NetEase is minimized to tray and UIA cannot read its slider, keep advancing
+                        // estimated playback time smoothly so synced lyrics never freeze or vanish!
+                        if (next.IsPlaying)
+                        {
+                            _estimatedPosition = PlaybackTimeline.Bound(_estimatedPosition + dt, next.DurationSeconds);
+                        }
+                        next.PositionSeconds = _estimatedPosition;
+                        next.PositionUnavailable = false;
                     }
                 }
 

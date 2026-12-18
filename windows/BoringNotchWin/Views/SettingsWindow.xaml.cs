@@ -63,7 +63,7 @@ namespace BoringNotchWin.Views
             }
             Group("灵动岛");
             Add(NavGeneral,"通用 常规 启动 悬停 自动 开机 托盘");
-            Add(NavAppearance,"外观 样式 颜色 动画 位置 显示器");
+            Add(NavAppearance,"外观 样式 颜色 动画 位置 显示器 尺寸 大号 超大 液态玻璃 材质 三胶囊 悬浮胶囊 微状态 磁带 土星");
             Open("顶部功能","排序 默认 隐藏 标签 页签",()=>IslandPreferences.Edit(this));
             Add(NavShortcuts,"快捷键 热键");
             Group("媒体与文件");
@@ -291,6 +291,10 @@ namespace BoringNotchWin.Views
                 SelectComboByTag(ClosedLyricsModeCombo, s.ClosedLyricsDisplayMode ?? "detached", fallbackIndex: 0);
                 SelectComboByTag(ClosedMicroLeftCombo, s.ClosedNotchLeftMicroWidget ?? "aiTodayTokens", fallbackIndex: 0);
                 SelectComboByTag(ClosedMicroRightCombo, s.ClosedNotchRightMicroWidget ?? "aiTodayCost", fallbackIndex: 0);
+                ClosedRightCapIndepToggle.IsChecked = s.ClosedNotchRightCapsuleIndependent;
+                ClosedRightCapIndepGroup.Visibility = s.ClosedNotchRightCapsuleIndependent ? Visibility.Visible : Visibility.Collapsed;
+                SelectComboByTag(ClosedRightCapLeftCombo, s.ClosedNotchRightCapsuleLeftWidget ?? "aiTodayTokens", fallbackIndex: 0);
+                SelectComboByTag(ClosedRightCapRightCombo, s.ClosedNotchRightCapsuleRightWidget ?? "aiTodayCost", fallbackIndex: 0);
                 SelectComboByTag(HomePlayerSkinCombo, s.HomePlayerSkin ?? "cassette", fallbackIndex: 0);
                 SelectComboByTag(HomeClockSkinCombo, s.HomeClockSkin ?? "saturn", fallbackIndex: 0);
                 ShowSettingsIconToggle.IsChecked = s.ShowSettingsIconInNotch;
@@ -686,6 +690,12 @@ namespace BoringNotchWin.Views
                 s.ClosedNotchLeftMicroWidget = microLTag;
             if (ClosedMicroRightCombo.SelectedItem is ComboBoxItem microRItem && microRItem.Tag is string microRTag)
                 s.ClosedNotchRightMicroWidget = microRTag;
+            s.ClosedNotchRightCapsuleIndependent = ClosedRightCapIndepToggle.IsChecked == true;
+            ClosedRightCapIndepGroup.Visibility = s.ClosedNotchRightCapsuleIndependent ? Visibility.Visible : Visibility.Collapsed;
+            if (ClosedRightCapLeftCombo.SelectedItem is ComboBoxItem rCapL && rCapL.Tag is string rCapLTag)
+                s.ClosedNotchRightCapsuleLeftWidget = rCapLTag;
+            if (ClosedRightCapRightCombo.SelectedItem is ComboBoxItem rCapR && rCapR.Tag is string rCapRTag)
+                s.ClosedNotchRightCapsuleRightWidget = rCapRTag;
             if (HomePlayerSkinCombo.SelectedItem is ComboBoxItem pSkinItem && pSkinItem.Tag is string pSkinTag)
                 s.HomePlayerSkin = pSkinTag;
             if (HomeClockSkinCombo.SelectedItem is ComboBoxItem cSkinItem && cSkinItem.Tag is string cSkinTag)

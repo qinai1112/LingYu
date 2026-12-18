@@ -199,6 +199,15 @@
                                   Stroke="#AAFFFFFF" StrokeThickness="1.8" Stretch="Uniform"
                                   Width="11" Height="11" VerticalAlignment="Center" Margin="8,0,0,0"
                                   Visibility="Collapsed"/>
+
+                            <!-- Live 4-Bar Animated Equalizer Waveform (1:1 macOS closed music capsule) -->
+                            <StackPanel x:Name="ClosedWaveBarsHost" Orientation="Horizontal" VerticalAlignment="Center"
+                                        Height="14" Margin="8,0,0,0" Visibility="Collapsed">
+                                <Border x:Name="WaveBar0" Width="2.1" Height="6" CornerRadius="1" Background="#CCFFFFFF" VerticalAlignment="Center" Margin="0,0,1.8,0"/>
+                                <Border x:Name="WaveBar1" Width="2.1" Height="11" CornerRadius="1" Background="#EEFFFFFF" VerticalAlignment="Center" Margin="0,0,1.8,0"/>
+                                <Border x:Name="WaveBar2" Width="2.1" Height="8" CornerRadius="1" Background="#DDFFFFFF" VerticalAlignment="Center" Margin="0,0,1.8,0"/>
+                                <Border x:Name="WaveBar3" Width="2.1" Height="5" CornerRadius="1" Background="#CCFFFFFF" VerticalAlignment="Center"/>
+                            </StackPanel>
                         </StackPanel>
                     </Grid>
                 </Grid>
@@ -222,96 +231,97 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
-                        <!-- ONLY 暂存架 / 转换 / 快传 accept spring-loaded file drag hover (1:1 macOS TabSelectionView) -->
+                        <!-- ONLY 暂存架 / 转换 / 快传 accept spring-loaded file drag hover (1:1 macOS TabSelectionView: icon-only inactive, active pill expands label) -->
                         <StackPanel x:Name="TabsBar" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="TabHome" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Home">
+                            <Button x:Name="TabHome" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Home" ToolTip="首页">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconHome}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                          Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="首页" VerticalAlignment="Center"/>
+                                    <Path x:Name="TabHomeIcon" Data="{StaticResource IconHome}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Stretch="Uniform" Width="12" Height="12" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TabHomeText" Text="首页" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
 
-                            <Button x:Name="TabShelf" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Shelf" Margin="1.5,0,0,0"
+                            <Button x:Name="TabShelf" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Shelf" Margin="2,0,0,0" ToolTip="暂存架"
                                     AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" DragLeave="OnTabDragLeave" Drop="OnTabDrop">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconShelf}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                          Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="暂存架" VerticalAlignment="Center"/>
+                                    <Path x:Name="TabShelfIcon" Data="{StaticResource IconShelf}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Stretch="Uniform" Width="12" Height="12" Margin="0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TabShelfText" Text="暂存架" VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
 
-                            <Button x:Name="TabCapture" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Capture" Margin="1.5,0,0,0">
+                            <Button x:Name="TabCapture" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Capture" Margin="2,0,0,0" ToolTip="截录">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconCapture}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                          StrokeThickness="2" Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="截录" VerticalAlignment="Center"/>
+                                    <Path x:Name="TabCaptureIcon" Data="{StaticResource IconCapture}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2" Stretch="Uniform" Width="12" Height="12" Margin="0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TabCaptureText" Text="截录" VerticalAlignment="Center" Visibility="Collapsed"/>
                                     <Ellipse x:Name="CaptureRecLiveDot" Width="5" Height="5" Fill="#FFEF4444" Margin="3.5,0,0,0"
                                              VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
 
-                            <Button x:Name="TabTranslate" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Translate" Margin="1.5,0,0,0">
+                            <Button x:Name="TabTranslate" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Translate" Margin="2,0,0,0" ToolTip="翻译">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconTranslate}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                          StrokeThickness="1.7" Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="翻译" VerticalAlignment="Center"/>
+                                    <Path x:Name="TabTranslateIcon" Data="{StaticResource IconTranslate}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.7" Stretch="Uniform" Width="12" Height="12" Margin="0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TabTranslateText" Text="翻译" VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
 
-                            <Button x:Name="TabClipboard" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Clipboard" Margin="1.5,0,0,0">
+                            <Button x:Name="TabClipboard" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Clipboard" Margin="2,0,0,0" ToolTip="剪贴板">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconClipboard}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                          Stretch="Uniform" Width="10.5" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="剪贴板" VerticalAlignment="Center"/>
+                                    <Path x:Name="TabClipboardIcon" Data="{StaticResource IconClipboard}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Stretch="Uniform" Width="11.5" Height="12" Margin="0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TabClipboardText" Text="剪贴板" VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
 
-                            <Button x:Name="TabCalc" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Calculator" Margin="1.5,0,0,0">
+                            <Button x:Name="TabCalc" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Calculator" Margin="2,0,0,0" ToolTip="计算与计时">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconCalc}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                    <Path x:Name="TabCalcIcon" Data="{StaticResource IconCalc}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                          Stretch="Uniform" Width="10.5" Height="10.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="计算" VerticalAlignment="Center"/>
+                                          Stretch="Uniform" Width="11.5" Height="11.5" Margin="0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TabCalcText" Text="计算" VerticalAlignment="Center" Visibility="Collapsed"/>
                                     <Ellipse x:Name="CalcTimerLiveDot" Width="5" Height="5" Fill="#FF38BDF8" Margin="3.5,0,0,0"
                                              VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
 
-                            <Button x:Name="TabConvert" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Convert" Margin="1.5,0,0,0"
+                            <Button x:Name="TabConvert" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Convert" Margin="2,0,0,0" ToolTip="格式转换"
                                     AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" DragLeave="OnTabDragLeave" Drop="OnTabDrop">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconConvert}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                          Stretch="Uniform" Width="11" Height="11" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="转换" VerticalAlignment="Center"/>
+                                    <Path x:Name="TabConvertIcon" Data="{StaticResource IconConvert}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Stretch="Uniform" Width="12" Height="12" Margin="0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TabConvertText" Text="转换" VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
 
-                            <Button x:Name="TabTransfer" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Transfer" Margin="1.5,0,0,0"
+                            <Button x:Name="TabTransfer" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Transfer" Margin="2,0,0,0" ToolTip="局域网快传"
                                     AllowDrop="True" DragEnter="OnTabDragEnter" DragOver="OnTabDragOver" DragLeave="OnTabDragLeave" Drop="OnTabDrop">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconWifi}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                    <Path x:Name="TabTransferIcon" Data="{StaticResource IconWifi}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                           StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                          Stretch="Uniform" Width="11.5" Height="10.5" Margin="0,0,3.5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="快传" VerticalAlignment="Center"/>
+                                          Stretch="Uniform" Width="12.5" Height="11.5" Margin="0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TabTransferText" Text="快传" VerticalAlignment="Center" Visibility="Collapsed"/>
                                     <Ellipse x:Name="TransferLiveDot" Width="5" Height="5" Fill="#FF22C55E" Margin="3.5,0,0,0"
                                              VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
                         </StackPanel>
 
-                        <!-- Right Controls (1:1 macOS BoringHeader: HomeEdit + KVM + Center + MediaDeck + Lock + Collapse + Settings) -->
+                        <!-- Right Controls (1:1 macOS BoringHeader: HomeEdit | KVM + Center + MediaDeck + Lock + Collapse + Settings) -->
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="HomeEditWidgetsBtn" Style="{StaticResource NotchPillButton}" Height="24" Padding="7,0" Margin="0,0,4,0"
-                                    Background="#18FFFFFF" Foreground="#E8FFFFFF" Click="OnHomeEditWidgetsClick"
+                            <Button x:Name="HomeEditWidgetsBtn" Style="{StaticResource NotchPillButton}" MinWidth="26" Height="26" Padding="7,0" Margin="0,0,2,0"
+                                    Background="Transparent" Foreground="#E8FFFFFF" Click="OnHomeEditWidgetsClick"
                                     ToolTip="编辑首页 3 槽位组件布局">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Path x:Name="HomeEditWidgetsIcon" Data="{StaticResource IconGrid}" Stroke="#E8FFFFFF" StrokeThickness="1.7"
-                                          Stretch="Uniform" Width="10" Height="10" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="HomeEditWidgetsLabel" Text="完成" FontSize="9.5" FontWeight="SemiBold"
-                                               Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                          Stretch="Uniform" Width="11" Height="11" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="HomeEditWidgetsLabel" Text="✓ 完成" FontSize="10" FontWeight="SemiBold"
+                                               VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
+                            <Border x:Name="HomeEditDivider" Width="1" Height="12" CornerRadius="0.5" Background="#24FFFFFF" Margin="3,0,5,0" VerticalAlignment="Center"/>
 
                             <Grid x:Name="KvmHeaderHost" Margin="0,0,3,0" Visibility="Collapsed">
                                 <Button x:Name="KvmHeaderBtn" Style="{StaticResource NotchPillButton}" MinWidth="28" Height="26"

@@ -158,14 +158,14 @@
         </Setter>
     </Style>
 
-    <!-- Header Tab Button (1:1 macOS TabSelectionView: Height=26, gentle CornerRadius=11 pill) -->
+    <!-- Header Tab Button (1:1 macOS TabButton: icon-only inactive, active capsule pill expands text) -->
     <Style x:Key="NotchTabButton" TargetType="Button">
         <Setter Property="Foreground" Value="#8E8E93"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Padding" Value="7,0"/>
-        <Setter Property="Height" Value="26"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="Height" Value="25"/>
         <Setter Property="FontSize" Value="11"/>
         <Setter Property="FontFamily" Value="{StaticResource NotchFont}"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -177,7 +177,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="11"
+                            CornerRadius="12.5"
                             Padding="{TemplateBinding Padding}"
                             RenderTransformOrigin="0.5,0.5">
                         <Border.RenderTransform>
