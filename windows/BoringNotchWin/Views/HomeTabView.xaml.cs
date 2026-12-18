@@ -19,6 +19,7 @@ using BoringNotchWin.Models;
 using BoringNotchWin.Services;
 using Microsoft.Win32;
 using Drawing = System.Drawing;
+using Path = System.Windows.Shapes.Path;
 
 namespace BoringNotchWin.Views
 {
