@@ -867,7 +867,7 @@ namespace BoringNotchWin.Views
                     HorizontalAlignment = HorizontalAlignment.Right
                 });
                 qStack.Children.Add(balRow);
-                qStack.Children.Add(BuildProgressBar(item.PrimaryRemainingPercent / 100.0, health));
+                qStack.Children.Add(BuildProgressBar(item.PrimaryRemainingPercent / 100.0, health, sc));
             }
             else
             {
@@ -878,9 +878,9 @@ namespace BoringNotchWin.Views
                 if (item.Secondary != null)
                 {
                     double su = item.Secondary.UsedPercent;
-                    Color sc = su >= 90 ? Color.FromRgb(239, 68, 68) : (su >= 70 ? Color.FromRgb(245, 158, 11) : Color.FromArgb(215, brand.R, brand.G, brand.B));
-                    var secRow = BuildWindowRow(item.Secondary, showRemaining, sc);
-                    secRow.Margin = new Thickness(0, 6, 0, 0);
+                    Color secColor = su >= 90 ? Color.FromRgb(239, 68, 68) : (su >= 70 ? Color.FromRgb(245, 158, 11) : Color.FromArgb(215, brand.R, brand.G, brand.B));
+                    var secRow = BuildWindowRow(item.Secondary, showRemaining, secColor);
+                    secRow.Margin = new Thickness(0, Math.Round(6 * sc), 0, 0);
                     qStack.Children.Add(secRow);
                 }
                 quotaBox.MouseLeftButtonUp += (_, ev) =>
