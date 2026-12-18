@@ -234,7 +234,18 @@ namespace BoringNotchWin.Services
             {
                 var built=await Task.Run(async ()=>{
                     var result=new List<RecordingItem>();
-                    foreach(var path in Directory.GetFiles(RecordingsDirectory,"*.mp4").OrderByDescending(File.GetCreationTimeUtc).Take(30))
+                    // Non-destructive UI display cap (10 newest + starred); never delete older recordings from disk
+                    var allFiles = Directory.GetFiles(RecordingsDirectory, "*.mp4")
+                        .OrderByDescending(File.GetCreationTimeUtc)
+                        .ToList();
+                    var visibleFiles = new List<string>();
+                    int nonStarSeen = 0;
+                    foreach (var p in allFiles)
+                    {
+                        if (MediaActions.Store.Get(p).Star) visibleFiles.Add(p);
+                        else if (nonStarSeen < 10) { nonStarSeen++; visibleFiles.Add(p); }
+                    }
+                    foreach(var path in visibleFiles)
                     {
                         if(generation!=Volatile.Read(ref _scan))break;
                         var info=new FileInfo(path);

@@ -121,13 +121,26 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private static (double W, double H) GetShelfCardSize() => (SettingsService.Shared.Current.NotchExpandedSize ?? "standard").ToLowerInvariant() switch
+        {
+            "large" => (142, 124),
+            "extralarge" => (172, 154),
+            _ => (112, 96)
+        };
+
+        public void RefreshResponsiveLayout()
+        {
+            RenderItems();
+        }
+
         private Border BuildFileCard(ShelfFileItem item)
         {
             bool isSelected = _selectedIds.Contains(item.Id);
+            var (cw, ch) = GetShelfCardSize();
             var card = new Border
             {
-                Width = 112,
-                Height = 96,
+                Width = cw,
+                Height = ch,
                 Margin = new Thickness(0, 0, 8, 0),
                 CornerRadius = new CornerRadius(11),
                 Background = new SolidColorBrush(isSelected ? Color.FromArgb(42, 56, 189, 248) : Color.FromArgb(18, 255, 255, 255)),

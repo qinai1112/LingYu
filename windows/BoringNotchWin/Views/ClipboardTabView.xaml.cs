@@ -137,6 +137,19 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private static (double W, double H) GetClipboardCardSize() => (SettingsService.Shared.Current.NotchExpandedSize ?? "standard").ToLowerInvariant() switch
+        {
+            "large" => (204, 132),
+            "extralarge" => (246, 162),
+            _ => (166, 104)
+        };
+
+        public void RefreshResponsiveLayout()
+        {
+            RenderEntries();
+            RenderNotes();
+        }
+
         private Border BuildMacCard(ClipboardEntry entry, DiscoveredPeer? peer)
         {
             bool isCopied = string.Equals(_copiedEntryId, entry.Id, StringComparison.Ordinal);
@@ -148,10 +161,11 @@ namespace BoringNotchWin.Views
                 ? Color.FromArgb(215, 34, 197, 94)
                 : (entry.IsPinned ? Color.FromArgb(115, 250, 204, 21) : Color.FromArgb(30, 255, 255, 255));
 
+            var (cw, ch) = GetClipboardCardSize();
             var card = new Border
             {
-                Width = 166,
-                Height = 104,
+                Width = cw,
+                Height = ch,
                 Margin = new Thickness(0, 0, 9, 0),
                 CornerRadius = new CornerRadius(12),
                 Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)),
@@ -642,10 +656,11 @@ namespace BoringNotchWin.Views
                 ? Color.FromArgb(200, 34, 197, 94)
                 : (note.IsPinned ? Color.FromArgb(105, 250, 204, 21) : Color.FromArgb(28, 255, 255, 255));
 
+            var (cw, ch) = GetClipboardCardSize();
             var card = new Border
             {
-                Width = 164,
-                Height = 104,
+                Width = cw,
+                Height = ch,
                 Margin = new Thickness(0, 0, 8, 0),
                 CornerRadius = new CornerRadius(12),
                 Background = new SolidColorBrush(Color.FromArgb((byte)(note.IsCompleted ? 8 : 16), 255, 255, 255)),

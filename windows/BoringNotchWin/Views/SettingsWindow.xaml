@@ -356,6 +356,118 @@
                         </StackPanel>
                     </Border>
 
+                    <TextBlock Text="灵屿尺寸与 iOS 26 液态玻璃质感" Style="{StaticResource GroupCaption}"/>
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Margin="0,0,165,0">
+                                    <TextBlock Text="灵屿展开态尺寸" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="各卡片、截屏、录屏、剪贴板与便签将同步按比例放大排版" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="NotchExpandedSizeCombo" Style="{StaticResource NotchComboBox}" Width="156" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="标准 (690×218)" Tag="standard"/>
+                                    <ComboBoxItem Content="大号 (780×248)" Tag="large"/>
+                                    <ComboBoxItem Content="超大 (880×280)" Tag="extraLarge"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,165,0">
+                                    <TextBlock Text="灵屿外壳材质" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="收起态主岛、左右副胶囊与展开态统一应用同一色调材质" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="NotchSurfaceMaterialCombo" Style="{StaticResource NotchComboBox}" Width="156" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="纯黑经典" Tag="pure"/>
+                                    <ComboBoxItem Content="烟熏毛玻璃（推荐）" Tag="smoked"/>
+                                    <ComboBoxItem Content="iOS 26 液态玻璃" Tag="liquid"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,165,0">
+                                    <TextBlock Text="收起态主岛造型" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="悬浮胶囊与左右弹出胶囊保持视觉呼应，也可切回贴顶刘海" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="ClosedCenterStyleCombo" Style="{StaticResource NotchComboBox}" Width="156" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="悬浮胶囊（推荐）" Tag="floatingCapsule"/>
+                                    <ComboBoxItem Content="贴顶刘海" Tag="topNotch"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,165,0">
+                                    <TextBlock Text="收起态音乐播放形态" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="听歌时自动弹出左右对称三胶囊（视频 / 抖音保持单胶囊）" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="ClosedLyricsModeCombo" Style="{StaticResource NotchComboBox}" Width="156" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="左右对称三胶囊" Tag="detached"/>
+                                    <ComboBoxItem Content="合并单胶囊" Tag="merged"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,165,0">
+                                    <TextBlock Text="空闲主岛微状态 · 左槽" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="收起态空闲时显示在主岛左侧（未开独立配置时同步到音乐右胶囊）" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="ClosedMicroLeftCombo" Style="{StaticResource NotchComboBox}" Width="156" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="AI 今日 Tokens" Tag="aiTodayTokens"/>
+                                    <ComboBoxItem Content="AI 今日花费" Tag="aiTodayCost"/>
+                                    <ComboBoxItem Content="AI 最低额度" Tag="aiLowestQuota"/>
+                                    <ComboBoxItem Content="极简时钟" Tag="clock"/>
+                                    <ComboBoxItem Content="日期与时间" Tag="dateClock"/>
+                                    <ComboBoxItem Content="实时网速 ↑↓" Tag="netSpeed"/>
+                                    <ComboBoxItem Content="CPU 占用" Tag="cpuUsage"/>
+                                    <ComboBoxItem Content="内存占用" Tag="memoryUsage"/>
+                                    <ComboBoxItem Content="剪贴板条目数" Tag="clipboardCount"/>
+                                    <ComboBoxItem Content="待办便签数" Tag="pendingNotes"/>
+                                    <ComboBoxItem Content="番茄倒计时" Tag="pomodoro"/>
+                                    <ComboBoxItem Content="今日进度" Tag="dayProgress"/>
+                                    <ComboBoxItem Content="留白（不显示）" Tag="none"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,165,0">
+                                    <TextBlock Text="空闲主岛微状态 · 右槽" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="收起态空闲时显示在主岛右侧，与左槽组成双槽极简信息栏" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="ClosedMicroRightCombo" Style="{StaticResource NotchComboBox}" Width="156" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="AI 今日花费" Tag="aiTodayCost"/>
+                                    <ComboBoxItem Content="AI 今日 Tokens" Tag="aiTodayTokens"/>
+                                    <ComboBoxItem Content="AI 最低额度" Tag="aiLowestQuota"/>
+                                    <ComboBoxItem Content="极简时钟" Tag="clock"/>
+                                    <ComboBoxItem Content="日期与时间" Tag="dateClock"/>
+                                    <ComboBoxItem Content="实时网速 ↑↓" Tag="netSpeed"/>
+                                    <ComboBoxItem Content="CPU 占用" Tag="cpuUsage"/>
+                                    <ComboBoxItem Content="内存占用" Tag="memoryUsage"/>
+                                    <ComboBoxItem Content="剪贴板条目数" Tag="clipboardCount"/>
+                                    <ComboBoxItem Content="待办便签数" Tag="pendingNotes"/>
+                                    <ComboBoxItem Content="番茄倒计时" Tag="pomodoro"/>
+                                    <ComboBoxItem Content="今日进度" Tag="dayProgress"/>
+                                    <ComboBoxItem Content="留白（不显示）" Tag="none"/>
+                                </ComboBox>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,165,0">
+                                    <TextBlock Text="首页播放器与时钟外观" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="在复古磁带机 / 极简专辑与星空土星 / 晴朗天空之间自由切换" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <ComboBox x:Name="HomePlayerSkinCombo" Style="{StaticResource NotchComboBox}" Width="106" Margin="0,0,6,0" SelectionChanged="OnSettingChanged">
+                                        <ComboBoxItem Content="复古磁带机" Tag="cassette"/>
+                                        <ComboBoxItem Content="极简专辑" Tag="album"/>
+                                    </ComboBox>
+                                    <ComboBox x:Name="HomeClockSkinCombo" Style="{StaticResource NotchComboBox}" Width="96" SelectionChanged="OnSettingChanged">
+                                        <ComboBoxItem Content="星空土星" Tag="saturn"/>
+                                        <ComboBoxItem Content="晴朗天空" Tag="sky"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
                     <TextBlock Text="视觉细节" Style="{StaticResource GroupCaption}"/>
                     <Border Style="{StaticResource SettingsCard}">
                         <StackPanel>
@@ -640,8 +752,8 @@
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
                                 <StackPanel Margin="0,0,150,0">
-                                    <TextBlock Text="最多保留截图数量" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="超出上限自动清理最旧截图，释放磁盘空间" Style="{StaticResource RowSubtitle}"/>
+                                    <TextBlock Text="灵屿截图列表显示上限" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="仅限制灵动岛内展示的最新张数，绝不删除本地文件夹里的历史原图" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <ComboBox x:Name="ScreenshotMaxCombo" Style="{StaticResource NotchComboBox}" Width="120" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
                                     <ComboBoxItem Content="20 张" Tag="20"/>
@@ -1258,6 +1370,18 @@
                                         <ComboBox x:Name="AiEdgeHudSideCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
                                             <ComboBoxItem Content="屏幕左侧边缘" Tag="left"/>
                                             <ComboBoxItem Content="屏幕右侧边缘" Tag="right"/>
+                                        </ComboBox>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid>
+                                        <StackPanel Margin="0,0,150,0">
+                                            <TextBlock Text="悬浮 HUD 尺寸" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="原生矢量等比放大图标、字号与详情面板，高分屏清晰不发糊" Style="{StaticResource RowSubtitle}"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="AiEdgeHudSizeCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
+                                            <ComboBoxItem Content="标准 (1.0×)" Tag="standard"/>
+                                            <ComboBoxItem Content="大号 (1.18×)" Tag="large"/>
+                                            <ComboBoxItem Content="超大 (1.36×)" Tag="extraLarge"/>
                                         </ComboBox>
                                     </Grid>
                                     <Border Style="{StaticResource RowDivider}"/>

@@ -295,11 +295,28 @@ namespace BoringNotchWin.Services
 
         private void EnforceMaxCount()
         {
+            // Non-destructive display cap (1:1 macOS): only cap visible items in the notch list (preserving starred items),
+            // NEVER delete or move older screenshot files on disk so users can always find them in the folder!
             int limit = Math.Clamp(SettingsService.Shared.Current.ScreenshotMaxCount, 10, 200);
-            var overflow=_items.Where(i=>!MediaActions.Store.Get(i.FilePath).Star).Skip(limit).Select(i=>i.FilePath).ToArray();
-            if(overflow.Length==0)return;
-            MediaActions.Store.Remove(overflow,false);
-            _items.RemoveAll(i=>overflow.Contains(i.FilePath) && !File.Exists(i.FilePath));
+            int nonStarSeen = 0;
+            var kept = new List<ScreenshotItem>(_items.Count);
+            foreach (var item in _items)
+            {
+                if (MediaActions.Store.Get(item.FilePath).Star)
+                {
+                    kept.Add(item);
+                }
+                else if (nonStarSeen < limit)
+                {
+                    nonStarSeen++;
+                    kept.Add(item);
+                }
+            }
+            if (kept.Count != _items.Count)
+            {
+                _items.Clear();
+                _items.AddRange(kept);
+            }
         }
 
         private static ScreenshotItem? BuildItem(string path)

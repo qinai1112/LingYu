@@ -266,10 +266,49 @@ namespace BoringNotchWin.Models
         public bool AiEdgeHudEnabled { get; set; } = false;
         public string AiEdgeHudStyle { get; set; } = "glowBar"; // "glowBar" | "iconRail"
         public string AiEdgeHudSide { get; set; } = "left";     // "left" | "right"
+        public string AiEdgeHudSize { get; set; } = "standard"; // "standard" | "large" | "extraLarge"
         public double AiEdgeHudVerticalRatio { get; set; } = 0.46;
         public bool AiEdgeHudShowPercent { get; set; } = false;
         public bool AiEdgeHudShowAgents { get; set; } = true;
         public bool AiEdgeHudHideInFullscreen { get; set; } = true;
+
+        // iOS 26 Liquid Glass, 3-Size Presets, Symmetrical 3-Capsule & Nook X Modular Home (1:1 macOS)
+        public string NotchExpandedSize { get; set; } = "standard";           // "standard" | "large" | "extraLarge"
+        public string NotchSurfaceMaterial { get; set; } = "smoked";          // "pure" | "smoked" | "liquid"
+        public string ClosedNotchCenterStyle { get; set; } = "floatingCapsule"; // "floatingCapsule" | "topNotch"
+        public string ClosedLyricsDisplayMode { get; set; } = "detached";     // "detached" (3-capsule) | "merged" (single)
+        public string ClosedNotchLeftMicroWidget { get; set; } = "aiTodayTokens";
+        public string ClosedNotchRightMicroWidget { get; set; } = "aiTodayCost";
+        public bool ClosedNotchRightCapsuleIndependent { get; set; } = false;
+        public string ClosedNotchRightCapsuleLeftWidget { get; set; } = "aiTodayTokens";
+        public string ClosedNotchRightCapsuleRightWidget { get; set; } = "aiTodayCost";
+
+        public string HomeSlot0 { get; set; } = "player";
+        public string HomeSlot1 { get; set; } = "lyrics";
+        public string HomeSlot2 { get; set; } = "clock";
+        public string HomePlayerSkin { get; set; } = "cassette"; // "cassette" | "album"
+        public string HomeClockSkin { get; set; } = "saturn";    // "saturn" | "sky"
+        public List<string> HomeLauncherAppPaths { get; set; } = new();
+
+        public (double Width, double Height, double OuterBottomRadius, double CardRadius) GetExpandedSizeMetrics()
+        {
+            return (NotchExpandedSize ?? "standard").ToLowerInvariant() switch
+            {
+                "large" => (780, 248, 28, 18),
+                "extralarge" => (880, 280, 30, 20),
+                _ => (690, 218, 26, 16)
+            };
+        }
+
+        public double GetAiEdgeHudScaleFactor()
+        {
+            return (AiEdgeHudSize ?? "standard").ToLowerInvariant() switch
+            {
+                "large" => 1.18,
+                "extralarge" => 1.36,
+                _ => 1.0
+            };
+        }
 
         // Live Activity Local HTTP API & GitHub CI Monitor (Default OFF on Windows for zero overhead)
         public bool LiveActivityApiEnabled { get; set; } = false;
@@ -331,6 +370,7 @@ namespace BoringNotchWin.Models
         public Color AccentColor { get; set; } = Color.FromRgb(56, 189, 248);
 
         public bool HasTrack => !string.IsNullOrWhiteSpace(Title);
+        public bool IsDedicatedMusic => BoringNotchWin.Services.MusicService.IsDedicatedMusicApp(SourceAppId, SourceApp);
         public string TrackKey => $"{Title.Trim()}|{Artist.Trim()}";
 
         public event PropertyChangedEventHandler? PropertyChanged;

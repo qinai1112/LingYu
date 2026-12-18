@@ -262,13 +262,16 @@ namespace BoringNotchWin.Services
                 }
             }
 
-            // 2. Automatic Strategy B selection: Music App Priority + Playing always beats Paused
+            // 2. Automatic Strategy B selection:
+            //    - Playing dedicated music (tier 0) beats playing video/browser (tier 1)
+            //    - Any playing source beats any paused source
+            //    - All paused sources share tier 2 ranked strictly by most recent playback so pausing a video
+            //      while NetEase is already paused stays on the paused video instead of flashing 3-capsule music!
             static int TierOf(SessionCandidate c) => (c.IsPlaying, c.IsMusicApp) switch
             {
                 (true, true) => 0,
                 (true, false) => 1,
-                (false, true) => 2,
-                _ => 3
+                _ => 2
             };
 
             int bestTier = int.MaxValue;

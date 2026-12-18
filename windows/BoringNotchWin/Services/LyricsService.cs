@@ -26,7 +26,7 @@ namespace BoringNotchWin.Services
     {
         private static readonly HttpClient Http = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(6)
+            Timeout = TimeSpan.FromSeconds(9)
         };
 
         private static readonly Regex LrcTagRegex = new Regex(
@@ -234,6 +234,26 @@ namespace BoringNotchWin.Services
             return (current, next);
         }
 
+        public (string Prev, string Current, string Next) GetThreeLineLyricState(double positionSeconds)
+        {
+            var lines = _currentLines;
+            if (lines.Count == 0) return ("", "", "");
+
+            double adjusted = positionSeconds + SettingsService.Shared.Current.LyricsOffsetSeconds;
+            int idx = -1;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (lines[i].TimeSeconds <= adjusted + 0.15) idx = i;
+                else break;
+            }
+
+            if (idx < 0) return ("", "", lines[0].Text);
+            string prev = idx > 0 ? lines[idx - 1].Text : "";
+            string current = lines[idx].Text;
+            string next = (idx + 1 < lines.Count) ? lines[idx + 1].Text : "";
+            return (prev, current, next);
+        }
+
         public string GetActiveLine(double positionSeconds) => GetLyricState(positionSeconds).Current;
 
         public double GetActiveLineDurationSeconds(double positionSeconds)
@@ -262,50 +282,81 @@ namespace BoringNotchWin.Services
             string? coverUrl = null;
             double fallbackDuration = 0;
 
-            if (preferChineseSource)
+            int[] retryDelaysMs = { 0, 3000, 8000 };
+            for (int attempt = 0; attempt < retryDelaysMs.Length; attempt++)
             {
-                // Chinese songs: prefer NetEase first (authentic Simplified Chinese + album cover + duration)
-                var ne = await TryFetchFromNetEaseAsync(title, artist, duration, ct);
-                lines = ne.Lines;
-                coverUrl = ne.CoverUrl;
-                fallbackDuration = ne.DurationSeconds;
-
-                if ((lines == null || lines.Count == 0) && !ct.IsCancellationRequested)
+                if (retryDelaysMs[attempt] > 0)
                 {
-                    lines = await TryFetchFromLrcLibAsync(title, artist, album, duration > 1 ? duration : fallbackDuration, ct);
+                    try { await Task.Delay(retryDelaysMs[attempt], ct); }
+                    catch { return; }
                 }
-            }
-            else
-            {
-                // Foreign tracks: try LRCLIB first (pure original), then NetEase original lrc (lv=1, tv=0)
-                lines = await TryFetchFromLrcLibAsync(title, artist, album, duration, ct);
-                if ((lines == null || lines.Count == 0 || needsFallbackCover || duration <= 1) && !ct.IsCancellationRequested)
+                if (ct.IsCancellationRequested) return;
+
+                if (preferChineseSource)
                 {
-                    var ne = await TryFetchFromNetEaseAsync(title, artist, duration, ct);
-                    if (lines == null || lines.Count == 0) lines = ne.Lines;
-                    coverUrl = ne.CoverUrl;
-                    fallbackDuration = ne.DurationSeconds;
+                    // Chinese songs: query NetEase + Kugou in parallel first, fallback to LRCLIB
+                    var neTask = TryFetchFromNetEaseAsync(title, artist, duration, ct);
+                    var kgTask = TryFetchFromKugouAsync(title, artist, duration, ct);
+                    await Task.WhenAll(neTask, kgTask);
+                    var ne = neTask.Result;
+                    var kg = kgTask.Result;
+
+                    if (string.IsNullOrWhiteSpace(coverUrl)) coverUrl = ne.CoverUrl;
+                    if (fallbackDuration <= 1 && ne.DurationSeconds > 1) fallbackDuration = ne.DurationSeconds;
+
+                    lines = (ne.Lines != null && ne.Lines.Count > 0) ? ne.Lines : kg;
+
+                    if ((lines == null || lines.Count == 0) && !ct.IsCancellationRequested)
+                    {
+                        lines = await TryFetchFromLrcLibAsync(title, artist, album, duration > 1 ? duration : fallbackDuration, ct);
+                    }
+                }
+                else
+                {
+                    // Foreign tracks: try LRCLIB + NetEase + Kugou
+                    var lrcTask = TryFetchFromLrcLibAsync(title, artist, album, duration, ct);
+                    var neTask = TryFetchFromNetEaseAsync(title, artist, duration, ct);
+                    await Task.WhenAll(lrcTask, neTask);
+                    var ne = neTask.Result;
+                    if (string.IsNullOrWhiteSpace(coverUrl)) coverUrl = ne.CoverUrl;
+                    if (fallbackDuration <= 1 && ne.DurationSeconds > 1) fallbackDuration = ne.DurationSeconds;
+
+                    lines = (lrcTask.Result != null && lrcTask.Result.Count > 0) ? lrcTask.Result : ne.Lines;
+                    if ((lines == null || lines.Count == 0) && !ct.IsCancellationRequested)
+                    {
+                        lines = await TryFetchFromKugouAsync(title, artist, duration > 1 ? duration : fallbackDuration, ct);
+                    }
+                }
+
+                if (ct.IsCancellationRequested) return;
+
+                if (fallbackDuration > 1)
+                {
+                    StoreDuration(key, fallbackDuration);
+                }
+                if (needsFallbackCover && !string.IsNullOrWhiteSpace(coverUrl) && !_coverCache.ContainsKey(key) && !ct.IsCancellationRequested)
+                {
+                    await DownloadAndCacheCoverAsync(key, coverUrl, ct);
+                }
+
+                if (lines != null && lines.Count > 0)
+                {
+                    NormalizeChineseLinesToSimplified(lines);
+                    _cache[key] = lines;
+                    if (string.Equals(_currentTrackKey, key, StringComparison.Ordinal))
+                    {
+                        _currentLines = lines;
+                        LyricsLoaded?.Invoke(lines);
+                    }
+                    return;
                 }
             }
 
             if (ct.IsCancellationRequested) return;
-
-            StoreDuration(key, fallbackDuration);
-
-            lines ??= new List<LyricLine>();
-            NormalizeChineseLinesToSimplified(lines);
-
-            _cache[key] = lines;
-
             if (string.Equals(_currentTrackKey, key, StringComparison.Ordinal))
             {
-                _currentLines = lines;
-                LyricsLoaded?.Invoke(lines);
-            }
-
-            if (needsFallbackCover && !string.IsNullOrWhiteSpace(coverUrl) && !ct.IsCancellationRequested)
-            {
-                await DownloadAndCacheCoverAsync(key, coverUrl, ct);
+                _currentLines = new List<LyricLine>();
+                LyricsLoaded?.Invoke(_currentLines);
             }
         }
 
@@ -480,50 +531,121 @@ namespace BoringNotchWin.Services
         private static async Task<List<LyricLine>?> TryFetchFromLrcLibAsync(
             string title, string artist, string album, double duration, CancellationToken ct)
         {
+            async Task<(List<LyricLine>? Lines, double Score)> SearchOnceAsync(bool includeArtist)
+            {
+                try
+                {
+                    string query = $"https://lrclib.net/api/search?track_name={Uri.EscapeDataString(title)}";
+                    if (includeArtist && !string.IsNullOrWhiteSpace(artist))
+                    {
+                        query += $"&artist_name={Uri.EscapeDataString(PrimaryArtistName(artist))}";
+                    }
+
+                    using var resp = await Http.GetAsync(query, ct);
+                    if (!resp.IsSuccessStatusCode) return (null, double.MinValue);
+
+                    string json = await resp.Content.ReadAsStringAsync(ct);
+                    using var doc = JsonDocument.Parse(json);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Array) return (null, double.MinValue);
+
+                    string? bestSynced = null;
+                    double bestScore = double.MinValue;
+
+                    foreach (var item in doc.RootElement.EnumerateArray())
+                    {
+                        if (!item.TryGetProperty("syncedLyrics", out var syncProp) ||
+                            syncProp.ValueKind != JsonValueKind.String)
+                        {
+                            continue;
+                        }
+
+                        string synced = syncProp.GetString() ?? "";
+                        if (string.IsNullOrWhiteSpace(synced)) continue;
+
+                        string candTitle = item.TryGetProperty("trackName", out var tProp) && tProp.ValueKind == JsonValueKind.String ? (tProp.GetString() ?? "") : "";
+                        string candArtist = item.TryGetProperty("artistName", out var aProp) && aProp.ValueKind == JsonValueKind.String ? (aProp.GetString() ?? "") : "";
+                        double candDur = item.TryGetProperty("duration", out var durProp) && durProp.ValueKind == JsonValueKind.Number ? durProp.GetDouble() : 0;
+
+                        double score = CandidateMatchScore(title, artist, duration, candTitle, candArtist, candDur);
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            bestSynced = synced;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(bestSynced) && bestScore >= 20)
+                    {
+                        return (ParseLrc(bestSynced), bestScore);
+                    }
+                }
+                catch { }
+                return (null, double.MinValue);
+            }
+
+            var first = await SearchOnceAsync(includeArtist: true);
+            if (first.Lines != null && first.Lines.Count > 0 && first.Score >= 40)
+                return first.Lines;
+            if (!string.IsNullOrWhiteSpace(artist) && !ct.IsCancellationRequested)
+            {
+                var fallback = await SearchOnceAsync(includeArtist: false);
+                if (fallback.Lines != null && fallback.Lines.Count > 0 && fallback.Score > first.Score)
+                    return fallback.Lines;
+            }
+            return first.Lines;
+        }
+
+        private static async Task<List<LyricLine>?> TryFetchFromKugouAsync(
+            string title, string artist, double targetDuration, CancellationToken ct)
+        {
             try
             {
-                string query = $"https://lrclib.net/api/search?track_name={Uri.EscapeDataString(title)}";
-                if (!string.IsNullOrWhiteSpace(artist))
+                string primaryArtist = PrimaryArtistName(artist);
+                string keyword = string.IsNullOrWhiteSpace(primaryArtist) ? title : $"{title} {primaryArtist}";
+                string searchUrl = $"https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword={Uri.EscapeDataString(keyword)}";
+                if (targetDuration > 10)
                 {
-                    query += $"&artist_name={Uri.EscapeDataString(artist)}";
+                    searchUrl += $"&duration={(long)Math.Round(targetDuration * 1000.0)}";
                 }
 
-                using var resp = await Http.GetAsync(query, ct);
+                using var resp = await Http.GetAsync(searchUrl, ct);
                 if (!resp.IsSuccessStatusCode) return null;
-
                 string json = await resp.Content.ReadAsStringAsync(ct);
                 using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
+                if (!doc.RootElement.TryGetProperty("candidates", out var candsEl) || candsEl.ValueKind != JsonValueKind.Array)
+                    return null;
 
-                string? bestSynced = null;
-                double bestScore = double.MinValue;
-
-                foreach (var item in doc.RootElement.EnumerateArray())
+                var ranked = new List<(string Id, string AccessKey, double Score)>();
+                foreach (var item in candsEl.EnumerateArray())
                 {
-                    if (!item.TryGetProperty("syncedLyrics", out var syncProp) ||
-                        syncProp.ValueKind != JsonValueKind.String)
-                    {
-                        continue;
-                    }
+                    string id = item.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? (idEl.GetString() ?? "") : "";
+                    string key = item.TryGetProperty("accesskey", out var kEl) && kEl.ValueKind == JsonValueKind.String ? (kEl.GetString() ?? "") : "";
+                    if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(key)) continue;
 
-                    string synced = syncProp.GetString() ?? "";
-                    if (string.IsNullOrWhiteSpace(synced)) continue;
+                    string cTitle = item.TryGetProperty("song", out var sEl) && sEl.ValueKind == JsonValueKind.String ? (sEl.GetString() ?? "") : "";
+                    string cArtist = item.TryGetProperty("singer", out var aEl) && aEl.ValueKind == JsonValueKind.String ? (aEl.GetString() ?? "") : "";
+                    double cDur = item.TryGetProperty("duration", out var dEl) && dEl.ValueKind == JsonValueKind.Number ? dEl.GetDouble() / 1000.0 : 0;
 
-                    string candTitle = item.TryGetProperty("trackName", out var tProp) && tProp.ValueKind == JsonValueKind.String ? (tProp.GetString() ?? "") : "";
-                    string candArtist = item.TryGetProperty("artistName", out var aProp) && aProp.ValueKind == JsonValueKind.String ? (aProp.GetString() ?? "") : "";
-                    double candDur = item.TryGetProperty("duration", out var durProp) && durProp.ValueKind == JsonValueKind.Number ? durProp.GetDouble() : 0;
-
-                    double score = CandidateMatchScore(title, artist, duration, candTitle, candArtist, candDur);
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        bestSynced = synced;
-                    }
+                    double score = CandidateMatchScore(title, artist, targetDuration, cTitle, cArtist, cDur);
+                    ranked.Add((id, key, score));
                 }
 
-                if (!string.IsNullOrWhiteSpace(bestSynced))
+                foreach (var cand in ranked.OrderByDescending(x => x.Score).Take(3))
                 {
-                    return ParseLrc(bestSynced);
+                    if (cand.Score < 20) break;
+                    string dlUrl = $"https://krcs.kugou.com/download?ver=1&client=pc&id={Uri.EscapeDataString(cand.Id)}&accesskey={Uri.EscapeDataString(cand.AccessKey)}&fmt=lrc&charset=utf8";
+                    using var dlResp = await Http.GetAsync(dlUrl, ct);
+                    if (!dlResp.IsSuccessStatusCode) continue;
+                    string dlJson = await dlResp.Content.ReadAsStringAsync(ct);
+                    using var dlDoc = JsonDocument.Parse(dlJson);
+                    if (dlDoc.RootElement.TryGetProperty("content", out var contentEl) && contentEl.ValueKind == JsonValueKind.String)
+                    {
+                        string b64 = contentEl.GetString() ?? "";
+                        if (string.IsNullOrWhiteSpace(b64)) continue;
+                        string rawLrc = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+                        var parsed = ParseLrc(rawLrc);
+                        if (parsed.Count > 0) return parsed;
+                    }
                 }
             }
             catch { }
@@ -540,20 +662,59 @@ namespace BoringNotchWin.Services
             return 0;
         }
 
+        private static async Task<string?> SearchNetEaseSongsJsonAsync(string keyword, CancellationToken ct)
+        {
+            // Primary: POST /api/cloudsearch/pc with PC cookie to avoid intermittent HTTP 406 throttling
+            try
+            {
+                using var postReq = new HttpRequestMessage(HttpMethod.Post, "https://music.163.com/api/cloudsearch/pc");
+                postReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
+                postReq.Headers.TryAddWithoutValidation("Cookie", "appver=2.9.7; os=pc");
+                postReq.Content = new FormUrlEncodedContent(new[]
+                {
+                    new KeyValuePair<string, string>("s", keyword),
+                    new KeyValuePair<string, string>("type", "1"),
+                    new KeyValuePair<string, string>("limit", "10"),
+                    new KeyValuePair<string, string>("offset", "0")
+                });
+                using var postResp = await Http.SendAsync(postReq, ct);
+                if (postResp.IsSuccessStatusCode)
+                {
+                    string body = await postResp.Content.ReadAsStringAsync(ct);
+                    if (body.Contains("\"songs\"", StringComparison.Ordinal))
+                        return body;
+                }
+            }
+            catch { }
+
+            // Fallback: legacy web search endpoint with cookie
+            try
+            {
+                string searchUrl = $"https://music.163.com/api/search/get/web?s={Uri.EscapeDataString(keyword)}&type=1&limit=10";
+                using var searchReq = new HttpRequestMessage(HttpMethod.Get, searchUrl);
+                searchReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
+                searchReq.Headers.TryAddWithoutValidation("Cookie", "appver=2.9.7; os=pc");
+                using var searchResp = await Http.SendAsync(searchReq, ct);
+                if (searchResp.IsSuccessStatusCode)
+                {
+                    return await searchResp.Content.ReadAsStringAsync(ct);
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
         private static async Task<(List<LyricLine>? Lines, string? CoverUrl, double DurationSeconds)> TryFetchFromNetEaseAsync(
             string title, string artist, double targetDuration, CancellationToken ct, bool fetchLyrics = true, bool fetchCover = true)
         {
             try
             {
-                string keyword = string.IsNullOrWhiteSpace(artist) ? title : $"{title} {artist}";
-                string searchUrl = $"https://music.163.com/api/search/get/web?s={Uri.EscapeDataString(keyword)}&type=1&limit=8";
-                using var searchReq = new HttpRequestMessage(HttpMethod.Get, searchUrl);
-                searchReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
+                string primaryArtist = PrimaryArtistName(artist);
+                string keyword = string.IsNullOrWhiteSpace(primaryArtist) ? title : $"{title} {primaryArtist}";
+                string? searchJson = await SearchNetEaseSongsJsonAsync(keyword, ct);
+                if (string.IsNullOrWhiteSpace(searchJson)) return (null, null, 0);
 
-                using var searchResp = await Http.SendAsync(searchReq, ct);
-                if (!searchResp.IsSuccessStatusCode) return (null, null, 0);
-
-                string searchJson = await searchResp.Content.ReadAsStringAsync(ct);
                 using var searchDoc = JsonDocument.Parse(searchJson);
                 if (!searchDoc.RootElement.TryGetProperty("result", out var resEl) ||
                     !resEl.TryGetProperty("songs", out var songsEl) ||
@@ -562,11 +723,7 @@ namespace BoringNotchWin.Services
                     return (null, null, 0);
                 }
 
-                long songId = 0;
-                string? coverUrl = null;
-                double durationSeconds = 0;
-                double bestScore = double.MinValue;
-
+                var ranked = new List<(long SongId, string? CoverUrl, double DurationSeconds, double Score)>();
                 foreach (var song in songsEl.EnumerateArray())
                 {
                     if (!song.TryGetProperty("id", out var idEl) || !idEl.TryGetInt64(out long id))
@@ -576,7 +733,7 @@ namespace BoringNotchWin.Services
                         ? (nameEl.GetString() ?? "")
                         : "";
                     string candArtist = "";
-                    if ((song.TryGetProperty("artists", out var artistsEl) || song.TryGetProperty("ar", out artistsEl)) && artistsEl.ValueKind == JsonValueKind.Array)
+                    if ((song.TryGetProperty("ar", out var artistsEl) || song.TryGetProperty("artists", out artistsEl)) && artistsEl.ValueKind == JsonValueKind.Array)
                     {
                         var names = new List<string>();
                         foreach (var a in artistsEl.EnumerateArray())
@@ -593,7 +750,7 @@ namespace BoringNotchWin.Services
                     double candDur = ReadSongDuration(song);
 
                     string? candCover = null;
-                    if (song.TryGetProperty("album", out var albEl))
+                    if (song.TryGetProperty("al", out var albEl) || song.TryGetProperty("album", out albEl))
                     {
                         if (albEl.TryGetProperty("picUrl", out var picEl) && picEl.ValueKind == JsonValueKind.String)
                         {
@@ -607,47 +764,57 @@ namespace BoringNotchWin.Services
                     }
 
                     double score = CandidateMatchScore(title, artist, targetDuration, candTitle, candArtist, candDur);
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        songId = id;
-                        coverUrl = candCover;
-                        // Do not attribute the top search result's length to an unrelated song.
-                        durationSeconds = score >= 50 && candTitle.Trim().Equals(title.Trim(), StringComparison.OrdinalIgnoreCase)
-                            && (string.IsNullOrWhiteSpace(artist) || score >= 85) ? candDur : 0;
-                    }
+                    double validDur = score >= 50 && candTitle.Trim().Equals(title.Trim(), StringComparison.OrdinalIgnoreCase)
+                        && (string.IsNullOrWhiteSpace(artist) || score >= 85) ? candDur : 0;
+                    ranked.Add((id, candCover, validDur, score));
                 }
-                if (songId <= 0) return (null, null, 0);
+
+                if (ranked.Count == 0) return (null, null, 0);
+                ranked.Sort((a, b) => b.Score.CompareTo(a.Score));
+
+                var top = ranked[0];
+                string? coverUrl = top.CoverUrl;
+                double durationSeconds = top.DurationSeconds;
+
                 if (!fetchCover && !fetchLyrics) return (null, null, durationSeconds);
 
                 // If search API didn't include a real album picUrl, fetch song detail to grab official album picUrl
-                if (string.IsNullOrWhiteSpace(coverUrl))
+                if (fetchCover && string.IsNullOrWhiteSpace(coverUrl))
                 {
-                    coverUrl = await TryFetchNetEaseSongCoverAsync(songId, ct);
+                    coverUrl = await TryFetchNetEaseSongCoverAsync(top.SongId, ct);
                 }
-                if (string.IsNullOrWhiteSpace(coverUrl))
+                if (fetchCover && string.IsNullOrWhiteSpace(coverUrl))
                 {
                     coverUrl = await TryFetchItunesCoverAsync(title, artist, ct);
                 }
 
                 if (!fetchLyrics) return (null, coverUrl, durationSeconds);
 
-                // Request original lrc only (lv=1, tv=0)
-                string lyricUrl = $"https://music.163.com/api/song/lyric?id={songId}&lv=1&kv=-1&tv=0";
-                using var lrcReq = new HttpRequestMessage(HttpMethod.Get, lyricUrl);
-                lrcReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
-
-                using var lrcResp = await Http.SendAsync(lrcReq, ct);
-                if (!lrcResp.IsSuccessStatusCode) return (null, coverUrl, durationSeconds);
-
-                string lrcJson = await lrcResp.Content.ReadAsStringAsync(ct);
-                using var lrcDoc = JsonDocument.Parse(lrcJson);
-                if (lrcDoc.RootElement.TryGetProperty("lrc", out var lrcEl) &&
-                    lrcEl.TryGetProperty("lyric", out var textEl) &&
-                    textEl.ValueKind == JsonValueKind.String)
+                // Try top 5 candidates in score order so empty-lyric cover/remix uploads don't block the official track
+                foreach (var entry in ranked.Take(5))
                 {
-                    string raw = textEl.GetString() ?? "";
-                    return (ParseLrc(raw), coverUrl, durationSeconds);
+                    if (entry.Score < 15) break;
+                    string lyricUrl = $"https://music.163.com/api/song/lyric?id={entry.SongId}&lv=1&kv=-1&tv=0";
+                    using var lrcReq = new HttpRequestMessage(HttpMethod.Get, lyricUrl);
+                    lrcReq.Headers.TryAddWithoutValidation("Referer", "https://music.163.com/");
+                    lrcReq.Headers.TryAddWithoutValidation("Cookie", "appver=2.9.7; os=pc");
+
+                    using var lrcResp = await Http.SendAsync(lrcReq, ct);
+                    if (!lrcResp.IsSuccessStatusCode) continue;
+
+                    string lrcJson = await lrcResp.Content.ReadAsStringAsync(ct);
+                    using var lrcDoc = JsonDocument.Parse(lrcJson);
+                    if (lrcDoc.RootElement.TryGetProperty("lrc", out var lrcEl) &&
+                        lrcEl.TryGetProperty("lyric", out var textEl) &&
+                        textEl.ValueKind == JsonValueKind.String)
+                    {
+                        string raw = textEl.GetString() ?? "";
+                        var parsed = ParseLrc(raw);
+                        if (parsed.Count > 0)
+                        {
+                            return (parsed, coverUrl ?? entry.CoverUrl, durationSeconds > 1 ? durationSeconds : entry.DurationSeconds);
+                        }
+                    }
                 }
                 return (null, coverUrl, durationSeconds);
             }

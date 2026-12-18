@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -20,11 +21,20 @@ namespace BoringNotchWin.Views
 {
     public partial class NotchWindow : Window
     {
-        private const double ExpandedWidth = 690;
-        private const double ExpandedHeight = 218;
         private const double CollapsedPillWidth = 250;
         private const double PeekWidth = 116;
         private const double PeekHeight = 8;
+
+        private bool _isExpandedLocked;
+        private readonly DispatcherTimer _microWidgetTimer;
+        private long _lastNetRxBytes;
+        private long _lastNetTxBytes;
+        private long _lastNetSampleMs;
+        private double _cachedNetRxBps;
+        private double _cachedNetTxBps;
+        private TimeSpan _lastProcCpu;
+        private long _lastCpuSampleMs;
+        private double _cachedCpuPct;
 
         private readonly FullscreenMonitorService _fullscreenMonitor = new();
         private readonly SystemScreenshotImport _systemShots = new();
@@ -111,6 +121,14 @@ namespace BoringNotchWin.Views
 
             // Child view hooks
             HomeView.QuickNoteRequested += OpenQuickNoteEntry;
+            HomeView.RequestKeyboardActivation += EnableKeyboardActivationForCurrentSession;
+            HomeView.OpenAiQuotaDeckRequested += () =>
+            {
+                AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.AiQuota;
+                SelectTab(NotchTab.MediaDeck);
+            };
+            HomeView.CloseNotchRequested += () => SetExpanded(false);
+            HomeView.EditModeChanged += editing => UpdateHomeEditButtonVisual(editing);
             ShelfView.SwitchToTransferRequested += () => SelectTab(NotchTab.Transfer);
             ShelfView.SwitchToArchiveRequested += () =>
             {
@@ -243,6 +261,15 @@ namespace BoringNotchWin.Views
             _cursorFollowTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
             _cursorFollowTimer.Tick += (_, _) => EvaluateCursorMonitorFollow();
 
+            _microWidgetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _microWidgetTimer.Tick += (_, _) =>
+            {
+                if (_isExpanded || _isHiddenForFullscreen || !IsVisible) return;
+                SampleMicroMetrics();
+                UpdateClosedBanner();
+            };
+            _microWidgetTimer.Start();
+
             _spring.AfterFrameCallback = () =>
             {
                 UpdateContentCornerClip();
@@ -318,6 +345,7 @@ namespace BoringNotchWin.Views
             tab == NotchTab.Shelf || tab == NotchTab.Convert || tab == NotchTab.Transfer;
 
         private bool ShouldKeepOpen() =>
+            _isExpandedLocked ||
             _allowKeyboardActivation ||
             _isDragOverNotch ||
             ((Win32Native.GetAsyncKeyState(Win32Native.VK_LBUTTON) & 0x8000) != 0 && IsCursorInsideIsland()) ||
@@ -407,6 +435,7 @@ namespace BoringNotchWin.Views
             _closedTimerTick.Stop();
             _liveElapsedTick.Stop();
             _cursorFollowTimer.Stop();
+            _microWidgetTimer.Stop();
             _aiAlertTimer.Stop();
             StopLyricsMarquee();
             _spring.Dispose();
@@ -584,8 +613,20 @@ namespace BoringNotchWin.Views
             _hotkeys.ReloadFromSettings();
             RepositionToDock();
             UpdateCursorFollowTimer();
-            ApplyCollapsedAppearance();
+            ApplySurfaceMaterialToShell();
+            if (_isExpanded)
+            {
+                var metrics = s.GetExpandedSizeMetrics();
+                AnimateIslandSize(metrics.Width, metrics.Height, metrics.OuterBottomRadius, SpringSpec.Open);
+            }
+            else
+            {
+                ApplyCollapsedAppearance();
+            }
             HomeView.ApplySettings();
+            CaptureView.RefreshResponsiveLayout();
+            ShelfView.RefreshResponsiveLayout();
+            ClipboardView.RefreshResponsiveLayout();
             UpdateClosedBanner();
             UpdateAlbumAmbientGlow();
 
@@ -1029,8 +1070,16 @@ namespace BoringNotchWin.Views
                 targetW = Math.Min(targetW, 600);
             }
             double targetH = peek ? PeekHeight : pillH;
+            bool floating = !peek && IsFloatingClosedStyle;
+            double topMargin = floating ? 6.0 : 0.0;
+            IslandShell.Margin = new Thickness(0, topMargin, 0, 0);
+            IslandShadowBackdrop.Margin = new Thickness(0, topMargin, 0, 0);
+            IslandShell.BorderThickness = floating ? new Thickness(0.95) : new Thickness(0.8, 0, 0.8, 0.8);
+            ApplySurfaceMaterialToShell();
+
             AnimateIslandSize(targetW, targetH, peek ? 4 : Math.Min(18, pillH / 2.0));
-            UpdateSideBubblePosition(showSideBubble, targetW, pillH);
+            UpdateDetachedMusicCapsules(peek, targetW, pillH, topMargin);
+            UpdateSideBubblePosition(showSideBubble && RightMicroCapsule.Visibility != Visibility.Visible, targetW, pillH);
             UpdateClosedTimerLoop();
         }
 
@@ -1067,10 +1116,18 @@ namespace BoringNotchWin.Views
                     case LiveActivityBuiltinKind.Music:
                         {
                             var s = SettingsService.Shared.Current;
+                            var trk = MusicService.Shared.CurrentTrack;
+                            bool threeCap = ShouldUseThreeCapsuleMusicMode(trk);
+                            if (threeCap)
+                            {
+                                double centerW = Math.Clamp(GetCollapsedLyricsWidth() - 40, 220, 340);
+                                bool timerCoexist = TimerService.Shared.HasActiveTimer && !TimerService.Shared.IsCountdownCompleted;
+                                return timerCoexist ? Math.Min(390, centerW + 74) : centerW;
+                            }
                             double lyricsW = GetCollapsedLyricsWidth();
                             double baseW = (s.EnableLyrics && s.ShowClosedLyrics) ? lyricsW : CollapsedPillWidth;
-                            bool timerCoexist = TimerService.Shared.HasActiveTimer && !TimerService.Shared.IsCountdownCompleted;
-                            return timerCoexist ? Math.Min(540, baseW + 86) : baseW;
+                            bool timerCoexist2 = TimerService.Shared.HasActiveTimer && !TimerService.Shared.IsCountdownCompleted;
+                            return timerCoexist2 ? Math.Min(540, baseW + 86) : baseW;
                         }
                     case LiveActivityBuiltinKind.Timer:
                         return 236;
@@ -1081,6 +1138,13 @@ namespace BoringNotchWin.Views
             if (idleAiItems.Count > 0)
             {
                 return Math.Max(CollapsedPillWidth, idleAiItems.Count * 54 + 28);
+            }
+            if (HasAnyIdleMicroWidget())
+            {
+                var sIdle = SettingsService.Shared.Current;
+                bool hasNet = string.Equals(sIdle.ClosedNotchLeftMicroWidget, "netSpeed", StringComparison.OrdinalIgnoreCase)
+                           || string.Equals(sIdle.ClosedNotchRightMicroWidget, "netSpeed", StringComparison.OrdinalIgnoreCase);
+                return hasNet ? 268 : 238;
             }
             return CollapsedPillWidth;
         }
@@ -1117,8 +1181,15 @@ namespace BoringNotchWin.Views
         {
             if (_isExpanded == expand) return;
             _isExpanded = expand;
-            IslandShell.Background=expand?new LinearGradientBrush(Color.FromRgb(17,18,23),Color.FromRgb(10,11,14),90):(Brush)FindResource("NotchBackgroundBrush");
-            if(!expand){Banner.Visibility=Visibility.Collapsed;undoFocus=false;}
+            if (!expand)
+            {
+                _isExpandedLocked = false;
+                UpdateExpandedLockButtonVisual();
+                HomeView.ExitEditMode();
+                Banner.Visibility = Visibility.Collapsed;
+                undoFocus = false;
+            }
+            ApplySurfaceMaterialToShell();
 
             _isHoveringClosedActionButton = false;
             _hoverOpenTimer.Stop();
@@ -1130,13 +1201,19 @@ namespace BoringNotchWin.Views
                 _liveElapsedTick.Stop();
                 StopLyricsMarquee();
                 HideSideBubbleImmediate();
+                LeftMusicCapsule.Visibility = Visibility.Collapsed;
+                RightMicroCapsule.Visibility = Visibility.Collapsed;
+                IslandShell.Margin = new Thickness(0);
+                IslandShadowBackdrop.Margin = new Thickness(0);
+                IslandShell.BorderThickness = new Thickness(0.95, 0, 0.95, 0.95);
 
                 ExpandedHost.Visibility = Visibility.Visible;
                 ExpandedHost.IsHitTestVisible = true;
                 UpdateIndicators();
 
-                // Synchronized physical spring expansion + content crossfade & micro-scale (0.96 -> 1.0)
-                AnimateIslandSize(ExpandedWidth, ExpandedHeight, 22, SpringSpec.Open);
+                // Synchronized physical spring expansion with dynamic 3-size presets + concentric corner radius
+                var metrics = SettingsService.Shared.Current.GetExpandedSizeMetrics();
+                AnimateIslandSize(metrics.Width, metrics.Height, metrics.OuterBottomRadius, SpringSpec.Open);
                 _spring.AnimateTo("expanded.opacity", ExpandedHost.Opacity, 1.0, SpringSpec.Content,
                     v => ExpandedHost.Opacity = Math.Clamp(v, 0.0, 1.0), posEpsilon: 0.004, velEpsilon: 0.02);
                 _spring.AnimateTo("expanded.scale", ExpandedScale.ScaleX, 1.0, SpringSpec.Open,
@@ -1198,6 +1275,20 @@ namespace BoringNotchWin.Views
             byte bb = (byte)Math.Clamp(Math.Round(255 * (1 - op) + b * op), 0, 255);
             byte ba = (byte)Math.Clamp(Math.Round(22 + 98 * op), 22, 130);
             _ambientBorderBrush.Color = Color.FromArgb(ba, br, bg, bb);
+            if (op > 0.05)
+            {
+                IslandShell.BorderBrush = _ambientBorderBrush;
+                LeftMusicCapsule.BorderBrush = _ambientBorderBrush;
+                RightMicroCapsule.BorderBrush = _ambientBorderBrush;
+            }
+            else
+            {
+                bool liquid = string.Equals(SettingsService.Shared.Current.NotchSurfaceMaterial, "liquid", StringComparison.OrdinalIgnoreCase);
+                var border = CreateFresnelBorderBrush(liquid);
+                IslandShell.BorderBrush = border;
+                LeftMusicCapsule.BorderBrush = border;
+                RightMicroCapsule.BorderBrush = border;
+            }
         }
 
         private void UpdateAlbumAmbientGlow()
@@ -1388,7 +1479,8 @@ namespace BoringNotchWin.Views
                 v =>
                 {
                     double r = Math.Max(0.0, v);
-                    IslandShell.CornerRadius = new CornerRadius(0, 0, r, r);
+                    bool fullPill = !_isExpanded && IsFloatingClosedStyle && !SettingsService.Shared.Current.PeekModeEnabled;
+                    IslandShell.CornerRadius = fullPill ? new CornerRadius(r) : new CornerRadius(0, 0, r, r);
                 },
                 posEpsilon: 0.12, velEpsilon: 0.4);
         }
@@ -1404,11 +1496,18 @@ namespace BoringNotchWin.Views
                 if (w <= 0 || h <= 0) return;
             }
             double r = Math.Min(IslandShell.CornerRadius.BottomLeft, Math.Min(w / 2.0, h));
+            bool fullPill = IslandShell.CornerRadius.TopLeft > 0.5;
             if (r <= 0.5)
             {
                 _contentClipGeometry.Rect = new Rect(0, 0, w, h);
                 _contentClipGeometry.RadiusX = 0;
                 _contentClipGeometry.RadiusY = 0;
+            }
+            else if (fullPill)
+            {
+                _contentClipGeometry.Rect = new Rect(0, 0, w, h);
+                _contentClipGeometry.RadiusX = r;
+                _contentClipGeometry.RadiusY = r;
             }
             else
             {
@@ -1584,6 +1683,7 @@ namespace BoringNotchWin.Views
             ClosedTimerExtendBtn.Visibility = Visibility.Collapsed;
             ClosedTimerDismissBtn.Visibility = Visibility.Collapsed;
             ClosedAiIdleRingsPanel.Visibility = Visibility.Collapsed;
+            ClosedMicroWidgetsPanel.Visibility = Visibility.Collapsed;
             ClosedStopRecBtn.Visibility = Visibility.Collapsed;
             ClosedKvmBtn.Visibility = Visibility.Collapsed;
             ClosedExternalActionsPanel.Children.Clear();
@@ -2377,11 +2477,18 @@ namespace BoringNotchWin.Views
                                 var track = MusicService.Shared.CurrentTrack;
                                 var s = SettingsService.Shared.Current;
                                 var timer = TimerService.Shared;
+                                bool threeCap = ShouldUseThreeCapsuleMusicMode(track);
                                 var art = track.AlbumArt ?? track.AppIcon;
-                                if (art != null)
+                                if (!threeCap && art != null)
                                 {
                                     ClosedAlbumArt.Source = art;
                                     ClosedArtHost.Visibility = Visibility.Visible;
+                                    ClosedStatusDot.Visibility = Visibility.Collapsed;
+                                }
+                                else if (threeCap)
+                                {
+                                    // In 3-capsule mode, album art + title live in LeftMusicCapsule; center shows lyrics + waveform!
+                                    ClosedArtHost.Visibility = Visibility.Collapsed;
                                     ClosedStatusDot.Visibility = Visibility.Collapsed;
                                 }
                                 else
@@ -2511,16 +2618,27 @@ namespace BoringNotchWin.Views
                 return;
             }
 
+            if (HasAnyIdleMicroWidget())
+            {
+                ClosedArtHost.Visibility = Visibility.Collapsed;
+                ClosedStatusDot.Visibility = Visibility.Collapsed;
+                ClosedBannerText.Visibility = Visibility.Collapsed;
+                ClosedRightBadge.Visibility = Visibility.Collapsed;
+                var sMicro = SettingsService.Shared.Current;
+                RenderMicroWidgetSlots(ClosedMicroWidgetsPanel, sMicro.ClosedNotchLeftMicroWidget, sMicro.ClosedNotchRightMicroWidget);
+                ClosedMicroWidgetsPanel.Visibility = Visibility.Visible;
+                if (!_isExpanded) ApplyCollapsedAppearance();
+                UpdateClosedTimerLoop();
+                return;
+            }
+
             ClosedArtHost.Visibility = Visibility.Collapsed;
             ClosedStatusDot.Visibility = LanTransferService.Shared.IsRunning ? Visibility.Visible : Visibility.Collapsed;
             ClosedStatusDot.Fill = new SolidColorBrush(Color.FromRgb(34, 197, 94));
             ClosedBannerText.Text = "";
             ClosedRightBadge.Visibility = Visibility.Collapsed;
 
-            if (!_isExpanded && !SettingsService.Shared.Current.PeekModeEnabled)
-            {
-                AnimateIslandSize(CollapsedPillWidth, pillH, Math.Min(18, pillH / 2.0));
-            }
+            if (!_isExpanded) ApplyCollapsedAppearance();
             UpdateClosedTimerLoop();
         }
 
@@ -2598,18 +2716,331 @@ namespace BoringNotchWin.Views
             foreach (var (t, btn) in tabButtons)
             {
                 bool active = t == tab;
-                // Matches macOS secondarySystemFill (#2AFFFFFF) + crisp pure white active label
-                btn.Background = new SolidColorBrush(active ? Color.FromRgb(34,43,49) : Color.FromRgb(16,17,21));
-                btn.BorderBrush = new SolidColorBrush(active ? Color.FromArgb(110,99,216,199) : Color.FromArgb(20,255,255,255));
-                btn.BorderThickness = new Thickness(.8);
-                btn.Padding=new Thickness(6,0,6,0);
-                btn.Foreground = new SolidColorBrush(active ? Color.FromRgb(170,249,229) : Color.FromRgb(184,188,198));
+                // iOS 26 Liquid Glass active sliding pill highlight
+                btn.Background = new SolidColorBrush(active ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
+                btn.BorderBrush = active
+                    ? new LinearGradientBrush(
+                        new GradientStopCollection
+                        {
+                            new GradientStop(Color.FromArgb(115, 255, 255, 255), 0.0),
+                            new GradientStop(Color.FromArgb(24, 255, 255, 255), 0.5),
+                            new GradientStop(Color.FromArgb(62, 255, 255, 255), 1.0)
+                        },
+                        new Point(0, 0),
+                        new Point(1, 1))
+                    : Brushes.Transparent;
+                btn.BorderThickness = new Thickness(active ? 0.9 : 0);
+                btn.Padding = new Thickness(7, 0, 7, 0);
+                btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(166, 170, 180));
                 btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
+
+            HomeEditWidgetsBtn.Visibility = tab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
+            if (tab != NotchTab.Home) HomeView.ExitEditMode();
+            UpdateHomeEditButtonVisual(HomeView.IsEditMode);
 
             bool deckActive = tab == NotchTab.MediaDeck;
             MediaDeckBtn.Background = new SolidColorBrush(deckActive ? Color.FromArgb(51, 255, 255, 255) : Colors.Transparent);
             MediaDeckIcon.Stroke = new SolidColorBrush(deckActive ? ResolveAccentColor() : Color.FromArgb(245, 255, 255, 255));
+        }
+
+        // MARK: - iOS 26 Liquid Glass Materials, 3-Capsule Symmetrical Mode, Micro-Widgets & Header Controls
+
+        private bool IsFloatingClosedStyle =>
+            !string.Equals(SettingsService.Shared.Current.ClosedNotchCenterStyle, "topNotch", StringComparison.OrdinalIgnoreCase);
+
+        private bool ShouldUseThreeCapsuleMusicMode(MusicTrackInfo track)
+        {
+            var s = SettingsService.Shared.Current;
+            return track.HasTrack
+                && track.IsPlaying
+                && track.IsDedicatedMusic
+                && !string.Equals(s.ClosedLyricsDisplayMode, "merged", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private Brush CreateSurfaceBrush(bool expanded)
+        {
+            string mat = (SettingsService.Shared.Current.NotchSurfaceMaterial ?? "smoked").ToLowerInvariant();
+            return mat switch
+            {
+                "pure" => new SolidColorBrush(Color.FromRgb(0, 0, 0)),
+                "liquid" => new LinearGradientBrush(
+                    expanded ? Color.FromArgb(228, 22, 27, 38) : Color.FromArgb(222, 20, 25, 36),
+                    expanded ? Color.FromArgb(236, 12, 15, 22) : Color.FromArgb(232, 10, 13, 20),
+                    45),
+                _ => new LinearGradientBrush(
+                    expanded ? Color.FromArgb(245, 17, 19, 25) : Color.FromArgb(244, 14, 16, 22),
+                    expanded ? Color.FromArgb(250, 10, 11, 15) : Color.FromArgb(248, 8, 9, 13),
+                    90)
+            };
+        }
+
+        private static Brush CreateFresnelBorderBrush(bool liquid)
+        {
+            return new LinearGradientBrush(
+                new GradientStopCollection
+                {
+                    new GradientStop(Color.FromArgb(liquid ? (byte)112 : (byte)64, 255, 255, 255), 0.0),
+                    new GradientStop(Color.FromArgb(liquid ? (byte)20 : (byte)12, 255, 255, 255), 0.48),
+                    new GradientStop(Color.FromArgb(liquid ? (byte)54 : (byte)32, 255, 255, 255), 1.0)
+                },
+                new Point(0, 0),
+                new Point(1, 1));
+        }
+
+        private void ApplySurfaceMaterialToShell()
+        {
+            bool liquid = string.Equals(SettingsService.Shared.Current.NotchSurfaceMaterial, "liquid", StringComparison.OrdinalIgnoreCase);
+            var surface = CreateSurfaceBrush(_isExpanded);
+            IslandShell.Background = surface;
+            LeftMusicCapsule.Background = CreateSurfaceBrush(false);
+            RightMicroCapsule.Background = CreateSurfaceBrush(false);
+            if (!(_ambientOpacity > 0.05))
+            {
+                var border = CreateFresnelBorderBrush(liquid);
+                IslandShell.BorderBrush = border;
+                LeftMusicCapsule.BorderBrush = border;
+                RightMicroCapsule.BorderBrush = border;
+            }
+        }
+
+        private void UpdateDetachedMusicCapsules(bool peek, double centerW, double pillH, double topMargin)
+        {
+            var track = MusicService.Shared.CurrentTrack;
+            bool show = !_isExpanded
+                && !_isHiddenForFullscreen
+                && !peek
+                && ShouldUseThreeCapsuleMusicMode(track);
+
+            if (!show)
+            {
+                LeftMusicCapsule.Visibility = Visibility.Collapsed;
+                RightMicroCapsule.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            double gap = 8.0;
+            double sideH = pillH;
+            double sideR = Math.Min(18, sideH / 2.0);
+            double leftW = 172.0;
+
+            LeftMusicCapsule.Height = sideH;
+            LeftMusicCapsule.CornerRadius = new CornerRadius(sideR);
+            LeftMusicCapsuleArt.Source = track.AlbumArt ?? track.AppIcon;
+            LeftMusicCapsuleTitle.Text = string.IsNullOrWhiteSpace(track.Title) ? "正在播放" : track.Title;
+            LeftMusicCapsuleTranslate.X = -(centerW / 2.0 + gap + leftW / 2.0);
+            LeftMusicCapsuleTranslate.Y = topMargin;
+            LeftMusicCapsule.Visibility = Visibility.Visible;
+
+            var s = SettingsService.Shared.Current;
+            string rLeft = s.ClosedNotchRightCapsuleIndependent ? s.ClosedNotchRightCapsuleLeftWidget : s.ClosedNotchLeftMicroWidget;
+            string rRight = s.ClosedNotchRightCapsuleIndependent ? s.ClosedNotchRightCapsuleRightWidget : s.ClosedNotchRightMicroWidget;
+            if (IsMicroWidgetNone(rLeft) && IsMicroWidgetNone(rRight))
+            {
+                rLeft = "clock";
+                rRight = "none";
+            }
+            RenderMicroWidgetSlots(RightMicroCapsulePanel, rLeft, rRight);
+            RightMicroCapsule.Height = sideH;
+            RightMicroCapsule.CornerRadius = new CornerRadius(sideR);
+            RightMicroCapsule.Measure(new Size(220, sideH));
+            double rightW = Math.Clamp(RightMicroCapsule.DesiredSize.Width, 126, 196);
+            RightMicroCapsuleTranslate.X = centerW / 2.0 + gap + rightW / 2.0;
+            RightMicroCapsuleTranslate.Y = topMargin;
+            RightMicroCapsule.Visibility = Visibility.Visible;
+        }
+
+        private static bool IsMicroWidgetNone(string? key) =>
+            string.IsNullOrWhiteSpace(key) || string.Equals(key, "none", StringComparison.OrdinalIgnoreCase);
+
+        private bool HasAnyIdleMicroWidget()
+        {
+            var s = SettingsService.Shared.Current;
+            return !IsMicroWidgetNone(s.ClosedNotchLeftMicroWidget) || !IsMicroWidgetNone(s.ClosedNotchRightMicroWidget);
+        }
+
+        private void SampleMicroMetrics()
+        {
+            long nowMs = Environment.TickCount64;
+            try
+            {
+                long rx = 0, tx = 0;
+                foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType is System.Net.NetworkInformation.NetworkInterfaceType.Loopback
+                        or System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                    string desc = $"{ni.Name} {ni.Description}".ToLowerInvariant();
+                    if (desc.Contains("wintun") || desc.Contains("tailscale") || desc.Contains("clash") || desc.Contains("mihomo")
+                        || desc.Contains("sing-box") || desc.Contains("wireguard") || desc.Contains("zerotier")
+                        || desc.Contains("virtual") || desc.Contains("vethernet") || desc.Contains("vmware") || desc.Contains("tap"))
+                        continue;
+                    var stats = ni.GetIPStatistics();
+                    rx += stats.BytesReceived;
+                    tx += stats.BytesSent;
+                }
+                if (_lastNetSampleMs > 0 && nowMs > _lastNetSampleMs && rx >= _lastNetRxBytes && tx >= _lastNetTxBytes)
+                {
+                    double dt = (nowMs - _lastNetSampleMs) / 1000.0;
+                    _cachedNetRxBps = (rx - _lastNetRxBytes) / dt;
+                    _cachedNetTxBps = (tx - _lastNetTxBytes) / dt;
+                }
+                _lastNetRxBytes = rx;
+                _lastNetTxBytes = tx;
+                _lastNetSampleMs = nowMs;
+            }
+            catch { }
+
+            try
+            {
+                using var proc = Process.GetCurrentProcess();
+                var cpu = proc.TotalProcessorTime;
+                if (_lastCpuSampleMs > 0 && nowMs > _lastCpuSampleMs)
+                {
+                    double dtMs = nowMs - _lastCpuSampleMs;
+                    _cachedCpuPct = Math.Clamp((cpu - _lastProcCpu).TotalMilliseconds / (dtMs * Environment.ProcessorCount) * 100.0, 0, 100);
+                }
+                _lastProcCpu = cpu;
+                _lastCpuSampleMs = nowMs;
+            }
+            catch { }
+        }
+
+        private static string FormatCompactSpeed(double bps)
+        {
+            if (bps < 1024) return $"{Math.Round(bps):0}B";
+            if (bps < 1024 * 1024) return $"{bps / 1024.0:0.0}K";
+            return $"{bps / (1024.0 * 1024.0):0.1}M";
+        }
+
+        private (string Text, Color Color) BuildMicroWidgetToken(string? key)
+        {
+            string k = (key ?? "none").Trim().ToLowerInvariant();
+            switch (k)
+            {
+                case "aitodaytokens":
+                    {
+                        long tok = AiQuotaService.Shared.BillingSummary?.Today.Tokens ?? 0;
+                        return ($"✦ {AiQuotaService.FormatTokenCount(tok)}", Color.FromRgb(125, 211, 252));
+                    }
+                case "aitodaycost":
+                    {
+                        double cost = AiQuotaService.Shared.BillingSummary?.Today.CostUsd ?? 0;
+                        return (AiQuotaService.Shared.FormatBillingCost(cost), Color.FromRgb(74, 222, 128));
+                    }
+                case "ailowestquota":
+                    {
+                        var snaps = AiQuotaService.Shared.GetVisibleSnapshots();
+                        if (snaps.Count == 0) return ("AI --", Color.FromArgb(170, 255, 255, 255));
+                        double min = snaps.Min(x => x.LowestRemainingPercent);
+                        Color col = min <= 15 ? Color.FromRgb(248, 113, 113) : (min <= 35 ? Color.FromRgb(251, 191, 36) : Color.FromRgb(74, 222, 128));
+                        return ($"⚡ {Math.Round(min):0}%", col);
+                    }
+                case "clock":
+                    return (DateTime.Now.ToString("HH:mm"), Colors.White);
+                case "dateclock":
+                    return (DateTime.Now.ToString("M/d HH:mm"), Colors.White);
+                case "netspeed":
+                    return ($"↑{FormatCompactSpeed(_cachedNetTxBps)} ↓{FormatCompactSpeed(_cachedNetRxBps)}", Color.FromRgb(125, 211, 252));
+                case "cpuusage":
+                    return ($"CPU {_cachedCpuPct:0.0}%", Color.FromRgb(251, 191, 36));
+                case "memoryusage":
+                    {
+                        double mb = Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0);
+                        return ($"MEM {mb:0}M", Color.FromRgb(192, 132, 252));
+                    }
+                case "clipboardcount":
+                    return ($"📋 {ClipboardService.Shared.Entries.Count}", Color.FromRgb(226, 232, 240));
+                case "pendingnotes":
+                    return ($"📝 {QuickNotesService.Shared.ActiveCount}", Color.FromRgb(252, 194, 76));
+                case "pomodoro":
+                    {
+                        var svc = TimerService.Shared;
+                        return ($"🍅 {TimerService.FormatCountdown(svc.GetCountdownRemainingSeconds())}", Color.FromRgb(251, 146, 60));
+                    }
+                case "dayprogress":
+                    {
+                        var now = DateTime.Now;
+                        double pct = (now.Hour * 60 + now.Minute) / 14.4;
+                        return ($"今日 {pct:0}%", Color.FromRgb(56, 189, 248));
+                    }
+                default:
+                    return ("", Colors.White);
+            }
+        }
+
+        private void RenderMicroWidgetSlots(StackPanel panel, string? leftKey, string? rightKey)
+        {
+            panel.Children.Clear();
+            var (lTxt, lCol) = IsMicroWidgetNone(leftKey) ? ("", Colors.White) : BuildMicroWidgetToken(leftKey);
+            var (rTxt, rCol) = IsMicroWidgetNone(rightKey) ? ("", Colors.White) : BuildMicroWidgetToken(rightKey);
+
+            if (!string.IsNullOrEmpty(lTxt))
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = lTxt,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(lCol),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            if (!string.IsNullOrEmpty(lTxt) && !string.IsNullOrEmpty(rTxt))
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = " · ",
+                    FontSize = 10.5,
+                    Foreground = new SolidColorBrush(Color.FromArgb(95, 255, 255, 255)),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            if (!string.IsNullOrEmpty(rTxt))
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = rTxt,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(rCol),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+        }
+
+        private void OnHomeEditWidgetsClick(object sender, RoutedEventArgs e)
+        {
+            HomeView.ToggleEditMode();
+        }
+
+        private void UpdateHomeEditButtonVisual(bool editing)
+        {
+            HomeEditWidgetsLabel.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+            HomeEditWidgetsBtn.Background = new SolidColorBrush(editing ? Color.FromArgb(190, 56, 189, 248) : Color.FromArgb(24, 255, 255, 255));
+            HomeEditWidgetsBtn.Foreground = editing ? new SolidColorBrush(Color.FromRgb(6, 12, 18)) : Brushes.White;
+            HomeEditWidgetsIcon.Stroke = editing ? new SolidColorBrush(Color.FromRgb(6, 12, 18)) : Brushes.White;
+        }
+
+        private void OnExpandedLockClick(object sender, RoutedEventArgs e)
+        {
+            _isExpandedLocked = !_isExpandedLocked;
+            UpdateExpandedLockButtonVisual();
+        }
+
+        private void UpdateExpandedLockButtonVisual()
+        {
+            ExpandedLockBtn.Background = new SolidColorBrush(_isExpandedLocked ? Color.FromArgb(72, 56, 189, 248) : Colors.Transparent);
+            ExpandedLockIcon.Stroke = new SolidColorBrush(_isExpandedLocked ? Color.FromRgb(125, 211, 252) : Color.FromArgb(216, 255, 255, 255));
+            ExpandedLockBtn.ToolTip = _isExpandedLocked ? "已锁定展开态 · 点击解除自动收起限制" : "锁定展开态（防止鼠标移开自动收起）";
+        }
+
+        private void OnDetachedMusicCapsuleClick(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            SetExpanded(true);
         }
 
         // MARK: - Hover & Spring-Loaded Drag-and-Drop (ONLY Shelf / Convert / Transfer, 1:1 macOS)

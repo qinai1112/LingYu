@@ -137,6 +137,21 @@ namespace BoringNotchWin.Services
                 settings.SmartInputDomainRules = InputDomainRule.CreateDefaultRules();
                 dirty = true;
             }
+            if (string.IsNullOrWhiteSpace(settings.NotchExpandedSize)) { settings.NotchExpandedSize = "standard"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.AiEdgeHudSize)) { settings.AiEdgeHudSize = "standard"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.NotchSurfaceMaterial)) { settings.NotchSurfaceMaterial = "smoked"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.ClosedNotchCenterStyle)) { settings.ClosedNotchCenterStyle = "floatingCapsule"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.ClosedLyricsDisplayMode)) { settings.ClosedLyricsDisplayMode = "detached"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.ClosedNotchLeftMicroWidget)) { settings.ClosedNotchLeftMicroWidget = "aiTodayTokens"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.ClosedNotchRightMicroWidget)) { settings.ClosedNotchRightMicroWidget = "aiTodayCost"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.ClosedNotchRightCapsuleLeftWidget)) { settings.ClosedNotchRightCapsuleLeftWidget = "aiTodayTokens"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.ClosedNotchRightCapsuleRightWidget)) { settings.ClosedNotchRightCapsuleRightWidget = "aiTodayCost"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HomeSlot0)) { settings.HomeSlot0 = "player"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HomeSlot1)) { settings.HomeSlot1 = "lyrics"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HomeSlot2)) { settings.HomeSlot2 = "clock"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HomePlayerSkin)) { settings.HomePlayerSkin = "cassette"; dirty = true; }
+            if (string.IsNullOrWhiteSpace(settings.HomeClockSkin)) { settings.HomeClockSkin = "saturn"; dirty = true; }
+            if (settings.HomeLauncherAppPaths == null) { settings.HomeLauncherAppPaths = new System.Collections.Generic.List<string>(); dirty = true; }
 
             // Synchronize StartWithWindows with actual HKCU\Run registry key on first load so
             // Inno Setup's default startup task is NEVER wiped when the user changes unrelated settings!

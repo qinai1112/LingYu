@@ -10,8 +10,8 @@
         ShowActivated="False"
         WindowStartupLocation="Manual"
         ResizeMode="NoResize"
-        Width="740"
-        Height="270"
+        Width="960"
+        Height="320"
         UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType"
@@ -118,6 +118,10 @@
                         </Grid>
 
                         <StackPanel x:Name="ClosedAiIdleRingsPanel" Grid.Column="1" Orientation="Horizontal"
+                                    VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"/>
+
+                        <!-- Customizable Closed Idle Micro-Widgets (Tokens / Cost / Clock / Horizontal NetSpeed / CPU / Mem / Notes / Pomodoro) -->
+                        <StackPanel x:Name="ClosedMicroWidgetsPanel" Grid.Column="1" Orientation="Horizontal"
                                     VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"/>
 
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -296,8 +300,19 @@
                             </Button>
                         </StackPanel>
 
-                        <!-- Right Controls (1:1 macOS BoringHeader: KVM + MediaDeck + Collapse + Settings) -->
+                        <!-- Right Controls (1:1 macOS BoringHeader: HomeEdit + KVM + Center + MediaDeck + Lock + Collapse + Settings) -->
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="HomeEditWidgetsBtn" Style="{StaticResource NotchPillButton}" Height="24" Padding="7,0" Margin="0,0,4,0"
+                                    Background="#18FFFFFF" Foreground="#E8FFFFFF" Click="OnHomeEditWidgetsClick"
+                                    ToolTip="编辑首页 3 槽位组件布局">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path x:Name="HomeEditWidgetsIcon" Data="{StaticResource IconGrid}" Stroke="#E8FFFFFF" StrokeThickness="1.7"
+                                          Stretch="Uniform" Width="10" Height="10" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="HomeEditWidgetsLabel" Text="完成" FontSize="9.5" FontWeight="SemiBold"
+                                               Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Button>
+
                             <Grid x:Name="KvmHeaderHost" Margin="0,0,3,0" Visibility="Collapsed">
                                 <Button x:Name="KvmHeaderBtn" Style="{StaticResource NotchPillButton}" MinWidth="28" Height="26"
                                         Padding="7,0" Background="Transparent" Click="OnKvmHeaderClick"
@@ -329,6 +344,12 @@
                                           Stretch="Uniform" Width="12.5" Height="11.5"/>
                                 </Button>
                             </Grid>
+
+                            <Button x:Name="ExpandedLockBtn" Style="{StaticResource NotchCircleButton}" Width="28" Height="28" Margin="3,0,0,0"
+                                    Background="Transparent" Click="OnExpandedLockClick" ToolTip="锁定展开态（防止鼠标移开自动收起）">
+                                <Path x:Name="ExpandedLockIcon" Data="{StaticResource IconLock}"
+                                      Stroke="#D8FFFFFF" StrokeThickness="1.8" Stretch="Uniform" Width="11" Height="11.5"/>
+                            </Button>
 
                             <Button Style="{StaticResource NotchCircleButton}" Width="28" Height="28" Margin="3,0,0,0"
                                     Background="Transparent" Click="OnCollapseClick" ToolTip="收起灵动岛">
@@ -367,6 +388,61 @@
                     </Grid>
                 </Grid>
             </Grid>
+        </Border>
+
+        <!-- Symmetrical Left Detached Music Capsule (Album Art + Song Title, shown in 3-capsule music mode) -->
+        <Border x:Name="LeftMusicCapsule"
+                Width="172"
+                Height="32"
+                CornerRadius="16"
+                VerticalAlignment="Top"
+                HorizontalAlignment="Center"
+                Background="{StaticResource NotchBackgroundBrush}"
+                BorderBrush="#26FFFFFF"
+                BorderThickness="0.95"
+                Cursor="Hand"
+                SnapsToDevicePixels="True"
+                Visibility="Collapsed"
+                MouseLeftButtonUp="OnDetachedMusicCapsuleClick"
+                ToolTip="点击展开灵动岛控制音乐">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="LeftMusicCapsuleTranslate" X="0" Y="6"/>
+            </Border.RenderTransform>
+            <Grid Margin="7,0,10,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Width="20" Height="20" CornerRadius="10" ClipToBounds="True" VerticalAlignment="Center" Margin="0,0,7,0" Background="#1CFFFFFF">
+                    <Image x:Name="LeftMusicCapsuleArt" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Border>
+                <TextBlock x:Name="LeftMusicCapsuleTitle" Grid.Column="1" Text=""
+                           Foreground="#F5FFFFFF" FontFamily="{StaticResource NotchFont}"
+                           FontSize="11.2" FontWeight="SemiBold"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+        </Border>
+
+        <!-- Symmetrical Right Detached Micro-Widget Capsule (Tokens / Cost / Clock / NetSpeed, shown in 3-capsule music mode) -->
+        <Border x:Name="RightMicroCapsule"
+                MinWidth="126"
+                MaxWidth="196"
+                Height="32"
+                CornerRadius="16"
+                VerticalAlignment="Top"
+                HorizontalAlignment="Center"
+                Background="{StaticResource NotchBackgroundBrush}"
+                BorderBrush="#26FFFFFF"
+                BorderThickness="0.95"
+                Cursor="Hand"
+                SnapsToDevicePixels="True"
+                Visibility="Collapsed"
+                MouseLeftButtonUp="OnDetachedMusicCapsuleClick"
+                ToolTip="点击展开灵动岛">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="RightMicroCapsuleTranslate" X="0" Y="6"/>
+            </Border.RenderTransform>
+            <StackPanel x:Name="RightMicroCapsulePanel" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10,0"/>
         </Border>
 
         <!-- Independent iOS-style Right Side Detached Circular Bubble (sibling in null-bg root Grid -> 8px gap stays 100% click-through & hover-isolated) -->

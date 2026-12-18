@@ -38,6 +38,7 @@ namespace BoringNotchWin.Views
 
         private bool _isLoading = true;
         private string _activeSection = "General";
+        private (string Verifier, string State)? _claudeOAuthSession;
 
         public event Action? QuitAppRequested;
 
@@ -284,6 +285,14 @@ namespace BoringNotchWin.Views
 
                 // Appearance
                 BuildAccentSwatches(s.AccentColorHex ?? "#FF38BDF8");
+                SelectComboByTag(NotchExpandedSizeCombo, s.NotchExpandedSize ?? "standard", fallbackIndex: 0);
+                SelectComboByTag(NotchSurfaceMaterialCombo, s.NotchSurfaceMaterial ?? "smoked", fallbackIndex: 1);
+                SelectComboByTag(ClosedCenterStyleCombo, s.ClosedNotchCenterStyle ?? "floatingCapsule", fallbackIndex: 0);
+                SelectComboByTag(ClosedLyricsModeCombo, s.ClosedLyricsDisplayMode ?? "detached", fallbackIndex: 0);
+                SelectComboByTag(ClosedMicroLeftCombo, s.ClosedNotchLeftMicroWidget ?? "aiTodayTokens", fallbackIndex: 0);
+                SelectComboByTag(ClosedMicroRightCombo, s.ClosedNotchRightMicroWidget ?? "aiTodayCost", fallbackIndex: 0);
+                SelectComboByTag(HomePlayerSkinCombo, s.HomePlayerSkin ?? "cassette", fallbackIndex: 0);
+                SelectComboByTag(HomeClockSkinCombo, s.HomeClockSkin ?? "saturn", fallbackIndex: 0);
                 ShowSettingsIconToggle.IsChecked = s.ShowSettingsIconInNotch;
                 EnableAlbumGlowToggle.IsChecked = s.EnableAlbumGlow;
                 PlayerColorTintingToggle.IsChecked = s.PlayerColorTinting;
@@ -357,6 +366,7 @@ namespace BoringNotchWin.Views
                 AiEdgeHudOptionsGroup.Visibility = s.AiEdgeHudEnabled ? Visibility.Visible : Visibility.Collapsed;
                 SelectComboByTag(AiEdgeHudStyleCombo, s.AiEdgeHudStyle, fallbackIndex: 0);
                 SelectComboByTag(AiEdgeHudSideCombo, s.AiEdgeHudSide, fallbackIndex: 0);
+                SelectComboByTag(AiEdgeHudSizeCombo, s.AiEdgeHudSize ?? "standard", fallbackIndex: 0);
                 AiEdgeHudShowPercentToggle.IsChecked = s.AiEdgeHudShowPercent;
                 AiEdgeHudShowAgentsToggle.IsChecked = s.AiEdgeHudShowAgents;
                 AiEdgeHudHideFullscreenToggle.IsChecked = s.AiEdgeHudHideInFullscreen;
@@ -664,6 +674,22 @@ namespace BoringNotchWin.Views
             s.HideFromScreenRecording = HideFromCaptureToggle.IsChecked == true;
 
             // Appearance
+            if (NotchExpandedSizeCombo.SelectedItem is ComboBoxItem sizeItem && sizeItem.Tag is string sizeTag)
+                s.NotchExpandedSize = sizeTag;
+            if (NotchSurfaceMaterialCombo.SelectedItem is ComboBoxItem matItem && matItem.Tag is string matTag)
+                s.NotchSurfaceMaterial = matTag;
+            if (ClosedCenterStyleCombo.SelectedItem is ComboBoxItem centerItem && centerItem.Tag is string centerTag)
+                s.ClosedNotchCenterStyle = centerTag;
+            if (ClosedLyricsModeCombo.SelectedItem is ComboBoxItem lyricsModeItem && lyricsModeItem.Tag is string lyricsModeTag)
+                s.ClosedLyricsDisplayMode = lyricsModeTag;
+            if (ClosedMicroLeftCombo.SelectedItem is ComboBoxItem microLItem && microLItem.Tag is string microLTag)
+                s.ClosedNotchLeftMicroWidget = microLTag;
+            if (ClosedMicroRightCombo.SelectedItem is ComboBoxItem microRItem && microRItem.Tag is string microRTag)
+                s.ClosedNotchRightMicroWidget = microRTag;
+            if (HomePlayerSkinCombo.SelectedItem is ComboBoxItem pSkinItem && pSkinItem.Tag is string pSkinTag)
+                s.HomePlayerSkin = pSkinTag;
+            if (HomeClockSkinCombo.SelectedItem is ComboBoxItem cSkinItem && cSkinItem.Tag is string cSkinTag)
+                s.HomeClockSkin = cSkinTag;
             s.ShowSettingsIconInNotch = ShowSettingsIconToggle.IsChecked == true;
             s.EnableAlbumGlow = EnableAlbumGlowToggle.IsChecked == true;
             s.PlayerColorTinting = PlayerColorTintingToggle.IsChecked == true;
@@ -738,6 +764,8 @@ namespace BoringNotchWin.Views
                 s.AiEdgeHudStyle = styleTag;
             if (AiEdgeHudSideCombo.SelectedItem is ComboBoxItem sideItem && sideItem.Tag is string sideTag)
                 s.AiEdgeHudSide = sideTag;
+            if (AiEdgeHudSizeCombo.SelectedItem is ComboBoxItem hudSizeItem && hudSizeItem.Tag is string hudSizeTag)
+                s.AiEdgeHudSize = hudSizeTag;
             s.AiEdgeHudShowPercent = AiEdgeHudShowPercentToggle.IsChecked == true;
             s.AiEdgeHudShowAgents = AiEdgeHudShowAgentsToggle.IsChecked == true;
             s.AiEdgeHudHideInFullscreen = AiEdgeHudHideFullscreenToggle.IsChecked == true;
@@ -1672,21 +1700,53 @@ namespace BoringNotchWin.Views
 
                 if (meta.SupportsMultiAccount)
                 {
-                    var agAccounts = AiQuotaService.Shared.GetAntigravityAccountsSnapshot();
-                    foreach (var acct in agAccounts)
+                    var acctList = AiQuotaService.Shared.GetProviderAccountsSnapshot(pid);
+                    for (int ai = 0; ai < acctList.Count; ai++)
                     {
+                        var acct = acctList[ai];
                         var acctRow = new Grid { Margin = new Thickness(0, 5, 0, 0) };
                         acctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                         acctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                         acctRow.Children.Add(new TextBlock
                         {
-                            Text = $"• {acct.Email}",
+                            Text = $"{ai + 1}. {acct.Email}",
                             FontFamily = (FontFamily)FindResource("NotchFont"),
                             FontSize = 10.5,
                             Foreground = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
                             VerticalAlignment = VerticalAlignment.Center
                         });
+
+                        var acctOps = new StackPanel { Orientation = Orientation.Horizontal };
                         string capturedId = acct.Id;
+                        if (acctList.Count > 1)
+                        {
+                            var aUp = new Button
+                            {
+                                Content = "↑",
+                                Style = (Style)FindResource("NotchPillButton"),
+                                Height = 20,
+                                Padding = new Thickness(5, 0, 5, 0),
+                                FontSize = 9.5,
+                                IsEnabled = ai > 0,
+                                Margin = new Thickness(0, 0, 3, 0)
+                            };
+                            aUp.Click += (_, _) => { AiQuotaService.Shared.MoveProviderAccount(pid, capturedId, -1); RefreshAiQuotaSection(); };
+                            acctOps.Children.Add(aUp);
+
+                            var aDown = new Button
+                            {
+                                Content = "↓",
+                                Style = (Style)FindResource("NotchPillButton"),
+                                Height = 20,
+                                Padding = new Thickness(5, 0, 5, 0),
+                                FontSize = 9.5,
+                                IsEnabled = ai < acctList.Count - 1,
+                                Margin = new Thickness(0, 0, 5, 0)
+                            };
+                            aDown.Click += (_, _) => { AiQuotaService.Shared.MoveProviderAccount(pid, capturedId, 1); RefreshAiQuotaSection(); };
+                            acctOps.Children.Add(aDown);
+                        }
+
                         var rmBtn = new Button
                         {
                             Content = "移除",
@@ -1696,22 +1756,185 @@ namespace BoringNotchWin.Views
                             FontSize = 9.5,
                             Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113))
                         };
-                        rmBtn.Click += (_, _) => { AiQuotaService.Shared.RemoveAntigravityAccount(capturedId); RefreshAiQuotaSection(); };
-                        Grid.SetColumn(rmBtn, 1);
-                        acctRow.Children.Add(rmBtn);
+                        rmBtn.Click += (_, _) => { AiQuotaService.Shared.RemoveProviderAccount(pid, capturedId); RefreshAiQuotaSection(); };
+                        acctOps.Children.Add(rmBtn);
+                        Grid.SetColumn(acctOps, 1);
+                        acctRow.Children.Add(acctOps);
                         block.Children.Add(acctRow);
                     }
 
+                    // Action toolbar (Browser OAuth / Local Import)
+                    var quickBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+                    if (string.Equals(pid, "codex", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var oauthBtn = new Button
+                        {
+                            Content = "浏览器登录添加",
+                            Style = (Style)FindResource("NotchPillButton"),
+                            Height = 23,
+                            Padding = new Thickness(9, 0, 9, 0),
+                            Margin = new Thickness(0, 0, 6, 0)
+                        };
+                        oauthBtn.Click += async (_, _) =>
+                        {
+                            oauthBtn.IsEnabled = false;
+                            feedbackText.Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252));
+                            feedbackText.Text = "请在浏览器完成 OpenAI 授权…";
+                            var (ok, msg) = await AiQuotaService.Shared.StartCodexOAuthLoginAsync();
+                            oauthBtn.IsEnabled = true;
+                            feedbackText.Foreground = new SolidColorBrush(ok ? Color.FromRgb(74, 222, 128) : Color.FromRgb(251, 146, 60));
+                            feedbackText.Text = msg;
+                            if (ok)
+                            {
+                                RefreshAiQuotaSection();
+                                await AiQuotaService.Shared.TestSingleProviderAsync(pid);
+                            }
+                        };
+                        quickBar.Children.Add(oauthBtn);
+                    }
+                    else if (string.Equals(pid, "claude", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var claudeOAuthBtn = new Button
+                        {
+                            Content = "浏览器登录添加",
+                            Style = (Style)FindResource("NotchPillButton"),
+                            Height = 23,
+                            Padding = new Thickness(9, 0, 9, 0),
+                            Margin = new Thickness(0, 0, 6, 0)
+                        };
+                        claudeOAuthBtn.Click += (_, _) =>
+                        {
+                            var sess = AiQuotaService.Shared.BeginClaudeOAuthPkce();
+                            if (sess.HasValue)
+                            {
+                                _claudeOAuthSession = sess.Value;
+                                RefreshAiQuotaSection();
+                            }
+                            else
+                            {
+                                feedbackText.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
+                                feedbackText.Text = "无法打开浏览器";
+                            }
+                        };
+                        quickBar.Children.Add(claudeOAuthBtn);
+                    }
+
+                    if (pid is "codex" or "claude" or "gemini" or "copilot")
+                    {
+                        var importBtn = new Button
+                        {
+                            Content = "导入本机账号",
+                            Style = (Style)FindResource("NotchPillButton"),
+                            Height = 23,
+                            Padding = new Thickness(9, 0, 9, 0),
+                            Margin = new Thickness(0, 0, 6, 0)
+                        };
+                        importBtn.Click += async (_, _) =>
+                        {
+                            var (ok, msg) = await AiQuotaService.Shared.ImportLocalProviderAccountAsync(pid);
+                            feedbackText.Foreground = new SolidColorBrush(ok ? Color.FromRgb(74, 222, 128) : Color.FromRgb(251, 146, 60));
+                            feedbackText.Text = msg;
+                            if (ok)
+                            {
+                                RefreshAiQuotaSection();
+                                await AiQuotaService.Shared.TestSingleProviderAsync(pid);
+                            }
+                        };
+                        quickBar.Children.Add(importBtn);
+                    }
+                    if (quickBar.Children.Count > 0)
+                        block.Children.Add(quickBar);
+
+                    if (string.Equals(pid, "claude", StringComparison.OrdinalIgnoreCase) && _claudeOAuthSession.HasValue)
+                    {
+                        var sess = _claudeOAuthSession.Value;
+                        var codeRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+                        codeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(95) });
+                        codeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        codeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        var lblBox = new TextBox
+                        {
+                            Style = (Style)FindResource("NotchTextBox"),
+                            Height = 25,
+                            ToolTip = "账号备注（可选）",
+                            Margin = new Thickness(0, 0, 5, 0)
+                        };
+                        var codeBox = new TextBox
+                        {
+                            Style = (Style)FindResource("NotchTextBox"),
+                            Height = 25,
+                            ToolTip = "粘贴浏览器返回的 Claude 授权码（code#state）"
+                        };
+                        var bindBtn = new Button
+                        {
+                            Content = "确认绑定",
+                            Style = (Style)FindResource("NotchPillButton"),
+                            Height = 25,
+                            Padding = new Thickness(9, 0, 9, 0),
+                            Margin = new Thickness(6, 0, 0, 0)
+                        };
+                        bindBtn.Click += async (_, _) =>
+                        {
+                            bindBtn.IsEnabled = false;
+                            var (ok, msg) = await AiQuotaService.Shared.CompleteClaudeOAuthPkceAsync(codeBox.Text ?? "", sess.Verifier, sess.State, lblBox.Text ?? "");
+                            bindBtn.IsEnabled = true;
+                            feedbackText.Foreground = new SolidColorBrush(ok ? Color.FromRgb(74, 222, 128) : Color.FromRgb(251, 146, 60));
+                            feedbackText.Text = msg;
+                            if (ok)
+                            {
+                                _claudeOAuthSession = null;
+                                RefreshAiQuotaSection();
+                                await AiQuotaService.Shared.TestSingleProviderAsync(pid);
+                            }
+                        };
+                        Grid.SetColumn(lblBox, 0);
+                        Grid.SetColumn(codeBox, 1);
+                        Grid.SetColumn(bindBtn, 2);
+                        codeRow.Children.Add(lblBox);
+                        codeRow.Children.Add(codeBox);
+                        codeRow.Children.Add(bindBtn);
+                        block.Children.Add(codeRow);
+                    }
+
+                    // Manual credential add row (label + secret)
                     var addAcctRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+                    if (!string.Equals(pid, "antigravity", StringComparison.OrdinalIgnoreCase))
+                        addAcctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(95) });
                     addAcctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     addAcctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    TextBox? acctLabelBox = null;
+                    int credCol = 0;
+                    if (!string.Equals(pid, "antigravity", StringComparison.OrdinalIgnoreCase))
+                    {
+                        acctLabelBox = new TextBox
+                        {
+                            Style = (Style)FindResource("NotchTextBox"),
+                            Height = 25,
+                            ToolTip = "账号名 / 备注（可选）",
+                            Margin = new Thickness(0, 0, 5, 0)
+                        };
+                        Grid.SetColumn(acctLabelBox, 0);
+                        addAcctRow.Children.Add(acctLabelBox);
+                        credCol = 1;
+                    }
+
                     var jsonBox = new PasswordBox
                     {
                         Style = (Style)FindResource("NotchPasswordBox"),
                         Height = 25,
-                        ToolTip = "粘贴 Antigravity OAuth JSON 凭据以添加多个账号"
+                        ToolTip = pid switch
+                        {
+                            "antigravity" => "粘贴 Antigravity OAuth JSON 凭据以添加多个账号",
+                            "codex" => "粘贴另一个 Codex 账号的 auth.json",
+                            "claude" => "粘贴另一个 Claude OAuth Token 或 .credentials.json",
+                            "gemini" => "粘贴另一个 Gemini CLI 的 oauth_creds.json",
+                            "copilot" => "粘贴另一个 GitHub Copilot Token",
+                            "cursor" => "粘贴另一个 Cursor Cookie 或 WorkosCursorSessionToken",
+                            _ => "粘贴账号凭据"
+                        }
                     };
-                    Grid.SetColumn(jsonBox, 0);
+                    Grid.SetColumn(jsonBox, credCol);
                     addAcctRow.Children.Add(jsonBox);
                     var addAcctBtn = new Button
                     {
@@ -1723,7 +1946,7 @@ namespace BoringNotchWin.Views
                     };
                     addAcctBtn.Click += async (_, _) =>
                     {
-                        var (addedOk, addMsg) = AiQuotaService.Shared.AddAntigravityAccountFromJson(jsonBox.Password ?? "");
+                        var (addedOk, addMsg) = AiQuotaService.Shared.AddProviderAccountFromCredential(pid, acctLabelBox?.Text ?? "", jsonBox.Password ?? "");
                         if (!addedOk)
                         {
                             feedbackText.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
@@ -1733,7 +1956,7 @@ namespace BoringNotchWin.Views
                         RefreshAiQuotaSection();
                         await AiQuotaService.Shared.TestSingleProviderAsync(pid);
                     };
-                    Grid.SetColumn(addAcctBtn, 1);
+                    Grid.SetColumn(addAcctBtn, credCol + 1);
                     addAcctRow.Children.Add(addAcctBtn);
                     block.Children.Add(addAcctRow);
                 }

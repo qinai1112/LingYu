@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -7,6 +8,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -93,7 +95,7 @@ namespace BoringNotchWin.Services
 
     internal sealed class BillingLedgerFile
     {
-        public int Version { get; set; } = 2;
+        public int Version { get; set; } = 3;
         public Dictionary<string, Dictionary<string, BillingDayStat>> Ledger { get; set; } = new();
         public Dictionary<string, BillingFileCacheEntry> FileCache { get; set; } = new();
     }
@@ -190,7 +192,7 @@ namespace BoringNotchWin.Services
         {
             get
             {
-                if (string.Equals(ProviderId, "antigravity", StringComparison.OrdinalIgnoreCase) &&
+                if (!string.IsNullOrWhiteSpace(AccountId) &&
                     !string.IsNullOrWhiteSpace(ShortAccountTag))
                 {
                     return ShortAccountTag!;
@@ -203,12 +205,13 @@ namespace BoringNotchWin.Services
         {
             get
             {
-                if (string.Equals(ProviderId, "antigravity", StringComparison.OrdinalIgnoreCase) &&
+                string baseName = AiQuotaService.GetMeta(ProviderId)?.CardDisplayName ?? ProviderId;
+                if (!string.IsNullOrWhiteSpace(AccountId) &&
                     !string.IsNullOrWhiteSpace(ShortAccountTag))
                 {
-                    return $"Antigravity ({ShortAccountTag})";
+                    return $"{baseName} ({ShortAccountTag})";
                 }
-                return AiQuotaService.GetMeta(ProviderId)?.CardDisplayName ?? ProviderId;
+                return baseName;
             }
         }
 
@@ -268,10 +271,14 @@ namespace BoringNotchWin.Services
         private static readonly object StateLock = new();
         private static readonly string ConfigPath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_config.json");
         private static readonly string AccountsPath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_antigravity_accounts.json");
+        private static readonly string ProviderAccountsPath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_provider_accounts.json");
         private static readonly string CachePath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_cache.json");
         private static readonly string SecretsPath = Path.Combine(AppPaths.LocalDataDir, "ai_quota_keys.dpapi.json");
         private static readonly string BillingLedgerPath = Path.Combine(AppPaths.LocalDataDir, "ai_billing_ledger.json");
         private static readonly string BillingCachePath = Path.Combine(AppPaths.LocalDataDir, "ai_billing_cache.json");
+        private const string CodexOAuthClientId = "app_EMoamEEZ73f0CkXaXp7hrann";
+        private const string ClaudeOAuthClientId = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+        private const string ClaudeOAuthRedirectUri = "https://console.anthropic.com/oauth/code/callback";
 
         private static readonly HttpClient Http = new()
         {
@@ -297,13 +304,13 @@ namespace BoringNotchWin.Services
 
         public static readonly AiQuotaProviderMeta[] ProviderCatalog =
         {
-            new("claude", "Claude", "Claude", "本机自动探测", false, false, false, false, false, 100, "#FFF97316", "AiIconClaude", "无需配置 · 自动读取 %USERPROFILE%\\.claude\\.credentials.json"),
-            new("codex", "Codex", "Codex", "本机自动探测", false, false, false, false, false, 100, "#FF38BDF8", "AiIconCodex", "无需配置 · 自动读取 %USERPROFILE%\\.codex\\auth.json"),
+            new("claude", "Claude", "Claude", "本机自动探测", false, false, true, false, false, 100, "#FFF97316", "AiIconClaude", "自动读取 %USERPROFILE%\\.claude\\.credentials.json，支持多账号登录与排序"),
+            new("codex", "Codex", "Codex", "本机自动探测", false, false, true, false, false, 100, "#FF38BDF8", "AiIconCodex", "自动读取 %USERPROFILE%\\.codex\\auth.json，支持浏览器 OAuth 登录多个账号"),
             new("antigravity", "Antigravity", "Antigravity", "本机自动探测", false, false, true, false, false, 100, "#FF60BA7E", "AiIconAntigravity", "仅监测 Gemini 模型配额（外环 5 小时 / 内环 7 天），支持本地服务与多账号 OAuth 凭据"),
             new("gemini_web", "Gemini 应用", "Gemini", "桌面 / 网页端", false, true, false, false, false, 100, "#FF4285F4", "AiIconGemini", "与 Gemini 桌面端/网页端共享配额，粘贴 gemini.google.com 的 Cookie 即可检测 5小时 + 7天额度"),
-            new("gemini", "Gemini CLI", "Gemini CLI", "本机自动探测", false, false, false, false, false, 100, "#FF599EFA", "AiIconGemini", "无需配置 · 自动读取 %USERPROFILE%\\.gemini\\oauth_creds.json"),
-            new("copilot", "GitHub Copilot", "Copilot", "本机自动探测", false, false, false, false, false, 100, "#FF10B981", "AiIconCopilot", "自动读取本机 Copilot / gh 令牌，也可手动填写 GitHub Token", false, true),
-            new("cursor", "Cursor", "Cursor", "本机自动探测", false, true, false, false, false, 100, "#FF6366F1", "AiIconCursor", "支持粘贴 Cursor Cookie 查询月度套餐剩余额度"),
+            new("gemini", "Gemini CLI", "Gemini CLI", "本机自动探测", false, false, true, false, false, 100, "#FF599EFA", "AiIconGemini", "自动读取 %USERPROFILE%\\.gemini\\oauth_creds.json，支持多账号导入与排序"),
+            new("copilot", "GitHub Copilot", "Copilot", "本机自动探测", false, false, true, false, false, 100, "#FF10B981", "AiIconCopilot", "自动读取本机 Copilot / gh 令牌，支持添加多个 GitHub 账号", false, true),
+            new("cursor", "Cursor", "Cursor", "本机自动探测", false, true, true, false, false, 100, "#FF6366F1", "AiIconCursor", "支持添加多个 Cursor 账号 Cookie 查询月度套餐剩余额度"),
             new("deepseek", "DeepSeek", "DeepSeek", "国内主流模型", true, false, false, false, true, 100, "#FF4D6BFE", "AiIconDeepSeek", "填写 DeepSeek API Key，查询官方余额并按参考预算显示电量环"),
             new("glm", "智谱 GLM", "智谱 GLM", "国内主流模型", true, false, false, true, false, 100, "#FF2563EB", "AiIconGlm", "填写智谱 Coding Plan / Z.ai API Key，查询 5 小时与工具额度"),
             new("kimi", "Kimi", "Kimi", "国内主流模型", true, false, false, true, true, 100, "#FF06B6D4", "AiIconKimi", "填写 Moonshot (Kimi) API Key，支持国内 .cn / 国际 .ai 节点"),
@@ -325,6 +332,7 @@ namespace BoringNotchWin.Services
 
         private readonly List<AiQuotaProviderConfig> _configs = new();
         private readonly List<AntigravityAccountRecord> _antigravityAccounts = new();
+        private readonly Dictionary<string, List<AntigravityAccountRecord>> _providerAccounts = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<AiQuotaSnapshotItem> _snapshots = new();
         private readonly Dictionary<string, string> _encryptedKeys = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTimeOffset> _lastAlertUtc = new(StringComparer.OrdinalIgnoreCase);
@@ -346,6 +354,7 @@ namespace BoringNotchWin.Services
         {
             LoadConfigsFromDisk();
             LoadAntigravityAccountsFromDisk();
+            LoadProviderAccountsFromDisk();
             LoadSecretsFromDisk();
             LoadCacheFromDisk();
             lock (StateLock) { SeedAlertBaselinesLocked(_snapshots); }
@@ -530,15 +539,56 @@ namespace BoringNotchWin.Services
 
         public List<AntigravityAccountRecord> GetAntigravityAccountsSnapshot()
         {
+            return GetProviderAccountsSnapshot("antigravity");
+        }
+
+        public List<AntigravityAccountRecord> GetProviderAccountsSnapshot(string providerId)
+        {
             lock (StateLock)
             {
-                return _antigravityAccounts.Select(a => new AntigravityAccountRecord
+                var src = GetProviderAccountListLocked(providerId, createIfMissing: false);
+                if (src == null) return new List<AntigravityAccountRecord>();
+                return src.Select(a => new AntigravityAccountRecord
                 {
                     Id = a.Id,
                     Email = a.Email,
                     Label = a.Label
                 }).ToList();
             }
+        }
+
+        private List<AntigravityAccountRecord>? GetProviderAccountListLocked(string providerId, bool createIfMissing)
+        {
+            if (string.Equals(providerId, "antigravity", StringComparison.OrdinalIgnoreCase))
+                return _antigravityAccounts;
+            if (_providerAccounts.TryGetValue(providerId, out var list))
+                return list;
+            if (!createIfMissing) return null;
+            list = new List<AntigravityAccountRecord>();
+            _providerAccounts[providerId] = list;
+            return list;
+        }
+
+        private static string AccountSecretKey(string providerId, string accountId)
+        {
+            if (string.Equals(providerId, "antigravity", StringComparison.OrdinalIgnoreCase))
+                return $"antigravity_acct_{accountId}";
+            return $"acct_{providerId.ToLowerInvariant()}_{accountId}";
+        }
+
+        private static int AccountSortRank(AiQuotaSnapshotItem snap, List<AntigravityAccountRecord> accounts)
+        {
+            if (!string.IsNullOrWhiteSpace(snap.AccountId))
+            {
+                int byId = accounts.FindIndex(a => string.Equals(a.Id, snap.AccountId, StringComparison.OrdinalIgnoreCase));
+                if (byId >= 0) return byId;
+            }
+            if (!string.IsNullOrWhiteSpace(snap.AccountLabel))
+            {
+                int byEmail = accounts.FindIndex(a => string.Equals(a.Email, snap.AccountLabel, StringComparison.OrdinalIgnoreCase));
+                if (byEmail >= 0) return byEmail;
+            }
+            return int.MaxValue;
         }
 
         public List<AiQuotaSnapshotItem> GetVisibleSnapshots()
@@ -550,7 +600,12 @@ namespace BoringNotchWin.Services
                 foreach (var cfg in _configs)
                 {
                     if (!cfg.Enabled) continue;
-                    var matches = _snapshots.Where(s => string.Equals(s.ProviderId, cfg.ProviderId, StringComparison.OrdinalIgnoreCase));
+                    var matches = _snapshots.Where(s => string.Equals(s.ProviderId, cfg.ProviderId, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var acctList = GetProviderAccountListLocked(cfg.ProviderId, createIfMissing: false);
+                    if (acctList != null && acctList.Count > 0)
+                    {
+                        matches.Sort((a, b) => AccountSortRank(a, acctList).CompareTo(AccountSortRank(b, acctList)));
+                    }
                     foreach (var snap in matches)
                     {
                         if (snap.Available)
@@ -899,17 +954,483 @@ namespace BoringNotchWin.Services
 
         public void RemoveAntigravityAccount(string accountId)
         {
+            RemoveProviderAccount("antigravity", accountId);
+        }
+
+        private void SaveAccountsForProviderLocked(string providerId)
+        {
+            if (string.Equals(providerId, "antigravity", StringComparison.OrdinalIgnoreCase))
+                SaveAntigravityAccountsToDiskLocked();
+            else
+                SaveProviderAccountsToDiskLocked();
+        }
+
+        private string UpsertProviderAccount(string providerId, string email, string credentialsJson)
+        {
+            string pid = providerId.ToLowerInvariant();
+            string cleanEmail = string.IsNullOrWhiteSpace(email)
+                ? $"{GetMeta(pid)?.DisplayName ?? pid} 账号"
+                : email.Trim();
+
             lock (StateLock)
             {
-                _antigravityAccounts.RemoveAll(a => string.Equals(a.Id, accountId, StringComparison.OrdinalIgnoreCase));
-                _encryptedKeys.Remove($"antigravity_acct_{accountId}");
-                _snapshots.RemoveAll(s => string.Equals(s.ProviderId, "antigravity", StringComparison.OrdinalIgnoreCase) &&
+                var list = GetProviderAccountListLocked(pid, createIfMissing: true)!;
+                var existing = list.FirstOrDefault(a => string.Equals(a.Email, cleanEmail, StringComparison.OrdinalIgnoreCase));
+                string id;
+                if (existing != null)
+                {
+                    id = existing.Id;
+                }
+                else
+                {
+                    id = Guid.NewGuid().ToString("N");
+                    list.Add(new AntigravityAccountRecord { Id = id, Email = cleanEmail, Label = cleanEmail });
+                    SaveAccountsForProviderLocked(pid);
+                }
+                _encryptedKeys[AccountSecretKey(pid, id)] = ProtectDpapi(credentialsJson);
+                SaveSecretsToDiskLocked();
+
+                var cfg = _configs.FirstOrDefault(c => string.Equals(c.ProviderId, pid, StringComparison.OrdinalIgnoreCase));
+                if (cfg != null && !cfg.Enabled)
+                {
+                    cfg.Enabled = true;
+                    SaveConfigsToDiskLocked();
+                }
+            }
+            RaiseStateChanged();
+            return cleanEmail;
+        }
+
+        public void MoveProviderAccount(string providerId, string accountId, int delta)
+        {
+            lock (StateLock)
+            {
+                var list = GetProviderAccountListLocked(providerId, createIfMissing: false);
+                if (list == null) return;
+                int idx = list.FindIndex(a => string.Equals(a.Id, accountId, StringComparison.OrdinalIgnoreCase));
+                if (idx < 0) return;
+                int target = idx + delta;
+                if (target < 0 || target >= list.Count) return;
+                var item = list[idx];
+                list.RemoveAt(idx);
+                list.Insert(target, item);
+                SaveAccountsForProviderLocked(providerId);
+            }
+            RaiseStateChanged();
+        }
+
+        public void RemoveProviderAccount(string providerId, string accountId)
+        {
+            lock (StateLock)
+            {
+                var list = GetProviderAccountListLocked(providerId, createIfMissing: false);
+                list?.RemoveAll(a => string.Equals(a.Id, accountId, StringComparison.OrdinalIgnoreCase));
+                _encryptedKeys.Remove(AccountSecretKey(providerId, accountId));
+                _snapshots.RemoveAll(s => string.Equals(s.ProviderId, providerId, StringComparison.OrdinalIgnoreCase) &&
                                           string.Equals(s.AccountId, accountId, StringComparison.OrdinalIgnoreCase));
-                SaveAntigravityAccountsToDiskLocked();
+                SaveAccountsForProviderLocked(providerId);
                 SaveSecretsToDiskLocked();
                 SaveCacheToDiskLocked();
             }
             RaiseStateChanged();
+        }
+
+        public (bool Ok, string Message) AddProviderAccountFromCredential(string providerId, string label, string rawCredential)
+        {
+            string pid = (providerId ?? "").Trim().ToLowerInvariant();
+            if (pid == "antigravity") return AddAntigravityAccountFromJson(rawCredential);
+
+            string trimmed = (rawCredential ?? "").Trim();
+            if (string.IsNullOrEmpty(trimmed)) return (false, "请先输入账号凭据");
+
+            string cleanLabel = (label ?? "").Trim();
+            int nextIndex = GetProviderAccountsSnapshot(pid).Count + 1;
+
+            try
+            {
+                if (pid == "codex")
+                {
+                    if (!trimmed.StartsWith("{")) return (false, "请粘贴 Codex auth.json 内容");
+                    using var doc = JsonDocument.Parse(trimmed);
+                    var tokens = doc.RootElement.TryGetProperty("tokens", out var tEl) && tEl.ValueKind == JsonValueKind.Object ? tEl : doc.RootElement;
+                    string? accTok = TryReadString(tokens, "access_token") ?? TryReadString(tokens, "accessToken");
+                    if (string.IsNullOrWhiteSpace(accTok)) return (false, "JSON 中缺少 access_token");
+                    string email = !string.IsNullOrEmpty(cleanLabel)
+                        ? cleanLabel
+                        : (TryReadString(doc.RootElement, "email")
+                            ?? ExtractEmailFromJwt(TryReadString(tokens, "id_token"))
+                            ?? ExtractEmailFromJwt(accTok)
+                            ?? $"Codex #{nextIndex}");
+                    string saved = UpsertProviderAccount(pid, email, trimmed);
+                    return (true, $"已添加 {saved}");
+                }
+
+                if (pid == "claude")
+                {
+                    string jsonToSave;
+                    string email = cleanLabel;
+                    if (trimmed.StartsWith("{"))
+                    {
+                        using var doc = JsonDocument.Parse(trimmed);
+                        string? tok = null;
+                        if (doc.RootElement.TryGetProperty("claudeAiOauth", out var oauth) && oauth.ValueKind == JsonValueKind.Object)
+                        {
+                            tok = TryReadString(oauth, "accessToken") ?? TryReadString(oauth, "access_token");
+                            if (string.IsNullOrEmpty(email)) email = TryReadString(oauth, "email") ?? "";
+                        }
+                        tok ??= TryReadString(doc.RootElement, "accessToken") ?? TryReadString(doc.RootElement, "access_token");
+                        if (string.IsNullOrWhiteSpace(tok)) return (false, "JSON 中缺少 accessToken");
+                        if (string.IsNullOrEmpty(email)) email = TryReadString(doc.RootElement, "email") ?? $"Claude #{nextIndex}";
+                        jsonToSave = trimmed;
+                    }
+                    else
+                    {
+                        if (string.IsNullOrEmpty(email)) email = $"Claude #{nextIndex}";
+                        jsonToSave = JsonSerializer.Serialize(new Dictionary<string, object>
+                        {
+                            ["email"] = email,
+                            ["claudeAiOauth"] = new Dictionary<string, object> { ["accessToken"] = trimmed, ["email"] = email }
+                        });
+                    }
+                    string saved = UpsertProviderAccount(pid, email, jsonToSave);
+                    return (true, $"已添加 {saved}");
+                }
+
+                if (pid == "gemini")
+                {
+                    if (!trimmed.StartsWith("{")) return (false, "请粘贴 Gemini CLI oauth_creds.json 内容");
+                    using var doc = JsonDocument.Parse(trimmed);
+                    string? tok = TryReadString(doc.RootElement, "access_token") ?? TryReadString(doc.RootElement, "refresh_token");
+                    if (string.IsNullOrWhiteSpace(tok)) return (false, "JSON 中缺少 access_token 或 refresh_token");
+                    string email = !string.IsNullOrEmpty(cleanLabel)
+                        ? cleanLabel
+                        : (TryReadString(doc.RootElement, "email")
+                            ?? ExtractEmailFromJwt(TryReadString(doc.RootElement, "id_token"))
+                            ?? $"Gemini #{nextIndex}");
+                    string saved = UpsertProviderAccount(pid, email, trimmed);
+                    return (true, $"已添加 {saved}");
+                }
+
+                if (pid == "copilot")
+                {
+                    string email = !string.IsNullOrEmpty(cleanLabel) ? cleanLabel : $"Copilot #{nextIndex}";
+                    string jsonToSave = trimmed.StartsWith("{")
+                        ? trimmed
+                        : JsonSerializer.Serialize(new Dictionary<string, string> { ["token"] = trimmed, ["email"] = email });
+                    string saved = UpsertProviderAccount(pid, email, jsonToSave);
+                    return (true, $"已添加 {saved}");
+                }
+
+                if (pid == "cursor")
+                {
+                    string email = !string.IsNullOrEmpty(cleanLabel) ? cleanLabel : $"Cursor #{nextIndex}";
+                    string jsonToSave = trimmed.StartsWith("{")
+                        ? trimmed
+                        : JsonSerializer.Serialize(new Dictionary<string, string> { ["cookie"] = trimmed, ["email"] = email });
+                    string saved = UpsertProviderAccount(pid, email, jsonToSave);
+                    return (true, $"已添加 {saved}");
+                }
+
+                return (false, "该平台暂不支持多账号");
+            }
+            catch
+            {
+                return (false, "凭据格式无效");
+            }
+        }
+
+        public async Task<(bool Ok, string Message)> ImportLocalProviderAccountAsync(string providerId)
+        {
+            string pid = (providerId ?? "").Trim().ToLowerInvariant();
+            try
+            {
+                if (pid == "codex")
+                {
+                    string codexHome = Environment.GetEnvironmentVariable("CODEX_HOME")
+                        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+                    string path = Path.Combine(codexHome, "auth.json");
+                    if (!File.Exists(path)) return (false, "未检测到本机 Codex 登录（~/.codex/auth.json）");
+                    string raw = File.ReadAllText(path);
+                    return AddProviderAccountFromCredential("codex", "", raw);
+                }
+
+                if (pid == "claude")
+                {
+                    string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", ".credentials.json");
+                    if (!File.Exists(path)) return (false, "未检测到本机 Claude Code 登录（~/.claude/.credentials.json）");
+                    string raw = File.ReadAllText(path);
+                    return AddProviderAccountFromCredential("claude", "", raw);
+                }
+
+                if (pid == "gemini")
+                {
+                    string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "oauth_creds.json");
+                    if (!File.Exists(path)) return (false, "未检测到本机 Gemini CLI 登录（~/.gemini/oauth_creds.json）");
+                    string raw = File.ReadAllText(path);
+                    return AddProviderAccountFromCredential("gemini", "", raw);
+                }
+
+                if (pid == "copilot")
+                {
+                    string tok = ResolveLocalCopilotToken();
+                    if (string.IsNullOrWhiteSpace(tok)) return (false, "未检测到本机 GitHub Copilot 令牌");
+                    string login = "GitHub Copilot";
+                    try
+                    {
+                        using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/user");
+                        req.Headers.TryAddWithoutValidation("Authorization", $"token {tok}");
+                        req.Headers.TryAddWithoutValidation("User-Agent", "LingYu-Quota/1.0");
+                        using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+                        if (resp.IsSuccessStatusCode)
+                        {
+                            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                            string? l = TryReadString(doc.RootElement, "login");
+                            if (!string.IsNullOrWhiteSpace(l)) login = l;
+                        }
+                    }
+                    catch { }
+                    return AddProviderAccountFromCredential("copilot", login, tok);
+                }
+
+                return (false, "该平台不支持本机导入");
+            }
+            catch (Exception ex)
+            {
+                return (false, $"导入失败：{ex.Message}");
+            }
+        }
+
+        private static string Base64UrlEncode(byte[] bytes) =>
+            Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+
+        private static string RandomPkceToken(int byteCount = 32)
+        {
+            byte[] buf = new byte[byteCount];
+            RandomNumberGenerator.Fill(buf);
+            return Base64UrlEncode(buf);
+        }
+
+        private static string Sha256Base64Url(string input)
+        {
+            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+            return Base64UrlEncode(hash);
+        }
+
+        public async Task<(bool Ok, string Message)> StartCodexOAuthLoginAsync()
+        {
+            string verifier = RandomPkceToken(32);
+            string challenge = Sha256Base64Url(verifier);
+            string state = RandomPkceToken(24);
+            const string redirectUri = "http://localhost:1455/auth/callback";
+
+            using var listener = new HttpListener();
+            listener.Prefixes.Add("http://localhost:1455/auth/callback/");
+            listener.Prefixes.Add("http://127.0.0.1:1455/auth/callback/");
+            try
+            {
+                listener.Start();
+            }
+            catch
+            {
+                return (false, "回调端口 1455 被占用或无法监听，请关闭正在登录的 Codex CLI 后重试");
+            }
+
+            string authUrl = "https://auth.openai.com/oauth/authorize?"
+                + $"response_type=code&client_id={Uri.EscapeDataString(CodexOAuthClientId)}"
+                + $"&redirect_uri={Uri.EscapeDataString(redirectUri)}"
+                + $"&scope={Uri.EscapeDataString("openid profile email offline_access")}"
+                + $"&code_challenge={Uri.EscapeDataString(challenge)}&code_challenge_method=S256"
+                + "&id_token_add_organizations=true&codex_cli_simplified_flow=true"
+                + $"&state={Uri.EscapeDataString(state)}";
+
+            try
+            {
+                Process.Start(new ProcessStartInfo(authUrl) { UseShellExecute = true });
+            }
+            catch
+            {
+                return (false, "无法打开系统浏览器");
+            }
+
+            string? authCode = null;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(150));
+            try
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    var ctxTask = listener.GetContextAsync();
+                    var done = await Task.WhenAny(ctxTask, Task.Delay(Timeout.Infinite, cts.Token)).ConfigureAwait(false);
+                    if (done != ctxTask) break;
+
+                    var ctx = await ctxTask.ConfigureAwait(false);
+                    var q = ctx.Request.QueryString;
+                    string? retState = q["state"];
+                    string? code = q["code"];
+                    string? err = q["error"];
+
+                    string html;
+                    if (!string.IsNullOrEmpty(code) && string.Equals(retState, state, StringComparison.Ordinal))
+                    {
+                        authCode = code;
+                        html = "<!doctype html><html><meta charset='utf-8'><body style='background:#111;color:#fff;font-family:Segoe UI,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>✅ 灵屿授权成功</h2><p style='opacity:.7'>Codex 账号已添加，可关闭此标签页返回灵屿。</p></div></body></html>";
+                    }
+                    else
+                    {
+                        html = $"<!doctype html><html><meta charset='utf-8'><body style='background:#111;color:#fff;font-family:Segoe UI,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div><h2>授权未完成 ({WebUtility.HtmlEncode(err ?? "invalid_state")})</h2></div></body></html>";
+                    }
+                    byte[] respBytes = Encoding.UTF8.GetBytes(html);
+                    ctx.Response.ContentType = "text/html; charset=utf-8";
+                    ctx.Response.ContentLength64 = respBytes.Length;
+                    await ctx.Response.OutputStream.WriteAsync(respBytes).ConfigureAwait(false);
+                    ctx.Response.OutputStream.Close();
+
+                    if (!string.IsNullOrEmpty(authCode)) break;
+                    if (!string.IsNullOrEmpty(err)) return (false, $"授权已取消：{err}");
+                }
+            }
+            catch
+            {
+                return (false, "等待 Codex 授权回调中断");
+            }
+            finally
+            {
+                try { listener.Stop(); } catch { }
+            }
+
+            if (string.IsNullOrEmpty(authCode))
+                return (false, "等待 Codex 登录超时（150 秒）");
+
+            try
+            {
+                using var form = new FormUrlEncodedContent(new[]
+                {
+                    new KeyValuePair<string, string>("grant_type", "authorization_code"),
+                    new KeyValuePair<string, string>("code", authCode),
+                    new KeyValuePair<string, string>("redirect_uri", redirectUri),
+                    new KeyValuePair<string, string>("client_id", CodexOAuthClientId),
+                    new KeyValuePair<string, string>("code_verifier", verifier)
+                });
+                using var resp = await Http.PostAsync("https://auth.openai.com/oauth/token", form).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) return (false, $"交换 OpenAI 令牌失败（HTTP {(int)resp.StatusCode}）");
+
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                string? accessToken = TryReadString(doc.RootElement, "access_token");
+                if (string.IsNullOrWhiteSpace(accessToken)) return (false, "OpenAI 返回缺少 access_token");
+                string refreshToken = TryReadString(doc.RootElement, "refresh_token") ?? "";
+                string? idToken = TryReadString(doc.RootElement, "id_token");
+                string email = ExtractEmailFromJwt(idToken) ?? ExtractEmailFromJwt(accessToken) ?? "Codex 账号";
+                string? accountId = ExtractCodexAccountIdFromJwt(idToken) ?? ExtractCodexAccountIdFromJwt(accessToken);
+
+                var tokens = new Dictionary<string, string>
+                {
+                    ["access_token"] = accessToken,
+                    ["refresh_token"] = refreshToken
+                };
+                if (!string.IsNullOrWhiteSpace(idToken)) tokens["id_token"] = idToken;
+                if (!string.IsNullOrWhiteSpace(accountId)) tokens["account_id"] = accountId;
+
+                string credJson = JsonSerializer.Serialize(new Dictionary<string, object>
+                {
+                    ["auth_mode"] = "chatgpt",
+                    ["email"] = email,
+                    ["tokens"] = tokens
+                });
+                string saved = UpsertProviderAccount("codex", email, credJson);
+                return (true, $"已添加 {saved}");
+            }
+            catch (Exception ex)
+            {
+                return (false, $"交换令牌异常：{ex.Message}");
+            }
+        }
+
+        public (string Verifier, string State)? BeginClaudeOAuthPkce()
+        {
+            string verifier = RandomPkceToken(32);
+            string challenge = Sha256Base64Url(verifier);
+            string state = RandomPkceToken(24);
+            string authUrl = "https://claude.ai/oauth/authorize?"
+                + "code=true"
+                + $"&client_id={Uri.EscapeDataString(ClaudeOAuthClientId)}"
+                + "&response_type=code"
+                + $"&redirect_uri={Uri.EscapeDataString(ClaudeOAuthRedirectUri)}"
+                + $"&scope={Uri.EscapeDataString("org:create_api_key user:profile user:inference")}"
+                + $"&code_challenge={Uri.EscapeDataString(challenge)}&code_challenge_method=S256"
+                + $"&state={Uri.EscapeDataString(state)}";
+            try
+            {
+                Process.Start(new ProcessStartInfo(authUrl) { UseShellExecute = true });
+                return (verifier, state);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public async Task<(bool Ok, string Message)> CompleteClaudeOAuthPkceAsync(string rawCode, string verifier, string state, string customLabel = "")
+        {
+            string cleaned = (rawCode ?? "").Trim();
+            if (string.IsNullOrEmpty(cleaned)) return (false, "请先粘贴浏览器返回的授权码");
+
+            string codePart = cleaned;
+            string statePart = state;
+            int hashIdx = cleaned.IndexOf('#');
+            if (hashIdx > 0)
+            {
+                codePart = cleaned[..hashIdx].Trim();
+                statePart = cleaned[(hashIdx + 1)..].Trim();
+            }
+
+            try
+            {
+                string bodyJson = JsonSerializer.Serialize(new Dictionary<string, string>
+                {
+                    ["grant_type"] = "authorization_code",
+                    ["code"] = codePart,
+                    ["state"] = statePart,
+                    ["client_id"] = ClaudeOAuthClientId,
+                    ["redirect_uri"] = ClaudeOAuthRedirectUri,
+                    ["code_verifier"] = verifier
+                });
+                using var req = new HttpRequestMessage(HttpMethod.Post, "https://console.anthropic.com/v1/oauth/token")
+                {
+                    Content = new StringContent(bodyJson, Encoding.UTF8, "application/json")
+                };
+                using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) return (false, $"交换 Claude 令牌失败（HTTP {(int)resp.StatusCode}）");
+
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                string? accessToken = TryReadString(doc.RootElement, "access_token");
+                if (string.IsNullOrWhiteSpace(accessToken)) return (false, "返回缺少 access_token");
+                string refreshToken = TryReadString(doc.RootElement, "refresh_token") ?? "";
+                double expiresIn = TryReadDouble(doc.RootElement, "expires_in", out double ei) ? ei : 28800;
+                double expiresAtMs = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + expiresIn) * 1000.0;
+
+                string? email = null;
+                if (doc.RootElement.TryGetProperty("account", out var acctEl) && acctEl.ValueKind == JsonValueKind.Object)
+                    email = TryReadString(acctEl, "email_address");
+                email ??= TryReadString(doc.RootElement, "email");
+                string finalLabel = !string.IsNullOrWhiteSpace(customLabel) ? customLabel.Trim() : (email ?? "Claude 账号");
+
+                string credJson = JsonSerializer.Serialize(new Dictionary<string, object>
+                {
+                    ["email"] = finalLabel,
+                    ["claudeAiOauth"] = new Dictionary<string, object>
+                    {
+                        ["accessToken"] = accessToken,
+                        ["refreshToken"] = refreshToken,
+                        ["expiresAt"] = expiresAtMs,
+                        ["email"] = finalLabel
+                    }
+                });
+                string saved = UpsertProviderAccount("claude", finalLabel, credJson);
+                return (true, $"已添加 {saved}");
+            }
+            catch (Exception ex)
+            {
+                return (false, $"绑定失败：{ex.Message}");
+            }
         }
 
         // MARK: - Config & DPAPI Key Management
@@ -1023,11 +1544,11 @@ namespace BoringNotchWin.Services
             {
                 return cfg.ProviderId.ToLowerInvariant() switch
                 {
-                    "claude" => new List<AiQuotaSnapshotItem> { await FetchClaudeAsync().ConfigureAwait(false) },
-                    "codex" => new List<AiQuotaSnapshotItem> { await FetchCodexAsync().ConfigureAwait(false) },
+                    "claude" => await FetchClaudeAllAsync().ConfigureAwait(false),
+                    "codex" => await FetchCodexAllAsync().ConfigureAwait(false),
                     "antigravity" => await FetchAntigravityAllAsync().ConfigureAwait(false),
                     "gemini_web" => new List<AiQuotaSnapshotItem> { await FetchGeminiWebAsync(key).ConfigureAwait(false) },
-                    "gemini" => new List<AiQuotaSnapshotItem> { await FetchGeminiCliAsync().ConfigureAwait(false) },
+                    "gemini" => await FetchGeminiCliAllAsync().ConfigureAwait(false),
                     "deepseek" => new List<AiQuotaSnapshotItem> { await FetchDeepSeekAsync(key, cfg.BudgetReference).ConfigureAwait(false) },
                     "glm" => new List<AiQuotaSnapshotItem> { await FetchGlmAsync(key, cfg.Region).ConfigureAwait(false) },
                     "kimi" => new List<AiQuotaSnapshotItem> { await FetchKimiAsync(key, cfg.Region, cfg.BudgetReference).ConfigureAwait(false) },
@@ -1035,8 +1556,8 @@ namespace BoringNotchWin.Services
                     "qwen" => new List<AiQuotaSnapshotItem> { await FetchQwenAsync(key, cfg.Region).ConfigureAwait(false) },
                     "siliconflow" => new List<AiQuotaSnapshotItem> { await FetchSiliconFlowAsync(key, cfg.Region, cfg.BudgetReference).ConfigureAwait(false) },
                     "doubao" => new List<AiQuotaSnapshotItem> { await FetchDoubaoAsync(key, cfg.BudgetReference).ConfigureAwait(false) },
-                    "copilot" => new List<AiQuotaSnapshotItem> { await FetchCopilotAsync(key).ConfigureAwait(false) },
-                    "cursor" => new List<AiQuotaSnapshotItem> { await FetchCursorAsync(key).ConfigureAwait(false) },
+                    "copilot" => await FetchCopilotAllAsync(key).ConfigureAwait(false),
+                    "cursor" => await FetchCursorAllAsync(key).ConfigureAwait(false),
                     "openrouter" => new List<AiQuotaSnapshotItem> { await FetchOpenRouterAsync(key, cfg.BudgetReference).ConfigureAwait(false) },
                     "custom_relay" => new List<AiQuotaSnapshotItem> { await FetchCustomRelayAsync(key, cfg.BaseUrl, cfg.BudgetReference).ConfigureAwait(false) },
                     _ => new List<AiQuotaSnapshotItem> { Unavailable(cfg.ProviderId, false, "暂不支持") }
@@ -1062,6 +1583,101 @@ namespace BoringNotchWin.Services
             UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
 
+        private async Task<List<AiQuotaSnapshotItem>> FetchClaudeAllAsync()
+        {
+            var accounts = GetProviderAccountsSnapshot("claude");
+            if (accounts.Count == 0)
+                return new List<AiQuotaSnapshotItem> { await FetchClaudeAsync().ConfigureAwait(false) };
+            var tasks = accounts.Select(FetchClaudeAccountAsync).ToArray();
+            return (await Task.WhenAll(tasks).ConfigureAwait(false)).ToList();
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchClaudeAccountAsync(AntigravityAccountRecord acct)
+        {
+            string credRaw;
+            lock (StateLock) credRaw = GetSecretLocked(AccountSecretKey("claude", acct.Id));
+            if (string.IsNullOrWhiteSpace(credRaw))
+                return Unavailable("claude", false, "凭据缺失", acct.Id, acct.Email);
+
+            string? token = null;
+            string? refreshToken = null;
+            try
+            {
+                if (credRaw.TrimStart().StartsWith("{"))
+                {
+                    using var doc = JsonDocument.Parse(credRaw);
+                    if (doc.RootElement.TryGetProperty("claudeAiOauth", out var oauth) && oauth.ValueKind == JsonValueKind.Object)
+                    {
+                        token = TryReadString(oauth, "accessToken") ?? TryReadString(oauth, "access_token");
+                        refreshToken = TryReadString(oauth, "refreshToken") ?? TryReadString(oauth, "refresh_token");
+                    }
+                    token ??= TryReadString(doc.RootElement, "accessToken") ?? TryReadString(doc.RootElement, "access_token");
+                    refreshToken ??= TryReadString(doc.RootElement, "refreshToken") ?? TryReadString(doc.RootElement, "refresh_token");
+                }
+                else
+                {
+                    token = credRaw.Trim();
+                }
+            }
+            catch { }
+
+            if (string.IsNullOrWhiteSpace(token))
+                return Unavailable("claude", false, "凭据无效", acct.Id, acct.Email);
+
+            var res = await FetchClaudeWithTokenAsync(token, acct.Id, acct.Email).ConfigureAwait(false);
+            if (!res.Available && !string.IsNullOrWhiteSpace(refreshToken))
+            {
+                var refreshed = await RefreshClaudeOAuthTokenAsync(refreshToken).ConfigureAwait(false);
+                if (refreshed.HasValue)
+                {
+                    string updatedJson = JsonSerializer.Serialize(new Dictionary<string, object>
+                    {
+                        ["email"] = acct.Email,
+                        ["claudeAiOauth"] = new Dictionary<string, object>
+                        {
+                            ["accessToken"] = refreshed.Value.AccessToken,
+                            ["refreshToken"] = refreshed.Value.RefreshToken ?? refreshToken,
+                            ["expiresAt"] = refreshed.Value.ExpiresAtMs,
+                            ["email"] = acct.Email
+                        }
+                    });
+                    lock (StateLock)
+                    {
+                        _encryptedKeys[AccountSecretKey("claude", acct.Id)] = ProtectDpapi(updatedJson);
+                        SaveSecretsToDiskLocked();
+                    }
+                    res = await FetchClaudeWithTokenAsync(refreshed.Value.AccessToken, acct.Id, acct.Email).ConfigureAwait(false);
+                }
+            }
+            return res;
+        }
+
+        private async Task<(string AccessToken, string? RefreshToken, double ExpiresAtMs)?> RefreshClaudeOAuthTokenAsync(string refreshToken)
+        {
+            try
+            {
+                string bodyJson = JsonSerializer.Serialize(new Dictionary<string, string>
+                {
+                    ["grant_type"] = "refresh_token",
+                    ["refresh_token"] = refreshToken,
+                    ["client_id"] = ClaudeOAuthClientId
+                });
+                using var req = new HttpRequestMessage(HttpMethod.Post, "https://console.anthropic.com/v1/oauth/token")
+                {
+                    Content = new StringContent(bodyJson, Encoding.UTF8, "application/json")
+                };
+                using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) return null;
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                string? acc = TryReadString(doc.RootElement, "access_token");
+                if (string.IsNullOrWhiteSpace(acc)) return null;
+                string? refTok = TryReadString(doc.RootElement, "refresh_token");
+                double expIn = TryReadDouble(doc.RootElement, "expires_in", out double ei) ? ei : 28800;
+                return (acc, refTok, (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + expIn) * 1000.0);
+            }
+            catch { return null; }
+        }
+
         private async Task<AiQuotaSnapshotItem> FetchClaudeAsync()
         {
             string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", ".credentials.json");
@@ -1080,14 +1696,18 @@ namespace BoringNotchWin.Services
             catch { }
 
             if (string.IsNullOrWhiteSpace(token)) return Unavailable("claude", false, "未检测到 Claude 凭据");
+            return await FetchClaudeWithTokenAsync(token, null, null).ConfigureAwait(false);
+        }
 
+        private async Task<AiQuotaSnapshotItem> FetchClaudeWithTokenAsync(string token, string? accountId, string? accountLabel)
+        {
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.anthropic.com/api/oauth/usage");
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             req.Headers.TryAddWithoutValidation("anthropic-beta", "oauth-2025-04-20");
             req.Headers.TryAddWithoutValidation("User-Agent", "LingYu-Quota/1.0");
             using var resp = await Http.SendAsync(req).ConfigureAwait(false);
-            if ((int)resp.StatusCode is 401 or 403) return Unavailable("claude", false, "令牌已过期，打开 claude 续期");
-            if (!resp.IsSuccessStatusCode) return Unavailable("claude", false, $"HTTP {(int)resp.StatusCode}");
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("claude", false, "令牌已过期，请重新授权或打开 claude 续期", accountId, accountLabel);
+            if (!resp.IsSuccessStatusCode) return Unavailable("claude", false, $"HTTP {(int)resp.StatusCode}", accountId, accountLabel);
 
             using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
             static AiQuotaWindowInfo? ParseWin(JsonElement root, string prop, string label)
@@ -1100,16 +1720,105 @@ namespace BoringNotchWin.Services
 
             var five = ParseWin(body.RootElement, "five_hour", "5小时");
             var seven = ParseWin(body.RootElement, "seven_day", "7天");
-            if (five == null && seven == null) return Unavailable("claude", false, "暂无窗口数据");
+            if (five == null && seven == null) return Unavailable("claude", false, "暂无窗口数据", accountId, accountLabel);
             return new AiQuotaSnapshotItem
             {
                 ProviderId = "claude",
+                AccountId = accountId,
+                AccountLabel = accountLabel,
                 Available = true,
                 Primary = five ?? seven,
                 Secondary = five != null ? seven : null,
                 PlanLabel = "Pro / Max",
                 UpdatedEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
             };
+        }
+
+        private async Task<List<AiQuotaSnapshotItem>> FetchCodexAllAsync()
+        {
+            var accounts = GetProviderAccountsSnapshot("codex");
+            if (accounts.Count == 0)
+                return new List<AiQuotaSnapshotItem> { await FetchCodexAsync().ConfigureAwait(false) };
+            var tasks = accounts.Select(FetchCodexAccountAsync).ToArray();
+            return (await Task.WhenAll(tasks).ConfigureAwait(false)).ToList();
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchCodexAccountAsync(AntigravityAccountRecord acct)
+        {
+            string credRaw;
+            lock (StateLock) credRaw = GetSecretLocked(AccountSecretKey("codex", acct.Id));
+            if (string.IsNullOrWhiteSpace(credRaw))
+                return Unavailable("codex", false, "凭据缺失", acct.Id, acct.Email);
+
+            string? token = null;
+            string? refreshToken = null;
+            string? idToken = null;
+            string? chatgptAccId = null;
+            try
+            {
+                using var doc = JsonDocument.Parse(credRaw);
+                var tokens = doc.RootElement.TryGetProperty("tokens", out var tEl) && tEl.ValueKind == JsonValueKind.Object ? tEl : doc.RootElement;
+                token = TryReadString(tokens, "access_token") ?? TryReadString(tokens, "accessToken");
+                refreshToken = TryReadString(tokens, "refresh_token") ?? TryReadString(tokens, "refreshToken");
+                idToken = TryReadString(tokens, "id_token") ?? TryReadString(tokens, "idToken");
+                chatgptAccId = TryReadString(tokens, "account_id") ?? TryReadString(tokens, "accountId")
+                    ?? ExtractCodexAccountIdFromJwt(idToken) ?? ExtractCodexAccountIdFromJwt(token);
+            }
+            catch { }
+
+            if (string.IsNullOrWhiteSpace(token))
+                return Unavailable("codex", false, "凭据无效", acct.Id, acct.Email);
+
+            var res = await FetchCodexWithTokenAsync(token, chatgptAccId, acct.Id, acct.Email).ConfigureAwait(false);
+            if (!res.Available && !string.IsNullOrWhiteSpace(refreshToken))
+            {
+                var refreshed = await RefreshCodexOAuthTokenAsync(refreshToken).ConfigureAwait(false);
+                if (refreshed.HasValue)
+                {
+                    string? nextIdTok = refreshed.Value.IdToken ?? idToken;
+                    string? nextAccId = chatgptAccId ?? ExtractCodexAccountIdFromJwt(nextIdTok) ?? ExtractCodexAccountIdFromJwt(refreshed.Value.AccessToken);
+                    var nextTokens = new Dictionary<string, string>
+                    {
+                        ["access_token"] = refreshed.Value.AccessToken,
+                        ["refresh_token"] = refreshed.Value.RefreshToken ?? refreshToken
+                    };
+                    if (!string.IsNullOrWhiteSpace(nextIdTok)) nextTokens["id_token"] = nextIdTok;
+                    if (!string.IsNullOrWhiteSpace(nextAccId)) nextTokens["account_id"] = nextAccId;
+                    string updatedJson = JsonSerializer.Serialize(new Dictionary<string, object>
+                    {
+                        ["auth_mode"] = "chatgpt",
+                        ["email"] = acct.Email,
+                        ["tokens"] = nextTokens
+                    });
+                    lock (StateLock)
+                    {
+                        _encryptedKeys[AccountSecretKey("codex", acct.Id)] = ProtectDpapi(updatedJson);
+                        SaveSecretsToDiskLocked();
+                    }
+                    res = await FetchCodexWithTokenAsync(refreshed.Value.AccessToken, nextAccId, acct.Id, acct.Email).ConfigureAwait(false);
+                }
+            }
+            return res;
+        }
+
+        private async Task<(string AccessToken, string? RefreshToken, string? IdToken)?> RefreshCodexOAuthTokenAsync(string refreshToken)
+        {
+            try
+            {
+                using var form = new FormUrlEncodedContent(new[]
+                {
+                    new KeyValuePair<string, string>("grant_type", "refresh_token"),
+                    new KeyValuePair<string, string>("client_id", CodexOAuthClientId),
+                    new KeyValuePair<string, string>("refresh_token", refreshToken)
+                });
+                using var resp = await Http.PostAsync("https://auth.openai.com/oauth/token", form).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) return null;
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                string? acc = TryReadString(doc.RootElement, "access_token");
+                if (string.IsNullOrWhiteSpace(acc)) return null;
+                return (acc, TryReadString(doc.RootElement, "refresh_token"), TryReadString(doc.RootElement, "id_token"));
+            }
+            catch { return null; }
         }
 
         private async Task<AiQuotaSnapshotItem> FetchCodexAsync()
@@ -1121,6 +1830,7 @@ namespace BoringNotchWin.Services
 
             string? token = null;
             string? accountId = null;
+            string? email = null;
             try
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(path));
@@ -1128,24 +1838,29 @@ namespace BoringNotchWin.Services
                 {
                     token = TryReadString(tokens, "access_token") ?? TryReadString(tokens, "accessToken");
                     accountId = TryReadString(tokens, "account_id") ?? TryReadString(tokens, "accountId");
+                    email = ExtractEmailFromJwt(TryReadString(tokens, "id_token")) ?? ExtractEmailFromJwt(token);
                 }
             }
             catch { }
 
             if (string.IsNullOrWhiteSpace(token)) return Unavailable("codex", false, "未检测到 Codex 令牌");
+            return await FetchCodexWithTokenAsync(token, accountId, null, email).ConfigureAwait(false);
+        }
 
+        private async Task<AiQuotaSnapshotItem> FetchCodexWithTokenAsync(string token, string? chatgptAccountId, string? accountId, string? accountLabel)
+        {
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://chatgpt.com/backend-api/wham/usage");
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             req.Headers.TryAddWithoutValidation("User-Agent", "codex-cli");
-            if (!string.IsNullOrWhiteSpace(accountId)) req.Headers.TryAddWithoutValidation("ChatGPT-Account-Id", accountId);
+            if (!string.IsNullOrWhiteSpace(chatgptAccountId)) req.Headers.TryAddWithoutValidation("ChatGPT-Account-Id", chatgptAccountId);
 
             using var resp = await Http.SendAsync(req).ConfigureAwait(false);
-            if ((int)resp.StatusCode is 401 or 403) return Unavailable("codex", false, "登录已过期，打开 Codex 续期");
-            if (!resp.IsSuccessStatusCode) return Unavailable("codex", false, $"HTTP {(int)resp.StatusCode}");
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("codex", false, "登录已过期，请重新授权", accountId, accountLabel);
+            if (!resp.IsSuccessStatusCode) return Unavailable("codex", false, $"HTTP {(int)resp.StatusCode}", accountId, accountLabel);
 
             using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
             if (!body.RootElement.TryGetProperty("rate_limit", out var rl) || rl.ValueKind != JsonValueKind.Object)
-                return Unavailable("codex", false, "暂无窗口数据");
+                return Unavailable("codex", false, "暂无窗口数据", accountId, accountLabel);
 
             double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             AiQuotaWindowInfo? five = null;
@@ -1169,10 +1884,12 @@ namespace BoringNotchWin.Services
                 if (winSecs > 0 && winSecs <= 86400) five = info; else weekly = info;
             }
 
-            if (five == null && weekly == null) return Unavailable("codex", false, "暂无窗口数据");
+            if (five == null && weekly == null) return Unavailable("codex", false, "暂无窗口数据", accountId, accountLabel);
             return new AiQuotaSnapshotItem
             {
                 ProviderId = "codex",
+                AccountId = accountId,
+                AccountLabel = accountLabel,
                 Available = true,
                 Primary = five ?? weekly,
                 Secondary = five != null ? weekly : null,
@@ -1599,32 +2316,117 @@ namespace BoringNotchWin.Services
             return Unavailable("gemini_web", false, "Cookie 已失效或未开通 Gemini 额度页");
         }
 
+        private async Task<List<AiQuotaSnapshotItem>> FetchGeminiCliAllAsync()
+        {
+            var accounts = GetProviderAccountsSnapshot("gemini");
+            if (accounts.Count == 0)
+                return new List<AiQuotaSnapshotItem> { await FetchGeminiCliAsync().ConfigureAwait(false) };
+            var tasks = accounts.Select(FetchGeminiCliAccountAsync).ToArray();
+            return (await Task.WhenAll(tasks).ConfigureAwait(false)).ToList();
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchGeminiCliAccountAsync(AntigravityAccountRecord acct)
+        {
+            string credRaw;
+            lock (StateLock) credRaw = GetSecretLocked(AccountSecretKey("gemini", acct.Id));
+            if (string.IsNullOrWhiteSpace(credRaw))
+                return Unavailable("gemini", false, "凭据缺失", acct.Id, acct.Email);
+
+            string? token = null;
+            string? refreshToken = null;
+            string? clientId = null;
+            string? clientSecret = null;
+            try
+            {
+                using var doc = JsonDocument.Parse(credRaw);
+                token = TryReadString(doc.RootElement, "access_token") ?? TryReadString(doc.RootElement, "accessToken");
+                refreshToken = TryReadString(doc.RootElement, "refresh_token") ?? TryReadString(doc.RootElement, "refreshToken");
+                clientId = TryReadString(doc.RootElement, "client_id") ?? TryReadString(doc.RootElement, "clientId");
+                clientSecret = TryReadString(doc.RootElement, "client_secret") ?? TryReadString(doc.RootElement, "clientSecret");
+            }
+            catch { }
+
+            if (string.IsNullOrWhiteSpace(token) && string.IsNullOrWhiteSpace(refreshToken))
+                return Unavailable("gemini", false, "凭据无效", acct.Id, acct.Email);
+
+            AiQuotaSnapshotItem res = !string.IsNullOrWhiteSpace(token)
+                ? await FetchGeminiCliWithTokenAsync(token, acct.Id, acct.Email).ConfigureAwait(false)
+                : Unavailable("gemini", false, "令牌已过期", acct.Id, acct.Email);
+
+            if (!res.Available && !string.IsNullOrWhiteSpace(refreshToken) && !string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(clientSecret))
+            {
+                try
+                {
+                    using var form = new FormUrlEncodedContent(new[]
+                    {
+                        new KeyValuePair<string, string>("client_id", clientId),
+                        new KeyValuePair<string, string>("client_secret", clientSecret),
+                        new KeyValuePair<string, string>("refresh_token", refreshToken),
+                        new KeyValuePair<string, string>("grant_type", "refresh_token")
+                    });
+                    using var resp = await Http.PostAsync("https://oauth2.googleapis.com/token", form).ConfigureAwait(false);
+                    if (resp.IsSuccessStatusCode)
+                    {
+                        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                        string? newAccess = TryReadString(doc.RootElement, "access_token");
+                        if (!string.IsNullOrWhiteSpace(newAccess))
+                        {
+                            double expIn = TryReadDouble(doc.RootElement, "expires_in", out double ei) ? ei : 3600;
+                            string updatedJson = JsonSerializer.Serialize(new Dictionary<string, object>
+                            {
+                                ["access_token"] = newAccess,
+                                ["refresh_token"] = refreshToken,
+                                ["client_id"] = clientId,
+                                ["client_secret"] = clientSecret,
+                                ["expiry_date"] = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + expIn) * 1000.0,
+                                ["email"] = acct.Email
+                            });
+                            lock (StateLock)
+                            {
+                                _encryptedKeys[AccountSecretKey("gemini", acct.Id)] = ProtectDpapi(updatedJson);
+                                SaveSecretsToDiskLocked();
+                            }
+                            res = await FetchGeminiCliWithTokenAsync(newAccess, acct.Id, acct.Email).ConfigureAwait(false);
+                        }
+                    }
+                }
+                catch { }
+            }
+            return res;
+        }
+
         private async Task<AiQuotaSnapshotItem> FetchGeminiCliAsync()
         {
             string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "oauth_creds.json");
             if (!File.Exists(path)) return Unavailable("gemini", false, "未检测到 Gemini CLI 登录");
 
             string? token = null;
+            string? email = null;
             try
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(path));
                 if (doc.RootElement.TryGetProperty("access_token", out var t)) token = t.GetString();
+                email = TryReadString(doc.RootElement, "email") ?? ExtractEmailFromJwt(TryReadString(doc.RootElement, "id_token"));
             }
             catch { }
             if (string.IsNullOrWhiteSpace(token)) return Unavailable("gemini", false, "未检测到 Gemini 凭据");
+            return await FetchGeminiCliWithTokenAsync(token, null, email).ConfigureAwait(false);
+        }
 
+        private async Task<AiQuotaSnapshotItem> FetchGeminiCliWithTokenAsync(string token, string? accountId, string? accountLabel)
+        {
             using var req = new HttpRequestMessage(HttpMethod.Post, "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota")
             {
                 Content = new StringContent("{}", Encoding.UTF8, "application/json")
             };
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             using var resp = await Http.SendAsync(req).ConfigureAwait(false);
-            if ((int)resp.StatusCode is 401 or 403) return Unavailable("gemini", false, "令牌已过期，运行 gemini 续期");
-            if (!resp.IsSuccessStatusCode) return Unavailable("gemini", false, $"HTTP {(int)resp.StatusCode}");
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("gemini", false, "令牌已过期，运行 gemini 续期", accountId, accountLabel);
+            if (!resp.IsSuccessStatusCode) return Unavailable("gemini", false, $"HTTP {(int)resp.StatusCode}", accountId, accountLabel);
 
             using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
             if (!body.RootElement.TryGetProperty("buckets", out var bs) || bs.ValueKind != JsonValueKind.Array)
-                return Unavailable("gemini", false, "暂无配额数据");
+                return Unavailable("gemini", false, "暂无配额数据", accountId, accountLabel);
 
             double minPct = 100, maxPct = 0;
             double? minReset = null, maxReset = null;
@@ -1638,11 +2440,13 @@ namespace BoringNotchWin.Services
                 if (pct >= maxPct) { maxPct = pct; maxReset = reset; }
                 count++;
             }
-            if (count == 0) return Unavailable("gemini", false, "暂无配额数据");
+            if (count == 0) return Unavailable("gemini", false, "暂无配额数据", accountId, accountLabel);
 
             return new AiQuotaSnapshotItem
             {
                 ProviderId = "gemini",
+                AccountId = accountId,
+                AccountLabel = accountLabel,
                 Available = true,
                 Primary = new AiQuotaWindowInfo { Label = "主力模型", RemainingPercent = minPct, ResetEpoch = minReset },
                 Secondary = count > 1 ? new AiQuotaWindowInfo { Label = "轻量模型", RemainingPercent = maxPct, ResetEpoch = maxReset } : null,
@@ -1894,7 +2698,30 @@ namespace BoringNotchWin.Services
                 if (rem > 0) payload += new string('=', 4 - rem);
                 byte[] bytes = Convert.FromBase64String(payload);
                 using var doc = JsonDocument.Parse(bytes);
-                return TryReadString(doc.RootElement, "email");
+                string? direct = TryReadString(doc.RootElement, "email");
+                if (!string.IsNullOrWhiteSpace(direct)) return direct;
+                if (doc.RootElement.TryGetProperty("https://api.openai.com/profile", out var prof) && prof.ValueKind == JsonValueKind.Object)
+                    return TryReadString(prof, "email");
+                return null;
+            }
+            catch { return null; }
+        }
+
+        private static string? ExtractCodexAccountIdFromJwt(string? jwt)
+        {
+            if (string.IsNullOrWhiteSpace(jwt)) return null;
+            var parts = jwt.Split('.');
+            if (parts.Length < 2) return null;
+            try
+            {
+                string payload = parts[1].Replace('-', '+').Replace('_', '/');
+                int rem = payload.Length % 4;
+                if (rem > 0) payload += new string('=', 4 - rem);
+                byte[] bytes = Convert.FromBase64String(payload);
+                using var doc = JsonDocument.Parse(bytes);
+                if (doc.RootElement.TryGetProperty("https://api.openai.com/auth", out var auth) && auth.ValueKind == JsonValueKind.Object)
+                    return TryReadString(auth, "chatgpt_account_id");
+                return null;
             }
             catch { return null; }
         }
@@ -1993,6 +2820,35 @@ namespace BoringNotchWin.Services
             {
                 Directory.CreateDirectory(AppPaths.LocalDataDir);
                 File.WriteAllText(AccountsPath, JsonSerializer.Serialize(_antigravityAccounts, JsonOpts));
+            }
+            catch { }
+        }
+
+        private void LoadProviderAccountsFromDisk()
+        {
+            try
+            {
+                if (!File.Exists(ProviderAccountsPath)) return;
+                var map = JsonSerializer.Deserialize<Dictionary<string, List<AntigravityAccountRecord>>>(File.ReadAllText(ProviderAccountsPath));
+                if (map == null) return;
+                lock (StateLock)
+                {
+                    _providerAccounts.Clear();
+                    foreach (var (k, v) in map)
+                    {
+                        if (v != null) _providerAccounts[k] = v;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void SaveProviderAccountsToDiskLocked()
+        {
+            try
+            {
+                Directory.CreateDirectory(AppPaths.LocalDataDir);
+                File.WriteAllText(ProviderAccountsPath, JsonSerializer.Serialize(_providerAccounts, JsonOpts));
             }
             catch { }
         }
@@ -2250,39 +3106,67 @@ namespace BoringNotchWin.Services
             };
         }
 
-        private async Task<AiQuotaSnapshotItem> FetchCopilotAsync(string manualKey)
+        private static string ResolveLocalCopilotToken()
         {
-            string token = (manualKey ?? "").Trim();
-            if (string.IsNullOrEmpty(token)) token = Environment.GetEnvironmentVariable("COPILOT_API_TOKEN") ?? "";
-            if (string.IsNullOrEmpty(token))
+            string token = Environment.GetEnvironmentVariable("COPILOT_API_TOKEN") ?? "";
+            if (!string.IsNullOrEmpty(token)) return token;
+            string[] paths =
             {
-                string[] paths =
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "github-copilot", "apps.json"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "github-copilot", "hosts.json"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "github-copilot", "apps.json"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "github-copilot", "hosts.json")
+            };
+            foreach (string p in paths)
+            {
+                if (!File.Exists(p)) continue;
+                try
                 {
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "github-copilot", "apps.json"),
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "github-copilot", "hosts.json"),
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "github-copilot", "apps.json"),
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "github-copilot", "hosts.json")
-                };
-                foreach (string p in paths)
+                    using var doc = JsonDocument.Parse(File.ReadAllText(p));
+                    foreach (var prop in doc.RootElement.EnumerateObject())
+                    {
+                        if (prop.Value.ValueKind == JsonValueKind.Object)
+                        {
+                            string? tok = TryReadString(prop.Value, "oauth_token");
+                            if (!string.IsNullOrWhiteSpace(tok)) return tok;
+                        }
+                    }
+                }
+                catch { }
+            }
+            return "";
+        }
+
+        private async Task<List<AiQuotaSnapshotItem>> FetchCopilotAllAsync(string manualKey)
+        {
+            var accounts = GetProviderAccountsSnapshot("copilot");
+            if (accounts.Count == 0)
+                return new List<AiQuotaSnapshotItem> { await FetchCopilotAsync(manualKey).ConfigureAwait(false) };
+
+            var tasks = accounts.Select(async acct =>
+            {
+                string raw;
+                lock (StateLock) raw = GetSecretLocked(AccountSecretKey("copilot", acct.Id));
+                string tok = (raw ?? "").Trim();
+                if (tok.StartsWith("{"))
                 {
-                    if (!File.Exists(p)) continue;
                     try
                     {
-                        using var doc = JsonDocument.Parse(File.ReadAllText(p));
-                        foreach (var prop in doc.RootElement.EnumerateObject())
-                        {
-                            if (prop.Value.ValueKind == JsonValueKind.Object)
-                            {
-                                string? tok = TryReadString(prop.Value, "oauth_token");
-                                if (!string.IsNullOrWhiteSpace(tok)) { token = tok; break; }
-                            }
-                        }
-                        if (!string.IsNullOrEmpty(token)) break;
+                        using var d = JsonDocument.Parse(tok);
+                        tok = TryReadString(d.RootElement, "token") ?? TryReadString(d.RootElement, "oauth_token") ?? tok;
                     }
                     catch { }
                 }
-            }
-            if (string.IsNullOrEmpty(token)) return Unavailable("copilot", false, "未检测到本机 Copilot 令牌");
+                return await FetchCopilotAsync(tok, acct.Id, acct.Email).ConfigureAwait(false);
+            }).ToArray();
+            return (await Task.WhenAll(tasks).ConfigureAwait(false)).ToList();
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchCopilotAsync(string manualKey, string? accountId = null, string? accountLabel = null)
+        {
+            string token = (manualKey ?? "").Trim();
+            if (string.IsNullOrEmpty(token) && accountId == null) token = ResolveLocalCopilotToken();
+            if (string.IsNullOrEmpty(token)) return Unavailable("copilot", false, "未检测到本机 Copilot 令牌", accountId, accountLabel);
 
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/copilot_internal/user");
             req.Headers.TryAddWithoutValidation("Authorization", $"token {token}");
@@ -2292,8 +3176,8 @@ namespace BoringNotchWin.Services
             req.Headers.TryAddWithoutValidation("User-Agent", "GitHubCopilotChat/0.26.7");
             req.Headers.TryAddWithoutValidation("X-Github-Api-Version", "2025-04-01");
             using var resp = await Http.SendAsync(req).ConfigureAwait(false);
-            if ((int)resp.StatusCode is 401 or 403) return Unavailable("copilot", false, "Copilot 令牌无效或无订阅");
-            if (!resp.IsSuccessStatusCode) return Unavailable("copilot", false, $"HTTP {(int)resp.StatusCode}");
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("copilot", false, "Copilot 令牌无效或无订阅", accountId, accountLabel);
+            if (!resp.IsSuccessStatusCode) return Unavailable("copilot", false, $"HTTP {(int)resp.StatusCode}", accountId, accountLabel);
 
             using var doc2 = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
             var json = doc2.RootElement;
@@ -2320,12 +3204,13 @@ namespace BoringNotchWin.Services
                     }
                 }
             }
-            if (primary == null) return Unavailable("copilot", false, "未返回配额信息");
+            if (primary == null) return Unavailable("copilot", false, "未返回配额信息", accountId, accountLabel);
 
             return new AiQuotaSnapshotItem
             {
                 ProviderId = "copilot",
-                AccountLabel = TryReadString(json, "login"),
+                AccountId = accountId,
+                AccountLabel = accountLabel ?? TryReadString(json, "login"),
                 Available = true,
                 Primary = primary,
                 Secondary = secondary,
@@ -2334,10 +3219,35 @@ namespace BoringNotchWin.Services
             };
         }
 
-        private async Task<AiQuotaSnapshotItem> FetchCursorAsync(string manualCookie)
+        private async Task<List<AiQuotaSnapshotItem>> FetchCursorAllAsync(string manualCookie)
+        {
+            var accounts = GetProviderAccountsSnapshot("cursor");
+            if (accounts.Count == 0)
+                return new List<AiQuotaSnapshotItem> { await FetchCursorAsync(manualCookie).ConfigureAwait(false) };
+
+            var tasks = accounts.Select(async acct =>
+            {
+                string raw;
+                lock (StateLock) raw = GetSecretLocked(AccountSecretKey("cursor", acct.Id));
+                string cookie = (raw ?? "").Trim();
+                if (cookie.StartsWith("{"))
+                {
+                    try
+                    {
+                        using var d = JsonDocument.Parse(cookie);
+                        cookie = TryReadString(d.RootElement, "cookie") ?? cookie;
+                    }
+                    catch { }
+                }
+                return await FetchCursorAsync(cookie, acct.Id, acct.Email).ConfigureAwait(false);
+            }).ToArray();
+            return (await Task.WhenAll(tasks).ConfigureAwait(false)).ToList();
+        }
+
+        private async Task<AiQuotaSnapshotItem> FetchCursorAsync(string manualCookie, string? accountId = null, string? accountLabel = null)
         {
             string raw = (manualCookie ?? "").Trim();
-            if (string.IsNullOrEmpty(raw)) return Unavailable("cursor", false, "请粘贴 Cursor Cookie");
+            if (string.IsNullOrEmpty(raw)) return Unavailable("cursor", false, "请粘贴 Cursor Cookie", accountId, accountLabel);
             string cookie = raw.StartsWith("cookie:", StringComparison.OrdinalIgnoreCase) ? raw[7..].Trim() : raw;
             if (!cookie.Contains('=')) cookie = $"WorkosCursorSessionToken={cookie}";
 
@@ -2346,8 +3256,8 @@ namespace BoringNotchWin.Services
             req.Headers.TryAddWithoutValidation("Accept", "application/json");
             req.Headers.TryAddWithoutValidation("Referer", "https://cursor.com/dashboard?tab=usage");
             using var resp = await Http.SendAsync(req).ConfigureAwait(false);
-            if ((int)resp.StatusCode is 401 or 403) return Unavailable("cursor", false, "Cursor 会话已过期");
-            if (!resp.IsSuccessStatusCode) return Unavailable("cursor", false, $"HTTP {(int)resp.StatusCode}");
+            if ((int)resp.StatusCode is 401 or 403) return Unavailable("cursor", false, "Cursor 会话已过期", accountId, accountLabel);
+            if (!resp.IsSuccessStatusCode) return Unavailable("cursor", false, $"HTTP {(int)resp.StatusCode}", accountId, accountLabel);
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
             var json = doc.RootElement;
@@ -2360,11 +3270,13 @@ namespace BoringNotchWin.Services
                 else if (TryReadDouble(pObj, "used", out double u) && TryReadDouble(pObj, "limit", out double lim) && lim > 0)
                     usedPct = u / lim * 100.0;
             }
-            if (!usedPct.HasValue) return Unavailable("cursor", false, "未解析到套餐配额");
+            if (!usedPct.HasValue) return Unavailable("cursor", false, "未解析到套餐配额", accountId, accountLabel);
 
             return new AiQuotaSnapshotItem
             {
                 ProviderId = "cursor",
+                AccountId = accountId,
+                AccountLabel = accountLabel,
                 Available = true,
                 Primary = new AiQuotaWindowInfo { Label = "月度", RemainingPercent = Math.Clamp(100.0 - usedPct.Value, 0, 100), ResetEpoch = resetEpoch },
                 PlanLabel = plan,
@@ -2498,20 +3410,25 @@ namespace BoringNotchWin.Services
 
         private AiBillingSummary ComputeBillingSummary(bool forceRescan)
         {
+            var today = DateTime.Now.Date;
+            string todayKey = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string start30Key = today.AddDays(-29).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
             var state = LoadBillingLedger();
-            if (state.Version < 2) state = new BillingLedgerFile { Version = 2 };
-            if (forceRescan) state.FileCache.Clear();
+            bool needsFullRebuild = forceRescan;
+            if (state.Version < 3)
+            {
+                state = new BillingLedgerFile { Version = 3 };
+                needsFullRebuild = true;
+            }
+            if (needsFullRebuild) state.FileCache.Clear();
 
             var claudeDaily = ScanClaudeBilling(state.FileCache);
             var codexDaily = ScanCodexBilling(state.FileCache);
 
-            MergeBillingProvider("claude", claudeDaily, forceRescan, state.Ledger);
-            MergeBillingProvider("codex", codexDaily, forceRescan, state.Ledger);
+            MergeBillingProvider("claude", claudeDaily, needsFullRebuild, start30Key, state.Ledger);
+            MergeBillingProvider("codex", codexDaily, needsFullRebuild, start30Key, state.Ledger);
             SaveBillingLedger(state);
-
-            var today = DateTime.Now.Date;
-            string todayKey = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            string start30Key = today.AddDays(-29).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
             AiBillingPeriodTotals Aggregate(Func<string, bool> pred)
             {
@@ -2576,16 +3493,29 @@ namespace BoringNotchWin.Services
             };
         }
 
-        private static void MergeBillingProvider(string pid, Dictionary<string, BillingDayStat> scanned, bool overwrite, Dictionary<string, Dictionary<string, BillingDayStat>> ledger)
+        private static void MergeBillingProvider(string pid, Dictionary<string, BillingDayStat> scanned, bool overwrite, string recentCutoffDay, Dictionary<string, Dictionary<string, BillingDayStat>> ledger)
         {
+            if (overwrite)
+            {
+                ledger[pid] = new Dictionary<string, BillingDayStat>(scanned);
+                return;
+            }
             if (!ledger.TryGetValue(pid, out var existing))
             {
                 existing = new Dictionary<string, BillingDayStat>();
                 ledger[pid] = existing;
             }
+            foreach (var staleKey in existing.Keys.Where(k => string.CompareOrdinal(k, recentCutoffDay) >= 0 && !scanned.ContainsKey(k)).ToList())
+            {
+                existing.Remove(staleKey);
+            }
             foreach (var kv in scanned)
             {
-                if (!overwrite && existing.TryGetValue(kv.Key, out var prev))
+                if (string.CompareOrdinal(kv.Key, recentCutoffDay) >= 0)
+                {
+                    existing[kv.Key] = kv.Value;
+                }
+                else if (existing.TryGetValue(kv.Key, out var prev))
                 {
                     existing[kv.Key] = new BillingDayStat
                     {

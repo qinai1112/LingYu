@@ -123,13 +123,34 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private static (double W, double H) GetScreenshotCardSize() => (SettingsService.Shared.Current.NotchExpandedSize ?? "standard").ToLowerInvariant() switch
+        {
+            "large" => (204, 130),
+            "extralarge" => (248, 160),
+            _ => (162, 102)
+        };
+
+        private static (double W, double H) GetRecordingCardSize() => (SettingsService.Shared.Current.NotchExpandedSize ?? "standard").ToLowerInvariant() switch
+        {
+            "large" => (208, 130),
+            "extralarge" => (252, 160),
+            _ => (166, 102)
+        };
+
+        public void RefreshResponsiveLayout()
+        {
+            RenderGallery();
+            RenderRecordingGallery();
+        }
+
         private Border BuildScreenshotCard(ScreenshotItem item)
         {
             var captured = item;
+            var (cw, ch) = GetScreenshotCardSize();
             var card = new Border
             {
-                Width = 162,
-                Height = 102,
+                Width = cw,
+                Height = ch,
                 Margin = new Thickness(0, 0, 10, 0),
                 CornerRadius = new CornerRadius(12),
                 Background = new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)),
@@ -396,10 +417,11 @@ namespace BoringNotchWin.Views
         private Border BuildRecordingCard(RecordingItem item)
         {
             var captured = item;
+            var (cw, ch) = GetRecordingCardSize();
             var card = new Border
             {
-                Width = 166,
-                Height = 102,
+                Width = cw,
+                Height = ch,
                 Margin = new Thickness(0, 0, 10, 0),
                 CornerRadius = new CornerRadius(12),
                 Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
