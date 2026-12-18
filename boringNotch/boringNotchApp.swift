@@ -322,15 +322,35 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let notchHeight = openNotchSize.height
         let notchWidth = openNotchSize.width
         
-        // Create notch region at the top-center of the screen where an open notch would occupy
+        // Full region used once the notch is already open or entered during an active drag
         let notchRegion = CGRect(
             x: screenFrame.midX - notchWidth / 2,
             y: screenFrame.maxY - notchHeight,
             width: notchWidth,
             height: notchHeight
         )
-        
-        let detector = DragDetector(notchRegion: notchRegion)
+        // Compact top strip used while the notch is closed so dragging windows/tabs lower on screen
+        // does not accidentally pop open the Shelf.
+        let closedStripWidth = min(max(notchWidth * 0.72, 420), screenFrame.width)
+        let closedStripHeight: CGFloat = 74
+        let closedTriggerRegion = CGRect(
+            x: screenFrame.midX - closedStripWidth / 2,
+            y: screenFrame.maxY - closedStripHeight,
+            width: closedStripWidth,
+            height: closedStripHeight
+        )
+
+        let detector = DragDetector(
+            notchRegion: notchRegion,
+            closedTriggerRegion: closedTriggerRegion,
+            isNotchOpenProvider: { [weak self] in
+                guard let self else { return false }
+                if Defaults[.showOnAllDisplays], let viewModel = self.viewModels[uuid] {
+                    return viewModel.notchState == .open
+                }
+                return self.vm.notchState == .open
+            }
+        )
         
         detector.onDragEntersNotchRegion = { [weak self] in
             Task { @MainActor in
@@ -348,13 +368,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 FileConverterManager.shared.clearDragHoverState()
             }
         }
-        detector.onDragMove = { screenPoint in
+        detector.onDragMove = { [weak self] screenPoint in
             Task { @MainActor in
+                guard let self else { return }
+                let isOpen: Bool = {
+                    if Defaults[.showOnAllDisplays], let viewModel = self.viewModels[uuid] {
+                        return viewModel.notchState == .open
+                    }
+                    return self.vm.notchState == .open
+                }()
+                if isOpen {
+                    TabDragSpringRouter.shared.handleDragMoved(to: screenPoint)
+                }
                 FileConverterManager.shared.handleDragScreenLocation(screenPoint)
             }
         }
-        detector.onDragEnded = {
+        detector.onDragEnded = { [weak self] in
             Task { @MainActor in
+                guard let self else { return }
+                if Defaults[.showOnAllDisplays], let viewModel = self.viewModels[uuid] {
+                    viewModel.generalDropTargeting = false
+                } else {
+                    self.vm.generalDropTargeting = false
+                }
                 FileConverterManager.shared.clearDragHoverState()
             }
         }
@@ -365,19 +401,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleDragEntersNotchRegion(onScreen screen: NSScreen) {
         guard let uuid = screen.displayUUID else { return }
-        let targetView: NotchViews = (coordinator.currentView == .converter || coordinator.currentView == .transfer)
-            ? coordinator.currentView
-            : .shelf
         
         if Defaults[.showOnAllDisplays], let viewModel = viewModels[uuid] {
+            let wasClosed = (viewModel.notchState == .closed)
             viewModel.generalDropTargeting = true
-            viewModel.open()
-            coordinator.currentView = targetView
+            if wasClosed {
+                coordinator.openTargetViewForClosedDrag()
+                viewModel.open()
+            }
             windows[uuid]?.orderFrontRegardless()
         } else if !Defaults[.showOnAllDisplays], let windowScreen = window?.screen, screen == windowScreen {
+            let wasClosed = (vm.notchState == .closed)
             vm.generalDropTargeting = true
-            vm.open()
-            coordinator.currentView = targetView
+            if wasClosed {
+                coordinator.openTargetViewForClosedDrag()
+                vm.open()
+            }
             window?.orderFrontRegardless()
         }
     }

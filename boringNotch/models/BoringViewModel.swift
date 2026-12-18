@@ -238,6 +238,9 @@ class BoringViewModel: NSObject, ObservableObject {
         releaseAllKeyboardFocus()
         ShelfSelectionModel.shared.endDrag()
 
+        // If a drag transiently opened Shelf without dropping into it, restore the pre-drag tab first
+        coordinator.restorePreDragViewIfNeeded()
+
         // Priority 1: keep the page active before closing when openLastTabByDefault is enabled
         if coordinator.openLastTabByDefault {
             // Preserve coordinator.currentView as-is

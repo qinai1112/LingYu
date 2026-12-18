@@ -1014,9 +1014,7 @@ struct ContentView: View {
 
             if isTargeted {
                 if vm.notchState == .closed {
-                    if coordinator.currentView != .converter && coordinator.currentView != .transfer {
-                        coordinator.currentView = .shelf
-                    }
+                    coordinator.openTargetViewForClosedDrag()
                     doOpen()
                 }
                 return
@@ -1349,6 +1347,7 @@ struct ContentView: View {
                                 coordinator.currentView = .shelf
                             }
                         }
+                        coordinator.confirmShelfDrop()
                         ShelfStateViewModel.shared.load(providers)
                         return true
                     }
@@ -1616,6 +1615,7 @@ struct ContentView: View {
                                 coordinator.currentView = .shelf
                             }
                         }
+                        coordinator.confirmShelfDrop()
                         ShelfStateViewModel.shared.load(providers)
                         return true
                     }

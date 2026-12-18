@@ -261,6 +261,7 @@ private struct TabSpringLoadDropDelegate: DropDelegate {
             } else if targetView == .transfer {
                 _ = QuickTransferManager.shared.handleDroppedProviders(providers)
             } else if targetView == .shelf {
+                BoringViewCoordinator.shared.confirmShelfDrop()
                 ShelfStateViewModel.shared.load(providers)
             }
         }

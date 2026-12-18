@@ -53,16 +53,62 @@ class BoringViewCoordinator: ObservableObject {
     @AppStorage("lastSelectedNotchView") private var lastSelectedNotchViewRaw: String = NotchViews.home.rawValue
 
     private var lastNonDeckView: NotchViews = .home
+    private var preDragReturnView: NotchViews? = nil
+    private var isEnteringTemporaryDragShelf: Bool = false
+    private var recentDropCapableTab: (view: NotchViews, timestamp: Date)? = nil
 
     @Published var currentView: NotchViews = .home {
         didSet {
             SharingStateManager.activeNotchView = currentView
-            if currentView != .mediaDeck {
-                lastNonDeckView = currentView
-                if lastSelectedNotchViewRaw != currentView.rawValue {
-                    lastSelectedNotchViewRaw = currentView.rawValue
+            if currentView == .transfer || currentView == .converter {
+                recentDropCapableTab = (currentView, Date())
+            }
+            if !isEnteringTemporaryDragShelf {
+                preDragReturnView = nil
+                if currentView != .mediaDeck {
+                    lastNonDeckView = currentView
+                    if lastSelectedNotchViewRaw != currentView.rawValue {
+                        lastSelectedNotchViewRaw = currentView.rawValue
+                    }
                 }
             }
+        }
+    }
+
+    /// Chooses the target view when an external file drag opens a closed notch:
+    /// preserves `.transfer` / `.converter` if already active or used within the last 90s,
+    /// otherwise opens `.shelf` transiently without hijacking the user's remembered tab.
+    func openTargetViewForClosedDrag() {
+        if currentView == .transfer || currentView == .converter {
+            return
+        }
+        if let recent = recentDropCapableTab,
+           Date().timeIntervalSince(recent.timestamp) <= 90 {
+            currentView = recent.view
+            return
+        }
+        if currentView != .shelf {
+            preDragReturnView = currentView
+            isEnteringTemporaryDragShelf = true
+            currentView = .shelf
+            isEnteringTemporaryDragShelf = false
+        }
+    }
+
+    /// Called when the user actually drops a file into Shelf, confirming `.shelf` as intentional.
+    func confirmShelfDrop() {
+        preDragReturnView = nil
+        if lastSelectedNotchViewRaw != NotchViews.shelf.rawValue {
+            lastSelectedNotchViewRaw = NotchViews.shelf.rawValue
+        }
+    }
+
+    /// Restores the tab active before a drag transiently opened Shelf if the user did not drop into Shelf.
+    func restorePreDragViewIfNeeded() {
+        guard let previous = preDragReturnView else { return }
+        preDragReturnView = nil
+        if currentView == .shelf {
+            currentView = previous
         }
     }
 
