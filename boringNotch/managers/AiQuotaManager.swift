@@ -534,6 +534,7 @@ struct AiLowQuotaAlert: Equatable {
 
 private struct AntigravityAccountBridgePayload: Codable {
     let id: String
+    let email: String?
     let label: String?
     let credentialsJSON: String
 }
@@ -733,11 +734,23 @@ final class AiQuotaManager: ObservableObject {
         guard isEnabled else { return [] }
         var ordered: [AiQuotaSnapshotItem] = []
         for cfg in providerConfigs where cfg.enabled {
-            var matching = snapshots.filter { $0.providerId == cfg.providerId }
             let acctList = accounts(for: cfg.providerId)
+            let allowedIds = Set(acctList.map(\.id))
+            var seenIds = Set<String>()
+            var matching = snapshots
+                .filter { snap in
+                    guard snap.providerId == cfg.providerId else { return false }
+                    if !allowedIds.isEmpty {
+                        guard let aid = snap.accountId, allowedIds.contains(aid) else { return false }
+                    }
+                    return true
+                }
+                .sorted { $0.updatedEpoch > $1.updatedEpoch }
+                .filter { seenIds.insert($0.id).inserted }
             for account in acctList where !matching.contains(where: { $0.accountId == account.id }) {
                 matching.append(AiQuotaSnapshotItem(providerId: cfg.providerId, accountId: account.id,
-                    accountLabel: account.email, available: false, isBalanceBased: false, primary: nil,
+                    accountLabel: account.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? account.email : account.label,
+                    available: false, isBalanceBased: false, primary: nil,
                     secondary: nil, balanceAmount: nil, balanceCurrency: nil, balanceTotalReference: nil,
                     planLabel: nil, statusMessage: isRefreshing ? "正在刷新" : "等待更新", updatedEpoch: 0, updatedCredentialsJSON: nil))
             }
@@ -1183,7 +1196,7 @@ final class AiQuotaManager: ObservableObject {
             let json = getSecret(accountKey: providerAccountKeychainKey(providerId: providerId, accountId: rec.id))
             guard !json.isEmpty else { return nil }
             let customLabel = rec.label.trimmingCharacters(in: .whitespacesAndNewlines)
-            return AntigravityAccountBridgePayload(id: rec.id, label: customLabel.isEmpty ? rec.email : customLabel, credentialsJSON: json)
+            return AntigravityAccountBridgePayload(id: rec.id, email: rec.email, label: customLabel.isEmpty ? rec.email : customLabel, credentialsJSON: json)
         }
     }
 
@@ -1233,7 +1246,19 @@ final class AiQuotaManager: ObservableObject {
         let fresh = results.filter { providers.contains($0.providerId) }
         persistRefreshedCredentialsIfNeeded(fresh)
         let now = Date().timeIntervalSince1970
+        var allowedIdsByProvider: [String: Set<String>] = [:]
+        for pid in providers {
+            let ids = Set(accounts(for: pid).map(\.id))
+            if !ids.isEmpty { allowedIdsByProvider[pid] = ids }
+        }
+        var seenSnapshotIds = Set<String>()
         var merged = snapshots
+            .filter { snap in
+                if let allowed = allowedIdsByProvider[snap.providerId] {
+                    guard let aid = snap.accountId, allowed.contains(aid) else { return false }
+                }
+                return seenSnapshotIds.insert(snap.id).inserted
+            }
         for i in merged.indices where providers.contains(merged[i].providerId) {
             if merged[i].available {
                 merged[i].previouslyAvailable = true
@@ -1243,6 +1268,9 @@ final class AiQuotaManager: ObservableObject {
         }
         for result in fresh {
             var next = stripCredentials(result)
+            if let allowed = allowedIdsByProvider[next.providerId] {
+                guard let aid = next.accountId, allowed.contains(aid) else { continue }
+            }
             if let aid = next.accountId,
                let rec = accounts(for: next.providerId).first(where: { $0.id == aid }) {
                 let customLabel = rec.label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1972,7 +2000,16 @@ final class AiQuotaManager: ObservableObject {
               let decoded = try? JSONDecoder().decode(AiQuotaBridgeResponse.self, from: data) else {
             return
         }
+        var seenIds = Set<String>()
         snapshots = decoded.results
+            .sorted { $0.updatedEpoch > $1.updatedEpoch }
+            .filter { snap in
+                let allowed = Set(accounts(for: snap.providerId).map(\.id))
+                if !allowed.isEmpty {
+                    guard let aid = snap.accountId, allowed.contains(aid) else { return false }
+                }
+                return seenIds.insert(snap.id).inserted
+            }
         if decoded.fetchedEpoch > 0 {
             lastUpdated = Date(timeIntervalSince1970: decoded.fetchedEpoch)
         }

@@ -16,7 +16,11 @@ class Store {
     func stripCredentials(_ item: AiQuotaSnapshotItem) -> AiQuotaSnapshotItem { item }
     func persistRefreshedCredentialsIfNeeded(_ items: [AiQuotaSnapshotItem]) {}
     struct AccountRecord { let id: String; let label: String }
-    var customAccounts: [String: [AccountRecord]] = ["antigravity": [AccountRecord(id: "a", label: "主力号")]]
+    var customAccounts: [String: [AccountRecord]] = ["antigravity": [
+        AccountRecord(id: "a", label: "主力号"),
+        AccountRecord(id: "b", label: "b@example.com"),
+        AccountRecord(id: "c", label: "c@example.com")
+    ]]
     func accounts(for providerId: String) -> [AccountRecord] { customAccounts[providerId] ?? [] }
 '''
 code += quota[quota.index('    private func mergeQuota'):quota.index('    func refreshNow')].replace('private func mergeQuota','func mergeQuota')
@@ -44,6 +48,13 @@ precondition(store.snapshots[1].available && store.snapshots[2].available && sto
 store.mergeQuota(initial,providers:providers)
 precondition(store.snapshots.allSatisfy { $0.cachedSince == nil })
 precondition(store.snapshots.first(where: { $0.accountId == "a" })?.accountLabel == "主力号")
+let ghostLocal = sample("local:a@example.com")
+let ghostBareLocal = sample("local")
+let ghostOrphan = sample("orphan-uuid")
+store.snapshots.append(contentsOf: [ghostLocal, ghostBareLocal, ghostOrphan, sample("a")])
+store.mergeQuota([ghostLocal, ghostBareLocal, ghostOrphan], providers:providers)
+precondition(store.snapshots.filter { $0.providerId == "antigravity" }.count == 3)
+precondition(Set(store.snapshots.filter { $0.providerId == "antigravity" }.compactMap(\.accountId)) == ["a", "b", "c"])
 store.snapshots.removeFirst()
 store.mergeQuota([a],providers:["copilot"])
 precondition(store.snapshots.count == 3)

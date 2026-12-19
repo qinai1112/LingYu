@@ -602,18 +602,31 @@ namespace BoringNotchWin.Services
                 foreach (var cfg in _configs)
                 {
                     if (!cfg.Enabled) continue;
-                    var matches = _snapshots.Where(s => string.Equals(s.ProviderId, cfg.ProviderId, StringComparison.OrdinalIgnoreCase)).ToList();
                     var acctList = GetProviderAccountListLocked(cfg.ProviderId, createIfMissing: false);
+                    var allowedIds = acctList != null && acctList.Count > 0
+                        ? new HashSet<string>(acctList.Select(a => a.Id), StringComparer.OrdinalIgnoreCase)
+                        : null;
+                    var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var matches = _snapshots
+                        .Where(s =>
+                            string.Equals(s.ProviderId, cfg.ProviderId, StringComparison.OrdinalIgnoreCase) &&
+                            (allowedIds == null || (!string.IsNullOrWhiteSpace(s.AccountId) && allowedIds.Contains(s.AccountId!))))
+                        .OrderByDescending(s => s.UpdatedEpoch)
+                        .Where(s => seenKeys.Add(s.SnapshotKey))
+                        .ToList();
                     if (acctList != null && acctList.Count > 0)
                     {
                         foreach (var account in acctList)
-                            if (!matches.Any(x => x.AccountId == account.Id))
-                                matches.Add(Unavailable(cfg.ProviderId, false, "等待更新", account.Id, account.Email));
+                            if (!matches.Any(x => string.Equals(x.AccountId, account.Id, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                string shownLabel = string.IsNullOrWhiteSpace(account.Label) ? account.Email : account.Label.Trim();
+                                matches.Add(Unavailable(cfg.ProviderId, false, "等待更新", account.Id, shownLabel));
+                            }
                         matches.Sort((a, b) => AccountSortRank(a, acctList).CompareTo(AccountSortRank(b, acctList)));
                     }
                     foreach (var snap in matches)
                     {
-                        if (snap.Available || snap.HadData || acctList?.Any(a => a.Id == snap.AccountId) == true)
+                        if (snap.Available || snap.HadData || acctList?.Any(a => string.Equals(a.Id, snap.AccountId, StringComparison.OrdinalIgnoreCase)) == true)
                         {
                             list.Add(snap);
                         }
@@ -695,6 +708,26 @@ namespace BoringNotchWin.Services
         private void MergeLocked(IEnumerable<AiQuotaSnapshotItem> items, HashSet<string> valid)
         {
             double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var allowedByProvider = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pid in valid)
+            {
+                var acctList = GetProviderAccountListLocked(pid, createIfMissing: false);
+                if (acctList != null && acctList.Count > 0)
+                    allowedByProvider[pid] = new HashSet<string>(acctList.Select(a => a.Id), StringComparer.OrdinalIgnoreCase);
+            }
+            var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pruned = _snapshots
+                .Where(x =>
+                {
+                    if (allowedByProvider.TryGetValue(x.ProviderId, out var allowed))
+                        return !string.IsNullOrWhiteSpace(x.AccountId) && allowed.Contains(x.AccountId!);
+                    return true;
+                })
+                .Where(x => seenKeys.Add(x.SnapshotKey))
+                .ToList();
+            _snapshots.Clear();
+            _snapshots.AddRange(pruned);
+
             foreach (var old in _snapshots.Where(x => valid.Contains(x.ProviderId) && x.Available))
             {
                 old.HadData = true;
@@ -703,6 +736,11 @@ namespace BoringNotchWin.Services
             }
             foreach (var item in items.Where(x => valid.Contains(x.ProviderId)))
             {
+                if (allowedByProvider.TryGetValue(item.ProviderId, out var allowed) &&
+                    (string.IsNullOrWhiteSpace(item.AccountId) || !allowed.Contains(item.AccountId!)))
+                {
+                    continue;
+                }
                 if (!string.IsNullOrWhiteSpace(item.AccountId))
                 {
                     var rec = GetProviderAccountListLocked(item.ProviderId, false)?
@@ -2029,20 +2067,47 @@ namespace BoringNotchWin.Services
             var tasks = accounts.Select(FetchAntigravityOAuthAccountAsync).ToArray();
             var list = (await Task.WhenAll(tasks).ConfigureAwait(false)).ToList();
 
+            var configuredEmailById = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var accountByEmail = new Dictionary<string, AntigravityAccountRecord>(StringComparer.OrdinalIgnoreCase);
+            foreach (var acct in accounts)
+            {
+                string norm = (acct.Email ?? "").Trim().ToLowerInvariant();
+                if (!string.IsNullOrEmpty(norm))
+                {
+                    configuredEmailById[acct.Id] = norm;
+                    if (!accountByEmail.ContainsKey(norm))
+                        accountByEmail[norm] = acct;
+                }
+            }
+
             var localSnap = await FetchAntigravityLocalAsync().ConfigureAwait(false);
             if (localSnap.Available)
             {
                 string localEmail = (localSnap.AccountLabel ?? "").Trim().ToLowerInvariant();
+                bool MatchesLocalEmail(AiQuotaSnapshotItem x)
+                {
+                    if (string.IsNullOrEmpty(localEmail)) return false;
+                    if (!string.IsNullOrWhiteSpace(x.AccountId) &&
+                        configuredEmailById.TryGetValue(x.AccountId!, out var email) &&
+                        string.Equals(email, localEmail, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                    return string.Equals((x.AccountLabel ?? "").Trim(), localEmail, StringComparison.OrdinalIgnoreCase);
+                }
+
                 if (!string.IsNullOrEmpty(localEmail))
                 {
-                    int failedIdx = list.FindIndex(x => !x.Available && string.Equals(x.AccountLabel, localEmail, StringComparison.OrdinalIgnoreCase));
+                    int failedIdx = list.FindIndex(x => !x.Available && MatchesLocalEmail(x));
                     if (failedIdx >= 0)
                     {
                         localSnap.AccountId = list[failedIdx].AccountId;
+                        localSnap.AccountLabel = list[failedIdx].AccountLabel ?? localSnap.AccountLabel;
                         list[failedIdx] = localSnap;
                     }
-                    else if (!list.Any(x => string.Equals(x.AccountLabel, localEmail, StringComparison.OrdinalIgnoreCase)))
+                    else if (!list.Any(MatchesLocalEmail) && accountByEmail.TryGetValue(localEmail, out var configuredAcct))
                     {
+                        // Repair a missing configured account under its UUID, never under "local:<email>".
+                        localSnap.AccountId = configuredAcct.Id;
+                        localSnap.AccountLabel = string.IsNullOrWhiteSpace(configuredAcct.Label) ? localSnap.AccountLabel : configuredAcct.Label.Trim();
                         list.Add(localSnap);
                     }
                 }
@@ -2977,8 +3042,20 @@ namespace BoringNotchWin.Services
                 if (dto?.Results == null) return;
                 lock (StateLock)
                 {
+                    var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     _snapshots.Clear();
-                    _snapshots.AddRange(dto.Results);
+                    foreach (var snap in dto.Results.OrderByDescending(x => x.UpdatedEpoch))
+                    {
+                        var acctList = GetProviderAccountListLocked(snap.ProviderId, createIfMissing: false);
+                        if (acctList != null && acctList.Count > 0 &&
+                            (string.IsNullOrWhiteSpace(snap.AccountId) ||
+                             !acctList.Any(a => string.Equals(a.Id, snap.AccountId, StringComparison.OrdinalIgnoreCase))))
+                        {
+                            continue;
+                        }
+                        if (seenKeys.Add(snap.SnapshotKey))
+                            _snapshots.Add(snap);
+                    }
                     if (dto.FetchedEpoch > 0)
                         _lastUpdatedUtc = DateTimeOffset.FromUnixTimeSeconds((long)dto.FetchedEpoch);
                 }

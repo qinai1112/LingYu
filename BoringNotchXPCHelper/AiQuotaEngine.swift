@@ -19,6 +19,7 @@ import SQLite3
 
 struct AntigravityAccountPayload: Codable {
     let id: String
+    let email: String?
     let label: String?
     let credentialsJSON: String
 }
@@ -835,45 +836,85 @@ final class AiQuotaEngine {
         lock.unlock()
         var finalList = completed.sorted { $0.idx < $1.idx }.map(\.res)
 
-        // Check local daemon to identify the currently logged-in account (and repair failed OAuth or add unlisted local account)
-        let anyFailed = finalList.contains { !$0.available }
+        // Build normalized email map from configured accounts so renames or >14s timeouts
+        // never spawn duplicate "local:<email>" or "local" ghost entries.
+        var configuredEmailById: [String: String] = [:]
+        var accountByEmail: [String: AntigravityAccountPayload] = [:]
+        for acct in accounts {
+            let explicitEmail = acct.email?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let credEmail: String? = {
+                guard let data = acct.credentialsJSON.data(using: .utf8),
+                      let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+                return ((dict["email"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? extractEmailFromJWT(dict["id_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            }()
+            let resolved = (explicitEmail.flatMap { $0.isEmpty ? nil : $0 }) ?? credEmail ?? ""
+            let norm = resolved.lowercased()
+            if !norm.isEmpty {
+                configuredEmailById[acct.id] = norm
+                if accountByEmail[norm] == nil {
+                    accountByEmail[norm] = acct
+                }
+            }
+        }
+
+        // Check local daemon to identify the currently logged-in account (and repair failed/timed-out configured OAuth accounts)
         let localSnap = fetchAntigravityLocal()
         let localEmail = (localSnap.accountLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        if localSnap.available {
-            if !localEmail.isEmpty {
-                if let failedIdx = finalList.firstIndex(where: {
-                    !$0.available && ($0.accountLabel ?? "").lowercased() == localEmail
-                }) {
-                    finalList[failedIdx] = AiQuotaProviderResult(
-                        providerId: "antigravity",
-                        accountId: finalList[failedIdx].accountId,
-                        accountLabel: finalList[failedIdx].accountLabel ?? localSnap.accountLabel,
-                        available: true,
-                        isBalanceBased: false,
-                        primary: localSnap.primary,
-                        secondary: localSnap.secondary,
-                        balanceAmount: nil,
-                        balanceCurrency: nil,
-                        balanceTotalReference: nil,
-                        planLabel: localSnap.planLabel,
-                        statusMessage: nil,
-                        updatedEpoch: localSnap.updatedEpoch,
-                        updatedCredentialsJSON: nil,
-                        isActiveAccount: true
-                    )
-                } else if !finalList.contains(where: { ($0.accountLabel ?? "").lowercased() == localEmail }) {
-                    finalList.append(localSnap)
-                }
-            } else if anyFailed && finalList.allSatisfy({ !$0.available }) {
-                return [localSnap]
+        func matchesLocalEmail(_ res: AiQuotaProviderResult) -> Bool {
+            guard !localEmail.isEmpty else { return false }
+            if let aid = res.accountId, configuredEmailById[aid] == localEmail { return true }
+            let labelNorm = (res.accountLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return labelNorm == localEmail
+        }
+
+        if localSnap.available && !localEmail.isEmpty {
+            if let failedIdx = finalList.firstIndex(where: { !$0.available && matchesLocalEmail($0) }) {
+                finalList[failedIdx] = AiQuotaProviderResult(
+                    providerId: "antigravity",
+                    accountId: finalList[failedIdx].accountId,
+                    accountLabel: finalList[failedIdx].accountLabel ?? localSnap.accountLabel,
+                    available: true,
+                    isBalanceBased: false,
+                    primary: localSnap.primary,
+                    secondary: localSnap.secondary,
+                    balanceAmount: nil,
+                    balanceCurrency: nil,
+                    balanceTotalReference: nil,
+                    planLabel: localSnap.planLabel,
+                    statusMessage: nil,
+                    updatedEpoch: localSnap.updatedEpoch,
+                    updatedCredentialsJSON: nil,
+                    isActiveAccount: true
+                )
+            } else if !finalList.contains(where: matchesLocalEmail),
+                      let configuredAcct = accountByEmail[localEmail] {
+                // Matched a configured account that timed out past the wait window: repair under its UUID, never "local:<email>".
+                finalList.append(AiQuotaProviderResult(
+                    providerId: "antigravity",
+                    accountId: configuredAcct.id,
+                    accountLabel: configuredAcct.label ?? localSnap.accountLabel,
+                    available: true,
+                    isBalanceBased: false,
+                    primary: localSnap.primary,
+                    secondary: localSnap.secondary,
+                    balanceAmount: nil,
+                    balanceCurrency: nil,
+                    balanceTotalReference: nil,
+                    planLabel: localSnap.planLabel,
+                    statusMessage: nil,
+                    updatedEpoch: localSnap.updatedEpoch,
+                    updatedCredentialsJSON: nil,
+                    isActiveAccount: true
+                ))
             }
         }
 
         // Tag currently logged-in Antigravity account so HUD / Agent ring binds to live IDE login,
         // while strictly preserving the user's configured account ordering.
         if !localEmail.isEmpty,
-           let activeIdx = finalList.firstIndex(where: { ($0.accountLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == localEmail }) {
+           let activeIdx = finalList.firstIndex(where: matchesLocalEmail) {
             for i in finalList.indices {
                 finalList[i].isActiveAccount = (i == activeIdx)
             }
@@ -890,6 +931,7 @@ final class AiQuotaEngine {
 
         let email = (cred["email"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? extractEmailFromJWT(cred["id_token"] as? String)
+            ?? acct.email?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? acct.label
         let displayLabel = email ?? acct.label ?? "Antigravity"
 
