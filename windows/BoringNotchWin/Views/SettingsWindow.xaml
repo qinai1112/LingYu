@@ -73,7 +73,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <TextBlock x:Name="VersionSidebarText" DockPanel.Dock="Bottom" Text="v5.4.0 · 灵屿" FontFamily="{StaticResource NotchFont}"
+                <TextBlock x:Name="VersionSidebarText" DockPanel.Dock="Bottom" Text="v5.4.1 · 灵屿" FontFamily="{StaticResource NotchFont}"
                            FontSize="9.5" Foreground="#66FFFFFF" Margin="8,8,0,0"/>
 
                 <TextBox DockPanel.Dock="Top" x:Name="SettingsSearch" Padding="8,5" Margin="2,0,2,6" Background="#252932" BorderThickness="0" Foreground="White" ToolTip="搜索设置页面或功能"/>
@@ -1674,7 +1674,7 @@
                         <StackPanel HorizontalAlignment="Center">
                             <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="64" Height="64" Margin="0,4,0,10"/>
                             <TextBlock Text="灵屿 · LingYu" FontFamily="{StaticResource NotchFont}" FontSize="18" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="AboutVersionText" Text="Windows 桌面灵动岛 · v5.4.0" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
+                            <TextBlock x:Name="AboutVersionText" Text="Windows 桌面灵动岛 · v5.4.1" FontFamily="{StaticResource NotchFont}" FontSize="11.5"
                                        Foreground="{DynamicResource NotchAccentBrush}" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                             <TextBlock Text="纯原生 .NET 8 WPF 轻量打造 · 1:1 复刻 macOS 灵动岛美学与全套工具&#x0a;端到端 AES-256-GCM 跨机键鼠 · 局域网快传 · 点选窗口居中 · 硬件加速录屏"
                                        FontFamily="{StaticResource NotchFont}" FontSize="11" Foreground="#A0FFFFFF"

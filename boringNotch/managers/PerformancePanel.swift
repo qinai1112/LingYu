@@ -489,7 +489,7 @@ struct PerformancePanel: View {
 
     /// Redacted one-shot snapshot report (strictly excludes file paths, API keys, clipboard, transcripts).
     private func buildSnapshotReport() -> String {
-        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.4.0"
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.4.1"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         let procLine = snap.rows.map { r in
             let cpuStr = r.cpu.map { String(format: "%.2f%%", $0) } ?? "--"
@@ -512,7 +512,7 @@ struct PerformancePanel: View {
 
     /// Redacted multi-second sampling report (strictly excludes PII, paths, keys, clipboard, transcripts).
     private func buildSamplingReport(reason: String?) -> String {
-        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.4.0"
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.4.1"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         let avgCpu = sampleDuration > 0 ? sampleCpuArea / sampleDuration : 0
         let startMem = sampleStartMemoryMiB ?? snap.totalMemoryMiB
