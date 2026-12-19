@@ -280,6 +280,7 @@ namespace BoringNotchWin.Views
                 HoverToOpenToggle.IsChecked = s.HoverToOpen;
                 SelectHoverDelay(s.HoverDelaySeconds);
                 RememberLastTabToggle.IsChecked = s.RememberLastTab;
+                SmartPageToggle.IsChecked = s.SmartResultPage;
                 AutoHideFullscreenToggle.IsChecked = s.AutoHideInFullscreen;
                 HideFromCaptureToggle.IsChecked = s.HideFromScreenRecording;
 
@@ -674,6 +675,7 @@ namespace BoringNotchWin.Views
             s.HoverToOpen = HoverToOpenToggle.IsChecked == true;
             s.HoverDelaySeconds = ReadDoubleTag(HoverDelayCombo, 0.14);
             s.RememberLastTab = RememberLastTabToggle.IsChecked == true;
+            s.SmartResultPage = SmartPageToggle.IsChecked == true;
             s.AutoHideInFullscreen = AutoHideFullscreenToggle.IsChecked == true;
             s.HideFromScreenRecording = HideFromCaptureToggle.IsChecked == true;
 
@@ -1717,9 +1719,12 @@ namespace BoringNotchWin.Views
                         var acctRow = new Grid { Margin = new Thickness(0, 5, 0, 0) };
                         acctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                         acctRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        string displayName = string.IsNullOrWhiteSpace(acct.Label) ? acct.Email : acct.Label;
                         acctRow.Children.Add(new TextBlock
                         {
-                            Text = $"{ai + 1}. {acct.Email}",
+                            Text = $"{ai + 1}. {displayName}",
+                            ToolTip = acct.Email,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
                             FontFamily = (FontFamily)FindResource("NotchFont"),
                             FontSize = 10.5,
                             Foreground = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
@@ -1728,6 +1733,50 @@ namespace BoringNotchWin.Views
 
                         var acctOps = new StackPanel { Orientation = Orientation.Horizontal };
                         string capturedId = acct.Id;
+                        string capturedLabel = displayName;
+                        var renameBtn = new Button
+                        {
+                            Content = "改名",
+                            Style = (Style)FindResource("NotchPillButton"),
+                            Height = 20,
+                            Padding = new Thickness(6, 0, 6, 0),
+                            FontSize = 9.5,
+                            Margin = new Thickness(0, 0, 3, 0)
+                        };
+                        renameBtn.Click += (_, _) =>
+                        {
+                            var dlg = new Window
+                            {
+                                Title = "重命名账号备注",
+                                Width = 320,
+                                Height = 140,
+                                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                                Owner = this,
+                                ResizeMode = ResizeMode.NoResize,
+                                Background = new SolidColorBrush(Color.FromRgb(20, 22, 28))
+                            };
+                            var panel = new StackPanel { Margin = new Thickness(14) };
+                            var box = new TextBox { Text = capturedLabel, Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(6, 4, 6, 4) };
+                            var rowBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                            var cancel = new Button { Content = "取消", Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 6, 0) };
+                            cancel.Click += (_, _) => dlg.Close();
+                            var save = new Button { Content = "保存", Padding = new Thickness(10, 3, 10, 3), IsDefault = true };
+                            save.Click += (_, _) =>
+                            {
+                                AiQuotaService.Shared.RenameProviderAccount(pid, capturedId, box.Text);
+                                dlg.Close();
+                                RefreshAiQuotaSection();
+                            };
+                            rowBtns.Children.Add(cancel);
+                            rowBtns.Children.Add(save);
+                            panel.Children.Add(box);
+                            panel.Children.Add(rowBtns);
+                            dlg.Content = panel;
+                            box.SelectAll();
+                            box.Focus();
+                            dlg.ShowDialog();
+                        };
+                        acctOps.Children.Add(renameBtn);
                         if (acctList.Count > 1)
                         {
                             var aUp = new Button

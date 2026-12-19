@@ -1,18 +1,7 @@
 <UserControl x:Class="BoringNotchWin.Views.HomeTabView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Nook X Modular 3-Slot Home Grid (1:1 macOS NotchHomeView, iOS 26 Concentric Liquid Glass) -->
-    <Grid x:Name="HomeSlotsGrid" Margin="2,2,2,2">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="SlotCol0" Width="1.15*"/>
-            <ColumnDefinition Width="9"/>
-            <ColumnDefinition x:Name="SlotCol1" Width="1.05*"/>
-            <ColumnDefinition Width="9"/>
-            <ColumnDefinition x:Name="SlotCol2" Width="1.0*"/>
-        </Grid.ColumnDefinitions>
-
-        <Grid x:Name="SlotHost0" Grid.Column="0"/>
-        <Grid x:Name="SlotHost1" Grid.Column="2"/>
-        <Grid x:Name="SlotHost2" Grid.Column="4"/>
-    </Grid>
+    <ScrollViewer x:Name="WidgetScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="2">
+        <StackPanel x:Name="WidgetRow" Orientation="Horizontal"/>
+    </ScrollViewer>
 </UserControl>

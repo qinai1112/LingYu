@@ -180,8 +180,11 @@ final class AiQuotaEngine {
         }
 
         _ = group.wait(timeout: .now() + 18.0)
-        orderedBuckets.sort { $0.order < $1.order }
-        let flattened = orderedBuckets.flatMap { $0.items }
+        // Workers may still finish after timeout. Snapshot under their write lock.
+        lock.lock()
+        let completed = orderedBuckets
+        lock.unlock()
+        let flattened = completed.sorted { $0.order < $1.order }.flatMap { $0.items }
         return encodeResponse(AiQuotaFetchResponse(results: flattened, fetchedEpoch: Date().timeIntervalSince1970))
     }
 
@@ -350,8 +353,10 @@ final class AiQuotaEngine {
             }
         }
         _ = group.wait(timeout: .now() + 14.0)
-        ordered.sort { $0.0 < $1.0 }
-        return ordered.map { $0.1 }
+        lock.lock()
+        let completed = ordered
+        lock.unlock()
+        return completed.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 
     private func fetchClaudeAccount(_ acct: AntigravityAccountPayload, activeLocalToken: String?) -> AiQuotaProviderResult {
@@ -414,6 +419,9 @@ final class AiQuotaEngine {
         }
         if status == 401 || status == 403 {
             return unavailable("claude", isBalance: false, message: "令牌已过期，重新授权或打开 claude 续期", accountId: accountId, accountLabel: accountLabel)
+        }
+        if status == 429 {
+            return unavailable("claude", isBalance: false, message: "请求限流 (HTTP 429)，稍后重试", accountId: accountId, accountLabel: accountLabel)
         }
         guard status == 200,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -541,8 +549,10 @@ final class AiQuotaEngine {
             }
         }
         _ = group.wait(timeout: .now() + 14.0)
-        ordered.sort { $0.0 < $1.0 }
-        return ordered.map { $0.1 }
+        lock.lock()
+        let completed = ordered
+        lock.unlock()
+        return completed.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 
     private func fetchCodexAccount(_ acct: AntigravityAccountPayload, localAuth: ParsedCodexAuth?) -> AiQuotaProviderResult {
@@ -627,6 +637,9 @@ final class AiQuotaEngine {
         }
         if status == 401 || status == 403 {
             return unavailable("codex", isBalance: false, message: "登录已过期，请重新授权", accountId: accountId, accountLabel: accountLabel)
+        }
+        if status == 429 {
+            return unavailable("codex", isBalance: false, message: "请求限流 (HTTP 429)，稍后重试", accountId: accountId, accountLabel: accountLabel)
         }
         guard status == 200,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -817,8 +830,10 @@ final class AiQuotaEngine {
         }
 
         _ = group.wait(timeout: .now() + 14.0)
-        resultsByIndex.sort { $0.idx < $1.idx }
-        var finalList = resultsByIndex.map(\.res)
+        lock.lock()
+        let completed = resultsByIndex
+        lock.unlock()
+        var finalList = completed.sorted { $0.idx < $1.idx }.map(\.res)
 
         // Check local daemon to identify the currently logged-in account (and repair failed OAuth or add unlisted local account)
         let anyFailed = finalList.contains { !$0.available }
@@ -1001,6 +1016,9 @@ final class AiQuotaEngine {
         if let (status, data) = sumResp {
             if status == 401 || status == 403 {
                 return unavailable("antigravity", isBalance: false, message: "授权失效，请重新登录", accountId: acct.id, accountLabel: displayLabel)
+            }
+            if status == 429 {
+                return unavailable("antigravity", isBalance: false, message: "请求限流 (HTTP 429)，稍后重试", accountId: acct.id, accountLabel: displayLabel)
             }
             if status == 200,
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -2429,8 +2447,10 @@ final class AiQuotaEngine {
             }
         }
         _ = group.wait(timeout: .now() + 14.0)
-        ordered.sort { $0.0 < $1.0 }
-        return ordered.map { $0.1 }
+        lock.lock()
+        let completed = ordered
+        lock.unlock()
+        return completed.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 
     private func fetchGeminiCliAccount(_ acct: AntigravityAccountPayload, localEmail: String?, localAccess: String?) -> AiQuotaProviderResult {
@@ -2510,6 +2530,9 @@ final class AiQuotaEngine {
         }
         if status == 401 || status == 403 {
             return unavailable("gemini", isBalance: false, message: "令牌已过期，请重新登录或运行 gemini 续期", accountId: accountId, accountLabel: accountLabel)
+        }
+        if status == 429 {
+            return unavailable("gemini", isBalance: false, message: "请求限流 (HTTP 429)，稍后重试", accountId: accountId, accountLabel: accountLabel)
         }
         guard status == 200,
               let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
@@ -3315,8 +3338,10 @@ final class AiQuotaEngine {
             }
         }
         _ = group.wait(timeout: .now() + 14.0)
-        ordered.sort { $0.0 < $1.0 }
-        return ordered.map { $0.1 }
+        lock.lock()
+        let completed = ordered
+        lock.unlock()
+        return completed.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 
     private func fetchCopilot(apiKey: String?, accountId: String? = nil, accountLabel: String? = nil, isActive: Bool? = nil) -> AiQuotaProviderResult {
@@ -3482,8 +3507,10 @@ final class AiQuotaEngine {
             }
         }
         _ = group.wait(timeout: .now() + 14.0)
-        ordered.sort { $0.0 < $1.0 }
-        return ordered.map { $0.1 }
+        lock.lock()
+        let completed = ordered
+        lock.unlock()
+        return completed.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 
     private func fetchCursor(manualCookie: String?, accountId: String? = nil, accountLabel: String? = nil, isActive: Bool? = nil) -> AiQuotaProviderResult {

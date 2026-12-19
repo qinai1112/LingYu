@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -29,6 +31,24 @@ namespace BoringNotchWin.Views
         private readonly DispatcherTimer _playbackTimer;
         private CancellationTokenSource? _exportCts;
 
+        private readonly List<double> _zoomPoints = new();
+        private void OnZoomPoint(object sender, RoutedEventArgs e)
+        {
+            double time = VideoPlayer.Position.TotalSeconds;
+            if (_zoomPoints.Count < 32 && !_zoomPoints.Any(x => Math.Abs(x-time) < .05)) _zoomPoints.Add(time);
+            MarkZoom.Content = $"添加 2 秒放大点 ({_zoomPoints.Count})";
+            MarkZoom.ToolTip = string.Join(" · ", _zoomPoints.Select(FormatSec));
+            UpdateTimelineVisuals();
+        }
+
+        private void OnClearZoom(object sender, RoutedEventArgs e)
+        {
+            _zoomPoints.Clear();
+            MarkZoom.Content = "添加 2 秒放大点";
+            MarkZoom.ToolTip = null;
+            UpdateTimelineVisuals();
+        }
+
         private double _totalDuration = 1.0;
         private double _startSec;
         private double _endSec = 1.0;
@@ -41,6 +61,11 @@ namespace BoringNotchWin.Views
         {
             InitializeComponent();
             _sourcePath = videoPath;
+            VideoPlayer.RenderTransformOrigin = new Point(.5,.5);
+            VideoPlayer.RenderTransform = new ScaleTransform();
+            CropScale.ValueChanged += (_, _) => UpdateTimelineVisuals();
+            MuteExport.Checked += (_, _) => VideoPlayer.IsMuted = true;
+            MuteExport.Unchecked += (_, _) => VideoPlayer.IsMuted = false;
             FileNameLabel.Text = Path.GetFileName(videoPath);
 
             SourceInitialized += OnSourceInitialized;
@@ -153,6 +178,8 @@ namespace BoringNotchWin.Views
         {
             double w = Math.Max(40, TimelineTrack.ActualWidth - 12);
             double cur = currentSecOverride ?? VideoPlayer.Position.TotalSeconds;
+            double zoom = CropScale.Value / 100 * (_zoomPoints.Any(x => x <= cur && cur <= x+2) ? 1.5 : 1);
+            if (VideoPlayer.RenderTransform is ScaleTransform transform) transform.ScaleX = transform.ScaleY = zoom;
             double total = Math.Max(0.2, _totalDuration);
 
             double xStart = Math.Clamp(_startSec / total, 0, 1) * w;
@@ -307,7 +334,7 @@ namespace BoringNotchWin.Views
                         ExportProgFill.Width = Math.Max(8, w * Math.Clamp(pct, 0.04, 1.0));
                         ExportStatusText.Text = msg;
                     }),
-                    _exportCts.Token);
+                    _exportCts.Token, MuteExport.IsChecked == true, (int)CropScale.Value, _zoomPoints.ToArray());
 
                 _lastExportedPath = outFile;
                 ExportStatusText.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));

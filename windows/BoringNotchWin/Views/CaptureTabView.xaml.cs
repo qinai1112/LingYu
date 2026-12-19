@@ -56,6 +56,13 @@ namespace BoringNotchWin.Views
             };
         }
 
+        public void SwitchToScreenshots()
+        {
+            _isRecordingMode = false;
+            UpdateSubModeUi();
+            RenderGallery();
+        }
+
         public void SwitchToRecordingSubMode()
         {
             _isRecordingMode = true;
@@ -72,6 +79,12 @@ namespace BoringNotchWin.Views
 
         private void UpdateSubModeUi()
         {
+            var config = SettingsService.Shared.Current;
+            if (config.RememberLastTab && config.LastRecordingMode != _isRecordingMode)
+            {
+                config.LastRecordingMode = _isRecordingMode;
+                SettingsService.Shared.SaveSilent();
+            }
             SetSegmentStyle(SubScreenshotsBtn, !_isRecordingMode);
             SetSegmentStyle(SubRecordingBtn, _isRecordingMode);
             ScreenshotsBody.Visibility = _isRecordingMode ? Visibility.Collapsed : Visibility.Visible;
@@ -359,6 +372,8 @@ namespace BoringNotchWin.Views
             bool busy = rec.IsRecording || rec.IsFinalizing;
             StartFullRecBtn.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
             StartRegionRecBtn.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+            PauseRecBtn.Visibility = rec.IsRecording ? Visibility.Visible : Visibility.Collapsed;
+            PauseRecBtn.Content = rec.IsPaused ? "继续" : "暂停";
             StopRecBtn.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             StopRecBtn.IsEnabled = rec.IsRecording && !rec.IsFinalizing;
             StopRecLabel.Text = rec.IsFinalizing ? "保存中…" : $"停止 {rec.FormattedElapsed}";
@@ -667,6 +682,7 @@ namespace BoringNotchWin.Views
         private void OnOpenRecordingsFolderClick(object sender, RoutedEventArgs e) => ScreenRecorderService.Shared.OpenFolder();
         private void OnStartFullRecordClick(object sender, RoutedEventArgs e) => StartFullscreenRecordingRequested?.Invoke();
         private void OnStartRegionRecordClick(object sender, RoutedEventArgs e) => StartRegionRecordingRequested?.Invoke();
+        private async void OnPauseRecordClick(object sender, RoutedEventArgs e) => await ScreenRecorderService.Shared.TogglePauseAsync();
         private async void OnStopRecordClick(object sender, RoutedEventArgs e) => await ScreenRecorderService.Shared.StopRecordingAsync();
         private async void OnInstallRecFfmpegClick(object sender, RoutedEventArgs e) => await ConverterService.Shared.InstallFfmpegOneClickAsync();
 

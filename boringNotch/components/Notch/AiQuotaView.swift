@@ -177,6 +177,7 @@ struct AiQuotaCardView: View {
         }()
 
         let resetSubtitle: String = {
+            if item.cachedSince != nil { return "缓存 · 等待更新" }
             if !item.available {
                 return item.statusMessage ?? "暂无数据"
             }
@@ -852,6 +853,8 @@ struct AiQuotaSettingsView: View {
 
     @State private var draftKeys: [String: String] = [:]
     @State private var draftBaseUrls: [String: String] = [:]
+    @State private var renamingAccountKey: String? = nil
+    @State private var renameDraft: String = ""
     @State private var showGeminiLoginSheet: Bool = false
     @State private var showManualCookieBox: Bool = false
     @State private var claudeOAuthSession: (verifier: String, state: String)? = nil
@@ -927,7 +930,7 @@ struct AiQuotaSettingsView: View {
 
                 Section {
                     Toggle("启用屏幕贴边 AI HUD（独立悬浮条）", isOn: $edgeHudEnabled)
-                    Text("借鉴 Agent HUD 简约形态：无需切桌面或层层打开灵动岛，碰边即看各平台 5h / 7d 额度、消耗速率、趋势柱与 Agent 审批提醒。关闭后彻底销毁窗口，0 额外开销。")
+                    Text("将鼠标移到屏幕边缘即可查看额度、消耗趋势和 Agent 审批提醒。悬浮栏最多展示 12 项，完整列表可在 AI 额度页查看。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -992,7 +995,7 @@ struct AiQuotaSettingsView: View {
                         }
                     }
                 } header: {
-                    Text("AI 平台配置与排序（密钥与 OAuth 凭据均加密保存在系统钥匙串）")
+                    Text("AI 平台与账号排序")
                 }
             }
         }
@@ -1037,6 +1040,7 @@ struct AiQuotaSettingsView: View {
                             .background(Capsule().fill(Color.secondary.opacity(0.15)))
                     }
                     Text(provider.setupHint)
+                        .fixedSize(horizontal: false, vertical: true)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -1149,13 +1153,6 @@ struct AiQuotaSettingsView: View {
 
                 Spacer()
 
-                if let fb = feedback {
-                    Text(fb)
-                        .font(.caption)
-                        .foregroundStyle(fb.contains("成功") || fb.contains("已添加") ? Color.green : Color.orange)
-                        .lineLimit(1)
-                }
-
                 Button("测试连接") {
                     if provider.requiresBaseUrl {
                         manager.setProviderBaseUrl(cfg.providerId, baseUrl: draftBaseUrls[cfg.providerId] ?? "")
@@ -1167,7 +1164,14 @@ struct AiQuotaSettingsView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .fixedSize()
             }
+                if let fb = feedback {
+                    Text(fb)
+                        .font(.caption)
+                        .foregroundStyle(fb.contains("成功") || fb.contains("已添加") ? Color.green : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
         }
         .padding(.vertical, 4)
     }
@@ -1187,10 +1191,48 @@ struct AiQuotaSettingsView: View {
                             .foregroundStyle(.white)
                             .frame(width: 15, height: 15)
                             .background(Circle().fill(provider.brandColor.opacity(0.85)))
-                        Text(acct.email)
+                        let displayLabel = acct.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let shownName = displayLabel.isEmpty ? acct.email : displayLabel
+                        Text(shownName)
+                            .truncationMode(.middle)
+                            .help(acct.email)
                             .font(.caption)
                             .lineLimit(1)
                         Spacer()
+                        let rowKey = "\(pid):\(acct.id)"
+                        Button("改名") {
+                            renameDraft = shownName
+                            renamingAccountKey = rowKey
+                        }
+                        .fixedSize()
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .popover(isPresented: Binding(
+                            get: { renamingAccountKey == rowKey },
+                            set: { if !$0 && renamingAccountKey == rowKey { renamingAccountKey = nil } }
+                        )) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("重命名账号备注")
+                                    .font(.caption.weight(.semibold))
+                                TextField("留空恢复原邮箱", text: $renameDraft)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 210)
+                                    .onSubmit {
+                                        manager.renameAccount(providerId: pid, accountId: acct.id, newLabel: renameDraft)
+                                        renamingAccountKey = nil
+                                    }
+                                HStack {
+                                    Spacer()
+                                    Button("取消") { renamingAccountKey = nil }
+                                    Button("保存") {
+                                        manager.renameAccount(providerId: pid, accountId: acct.id, newLabel: renameDraft)
+                                        renamingAccountKey = nil
+                                    }
+                                    .keyboardShortcut(.defaultAction)
+                                }
+                            }
+                            .padding(12)
+                        }
                         if accounts.count > 1 {
                             HStack(spacing: 2) {
                                 Button {
@@ -1218,7 +1260,7 @@ struct AiQuotaSettingsView: View {
                         }
                         Button("移除") {
                             manager.removeAccount(providerId: pid, accountId: acct.id)
-                        }
+                        }.fixedSize()
                         .buttonStyle(.borderless)
                         .font(.caption)
                         .foregroundStyle(.red)

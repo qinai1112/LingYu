@@ -65,11 +65,9 @@ class BoringViewCoordinator: ObservableObject {
             }
             if !isEnteringTemporaryDragShelf {
                 preDragReturnView = nil
-                if currentView != .mediaDeck {
-                    lastNonDeckView = currentView
-                    if lastSelectedNotchViewRaw != currentView.rawValue {
-                        lastSelectedNotchViewRaw = currentView.rawValue
-                    }
+                if currentView != .mediaDeck { lastNonDeckView = currentView }
+                if lastSelectedNotchViewRaw != currentView.rawValue {
+                    lastSelectedNotchViewRaw = currentView.rawValue
                 }
             }
         }
@@ -132,25 +130,23 @@ class BoringViewCoordinator: ObservableObject {
     @AppStorage("musicLiveActivityEnabled") var musicLiveActivityEnabled: Bool = true
     @AppStorage("currentMicStatus") var currentMicStatus: Bool = true
 
-    @AppStorage("alwaysShowTabs") var alwaysShowTabs: Bool = true {
-        didSet {
-            if !alwaysShowTabs {
-                openLastTabByDefault = false
-                if ShelfStateViewModel.shared.isEmpty || !Defaults[.openShelfByDefault] {
-                    currentView = .home
-                }
-            }
-        }
+    @AppStorage("alwaysShowTabs") var alwaysShowTabs = true
+    @AppStorage("openLastTabByDefault") var openLastTabByDefault = true
+    @AppStorage("smartResultPage") var smartResultPage = true
+    private var pendingResult: (page: NotchViews, mode: String?, time: Date)?
+
+    func resultReady(_ page: NotchViews, mode: String? = nil) {
+        if smartResultPage { pendingResult = (page, mode, Date()) }
     }
 
-    @AppStorage("openLastTabByDefault") var openLastTabByDefault: Bool = true {
-        didSet {
-            if openLastTabByDefault {
-                alwaysShowTabs = true
-            }
-        }
+    func consumeResultPage(explicit: Bool) {
+        defer { pendingResult = nil }
+        guard !explicit, smartResultPage, let result = pendingResult,
+              Date().timeIntervalSince(result.time) < 600 else { return }
+        if let mode = result.mode { Defaults[.captureTabSubMode] = mode }
+        currentView = result.page
     }
-    
+
     @Default(.hudReplacement) var hudReplacement: Bool
     
     // Legacy storage for migration

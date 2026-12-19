@@ -417,6 +417,7 @@ final class DownloadCenter: ObservableObject {
     }
 
     private func publish(_ completed: Bool = false) {
+        if completed { BoringViewCoordinator.shared.resultReady(.shelf) }
         let active = items.filter { $0.running && !$0.muted }
         if notify && !active.isEmpty {
             if refresh == nil {

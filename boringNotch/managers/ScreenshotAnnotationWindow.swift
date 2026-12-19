@@ -331,6 +331,12 @@ private final class ScreenshotAnnotatorViewModel: ObservableObject {
         }
     }
 
+    var isInsideScreenshotsLibrary: Bool {
+        let dirPath = ScreenshotManager.shared.screenshotsDirectory.standardizedFileURL.path
+        let targetPath = sourceURL.standardizedFileURL.path
+        return targetPath.hasPrefix(dirPath)
+    }
+
     func saveToDesktop() {
         guard let png = renderFinalPNGData() else {
             showToast("导出失败")
@@ -347,31 +353,62 @@ private final class ScreenshotAnnotatorViewModel: ObservableObject {
         }
     }
 
+    func saveCopyToLibrary() {
+        guard let png = renderFinalPNGData() else {
+            showToast("保存副本失败")
+            return
+        }
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        Task { @MainActor [weak self] in
+            let created = await ScreenshotManager.shared.ingestGeneratedPNG(
+                png,
+                prefix: "\(stem)_标注",
+                alwaysCopyToClipboard: false
+            )
+            if created != nil {
+                self?.showToast("已保存副本到截录库（原图未改动）")
+            } else {
+                self?.showToast("保存副本失败")
+            }
+        }
+    }
+
+    func overwriteOriginal(onDone: @escaping () -> Void) {
+        guard isInsideScreenshotsLibrary else {
+            showToast("仅支持覆盖灵屿截录库内的原图")
+            return
+        }
+        guard let cgOut = renderFinalCGImage(), let png = Self.encodePNG(cgOut) else {
+            showToast("生成标注图片失败")
+            return
+        }
+        let nsOut = NSImage(cgImage: cgOut, size: NSSize(width: pixelWidth, height: pixelHeight))
+        ScreenshotManager.shared.replaceScreenshotData(at: sourceURL, pngData: png, updatedImage: nsOut)
+        PinnedImageManager.shared.refreshImageIfMatching(url: sourceURL, newImage: nsOut)
+        ImageToolsManager.shared.showToast("已覆盖原图")
+        onDone()
+    }
+
     func copyAndCommit(onDone: @escaping () -> Void) {
         guard let cgOut = renderFinalCGImage() else {
             onDone()
             return
         }
 
+        guard let png = Self.encodePNG(cgOut) else { return }
         let nsOut = NSImage(cgImage: cgOut, size: NSSize(width: pixelWidth, height: pixelHeight))
-        let pngData = Self.encodePNG(cgOut)
-
-        // Write to clipboard
         let pb = NSPasteboard.general
         pb.clearContents()
         let pbItem = NSPasteboardItem()
-        if let pngData {
-            pbItem.setData(pngData, forType: .png)
+        pbItem.setData(png, forType: .png)
+        if let tiff = nsOut.tiffRepresentation {
+            pbItem.setData(tiff, forType: .tiff)
         }
-        pb.writeObjects([pbItem])
-        pb.writeObjects([nsOut])
-
-        // Update screenshot card in-place when inside LingYu's screenshots directory
-        if !strokes.isEmpty, let pngData {
-            ScreenshotManager.shared.replaceScreenshotData(at: sourceURL, pngData: pngData, updatedImage: nsOut)
-            PinnedImageManager.shared.refreshImageIfMatching(url: sourceURL, newImage: nsOut)
+        guard pb.writeObjects([pbItem]) else {
+            ImageToolsManager.shared.showToast("复制失败，请重试")
+            return
         }
-        ImageToolsManager.shared.showToast("已复制标注图片到剪贴板")
+        ImageToolsManager.shared.showToast("已复制标注图片到剪贴板（原图未改动）")
         onDone()
     }
 
@@ -633,6 +670,7 @@ private struct ScreenshotAnnotatorRootView: View {
     @ObservedObject var vm: ScreenshotAnnotatorViewModel
     let onRequestClose: () -> Void
     @State private var stepPlacedInGesture: Bool = false
+    @State private var confirmOverwrite: Bool = false
 
     private let sizeOptions: [(label: String, value: CGFloat)] = [
         ("细", 3.0),
@@ -927,12 +965,49 @@ private struct ScreenshotAnnotatorRootView: View {
     }
 
     private var bottomBar: some View {
-        HStack {
-            Text("快捷键：1–6 切工具 · ⌘Z 撤销 · Enter 复制并关闭 · Esc 取消")
+        HStack(spacing: 8) {
+            Text("1–6 工具 · ⌘Z 撤销 · Enter 复制 · Esc 取消")
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.55))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
 
             Spacer()
+
+            if vm.isInsideScreenshotsLibrary {
+                Button {
+                    confirmOverwrite = true
+                } label: {
+                    Text("覆盖原图")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.orange)
+                        .padding(.horizontal, 12)
+                        .frame(height: 29)
+                        .background(Capsule().fill(Color.orange.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.strokes.isEmpty)
+                .confirmationDialog("确定覆盖原图？", isPresented: $confirmOverwrite, titleVisibility: .visible) {
+                    Button("覆盖原图", role: .destructive) {
+                        vm.overwriteOriginal(onDone: onRequestClose)
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("原图文件将被标注结果替换，此操作无法撤销。建议优先使用「保存副本」或「复制并关闭」。")
+                }
+            }
+
+            Button {
+                vm.saveCopyToLibrary()
+            } label: {
+                Text("保存副本")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 29)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
 
             Button {
                 vm.saveToDesktop()

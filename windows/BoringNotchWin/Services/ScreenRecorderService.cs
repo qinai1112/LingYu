@@ -79,7 +79,12 @@ namespace BoringNotchWin.Services
 
         public string RecordingsDirectory { get; }
         public IReadOnlyList<RecordingItem> Items => _items;
-        public bool IsRecording { get; private set; }
+        private readonly List<string> _parts = new();
+        private Drawing.Rectangle? _captureRegion;
+        private bool _capturing, _transition;
+        private double _completedSeconds;
+        public bool IsPaused => !_capturing && _parts.Count > 0 && !_transition;
+        public bool IsRecording => _capturing || IsPaused;
         public bool IsFinalizing { get; private set; }
         public double ElapsedSeconds { get; private set; }
         public string EncoderBadge => _encoderBadge;
@@ -277,7 +282,21 @@ namespace BoringNotchWin.Services
 
         public async Task<bool> StartRecordingAsync(Drawing.Rectangle? regionPx = null)
         {
-            if (IsRecording || IsFinalizing) return false;
+            if (IsRecording || IsFinalizing || _transition) return false;
+            _captureRegion = regionPx;
+            _completedSeconds = 0;
+            return await BeginSegmentAsync();
+        }
+
+        private async Task<bool> BeginSegmentAsync()
+        {
+            _transition = true;
+            try { return await CaptureSegmentAsync(_captureRegion); }
+            finally { _transition = false; StateChanged?.Invoke(); }
+        }
+
+        private async Task<bool> CaptureSegmentAsync(Drawing.Rectangle? regionPx)
+        {
 
             ConverterService.Shared.RefreshFfmpegAvailability();
             string? ffmpeg = ConverterService.Shared.FfmpegPath;
@@ -400,14 +419,14 @@ namespace BoringNotchWin.Services
                 }
 
                 _recordStartUtc = DateTime.UtcNow;
-                ElapsedSeconds = 0;
-                IsRecording = true;
+                ElapsedSeconds = _completedSeconds;
+                _capturing = true;
 
                 _elapsedTimer?.Dispose();
                 _elapsedTimer = new Timer(_ =>
                 {
-                    if (!IsRecording) return;
-                    ElapsedSeconds = (DateTime.UtcNow - _recordStartUtc).TotalSeconds;
+                    if (!_capturing) return;
+                    ElapsedSeconds = _completedSeconds + (DateTime.UtcNow - _recordStartUtc).TotalSeconds;
                     StateChanged?.Invoke();
                 }, null, 250, 250);
 
@@ -423,12 +442,90 @@ namespace BoringNotchWin.Services
             }
         }
 
-        public async Task<RecordingItem?> StopRecordingAsync()
+        public async Task TogglePauseAsync()
         {
-            if (!IsRecording || IsFinalizing) return null;
+            if (_transition || IsFinalizing) return;
+            if (IsPaused) { await BeginSegmentAsync(); return; }
+            if (_capturing) await FinishAsync(true);
+        }
 
-            IsRecording = false;
+        public Task<RecordingItem?> StopRecordingAsync() => FinishAsync(false);
+
+        private async Task<RecordingItem?> FinishAsync(bool pause)
+        {
+            if (_transition || !IsRecording || IsFinalizing) return null;
+            _transition = true;
             IsFinalizing = true;
+            try
+            {
+                if (_capturing)
+                {
+                    var path = await EndSegmentAsync();
+                    if (path != null)
+                    {
+                        _parts.Add(path);
+                        _completedSeconds = ElapsedSeconds;
+                    }
+                    else if (_parts.Count == 0) return null;
+                }
+                if (pause) return null;
+                string final = ImageToolsService.MakeUniqueOutputPath(RecordingsDirectory,
+                    $"录屏 {DateTime.Now:yyyy-MM-dd HH.mm.ss}", "mp4");
+                if (_parts.Count == 1) File.Move(_parts[0], final);
+                else await JoinSegmentsAsync(final);
+                _parts.Clear();
+                var item = await BuildRecordingItemAsync(final);
+                if (item != null)
+                {
+                    Interlocked.Increment(ref _scan);
+                    _items.Insert(0, item);
+                    OperationFeedback.Result(NotchTab.Capture, true);
+                    ItemsChanged?.Invoke();
+                }
+                return item;
+            }
+            catch (Exception ex)
+            {
+                StatusToast?.Invoke($"录屏未合并，分段保留在录屏目录的 Segments 中，可再次停止重试。{ex.Message}");
+                return null;
+            }
+            finally
+            {
+                _transition = false;
+                IsFinalizing = false;
+                ElapsedSeconds = IsPaused ? _completedSeconds : 0;
+                StateChanged?.Invoke();
+            }
+        }
+
+        private async Task JoinSegmentsAsync(string final)
+        {
+            string ffmpeg = ConverterService.Shared.FfmpegPath ?? throw new InvalidOperationException("未找到 FFmpeg");
+            string folder = Path.GetDirectoryName(_parts[0])!;
+            string list = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".txt");
+            string merged = Path.ChangeExtension(list, ".mp4");
+            try
+            {
+                await File.WriteAllLinesAsync(list, _parts.Select(path => $"file '{Path.GetFileName(path)}'"));
+                var psi = new ProcessStartInfo(ffmpeg) { UseShellExecute=false, CreateNoWindow=true };
+                foreach (string arg in new[] { "-nostdin","-n","-f","concat","-safe","1","-i",list,"-c","copy","-movflags","+faststart",merged })
+                    psi.ArgumentList.Add(arg);
+                using var process = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 FFmpeg");
+                await process.WaitForExitAsync();
+                if (process.ExitCode != 0 || new FileInfo(merged).Length < 2048)
+                    throw new IOException("分段合并失败");
+                File.Move(merged, final);
+                foreach (string part in _parts) { try { File.Delete(part); } catch (IOException) { } }
+            }
+            finally
+            {
+                try { File.Delete(list); File.Delete(merged); } catch (IOException) { }
+            }
+        }
+
+        private async Task<string?> EndSegmentAsync()
+        {
+            _capturing = false;
             _elapsedTimer?.Dispose();
             _elapsedTimer = null;
             StateChanged?.Invoke();
@@ -494,11 +591,8 @@ namespace BoringNotchWin.Services
                     return null;
                 }
 
-                Directory.CreateDirectory(RecordingsDirectory);
-                string finalPath = ImageToolsService.MakeUniqueOutputPath(
-                    RecordingsDirectory,
-                    $"录屏 {DateTime.Now:yyyy-MM-dd HH.mm.ss}",
-                    "mp4");
+                var folder = Directory.CreateDirectory(Path.Combine(RecordingsDirectory,"Segments"));
+                string finalPath = Path.Combine(folder.FullName, Guid.NewGuid().ToString("N") + ".mp4");
 
                 bool hasSys = !string.IsNullOrEmpty(_tempSysWavPath) && File.Exists(_tempSysWavPath) && new FileInfo(_tempSysWavPath).Length > 4096;
                 bool hasMic = !string.IsNullOrEmpty(_tempMicWavPath) && File.Exists(_tempMicWavPath) && new FileInfo(_tempMicWavPath).Length > 4096;
@@ -526,15 +620,7 @@ namespace BoringNotchWin.Services
                     File.Move(_tempVideoPath, finalPath, overwrite: true);
                 }
 
-                var item = await BuildRecordingItemAsync(finalPath);
-                if (item != null)
-                {
-                    Interlocked.Increment(ref _scan);
-                    _items.Insert(0, item);
-                    ItemsChanged?.Invoke();
-                    StatusToast?.Invoke($"录屏已保存 ({item.FormattedDuration})");
-                }
-                return item;
+                return finalPath;
             }
             catch (Exception ex)
             {
@@ -544,9 +630,6 @@ namespace BoringNotchWin.Services
             finally
             {
                 CleanupTempFiles();
-                IsFinalizing = false;
-                ElapsedSeconds = 0;
-                StateChanged?.Invoke();
             }
         }
 
@@ -921,7 +1004,7 @@ namespace BoringNotchWin.Services
             RecordingExportPreset preset,
             bool saveToDesktop,
             Action<double, string>? onProgress,
-            CancellationToken ct)
+            CancellationToken ct, bool mute = false, int cropPercent = 100, double[]? zoomPoints = null)
         {
             string? ffmpeg = ConverterService.Shared.FfmpegPath;
             if (string.IsNullOrEmpty(ffmpeg) || !File.Exists(ffmpeg))
@@ -946,15 +1029,24 @@ namespace BoringNotchWin.Services
 
             string ss = start.ToString("0.###", CultureInfo.InvariantCulture);
             string dur = clipDuration.ToString("0.###", CultureInfo.InvariantCulture);
-            string args = preset switch
-            {
-                RecordingExportPreset.CompressedMp4 =>
-                    $"-y -ss {ss} -t {dur} -i \"{sourcePath}\" -c:v libx264 -preset veryfast -crf 26 -vf \"scale='min(1920,iw)':-2\" -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart \"{outPath}\"",
-                RecordingExportPreset.Gif =>
-                    $"-y -ss {ss} -t {dur} -i \"{sourcePath}\" -vf \"fps=15,scale='min(800,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse\" \"{outPath}\"",
-                _ =>
-                    $"-y -ss {ss} -t {dur} -i \"{sourcePath}\" -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart \"{outPath}\""
-            };
+            cropPercent = Math.Clamp(cropPercent,100,200);
+            var filters = new List<string>();
+            if (cropPercent > 100)
+                filters.Add($"crop=trunc(iw*50/{cropPercent})*2:trunc(ih*50/{cropPercent})*2");
+            var ranges = (zoomPoints ?? Array.Empty<double>()).Where(x => x < endSeconds && x+2 > start)
+                .Select(x => FormattableString.Invariant($"between(t,{Math.Max(0,x-start):0.###},{Math.Min(clipDuration,x+2-start):0.###})")).ToArray();
+            if (ranges.Length > 0)
+                filters.Add($"split[base][zoom];[zoom]scale=trunc(iw*0.75)*2:trunc(ih*0.75)*2[big];[base][big]overlay=(W-w)/2:(H-h)/2:enable='{string.Join("+",ranges)}'");
+            if (preset == RecordingExportPreset.Gif)
+                filters.Add("fps=15,scale='min(800,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse");
+            else if (preset == RecordingExportPreset.CompressedMp4)
+                filters.Add("scale='min(1920,iw)':-2");
+            string effect = filters.Count == 0 ? "" : $"-vf \"{string.Join(",", filters)}\"";
+            bool compact = preset == RecordingExportPreset.CompressedMp4;
+            string audio = mute ? "-an" : $"-c:a aac -b:a {(compact ? 128 : 192)}k";
+            string encoding = preset == RecordingExportPreset.Gif ? "-an" :
+                $"-c:v libx264 -preset veryfast -crf {(compact ? 26 : 18)} -pix_fmt yuv420p {audio} -movflags +faststart";
+            string args = $"-n -ss {ss} -t {dur} -i \"{sourcePath}\" {effect} {encoding} \"{outPath}\"";
 
             onProgress?.Invoke(0.05, "正在导出精剪成片…");
 
@@ -998,6 +1090,7 @@ namespace BoringNotchWin.Services
                 {
                     Interlocked.Increment(ref _scan);
                     _items.Insert(0, item);
+                    OperationFeedback.Result(NotchTab.Capture, true);
                     ItemsChanged?.Invoke();
                 }
             }

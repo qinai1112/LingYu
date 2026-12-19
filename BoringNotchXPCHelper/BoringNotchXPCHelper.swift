@@ -330,7 +330,11 @@ class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
         queue.asyncAfter(deadline: .now() + 12) { watcher.cancel() }
         // Close the gap between the previous scan and watcher registration.
         if let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
-           names.contains(where: { !$0.hasPrefix(".") && Self.supportedImageExtensions.contains(($0 as NSString).pathExtension.lowercased()) }) {
+           names.contains(where: { name in
+               guard !name.hasPrefix("."), Self.supportedImageExtensions.contains((name as NSString).pathExtension.lowercased()),
+                     let info = try? dir.appendingPathComponent(name).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else { return false }
+               return info.isRegularFile == true && (info.fileSize ?? 0) > 0
+           }) {
             watcher.cancel()
         }
     }

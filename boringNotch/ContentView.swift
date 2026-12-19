@@ -747,7 +747,7 @@ struct ContentView: View {
                                 } else if !aiQuotaManager.idleMiniRingSnapshots.isEmpty {
                                     aiQuotaManager.activeDeckSubMode = .aiQuota
                                     coordinator.currentView = .mediaDeck
-                                    doOpen()
+                                    doOpen(explicit: true)
                                 } else {
                                     doOpen()
                                 }
@@ -904,7 +904,7 @@ struct ContentView: View {
                                 aiQuotaManager.activeDeckSubMode = .aiQuota
                                 coordinator.currentView = .mediaDeck
                             }
-                            doOpen()
+                            doOpen(explicit: true)
                         }
                     )
                     .padding(.top, wingTopOffset)
@@ -1002,11 +1002,9 @@ struct ContentView: View {
             }
         }
         .onChange(of: screenshotManager.latestIngestedItem) { _, newItem in
-            if newItem != nil && vm.notchState == .open {
-                withAnimation(.smooth) {
-                    Defaults[.captureTabSubMode] = "screenshots"
-                    coordinator.currentView = .screenshots
-                }
+            if newItem != nil && vm.notchState == .open && coordinator.currentView == .screenshots &&
+                Defaults[.captureTabSubMode] == "screenshots" {
+                coordinator.consumeResultPage(explicit: true)
             }
         }
         .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
@@ -1015,7 +1013,7 @@ struct ContentView: View {
             if isTargeted {
                 if vm.notchState == .closed {
                     coordinator.openTargetViewForClosedDrag()
-                    doOpen()
+                    doOpen(explicit: true)
                 }
                 return
             }
@@ -1078,7 +1076,7 @@ struct ContentView: View {
                 aiQuotaManager.deckViewMode = .live
                 coordinator.currentView = .mediaDeck
             }
-            doOpen()
+            doOpen(explicit: true)
             return
         }
 
@@ -1118,7 +1116,7 @@ struct ContentView: View {
         case .none:
             break
         }
-        doOpen()
+        doOpen(explicit: true)
     }
 
     @ViewBuilder
@@ -1541,7 +1539,7 @@ struct ContentView: View {
                     handleClosedActionButtonClicked()
                     calculatorManager.activeSubTab = .timer
                     coordinator.currentView = .calculator
-                    doOpen()
+                    doOpen(explicit: true)
                 }
                 .padding(.horizontal, 2)
                 .padding(.vertical, 3)
@@ -1625,11 +1623,11 @@ struct ContentView: View {
         }
     }
 
-    private func doOpen() {
+    private func doOpen(explicit: Bool = false) {
         guard vm.notchState == .closed else { return }
+        coordinator.consumeResultPage(explicit: explicit)
         if screenshotManager.isShowingIngestion {
             screenshotManager.dismissIngestionImmediately()
-            coordinator.currentView = .screenshots
         }
         absorbOpenTask?.cancel()
         absorbOpenTask = nil
@@ -2958,7 +2956,8 @@ private struct NotchFloatingHintPill: View {
             Capsule()
                 .stroke(Color.white.opacity(0.16), lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.38), radius: 8, x: 0, y: 3)
+        .shadow(color: .black.opacity(0.38), radius: 4, x: 0, y: 1)
+        .padding(.bottom, 5)
         .allowsHitTesting(false)
     }
 }

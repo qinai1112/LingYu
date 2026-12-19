@@ -499,6 +499,7 @@ final class FileConverterManager: ObservableObject {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         self.progress = 1.0
                         self.phase = .completed(outputPath: outPath)
+                        BoringViewCoordinator.shared.resultReady(.converter)
                     }
                     self.activeJobId = nil
                     if !outPath.isEmpty {

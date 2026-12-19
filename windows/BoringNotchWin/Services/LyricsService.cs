@@ -478,7 +478,7 @@ namespace BoringNotchWin.Services
                             }
 
                             string ctLower = cTitle.Trim().ToLowerInvariant();
-                            double score = CandidateMatchScore(title, artist, targetDuration, cTitle, cArtist, cDur);
+                            double score = CandidateMatchScore(title ?? "", artist, targetDuration, cTitle, cArtist, cDur);
                             if (ctLower == normTitle || (!string.IsNullOrEmpty(cleanTitle) && ctLower == cleanTitle)) score += 40;
                             if (index == 1 && filePath.EndsWith("history", StringComparison.OrdinalIgnoreCase)) score += 12;
 
@@ -836,7 +836,7 @@ namespace BoringNotchWin.Services
                     string cArtist = item.TryGetProperty("singer", out var aEl) && aEl.ValueKind == JsonValueKind.String ? (aEl.GetString() ?? "") : "";
                     double cDur = item.TryGetProperty("duration", out var dEl) && dEl.ValueKind == JsonValueKind.Number ? dEl.GetDouble() / 1000.0 : 0;
 
-                    double score = CandidateMatchScore(title, artist, targetDuration, cTitle, cArtist, cDur);
+                    double score = CandidateMatchScore(title ?? "", artist, targetDuration, cTitle, cArtist, cDur);
                     ranked.Add((id, key, score));
                 }
 

@@ -85,13 +85,19 @@ final class SafeFileUndoManager: ObservableObject {
     }
 
     func stageDeletions(_ sources: [URL], in directory: URL, label: String) -> UndoableFileOperation? {
-        guard !sources.isEmpty else { return nil }
+        stageGroupedDeletion(sources.map { ($0, directory) }, label: label)
+    }
+
+    func stageGroupedDeletion(_ groups: [(URL,URL)], label: String) -> UndoableFileOperation? {
+        guard !groups.isEmpty else { return nil }
         let fm = FileManager.default
-        let folder = directory.appendingPathComponent("recent-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString)", isDirectory: true)
+        let token = "recent-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString)"
         var moved: [(from: URL, to: URL)] = []
         do {
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            for source in sources {
+            for (source, directory) in groups {
+                let folder = directory.appendingPathComponent(token, isDirectory: true)
+                do { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+                catch { continue }
                 guard (try? source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
                 let target = folder.appendingPathComponent(source.lastPathComponent)
                 do {
@@ -698,7 +704,7 @@ final class ActionFeedbackCenter: ObservableObject {
             guard let exp = val.expiresAt else { return true }
             return exp > now || val.id == hoveredID
         }
-        let sorted = activeTasks.values.sorted { lhs, rhs in
+        let sorted = activeTasks.values.filter { $0.kind == .error || $0.kind == .progress }.sorted { lhs, rhs in
             if lhs.kind.rawValue != rhs.kind.rawValue {
                 return lhs.kind.rawValue > rhs.kind.rawValue
             }
@@ -723,6 +729,10 @@ final class ActionFeedbackCenter: ObservableObject {
     }
 
     private func mirrorToLiveActivity(_ item: ActionFeedbackItem) {
+        guard item.kind == .error || item.kind == .progress else {
+            LiveActivityHub.shared.removeExternal(id: "feedback.\(item.id)")
+            return
+        }
         let status: LiveActivityStatus = {
             switch item.kind {
             case .progress: return .running

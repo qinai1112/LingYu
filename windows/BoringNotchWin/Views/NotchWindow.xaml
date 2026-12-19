@@ -29,7 +29,7 @@
                 IsHitTestVisible="False"
                 Opacity="0">
             <Border.Effect>
-                <DropShadowEffect Color="Black" Direction="270" BlurRadius="20" ShadowDepth="4" Opacity="0.68"/>
+                <DropShadowEffect Color="Black" Direction="270" BlurRadius="15" ShadowDepth="3" Opacity="0.52"/>
             </Border.Effect>
         </Border>
 
@@ -232,6 +232,12 @@
                         </Grid.ColumnDefinitions>
 
                         <!-- ONLY 暂存架 / 转换 / 快传 accept spring-loaded file drag hover (1:1 macOS TabSelectionView: icon-only inactive, active pill expands label) -->
+                        <Border x:Name="SelectionPill" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                IsHitTestVisible="False" Visibility="Collapsed" CornerRadius="14"
+                                Background="#2EFFFFFF" BorderThickness="0.9" BorderBrush="#42FFFFFF">
+                            <Border.RenderTransform><TranslateTransform x:Name="PillOffset"/></Border.RenderTransform>
+                            <Border.Effect><DropShadowEffect BlurRadius="5" Opacity="0.24" ShadowDepth="1.5"/></Border.Effect>
+                        </Border>
                         <StackPanel x:Name="TabsBar" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button x:Name="TabHome" Style="{StaticResource NotchTabButton}" Click="OnTabClick" Tag="Home" ToolTip="首页">
                                 <StackPanel Orientation="Horizontal">
@@ -313,7 +319,7 @@
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button x:Name="HomeEditWidgetsBtn" Style="{StaticResource NotchPillButton}" MinWidth="26" Height="26" Padding="7,0" Margin="0,0,2,0"
                                     Background="Transparent" Foreground="#E8FFFFFF" Click="OnHomeEditWidgetsClick"
-                                    ToolTip="编辑首页 3 槽位组件布局">
+                                    ToolTip="编辑首页组件 · 右键添加、隐藏或排序布局">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Path x:Name="HomeEditWidgetsIcon" Data="{StaticResource IconGrid}" Stroke="#E8FFFFFF" StrokeThickness="1.7"
                                           Stretch="Uniform" Width="11" Height="11" VerticalAlignment="Center"/>

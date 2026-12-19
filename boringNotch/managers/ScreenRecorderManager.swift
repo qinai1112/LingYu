@@ -102,7 +102,7 @@ final class ScreenRecorderManager: ObservableObject {
     @Published var isShowingSavedBanner: Bool = false
 
     private var activeSession: CaptureWriterSession?
-    private var activeOutputURL: URL?
+    private(set) var activeOutputURL: URL?
     private var elapsedTimer: Timer?
     private var activeStartWallTime: Date?
     private var accumulatedActiveDuration: TimeInterval = 0
@@ -121,7 +121,7 @@ final class ScreenRecorderManager: ObservableObject {
     private var countdownOverlay: RecordingCountdownOverlayController?
     private var maxCountCancellable: AnyCancellable?
 
-    nonisolated private static let supportedExtensions: Set<String> = ["mp4", "mov", "gif", "m4v"]
+    nonisolated static let supportedExtensions: Set<String> = ["mp4", "mov", "gif", "m4v"]
 
     var isActiveRecording: Bool {
         switch phase {
@@ -320,6 +320,7 @@ final class ScreenRecorderManager: ObservableObject {
                     guard let self else { return }
                     if let saved = self.items.first(where: { $0.url == url }) {
                         self.latestSavedItem = saved
+                        BoringViewCoordinator.shared.resultReady(.screenshots, mode: "recording")
                         if Defaults[.recordingAutoOpenEditor] {
                             VideoEditorWindowManager.shared.open(url: saved.url)
                         } else {
@@ -727,9 +728,12 @@ final class ScreenRecorderManager: ObservableObject {
 
     private var scanTask: Task<Void, Never>?
     private var knownFiles = [URL: Date]()
+    private var indexedItems = [URL: RecordingItem]()
+    private var scanCallbacks: [@MainActor () -> Void] = []
     func loadSavedRecordings(onLoaded: (@MainActor () -> Void)? = nil) {
+        if let onLoaded { scanCallbacks.append(onLoaded) }
         scanTask?.cancel()
-        let old = Dictionary(uniqueKeysWithValues: items.map { ($0.url, $0) })
+        let old = indexedItems
         let dates = knownFiles
         let dir = recordingsDirectory
         let omit = activeOutputURL
@@ -740,9 +744,12 @@ final class ScreenRecorderManager: ObservableObject {
             let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
             guard let self, !Task.isCancelled else { return }
             let existing = result.0.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+            self.indexedItems = Dictionary(existing.map { ($0.url, $0) }, uniquingKeysWith: { a,_ in a })
             self.items = self.applyDisplayLimit(existing)
             self.knownFiles = result.1
-            onLoaded?()
+            let callbacks = self.scanCallbacks
+            self.scanCallbacks.removeAll()
+            callbacks.forEach { $0() }
         }
     }
 

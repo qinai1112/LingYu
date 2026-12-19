@@ -1,3 +1,5 @@
+using BoringNotchWin.Interop;
+using System.Runtime.InteropServices;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -25,6 +27,8 @@ namespace BoringNotchWin.Views
 {
     public partial class HomeTabView : UserControl
     {
+        public event Action? CenterRequested;
+        public event Action? TransferRequested;
         public event Action? QuickNoteRequested;
         public event Action? RequestKeyboardActivation;
         public event Action? OpenAiQuotaDeckRequested;
@@ -108,14 +112,22 @@ namespace BoringNotchWin.Views
         private long _sysLastRx;
         private long _sysLastTx;
         private long _sysLastMs;
-        private TimeSpan _sysLastCpu;
-        private long _sysLastCpuMs;
+        private ulong? _prevIdleTicks, _prevTotalTicks;
+        private TextBlock? _month;
+        private DateTime _calendarDate;
 
         public bool IsEditMode => _isEditMode;
 
         public HomeTabView()
         {
             InitializeComponent();
+            WidgetScroll.SizeChanged += (_, _) => SizeCards();
+            WidgetScroll.PreviewMouseWheel += (_, e) =>
+            {
+                if (WidgetScroll.ScrollableWidth <= 0 || Keyboard.Modifiers != ModifierKeys.None) return;
+                WidgetScroll.ScrollToHorizontalOffset(WidgetScroll.HorizontalOffset - e.Delta);
+                e.Handled = true;
+            };
 
             _tickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _tickTimer.Tick += (_, _) => OnSecondTick();
@@ -244,22 +256,69 @@ namespace BoringNotchWin.Views
         private void RebuildSlots(bool force)
         {
             var s = SettingsService.Shared.Current;
-            string s0 = s.HomeSlot0 ?? "player";
-            string s1 = s.HomeSlot1 ?? "lyrics";
-            string s2 = s.HomeSlot2 ?? "clock";
-            string sig = $"{s0}|{s1}|{s2}|{s.HomePlayerSkin}|{s.HomeClockSkin}|{s.NotchExpandedSize}|{s.NotchSurfaceMaterial}|{_isEditMode}|{s.EnableLyrics}|{s.AiQuotaShowRemaining}";
+            var order = WidgetOrder();
+            string sig = $"{string.Join(",", order)}|{s.HomePlayerSkin}|{s.HomeClockSkin}|{s.NotchExpandedSize}|{s.NotchSurfaceMaterial}|{_isEditMode}|{s.EnableLyrics}|{s.AiQuotaShowRemaining}|{s.ShowCalendar}|{s.CalendarStartsSunday}|{s.EnableAlbumGlow}";
             if (!force && sig == _lastLayoutSig) return;
             _lastLayoutSig = sig;
-
             ClearLiveRefs();
-            double cardRadius = s.GetExpandedSizeMetrics().CardRadius;
-
-            PopulateSlot(SlotHost0, 0, s0, cardRadius);
-            PopulateSlot(SlotHost1, 1, s1, cardRadius);
-            PopulateSlot(SlotHost2, 2, s2, cardRadius);
-
+            _month = null;
+            WidgetRow.Children.Clear();
+            for (int i = 0; i < order.Count; i++)
+            {
+                var host = new Grid { Margin = new Thickness(4, 0, 4, 0) };
+                PopulateSlot(host, i, order[i], s.GetExpandedSizeMetrics().CardRadius);
+                if (_isEditMode) host.ContextMenu = WidgetMenu(i);
+                WidgetRow.Children.Add(host);
+            }
+            SizeCards();
             UpdateClockLive();
             UpdatePomodoroLive();
+        }
+
+        private void SizeCards()
+        {
+            int count = Math.Clamp(WidgetRow.Children.Count, 1, 3);
+            foreach (FrameworkElement card in WidgetRow.Children)
+                card.Width = Math.Max(120, Math.Floor(WidgetScroll.ActualWidth / count) - 8);
+        }
+
+        private static List<string> WidgetOrder()
+        {
+            var s = SettingsService.Shared.Current;
+            var order = new List<string>();
+            foreach (string id in s.HomeWidgets ?? new[] { s.HomeSlot0, s.HomeSlot1, s.HomeSlot2 })
+            {
+                var key = WidgetCatalog.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase)).Id;
+                if (key != null && !order.Contains(key)) order.Add(key);
+            }
+            return order.Count > 0 ? order : new() { "player", "lyrics", "clock" };
+        }
+
+        private void SaveOrder(List<string> order)
+        {
+            SettingsService.Shared.Current.HomeWidgets = order.ToArray();
+            SettingsService.Shared.Save();
+            RebuildSlots(true);
+            UpdateTrackUi(_lastTrack);
+        }
+
+        private ContextMenu WidgetMenu(int index)
+        {
+            var order = WidgetOrder();
+            var menu = new ContextMenu();
+            void Add(string title, Action action)
+            {
+                var entry = new MenuItem { Header = title };
+                entry.Click += (_, _) => { action(); SaveOrder(order); };
+                menu.Items.Add(entry);
+            }
+            if (index > 0) Add("左移", () => (order[index],order[index-1]) = (order[index-1],order[index]));
+            if (index+1 < order.Count) Add("右移", () => (order[index],order[index+1]) = (order[index+1],order[index]));
+            if (order.Count > 1) Add("隐藏此组件", () => order.RemoveAt(index));
+            foreach (var w in WidgetCatalog.Where(w => !order.Contains(w.Id)))
+                Add("添加 · " + w.Label, () => order.Insert(index + 1, w.Id));
+            Add("恢复默认布局", () => { order.Clear(); order.AddRange(new[] { "player","lyrics","clock" }); });
+            return menu;
         }
 
         private void PopulateSlot(Grid host, int slotIndex, string widgetId, double cardRadius)
@@ -299,7 +358,7 @@ namespace BoringNotchWin.Views
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(8) };
             sp.Children.Add(new TextBlock
             {
-                Text = $"槽位 {slotIndex + 1} · 切换组件",
+                Text = $"槽位 {slotIndex + 1} · 右键排序或添加",
                 FontFamily = (FontFamily)FindResource("NotchFont"),
                 FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
@@ -327,13 +386,11 @@ namespace BoringNotchWin.Views
                 };
                 btn.Click += (_, _) =>
                 {
-                    var cur = SettingsService.Shared.Current;
-                    if (slotIndex == 0) cur.HomeSlot0 = capturedId;
-                    else if (slotIndex == 1) cur.HomeSlot1 = capturedId;
-                    else cur.HomeSlot2 = capturedId;
-                    SettingsService.Shared.Save();
-                    RebuildSlots(force: true);
-                    UpdateTrackUi(_lastTrack);
+                    var order = WidgetOrder();
+                    int previous = order.IndexOf(capturedId);
+                    if (previous >= 0) order[previous] = order[slotIndex];
+                    order[slotIndex] = capturedId;
+                    SaveOrder(order);
                 };
                 wrap.Children.Add(btn);
             }
@@ -1046,7 +1103,17 @@ namespace BoringNotchWin.Views
             Grid.SetRow(sub, 3);
             content.Children.Add(sub);
 
-            root.Children.Add(content);
+            if (SettingsService.Shared.Current.ShowCalendar)
+            {
+                _month = new TextBlock { FontFamily = new FontFamily("Consolas"), FontSize = 11,
+                    Foreground = Brushes.White, TextAlignment = TextAlignment.Center };
+                var combined = new StackPanel();
+                combined.Children.Add(content);
+                combined.Children.Add(_month);
+                root.Children.Add(new Viewbox { Child = combined, StretchDirection = StretchDirection.DownOnly });
+                _calendarDate = default;
+            }
+            else root.Children.Add(content);
             card.Child = root;
             card.MouseLeftButtonUp += (_, _) =>
             {
@@ -1060,6 +1127,18 @@ namespace BoringNotchWin.Views
 
         private void UpdateClockLive()
         {
+            if (_month != null && _calendarDate != DateTime.Today)
+            {
+                _calendarDate = DateTime.Today;
+                bool sun = SettingsService.Shared.Current.CalendarStartsSunday;
+                var first = new DateTime(_calendarDate.Year, _calendarDate.Month, 1);
+                int offset = ((int)first.DayOfWeek + (sun ? 0 : 6)) % 7;
+                string text = sun ? "Su Mo Tu We Th Fr Sa" : "Mo Tu We Th Fr Sa Su";
+                text += "\n" + new string(' ', offset * 3);
+                for (int day = 1; day <= DateTime.DaysInMonth(first.Year, first.Month); day++)
+                    text += $"{day,2}" + ((offset + day) % 7 == 0 ? "\n" : " ");
+                _month.Text = text.TrimEnd();
+            }
             if (_clockTimeText == null) return;
             var now = DateTime.Now;
             bool showSec = SettingsService.Shared.Current.ShowClockSeconds;
@@ -1916,25 +1995,39 @@ namespace BoringNotchWin.Views
             return card;
         }
 
+        private double SampleNormalizedSystemCpuPercent()
+        {
+            if (!Win32Native.GetSystemTimes(out var idleFt, out var kernelFt, out var userFt))
+                return 0;
+
+            ulong idle = idleFt.ToUInt64();
+            ulong total = kernelFt.ToUInt64() + userFt.ToUInt64();
+            double pct = 0;
+            if (_prevIdleTicks.HasValue && _prevTotalTicks.HasValue && total > _prevTotalTicks.Value)
+            {
+                ulong dTotal = total - _prevTotalTicks.Value;
+                ulong dIdle = idle >= _prevIdleTicks.Value ? (idle - _prevIdleTicks.Value) : 0;
+                if (dTotal > 0 && dTotal >= dIdle)
+                {
+                    pct = (double)(dTotal - dIdle) / dTotal * 100.0;
+                }
+            }
+            _prevIdleTicks = idle;
+            _prevTotalTicks = total;
+            return Math.Clamp(pct, 0, 100);
+        }
+
+        private static double SampleSystemMemoryPercent()
+        {
+            var ms = new Win32Native.MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<Win32Native.MEMORYSTATUSEX>() };
+            return Win32Native.GlobalMemoryStatusEx(ref ms) ? ms.dwMemoryLoad : 0;
+        }
         private void UpdateSystemMonitorLive()
         {
             if (_sysCpuText == null) return;
             long nowMs = Environment.TickCount64;
-            try
-            {
-                using var proc = Process.GetCurrentProcess();
-                var cpu = proc.TotalProcessorTime;
-                double pct = 0;
-                if (_sysLastCpuMs > 0 && nowMs > _sysLastCpuMs)
-                {
-                    pct = Math.Clamp((cpu - _sysLastCpu).TotalMilliseconds / ((nowMs - _sysLastCpuMs) * Environment.ProcessorCount) * 100.0, 0, 100);
-                }
-                _sysLastCpu = cpu;
-                _sysLastCpuMs = nowMs;
-                _sysCpuText.Text = $"CPU   {pct:0.0}%";
-                if (_sysMemText != null) _sysMemText.Text = $"MEM   {proc.WorkingSet64 / (1024.0 * 1024.0):0} MB";
-            }
-            catch { }
+            _sysCpuText.Text = $"CPU   {SampleNormalizedSystemCpuPercent():0.0}%";
+            if (_sysMemText != null) _sysMemText.Text = $"MEM   {SampleSystemMemoryPercent():0}%";
 
             try
             {
@@ -2006,10 +2099,42 @@ namespace BoringNotchWin.Views
                 return b;
             }
 
-            grid.Children.Add(MakeAction("框选截屏", Color.FromRgb(56, 189, 248), () => StartScreenshotRequested?.Invoke()));
-            grid.Children.Add(MakeAction("滚动长截", Color.FromRgb(34, 197, 94), () => StartScrollingCaptureRequested?.Invoke()));
-            grid.Children.Add(MakeAction("一键录屏", Color.FromRgb(239, 68, 68), () => StartRecordingRequested?.Invoke()));
-            grid.Children.Add(MakeAction("随手速记", Color.FromRgb(252, 194, 76), () => QuickNoteRequested?.Invoke()));
+            var options = new (string Id, string Title, Color Color, Action Run)[] {
+                ("shot","框选截屏", Color.FromRgb(56,189,248), () => StartScreenshotRequested?.Invoke()),
+                ("scroll","滚动长截", Color.FromRgb(34,197,94), () => StartScrollingCaptureRequested?.Invoke()),
+                ("record","一键录屏", Color.FromRgb(239,68,68), () => StartRecordingRequested?.Invoke()),
+                ("note","随手速记", Color.FromRgb(252,194,76), () => QuickNoteRequested?.Invoke()),
+                ("center","窗口居中", Color.FromRgb(129,140,248), () => CenterRequested?.Invoke()),
+                ("transfer","文件快传", Color.FromRgb(45,212,191), () => TransferRequested?.Invoke())
+            };
+            var actions = (SettingsService.Shared.Current.HomeQuickActions ?? Array.Empty<string>())
+                .Where(id => options.Any(x => x.Id == id)).Concat(options.Select(x => x.Id))
+                .Distinct().Take(4).ToArray();
+            foreach (string id in actions)
+            {
+                var active = options.First(x => x.Id == id);
+                var button = MakeAction(active.Title,active.Color,active.Run);
+                button.ToolTip = "右键更换快捷操作";
+                var menu = new ContextMenu();
+                foreach (var choice in options)
+                {
+                    var entry = new MenuItem { Header = choice.Title, IsChecked = id == choice.Id };
+                    entry.Click += (_, _) =>
+                    {
+                        int slot = Array.IndexOf(actions,id);
+                        int other = Array.IndexOf(actions,choice.Id);
+                        if (other >= 0) actions[other] = id;
+                        actions[slot] = choice.Id;
+                        SettingsService.Shared.Current.HomeQuickActions = actions;
+                        SettingsService.Shared.Save();
+                        RebuildSlots(true);
+                        UpdateTrackUi(_lastTrack);
+                    };
+                    menu.Items.Add(entry);
+                }
+                button.ContextMenu = menu;
+                grid.Children.Add(button);
+            }
 
             card.Child = grid;
             return card;
@@ -2045,7 +2170,12 @@ namespace BoringNotchWin.Views
             if (_playerArtistText != null) _playerArtistText.Text = string.IsNullOrWhiteSpace(track.Artist) ? track.SourceApp : track.Artist;
 
             var art = track.AlbumArt ?? track.AppIcon;
-            if (_playerAlbumArt != null) _playerAlbumArt.Source = art;
+            if (_playerAlbumArt != null)
+            {
+                _playerAlbumArt.Source = art;
+                _playerAlbumArt.Effect = s.EnableAlbumGlow && art != null
+                    ? new System.Windows.Media.Effects.DropShadowEffect { Color = track.AccentColor, ShadowDepth = 0, BlurRadius = 14, Opacity = 0.55 } : null;
+            }
             if (_playerPlaceholderIcon != null) _playerPlaceholderIcon.Visibility = art != null ? Visibility.Collapsed : Visibility.Visible;
             if (_albumCardAmbientOverlay != null)
             {

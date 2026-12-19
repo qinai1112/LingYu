@@ -39,7 +39,7 @@
 
         <!-- Row 2: Live Video Preview Canvas -->
         <Border Grid.Row="2" Background="#FF000000" BorderBrush="#1EFFFFFF" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
-            <Grid Cursor="Hand" MouseLeftButtonUp="OnPreviewSurfaceClick">
+            <Grid ClipToBounds="True" Cursor="Hand" MouseLeftButtonUp="OnPreviewSurfaceClick">
                 <MediaElement x:Name="VideoPlayer"
                               LoadedBehavior="Manual"
                               UnloadedBehavior="Stop"
@@ -79,6 +79,14 @@
                     </StackPanel>
                 </Grid>
 
+                <WrapPanel Margin="0,0,0,8">
+                    <TextBlock Text="居中裁剪" Foreground="White" VerticalAlignment="Center"/>
+                    <Slider x:Name="CropScale" Width="108" Minimum="100" Maximum="200" Value="100"
+                            TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" Margin="8,0"/>
+                    <CheckBox x:Name="MuteExport" Content="静音" Foreground="White" VerticalAlignment="Center" Margin="4,0,12,0"/>
+                    <Button x:Name="MarkZoom" Content="添加 2 秒放大点" Style="{StaticResource NotchPillButton}" Click="OnZoomPoint" Padding="8,0" Height="22"/>
+                    <Button Content="清除放大点" Style="{StaticResource NotchPillButton}" Click="OnClearZoom" Padding="8,0" Height="22" Margin="6,0"/>
+                </WrapPanel>
                 <!-- Visual Trim Bar (Click to seek, Drag Left/Right Handles to trim) -->
                 <Grid x:Name="TimelineTrack" Height="34" Background="Transparent"
                       MouseLeftButtonDown="OnTrackMouseDown"

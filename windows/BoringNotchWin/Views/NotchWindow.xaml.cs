@@ -27,8 +27,31 @@ namespace BoringNotchWin.Views
 
         private bool _isExpandedLocked;
         private readonly DispatcherTimer _microWidgetTimer;
-        private readonly DispatcherTimer _waveAnimTimer;
-        private int _wavePhase;
+        private bool waveRunning;
+        private int expansionGeneration;
+        private NotchTab? beforeDrag;
+        private (NotchTab Tab, long Time)? recentDrop;
+
+        private void SetSpectrum(bool play)
+        {
+            play &= SystemParameters.ClientAreaAnimation && IsVisible && !_isExpanded && !_isHiddenForFullscreen;
+            if (play == waveRunning) return;
+            waveRunning = play;
+            FrameworkElement[] bars = { WaveBar0, WaveBar1, WaveBar2, WaveBar3 };
+            double[] periods = { 2.8, 3.5, 4.1, 3.2 };
+            double[][] heights = {
+                new[] { 5d,13,6,11,6,14,8,12,5,10,5 }, new[] { 5d,9,14,6,12,7,10,6,13,6,5 },
+                new[] { 5d,12,6,14,8,10,5,13,7,11,5 }, new[] { 5d,8,12,5,11,13,7,9,6,13,5 }
+            };
+            for (int i=0; i<bars.Length; i++)
+            {
+                if (!play) { bars[i].BeginAnimation(HeightProperty,null); continue; }
+                var keys = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever };
+                for (int j=0; j<=10; j++)
+                    keys.KeyFrames.Add(new LinearDoubleKeyFrame(heights[i][j], KeyTime.FromTimeSpan(TimeSpan.FromSeconds(periods[i]*j/10))));
+                bars[i].BeginAnimation(HeightProperty,keys);
+            }
+        }
         private long _lastNetRxBytes;
         private long _lastNetTxBytes;
         private long _lastNetSampleMs;
@@ -130,6 +153,8 @@ namespace BoringNotchWin.Views
                 SelectTab(NotchTab.MediaDeck);
             };
             HomeView.CloseNotchRequested += () => SetExpanded(false);
+            HomeView.CenterRequested += StartWindowCenterPicker;
+            HomeView.TransferRequested += () => SelectTab(NotchTab.Transfer);
             HomeView.StartScreenshotRequested += StartInteractiveScreenshot;
             HomeView.StartScrollingCaptureRequested += StartScrollingCapture;
             HomeView.StartRecordingRequested += StartFullscreenRecording;
@@ -204,6 +229,15 @@ namespace BoringNotchWin.Views
                     DateTimeOffset.UtcNow >= _suppressHoverOpenUntilUtc &&
                     SettingsService.Shared.Current.HoverToOpen)
                 {
+                    if (!_isDragOverNotch && SettingsService.Shared.Current.SmartResultPage && OperationFeedback.Consume() is {} result)
+                    {
+                        SelectTab(result.Tab);
+                        if (result.Tab == NotchTab.Capture)
+                        {
+                            if (result.Recording) CaptureView.SwitchToRecordingSubMode();
+                            else CaptureView.SwitchToScreenshots();
+                        }
+                    }
                     SetExpanded(true);
                 }
             };
@@ -275,23 +309,41 @@ namespace BoringNotchWin.Views
             };
             _microWidgetTimer.Start();
 
-            _waveAnimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(185) };
-            _waveAnimTimer.Tick += (_, _) =>
+            RightMicroCapsule.ContextMenu = CreateMicroMenu();
+            IsVisibleChanged += (_, _) =>
             {
-                if (_isExpanded || _isHiddenForFullscreen || ClosedWaveBarsHost.Visibility != Visibility.Visible)
+                if (!IsVisible) SetSpectrum(false);
+                else if (IsLoaded && !_isExpanded) UpdateClosedBanner();
+            };
+            foreach (var button in new[] { TabHome, TabShelf, TabCapture, TabTranslate, TabClipboard,
+                TabCalc, TabConvert, TabTransfer })
+            {
+                var label = (button.Content as StackPanel)?.Children.OfType<TextBlock>().FirstOrDefault();
+                if (label == null) continue;
+                button.MouseEnter += (_, _) =>
                 {
-                    _waveAnimTimer.Stop();
-                    return;
-                }
-                _wavePhase = (_wavePhase + 1) % 6;
-                double[] h0 = { 5.0, 11.0, 7.5, 12.5, 6.0, 9.5 };
-                double[] h1 = { 11.5, 6.0, 12.5, 7.0, 11.0, 5.5 };
-                double[] h2 = { 7.0, 12.0, 5.5, 10.5, 8.0, 12.0 };
-                double[] h3 = { 9.5, 5.0, 10.0, 6.0, 12.0, 7.0 };
-                WaveBar0.Height = h0[_wavePhase];
-                WaveBar1.Height = h1[_wavePhase];
-                WaveBar2.Height = h2[_wavePhase];
-                WaveBar3.Height = h3[_wavePhase];
+                    if (button == selectedButton || _isDragOverNotch || !SystemParameters.ClientAreaAnimation) return;
+                    double free = TabsBar.ActualWidth - TabsBar.Children.OfType<FrameworkElement>().Sum(x => x.ActualWidth + x.Margin.Left + x.Margin.Right);
+                    if (free < 46) return;
+                    label.Visibility = Visibility.Visible;
+                    label.BeginAnimation(OpacityProperty, new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(150)));
+                    Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(() => PositionSelection(true)));
+                };
+                button.MouseLeave += (_, _) =>
+                {
+                    if (button != selectedButton && label.Visibility == Visibility.Visible)
+                    {
+                        label.Visibility = Visibility.Collapsed;
+                        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(() => PositionSelection(true)));
+                    }
+                };
+            }
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Escape || !_isExpanded || Keyboard.FocusedElement is TextBoxBase || _isDragOverNotch) return;
+                if (HomeView.IsEditMode) HomeView.ExitEditMode();
+                else SetExpanded(false);
+                e.Handled = true;
             };
 
             _spring.AfterFrameCallback = () =>
@@ -324,6 +376,10 @@ namespace BoringNotchWin.Views
             SourceInitialized += OnSourceInitialized;
             Loaded += OnLoaded;
             Closed += OnWindowClosed;
+            TabsBar.IsVisibleChanged += (_, _) =>
+            {
+                if (TabsBar.IsVisible) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => PositionSelection(false)));
+            };
             IslandContentHost.SizeChanged += (_, _) => UpdateContentCornerClip();
             AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(OnAnyPreviewMouseDown), handledEventsToo: true);
 
@@ -369,7 +425,7 @@ namespace BoringNotchWin.Views
             tab == NotchTab.Shelf || tab == NotchTab.Convert || tab == NotchTab.Transfer;
 
         private bool ShouldKeepOpen() =>
-            _isExpandedLocked ||
+            HomeView.IsEditMode || _isExpandedLocked || Keyboard.FocusedElement is MenuItem ||
             _allowKeyboardActivation ||
             _isDragOverNotch ||
             ((Win32Native.GetAsyncKeyState(Win32Native.VK_LBUTTON) & 0x8000) != 0 && IsCursorInsideIsland()) ||
@@ -440,9 +496,10 @@ namespace BoringNotchWin.Views
             if (s.RememberLastTab && Enum.IsDefined(typeof(NotchTab), s.LastTabIndex))
             {
                 var candidate = (NotchTab)s.LastTabIndex;
-                if (candidate != NotchTab.MediaDeck && (s.IslandHidden & (1 << (int)candidate)) == 0) initialTab = candidate;
+                if (candidate == NotchTab.MediaDeck || (s.IslandHidden & (1 << (int)candidate)) == 0) initialTab = candidate;
             }
 
+            if (s.RememberLastTab && s.LastRecordingMode) CaptureView.SwitchToRecordingSubMode();
             SelectTab(initialTab);
             UpdateIndicators();
             ShowClosedToast("灵屿已就绪 · 悬停或按 Alt+Space 展开");
@@ -460,7 +517,7 @@ namespace BoringNotchWin.Views
             _liveElapsedTick.Stop();
             _cursorFollowTimer.Stop();
             _microWidgetTimer.Stop();
-            _waveAnimTimer.Stop();
+            SetSpectrum(false);
             _aiAlertTimer.Stop();
             StopLyricsMarquee();
             _spring.Dispose();
@@ -1202,10 +1259,42 @@ namespace BoringNotchWin.Views
             }
         }
 
-        public void SetExpanded(bool expand)
+        private void AnimateWings(bool absorb)
+        {
+            foreach (var wing in new[] { LeftMusicCapsule, RightMicroCapsule })
+            {
+                var offset = wing == LeftMusicCapsule ? LeftMusicCapsuleTranslate : RightMicroCapsuleTranslate;
+                double sign = wing == LeftMusicCapsule ? 1 : -1;
+                var duration = TimeSpan.FromMilliseconds(absorb ? 95 : 320);
+                IEasingFunction curve = absorb ? new QuadraticEase { EasingMode = EasingMode.EaseIn }
+                    : new BackEase { Amplitude = 0.5, EasingMode = EasingMode.EaseOut };
+                double x = (double)offset.GetAnimationBaseValue(TranslateTransform.XProperty);
+                var move = new DoubleAnimation(absorb ? offset.X : x + sign * 62, absorb ? x + sign * 62 : x, duration)
+                    { EasingFunction = curve, FillBehavior = FillBehavior.Stop };
+                var fade = new DoubleAnimation(absorb ? wing.Opacity : 0, absorb ? 0 : 1, duration)
+                    { FillBehavior = FillBehavior.Stop };
+                offset.BeginAnimation(TranslateTransform.XProperty, move);
+                wing.BeginAnimation(OpacityProperty, fade);
+                var scale = new ScaleTransform();
+                wing.RenderTransformOrigin = new Point(.5,.5);
+                var transforms = new TransformGroup();
+                transforms.Children.Add(scale);
+                transforms.Children.Add(offset);
+                wing.RenderTransform = transforms;
+                var zoom = new DoubleAnimation(absorb ? 1 : .82, absorb ? .82 : 1, duration)
+                    { EasingFunction = curve, FillBehavior = FillBehavior.Stop };
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty,zoom);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty,zoom);
+            }
+        }
+
+        public async void SetExpanded(bool expand)
         {
             if (_isExpanded == expand) return;
+            if (expand) OperationFeedback.Consume();
             _isExpanded = expand;
+            int generation = ++expansionGeneration;
+            if (!expand && beforeDrag is { } original) { beforeDrag = null; SelectTab(original); }
             if (!expand)
             {
                 _isExpandedLocked = false;
@@ -1224,9 +1313,15 @@ namespace BoringNotchWin.Views
             {
                 _closedTimerTick.Stop();
                 _liveElapsedTick.Stop();
-                _waveAnimTimer.Stop();
+                SetSpectrum(false);
                 StopLyricsMarquee();
                 HideSideBubbleImmediate();
+                if (LeftMusicCapsule.IsVisible && SystemParameters.ClientAreaAnimation && !_isDragOverNotch)
+                {
+                    AnimateWings(true);
+                    await Task.Delay(85);
+                    if (!_isExpanded || generation != expansionGeneration || !IsLoaded) return;
+                }
                 LeftMusicCapsule.Visibility = Visibility.Collapsed;
                 RightMicroCapsule.Visibility = Visibility.Collapsed;
                 IslandShell.Margin = new Thickness(0);
@@ -1261,6 +1356,7 @@ namespace BoringNotchWin.Views
                 CollapsedHost.Visibility = Visibility.Visible;
                 UpdateClosedBanner();
                 ApplyCollapsedAppearance();
+                if (LeftMusicCapsule.IsVisible && SystemParameters.ClientAreaAnimation) AnimateWings(false);
 
                 _spring.AnimateTo("collapsed.opacity", CollapsedHost.Opacity, 1.0, SpringSpec.Content,
                     v => CollapsedHost.Opacity = Math.Clamp(v, 0.0, 1.0), posEpsilon: 0.004, velEpsilon: 0.02);
@@ -1711,7 +1807,7 @@ namespace BoringNotchWin.Views
             ClosedAiIdleRingsPanel.Visibility = Visibility.Collapsed;
             ClosedMicroWidgetsPanel.Visibility = Visibility.Collapsed;
             ClosedWaveBarsHost.Visibility = Visibility.Collapsed;
-            _waveAnimTimer.Stop();
+            SetSpectrum(false);
             ClosedStopRecBtn.Visibility = Visibility.Collapsed;
             ClosedKvmBtn.Visibility = Visibility.Collapsed;
             ClosedExternalActionsPanel.Children.Clear();
@@ -1736,7 +1832,7 @@ namespace BoringNotchWin.Views
                     Priority = LiveActivityPriority.Recording,
                     Status = LiveActivityStatus.Running,
                     IsIndeterminate = true,
-                    Title = rec.IsFinalizing ? "正在保存录屏…" : $"录屏中 · {rec.FormattedElapsed}",
+                    Title = rec.IsFinalizing ? "正在保存录屏…" : rec.IsPaused ? $"已暂停 · {rec.FormattedElapsed}" : $"录屏中 · {rec.FormattedElapsed}",
                     Icon = "record",
                     AccentHex = "#EF4444"
                 });
@@ -2554,7 +2650,7 @@ namespace BoringNotchWin.Views
                                     var mode = timer.GetPrimaryClosedMode(nowUtc);
                                     ClosedRightBadge.Visibility = Visibility.Collapsed;
                                     ClosedWaveBarsHost.Visibility = Visibility.Collapsed;
-                                    _waveAnimTimer.Stop();
+                                    SetSpectrum(false);
                                     ClosedTimerCoexistChip.Visibility = Visibility.Visible;
                                     RenderClosedTimerMiniRing(leftHost: false, mode, nowUtc);
                                 }
@@ -2562,14 +2658,7 @@ namespace BoringNotchWin.Views
                                 {
                                     ClosedRightBadge.Visibility = Visibility.Collapsed;
                                     ClosedWaveBarsHost.Visibility = Visibility.Visible;
-                                    if (track.IsPlaying && !_isExpanded && !_isHiddenForFullscreen && !_waveAnimTimer.IsEnabled)
-                                    {
-                                        _waveAnimTimer.Start();
-                                    }
-                                    else if (!track.IsPlaying)
-                                    {
-                                        _waveAnimTimer.Stop();
-                                    }
+                                    SetSpectrum(track.IsPlaying);
                                 }
                                 break;
                             }
@@ -2682,18 +2771,44 @@ namespace BoringNotchWin.Views
             UpdateClosedTimerLoop();
         }
 
+        private Button? selectedButton;
+
+        private void PositionSelection(bool animate)
+        {
+            var button = selectedButton;
+            if (button == null || button.Visibility != Visibility.Visible || button.ActualWidth <= 0 ||
+                !button.IsDescendantOf(TabsBar))
+            {
+                SelectionPill.Visibility = Visibility.Collapsed;
+                return;
+            }
+            double target = button.TranslatePoint(new Point(), TabsBar).X;
+            double w = button.ActualWidth;
+            double oldX = PillOffset.X, oldWidth = SelectionPill.ActualWidth;
+            bool slide = animate && SelectionPill.IsVisible && oldWidth > 0 && SystemParameters.ClientAreaAnimation;
+            SelectionPill.Visibility = Visibility.Visible;
+            SelectionPill.Height = button.ActualHeight;
+            SelectionPill.Width = w;
+            PillOffset.X = target;
+            var duration = TimeSpan.FromMilliseconds(255);
+            var curve = new BackEase { Amplitude = .36, EasingMode = EasingMode.EaseOut };
+            PillOffset.BeginAnimation(TranslateTransform.XProperty, slide
+                ? new DoubleAnimation(oldX,target,duration) { EasingFunction=curve, FillBehavior=FillBehavior.Stop } : null);
+            SelectionPill.BeginAnimation(WidthProperty, slide
+                ? new DoubleAnimation(oldWidth,w,duration) { EasingFunction=curve, FillBehavior=FillBehavior.Stop } : null);
+        }
+
         private void SelectTab(NotchTab tab)
         {
-            if (tab != NotchTab.MediaDeck)
+            if (tab != NotchTab.MediaDeck) _lastNonDeckTab = tab;
+            var config = SettingsService.Shared.Current;
+            if (beforeDrag == null && config.RememberLastTab && config.LastTabIndex != (int)tab)
             {
-                _lastNonDeckTab = tab;
-                var s = SettingsService.Shared.Current;
-                if (s.RememberLastTab && s.LastTabIndex != (int)tab)
-                {
-                    s.LastTabIndex = (int)tab;
-                    SettingsService.Shared.SaveSilent();
-                }
+                config.LastTabIndex = (int)tab;
+                SettingsService.Shared.SaveSilent();
             }
+            if (beforeDrag == null && tab is NotchTab.Convert or NotchTab.Transfer)
+                recentDrop = (tab, Environment.TickCount64);
             _currentTab = tab;
 
             DisableKeyboardActivation();
@@ -2753,6 +2868,9 @@ namespace BoringNotchWin.Views
                 [NotchTab.Transfer] = (TabTransfer, TabTransferIcon, TabTransferText)
             };
 
+            Button? next = tabMeta.TryGetValue(tab, out var info) ? info.Btn : null;
+            if (selectedButton != next)
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => PositionSelection(true)));
             foreach (var (t, meta) in tabMeta)
             {
                 bool active = t == tab;
@@ -2761,24 +2879,17 @@ namespace BoringNotchWin.Views
                 meta.Icon.Margin = active ? new Thickness(0, 0, 4, 0) : new Thickness(0);
                 meta.Btn.MinWidth = active ? 0 : 30;
                 meta.Btn.Padding = active ? new Thickness(9, 0, 9, 0) : new Thickness(8, 0, 8, 0);
-                meta.Btn.Background = new SolidColorBrush(active ? Color.FromArgb(46, 255, 255, 255) : Colors.Transparent);
-                meta.Btn.BorderBrush = active
-                    ? new LinearGradientBrush(
-                        new GradientStopCollection
-                        {
-                            new GradientStop(Color.FromArgb(115, 255, 255, 255), 0.0),
-                            new GradientStop(Color.FromArgb(24, 255, 255, 255), 0.5),
-                            new GradientStop(Color.FromArgb(62, 255, 255, 255), 1.0)
-                        },
-                        new Point(0, 0),
-                        new Point(1, 1))
-                    : Brushes.Transparent;
-                meta.Btn.BorderThickness = new Thickness(active ? 0.9 : 0);
+                meta.Btn.Background = Brushes.Transparent;
+                meta.Btn.BorderBrush = Brushes.Transparent;
+                meta.Btn.BorderThickness = new Thickness(0);
+                if (active && selectedButton != meta.Btn && SystemParameters.ClientAreaAnimation)
+                    meta.Label.BeginAnimation(OpacityProperty, new DoubleAnimation(.08,1,TimeSpan.FromMilliseconds(180)));
                 meta.Btn.Foreground = new SolidColorBrush(active ? Colors.White : Color.FromRgb(166, 170, 180));
                 meta.Btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
 
             HomeEditWidgetsBtn.Visibility = tab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
+            selectedButton = next;
             HomeEditDivider.Visibility = tab == NotchTab.Home ? Visibility.Visible : Visibility.Collapsed;
             if (tab != NotchTab.Home) HomeView.ExitEditMode();
             UpdateHomeEditButtonVisual(HomeView.IsEditMode);
@@ -2808,10 +2919,13 @@ namespace BoringNotchWin.Views
             return mat switch
             {
                 "pure" => new SolidColorBrush(Color.FromRgb(0, 0, 0)),
-                "liquid" => new LinearGradientBrush(
-                    expanded ? Color.FromArgb(228, 22, 27, 38) : Color.FromArgb(222, 20, 25, 36),
-                    expanded ? Color.FromArgb(236, 12, 15, 22) : Color.FromArgb(232, 10, 13, 20),
-                    45),
+                "liquid" => new LinearGradientBrush(new GradientStopCollection
+                {
+                    new GradientStop(expanded ? Color.FromArgb(230, 36, 41, 53) : Color.FromArgb(226, 29, 34, 45), 0),
+                    new GradientStop(Color.FromArgb(230, 19, 23, 32), .26),
+                    new GradientStop(Color.FromArgb(238, 10, 13, 20), .78),
+                    new GradientStop(Color.FromArgb(236, 19, 22, 30), 1)
+                }, new Point(0,0), new Point(.74,1)) ,
                 _ => new LinearGradientBrush(
                     expanded ? Color.FromArgb(245, 17, 19, 25) : Color.FromArgb(244, 14, 16, 22),
                     expanded ? Color.FromArgb(250, 10, 11, 15) : Color.FromArgb(248, 8, 9, 13),
@@ -2835,7 +2949,7 @@ namespace BoringNotchWin.Views
         private void ApplySurfaceMaterialToShell()
         {
             bool liquid = string.Equals(SettingsService.Shared.Current.NotchSurfaceMaterial, "liquid", StringComparison.OrdinalIgnoreCase);
-            var surface = CreateSurfaceBrush(_isExpanded);
+            Brush surface = SystemParameters.HighContrast ? Brushes.Black : CreateSurfaceBrush(_isExpanded);
             IslandShell.Background = surface;
             LeftMusicCapsule.Background = CreateSurfaceBrush(false);
             RightMicroCapsule.Background = CreateSurfaceBrush(false);
@@ -2871,6 +2985,8 @@ namespace BoringNotchWin.Views
             LeftMusicCapsule.Height = sideH;
             LeftMusicCapsule.CornerRadius = new CornerRadius(sideR);
             LeftMusicCapsuleArt.Source = track.AlbumArt ?? track.AppIcon;
+            LeftMusicCapsuleArt.Effect = SettingsService.Shared.Current.EnableAlbumGlow && track.IsPlaying
+                ? new DropShadowEffect { Color = track.AccentColor, ShadowDepth = 0, BlurRadius = 10, Opacity = .62 } : null;
             LeftMusicCapsuleTitle.Text = string.IsNullOrWhiteSpace(track.Title) ? "正在播放" : track.Title;
             LeftMusicCapsuleTranslate.X = -(centerW / 2.0 + gap + leftW / 2.0);
             LeftMusicCapsuleTranslate.Y = topMargin;
@@ -2974,7 +3090,7 @@ namespace BoringNotchWin.Views
                     }
                 case "ailowestquota":
                     {
-                        var snaps = AiQuotaService.Shared.GetVisibleSnapshots();
+                        var snaps = AiQuotaService.Shared.GetVisibleSnapshots().Where(x => x.Available).ToList();
                         if (snaps.Count == 0) return ("AI --", Color.FromArgb(170, 255, 255, 255));
                         double min = snaps.Min(x => x.LowestRemainingPercent);
                         Color col = min <= 15 ? Color.FromRgb(248, 113, 113) : (min <= 35 ? Color.FromRgb(251, 191, 36) : Color.FromRgb(74, 222, 128));
@@ -3083,9 +3199,51 @@ namespace BoringNotchWin.Views
             ExpandedLockBtn.ToolTip = _isExpandedLocked ? "已锁定展开态 · 点击解除自动收起限制" : "锁定展开态（防止鼠标移开自动收起）";
         }
 
+        private ContextMenu CreateMicroMenu()
+        {
+            var menu = new ContextMenu();
+            foreach (bool left in new[] { true, false })
+            {
+                var side = new MenuItem { Header = left ? "左侧内容" : "右侧内容" };
+                foreach (var (key, title) in new[] { ("aiTodayTokens","今日 Token"), ("aiTodayCost","今日费用"),
+                    ("aiLowestQuota","最低额度"), ("clock","时间"), ("none","隐藏") })
+                {
+                    var option = new MenuItem { Header = title };
+                    option.Click += (_, _) =>
+                    {
+                        var s = SettingsService.Shared.Current;
+                        if (!s.ClosedNotchRightCapsuleIndependent)
+                        {
+                            s.ClosedNotchRightCapsuleLeftWidget = s.ClosedNotchLeftMicroWidget;
+                            s.ClosedNotchRightCapsuleRightWidget = s.ClosedNotchRightMicroWidget;
+                        }
+                        s.ClosedNotchRightCapsuleIndependent = true;
+                        if (left) s.ClosedNotchRightCapsuleLeftWidget = key;
+                        else s.ClosedNotchRightCapsuleRightWidget = key;
+                        SettingsService.Shared.Save();
+                    };
+                    side.Items.Add(option);
+                }
+                menu.Items.Add(side);
+            }
+            return menu;
+        }
+
         private void OnDetachedMusicCapsuleClick(object sender, MouseButtonEventArgs e)
         {
             e.Handled = true;
+            var s = SettingsService.Shared.Current;
+            var left = s.ClosedNotchRightCapsuleIndependent ? s.ClosedNotchRightCapsuleLeftWidget : s.ClosedNotchLeftMicroWidget;
+            var right = s.ClosedNotchRightCapsuleIndependent ? s.ClosedNotchRightCapsuleRightWidget : s.ClosedNotchRightMicroWidget;
+            var target = IsMicroWidgetNone(left) || (!IsMicroWidgetNone(right) && e.GetPosition(RightMicroCapsule).X > RightMicroCapsule.ActualWidth/2) ? right : left;
+            if (sender == RightMicroCapsule && target?.StartsWith("ai",StringComparison.OrdinalIgnoreCase) == true && AiQuotaService.Shared.IsEnabled)
+            {
+                AiQuotaService.Shared.ActiveDeckSubMode = MediaDeckSubMode.AiQuota;
+                AiQuotaService.Shared.DeckViewMode = target.Equals("aiLowestQuota",StringComparison.OrdinalIgnoreCase) ? AiQuotaDeckViewMode.Rings : AiQuotaDeckViewMode.Billing;
+                SelectTab(NotchTab.MediaDeck);
+                MediaDeckView.RenderAiQuotaPanel();
+            }
+            else SelectTab(NotchTab.Home);
             SetExpanded(true);
         }
 
@@ -3193,7 +3351,8 @@ namespace BoringNotchWin.Views
                     SetExpanded(true);
                     if (!IsDropTargetTab(_currentTab))
                     {
-                        SelectTab(NotchTab.Shelf);
+                        beforeDrag = _currentTab;
+                        SelectTab(recentDrop is { } last && Environment.TickCount64 - last.Time < 90000 ? last.Tab : NotchTab.Shelf);
                     }
                 }
                 e.Effects = DragDropEffects.Copy;
@@ -3215,7 +3374,8 @@ namespace BoringNotchWin.Views
                     SetExpanded(true);
                     if (!IsDropTargetTab(_currentTab))
                     {
-                        SelectTab(NotchTab.Shelf);
+                        beforeDrag = _currentTab;
+                        SelectTab(recentDrop is { } last && Environment.TickCount64 - last.Time < 90000 ? last.Tab : NotchTab.Shelf);
                     }
                 }
                 e.Effects = DragDropEffects.Copy;
@@ -3235,6 +3395,7 @@ namespace BoringNotchWin.Views
                 if (!IsCursorInsideIsland())
                 {
                     _isDragOverNotch = false;
+                    if (beforeDrag is { } previous) { beforeDrag = null; SelectTab(previous); }
                     if (_isExpanded && !ShouldKeepOpen())
                     {
                         _hoverCloseTimer.Start();
@@ -3246,6 +3407,7 @@ namespace BoringNotchWin.Views
         private async void OnIslandDrop(object sender, DragEventArgs e)
         {
             _isDragOverNotch = false;
+            beforeDrag = null;
             if (e.Handled) return;
 
             if (e.Data.GetDataPresent(DataFormats.FileDrop) &&

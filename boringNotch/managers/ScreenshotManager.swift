@@ -53,7 +53,7 @@ final class ScreenshotManager: ObservableObject {
     private var inFlightFileNames: Set<String> = []
     private var isStarted: Bool = false
 
-    private static let supportedExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif", "webp"]
+    static let supportedExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif", "webp"]
 
     var screenshotsDirectory: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -167,6 +167,7 @@ final class ScreenshotManager: ObservableObject {
             withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
                 self.items.removeAll { $0.id == item.id }
                 self.items.insert(item, at: 0)
+                BoringViewCoordinator.shared.resultReady(.screenshots, mode: "screenshots")
             }
 
             self.enforceMaxCount()
@@ -209,6 +210,7 @@ final class ScreenshotManager: ObservableObject {
         withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
             items.removeAll { $0.id == item.id }
             items.insert(item, at: 0)
+            BoringViewCoordinator.shared.resultReady(.screenshots, mode: "screenshots")
         }
 
         enforceMaxCount()
@@ -262,7 +264,7 @@ final class ScreenshotManager: ObservableObject {
                 }
                 guard !Task.isCancelled else { return }
                 let observed = await XPCHelperClient.shared.waitForCaptureChange()
-                try? await Task.sleep(for: .milliseconds(observed ? 240 : 2000))
+                try? await Task.sleep(for: .milliseconds(observed && self?.pendingRemoval.isEmpty == true ? 240 : 2000))
             }
         }
     }
@@ -272,10 +274,13 @@ final class ScreenshotManager: ObservableObject {
         pollingTask = nil
     }
 
+    private var pendingRemoval: [String: URL] = [:]
+
     private func pollOnce() async {
         let pendingNames = await XPCHelperClient.shared.listPendingScreenshots()
         guard !Task.isCancelled, !pendingNames.isEmpty else { return }
 
+        pendingRemoval = pendingRemoval.filter { pendingNames.contains($0.key) }
         for name in pendingNames {
             guard !inFlightFileNames.contains(name) else { continue }
             inFlightFileNames.insert(name)
@@ -286,11 +291,17 @@ final class ScreenshotManager: ObservableObject {
                 continue
             }
 
+            if let saved = pendingRemoval[name], (try? Data(contentsOf: saved, options: .mappedIfSafe)) == data {
+                if await XPCHelperClient.shared.removePendingScreenshot(name) { pendingRemoval[name] = nil }
+                continue
+            }
             guard let savedURL = saveLocally(fileName: name, data: data) else {
                 continue
             }
 
-            _ = await XPCHelperClient.shared.removePendingScreenshot(name)
+            if await XPCHelperClient.shared.removePendingScreenshot(name) {
+                pendingRemoval[name] = nil
+            } else { pendingRemoval[name] = savedURL }
 
             let item = ScreenshotItem(
                 id: savedURL.lastPathComponent,
@@ -307,6 +318,7 @@ final class ScreenshotManager: ObservableObject {
             withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
                 items.removeAll { $0.id == item.id }
                 items.insert(item, at: 0)
+                BoringViewCoordinator.shared.resultReady(.screenshots, mode: "screenshots")
             }
 
             enforceMaxCount()
@@ -342,6 +354,7 @@ final class ScreenshotManager: ObservableObject {
         withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
             items.removeAll { $0.id == item.id }
             items.insert(item, at: 0)
+            BoringViewCoordinator.shared.resultReady(.screenshots, mode: "screenshots")
         }
         enforceMaxCount()
         return item

@@ -156,7 +156,9 @@ namespace BoringNotchWin.Models
         public int[] IslandOrder {get;set;} = System.Array.Empty<int>();
         public int IslandHidden {get;set;}
         public int IslandDefault {get;set;}
-        public bool RememberLastTab { get; set; } = false;
+        public bool SmartResultPage { get; set; } = true;
+        public bool LastRecordingMode { get; set; }
+        public bool RememberLastTab { get; set; } = true;
         public int LastTabIndex { get; set; } = 0;
         public bool StartWithWindows { get; set; } = false;
         public bool HideFromScreenRecording { get; set; } = true;
@@ -283,6 +285,8 @@ namespace BoringNotchWin.Models
         public string ClosedNotchRightCapsuleLeftWidget { get; set; } = "aiTodayTokens";
         public string ClosedNotchRightCapsuleRightWidget { get; set; } = "aiTodayCost";
 
+        public string[]? HomeQuickActions { get; set; }
+        public string[]? HomeWidgets { get; set; }
         public string HomeSlot0 { get; set; } = "player";
         public string HomeSlot1 { get; set; } = "lyrics";
         public string HomeSlot2 { get; set; } = "clock";

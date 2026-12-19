@@ -8,7 +8,7 @@ import Vision
 @MainActor
 final class MediaThumbCache {
     private let limit: Int
-    private var entries: [URL: (NSImage, Int)] = [:]
+    private var entries: [URL: (NSImage, Int, Date?, Int?)] = [:]
     private var order = [URL]()
     private(set) var bytes = 0
     var count: Int { entries.count }
@@ -22,6 +22,11 @@ final class MediaThumbCache {
     subscript(key: URL) -> NSImage? {
         get {
             guard let hit = entries[key] else { return nil }
+            let info = try? URL(fileURLWithPath: key.path).resourceValues(forKeys: [.contentModificationDateKey,.fileSizeKey])
+            guard hit.2 == info?.contentModificationDate && hit.3 == info?.fileSize else {
+                removeValue(forKey: key)
+                return nil
+            }
             order.removeAll { $0 == key }; order.append(key)
             return hit.0
         }
@@ -31,7 +36,8 @@ final class MediaThumbCache {
             let cost = image.representations.reduce(0) { $0 + max(1,$1.pixelsWide) * max(1,$1.pixelsHigh) * 4 }
             guard cost > 0, cost <= limit else { return }
             while bytes + cost > limit, let first = order.first { removeValue(forKey:first) }
-            entries[key] = (image,cost); bytes += cost; order.append(key)
+            let info = try? URL(fileURLWithPath: key.path).resourceValues(forKeys: [.contentModificationDateKey,.fileSizeKey])
+            entries[key] = (image,cost,info?.contentModificationDate,info?.fileSize); bytes += cost; order.append(key)
         }
     }
     func removeValue(forKey key: URL) {
@@ -51,7 +57,7 @@ final class MediaThumbCache {
     }
 }
 
-private struct MaterialFile: Identifiable {
+private struct MaterialFile: Identifiable, Sendable {
     let url: URL
     let date: Date
     let kind: String
@@ -79,6 +85,8 @@ private final class LibraryWindow: NSWindow {
 @MainActor
 final class MediaCatalog: NSObject, ObservableObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
+        scan?.cancel()
+        history.removeAll()
         window?.contentView = nil
         notice = ""
     }
@@ -89,10 +97,22 @@ final class MediaCatalog: NSObject, ObservableObject, NSWindowDelegate {
     @Published fileprivate var tags = UserDefaults.standard.dictionary(forKey:"media.tags") as? [String:String] ?? [:]
     private var window: NSWindow?
     func isFavorite(_ url: URL) -> Bool { favorites.contains(url.path) }
+    fileprivate func isFavorite(_ file: MaterialFile) -> Bool {
+        let url = file.url
+        guard file.kind == "剪贴板" else { return isFavorite(url) }
+        let board = ClipboardManager.shared
+        return board.items.contains { $0.kind == .image && $0.isPinned && board.imageURL(for: $0) == url }
+    }
     fileprivate func star(_ files: [MaterialFile]) {
-        let add = !files.allSatisfy { isFavorite($0.url) }
+        let add = !files.allSatisfy { isFavorite($0) }
         for file in files {
-            if add { favorites.insert(file.url.path) } else { favorites.remove(file.url.path) }
+            if file.kind == "剪贴板" {
+                let board = ClipboardManager.shared
+                if let entry = board.items.first(where: { $0.kind == .image && board.imageURL(for:$0) == file.url }), entry.isPinned != add {
+                    board.togglePin(entry)
+                }
+                favorites.remove(file.url.path)
+            } else if add { favorites.insert(file.url.path) } else { favorites.remove(file.url.path) }
         }
         UserDefaults.standard.set(Array(favorites),forKey:"media.stars")
     }
@@ -129,11 +149,41 @@ final class MediaCatalog: NSObject, ObservableObject, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    private var scan: Task<Void, Never>?
+    @Published fileprivate var history = [MaterialFile]()
     func reloadTrash() {
+        scan?.cancel()
+        let folders = [(ScreenshotManager.shared.screenshotsTrashStagingDirectory,"截图"),
+                       (ScreenRecorderManager.shared.recordingsTrashStagingDirectory,"录屏")]
+        let sources = [(ScreenshotManager.shared.screenshotsDirectory,"截图",ScreenshotManager.supportedExtensions),
+                       (ScreenRecorderManager.shared.recordingsDirectory,"录屏",ScreenRecorderManager.supportedExtensions)]
+        let omit = ScreenRecorderManager.shared.activeOutputURL
+        let includeHistory = window?.contentView != nil
+        scan = Task {
+            let result = await Task.detached(priority: .utility) {
+                var files = [MaterialFile]()
+                if includeHistory {
+                    let keys: Set<URLResourceKey> = [.isRegularFileKey,.creationDateKey,.contentModificationDateKey,.isSymbolicLinkKey]
+                    for (dir,kind,extensions) in sources {
+                        let urls = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])) ?? []
+                        for url in urls where url != omit && extensions.contains(url.pathExtension.lowercased()) {
+                            guard let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true, info.isSymbolicLink != true else { continue }
+                            files.append(MaterialFile(url: url, date: info.creationDate ?? info.contentModificationDate ?? .distantPast, kind: kind))
+                        }
+                    }
+                }
+                return (files, Self.scanTrash(folders))
+            }.value
+            guard !Task.isCancelled else { return }
+            history = result.0
+            trash = result.1
+        }
+    }
+
+    private nonisolated static func scanTrash(_ directories: [(URL,String)]) -> [MaterialFile] {
         let fm = FileManager.default
         var list = [MaterialFile]()
-        for (dir,kind) in [(ScreenshotManager.shared.screenshotsTrashStagingDirectory,"截图"),
-                           (ScreenRecorderManager.shared.recordingsTrashStagingDirectory,"录屏")] {
+        for (dir,kind) in directories {
             let folders = (try? fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil)) ?? []
             for folder in folders where folder.lastPathComponent.hasPrefix("recent-") {
                 let parts = folder.lastPathComponent.split(separator:"-",maxSplits:2)
@@ -149,7 +199,7 @@ final class MediaCatalog: NSObject, ObservableObject, NSWindowDelegate {
                 }
             }
         }
-        trash = list.sorted { $0.date > $1.date }
+        return list.sorted { $0.date > $1.date }
     }
 
     fileprivate func restore(_ files: [MaterialFile]) {
@@ -188,8 +238,7 @@ private struct MediaLibraryView: View {
     @State private var bytes: Int64 = 0
     private var files: [MaterialFile] {
         if section == "最近删除" { return catalog.trash }
-        var list = shots.items.map { MaterialFile(url:$0.url,date:$0.createdAt,kind:"截图") }
-        list += movies.items.map { MaterialFile(url:$0.url,date:$0.createdAt,kind:"录屏") }
+        var list = catalog.history
         list += clipboard.items.compactMap { item in
             guard item.kind == .image, let url = clipboard.imageURL(for:item) else { return nil }
             return MaterialFile(url:url,date:item.createdAt,kind:"剪贴板")
@@ -199,7 +248,7 @@ private struct MediaLibraryView: View {
     private var filtered: [MaterialFile] {
         files.filter { f in
             let matches = section == "全部" || section == "最近删除" || section == f.kind ||
-                (section == "收藏" && catalog.isFavorite(f.url)) || (section == "重复" && duplicateURLs.contains(f.url))
+                (section == "收藏" && catalog.isFavorite(f)) || (section == "重复" && duplicateURLs.contains(f.url))
             guard matches, !query.isEmpty else { return matches }
             let text = [f.name,catalog.tags[f.url.path] ?? "",ocr[f.url] ?? "",f.date.formatted()].joined(separator:" ")
             return text.localizedCaseInsensitiveContains(query)
@@ -209,7 +258,7 @@ private struct MediaLibraryView: View {
         let list = filtered
         let lookup = Dictionary(list.map { ($0.url,$0) }, uniquingKeysWith: { a,_ in a })
         let chosen = selection.compactMap { lookup[$0] }
-        let removable = chosen.filter { $0.kind != "剪贴板" && !catalog.isFavorite($0.url) }
+        let removable = chosen.filter { $0.kind != "剪贴板" && !catalog.isFavorite($0) }
         return VStack(spacing:14) {
             HStack {
                 Picker("",selection:$section) {
@@ -223,7 +272,7 @@ private struct MediaLibraryView: View {
             ScrollView {
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:162,maximum:240),spacing:14)],spacing:15) {
                     ForEach(list) { file in
-                        MediaTile(file:file,selected:selection.contains(file.url),favorite:catalog.isFavorite(file.url),
+                        MediaTile(file:file,selected:selection.contains(file.url),favorite:catalog.isFavorite(file),
                                   tag:catalog.tags[file.url.path] ?? "")
                             .onTapGesture(count:2) { NSWorkspace.shared.open(file.url) }
                             .onTapGesture {
@@ -235,7 +284,7 @@ private struct MediaLibraryView: View {
                             .contextMenu {
                                 Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
                                 if section != "最近删除" {
-                                    Button(catalog.isFavorite(file.url) ? "取消收藏" : "收藏") { catalog.star([file]) }
+                                    Button(catalog.isFavorite(file) ? "取消收藏" : "收藏") { catalog.star([file]) }
                                 }
                             }
                     }
@@ -260,6 +309,8 @@ private struct MediaLibraryView: View {
             }.font(.caption).foregroundStyle(.secondary)
         }
         .padding(20).background(Color(white:0.075)).tint(.mint)
+        .onChange(of: shots.items.map(\.url)) { catalog.reloadTrash() }
+        .onChange(of: movies.items.map(\.url)) { catalog.reloadTrash() }
         .onDisappear { analysis?.cancel() }
         .onChange(of:section) { selection.removeAll(); catalog.notice = "" }
         .sheet(isPresented:$comparing) {
@@ -270,8 +321,16 @@ private struct MediaLibraryView: View {
             Button("取消",role:.cancel) {}
             Button("移入最近删除",role:.destructive) {
                 let targets = removable
-                shots.removeMedia(targets.filter { $0.kind == "截图" }.map(\.url))
-                movies.removeMedia(targets.filter { $0.kind == "录屏" }.map(\.url))
+                let groups = targets.map { ($0.url, $0.kind == "截图" ? shots.screenshotsTrashStagingDirectory : movies.recordingsTrashStagingDirectory) }
+                guard let op = SafeFileUndoManager.shared.stageGroupedDeletion(groups, label: "删除素材") else { return }
+                let refresh = {
+                    shots.loadSavedScreenshots()
+                    movies.loadSavedRecordings()
+                    catalog.reloadTrash()
+                }
+                refresh()
+                catalog.notice = "已移入最近删除 \(op.entries.count) 项 · 未移动 \(targets.count - op.entries.count) 项"
+                ActionFeedbackCenter.shared.reportUndoable(id: op.id, title: "删除素材", operation: op, onAfterUndo: refresh)
                 selection.removeAll()
             }
         } message: { Text("收藏和剪贴板原件会保留。") }
@@ -283,7 +342,7 @@ private struct MediaLibraryView: View {
             if section == "最近删除" {
                 Button("恢复所选") { catalog.restore(chosen); selection.removeAll() }.disabled(chosen.isEmpty)
             } else {
-                Button(chosen.allSatisfy({catalog.isFavorite($0.url)}) && !chosen.isEmpty ? "取消收藏" : "收藏") { catalog.star(chosen) }.disabled(chosen.isEmpty)
+                Button(chosen.allSatisfy({catalog.isFavorite($0)}) && !chosen.isEmpty ? "取消收藏" : "收藏") { catalog.star(chosen) }.disabled(chosen.isEmpty)
                 Button("标签") { tag = chosen.first.flatMap { catalog.tags[$0.url.path] } ?? ""; editingTag = true }
                     .disabled(chosen.isEmpty)
                     .popover(isPresented:$editingTag) {
@@ -309,6 +368,7 @@ private struct MediaLibraryView: View {
         let input = files.filter { !$0.isMovie }.map(\.url)
         scanning = true
         analysis = Task {
+            var failed = 0
             var seen = [Data:URL](), matches = Set<URL>(), words = [URL:String]()
             for url in input {
                 guard !Task.isCancelled else { return }
@@ -317,14 +377,18 @@ private struct MediaLibraryView: View {
                         if recognize {
                             let request = VNRecognizeTextRequest()
                             request.recognitionLanguages = ["zh-Hans","en-US"]
-                            try? VNImageRequestHandler(url:url,options:[:]).perform([request])
+                            do { try VNImageRequestHandler(url:url,options:[:]).perform([request]) }
+                            catch { return (Data([1]),"") }
                             return (Data(),request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator:" ") ?? "")
                         }
                         guard let data = try? Data(contentsOf:url,options:.mappedIfSafe) else { return (Data(),"") }
                         return (Data(SHA256.hash(data:data)),"")
                     }
                 }.value
-                if recognize { words[url] = result.1 }
+                if recognize {
+                    if !result.0.isEmpty { failed += 1 }
+                    else if !result.1.isEmpty { words[url] = result.1 }
+                }
                 else if !result.0.isEmpty {
                     if let old = seen[result.0] { matches.insert(old); matches.insert(url) }
                     seen[result.0] = url
@@ -332,7 +396,7 @@ private struct MediaLibraryView: View {
             }
             guard !Task.isCancelled else { return }
             scanning = false
-            if recognize { ocr = words; catalog.notice = "已索引 \(words.count) 张图片，可搜索画面文字" }
+            if recognize { ocr = words; catalog.notice = "已索引 \(words.count) 张 · 无文字 \(input.count - words.count - failed) · 失败 \(failed)" }
             else { duplicateURLs = matches; query = ""; section = "重复" }
         }
     }

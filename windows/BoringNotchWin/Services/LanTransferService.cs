@@ -510,6 +510,7 @@ namespace BoringNotchWin.Services
                 }
             }
 
+            if (sentCount > 0) OperationFeedback.Result(BoringNotchWin.Models.NotchTab.Transfer);
             if (sentCount > 0 && failedCount == 0)
                 return (true, $"已直传 {sentCount} 项到 {peer.DeviceName}");
             if (sentCount > 0)
@@ -549,6 +550,7 @@ namespace BoringNotchWin.Services
                 }
 
                 ShareLocalText(trimmed);
+                OperationFeedback.Result(BoringNotchWin.Models.NotchTab.Transfer);
                 return (true, $"已发送文字到 {peer.DeviceName}");
             }
             catch (Exception ex)
@@ -1036,6 +1038,7 @@ namespace BoringNotchWin.Services
                 SaveHistoryToDisk();
                 ActiveTransfer = null;
                 StateChanged?.Invoke();
+                OperationFeedback.Result(BoringNotchWin.Models.NotchTab.Transfer);
                 IncomingToast?.Invoke(string.IsNullOrWhiteSpace(sender)
                     ? $"已接收：{finalName}"
                     : $"收到来自 {sender}：{finalName}");

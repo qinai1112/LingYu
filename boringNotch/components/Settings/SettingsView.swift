@@ -122,13 +122,12 @@ struct SettingsView: View {
         .toolbar(removing: .sidebarToggle)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Text("")
-                    .frame(width: 0, height: 0)
-                    .accessibilityHidden(true)
+                Text(groups.lazy.flatMap { $0.pages }.first { $0.id == selectedTab }?.title ?? "灵屿设置")
+                    .font(.headline)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 700)
+        .frame(minWidth: 700, idealWidth: 800, maxWidth: .infinity, minHeight: 490)
         .background(Color(NSColor.windowBackgroundColor))
         .tint(accentColor)
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("AccentColorChanged"))) { _ in
@@ -359,7 +358,8 @@ struct GeneralSettings: View {
             Defaults.Toggle(key: .enableHaptics) {
                     Text("Enable haptic feedback")
             }
-            Toggle("Remember last tab", isOn: $coordinator.openLastTabByDefault)
+            Toggle("记住上次使用的页面", isOn: $coordinator.openLastTabByDefault)
+            Toggle("下次展开优先显示最近完成的操作", isOn: $coordinator.smartResultPage)
             if openNotchOnHover {
                 Slider(value: $minimumHoverDuration, in: 0...1, step: 0.1) {
                     HStack {

@@ -102,8 +102,13 @@ public partial class NotchWindow
     }
     private void OnMediaFeedback(string message,bool undo)
     {
-        if(!_isExpanded){ShowClosedToast(message);return;}
-        ShowFeedback(message,undo);
+        if (!undo)
+        {
+            if (!_isExpanded) ShowClosedToast(message);
+            else ShowFeedback(message);
+            return;
+        }
+        if (!_isExpanded) return;
         if(undo && IslandShell.IsMouseOver && !_allowKeyboardActivation)
         {
             undoFocus=true;EnableKeyboardActivationForCurrentSession();

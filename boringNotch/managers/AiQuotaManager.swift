@@ -422,11 +422,11 @@ struct AiQuotaWindow: Codable, Equatable {
 struct AiQuotaSnapshotItem: Codable, Equatable, Identifiable {
     let providerId: String
     let accountId: String?
-    let accountLabel: String?
-    let available: Bool
+    var accountLabel: String?
+    var available: Bool
     let isBalanceBased: Bool
-    let primary: AiQuotaWindow?
-    let secondary: AiQuotaWindow?
+    var primary: AiQuotaWindow?
+    var secondary: AiQuotaWindow?
     let balanceAmount: Double?
     let balanceCurrency: String?
     let balanceTotalReference: Double?
@@ -434,6 +434,8 @@ struct AiQuotaSnapshotItem: Codable, Equatable, Identifiable {
     let statusMessage: String?
     let updatedEpoch: Double
     let updatedCredentialsJSON: String?
+    var cachedSince: Double? = nil
+    var previouslyAvailable: Bool? = nil
     var isActiveAccount: Bool? = nil
 
     var id: String {
@@ -496,7 +498,7 @@ struct AiQuotaSnapshotItem: Codable, Equatable, Identifiable {
             }
         }
         let val = showRemaining ? primaryRemainingPercent : (100.0 - primaryRemainingPercent)
-        return "\(Int(round(val)))%"
+        return (cachedSince == nil ? "" : "≈") + "\(Int(round(val)))%"
     }
 }
 
@@ -573,8 +575,12 @@ private struct AntigravityOAuthReplyDTO: Codable {
 final class AiQuotaManager: ObservableObject {
     static let shared = AiQuotaManager()
 
-    @Published var activeDeckSubMode: MediaDeckSubMode = .controls
-    @Published var deckViewMode: AiQuotaDeckViewMode = .rings
+    @Published var activeDeckSubMode = MediaDeckSubMode(rawValue: UserDefaults.standard.string(forKey: "island.deck") ?? "") ?? .controls {
+        didSet { UserDefaults.standard.set(activeDeckSubMode.rawValue, forKey: "island.deck") }
+    }
+    @Published var deckViewMode = AiQuotaDeckViewMode(rawValue: UserDefaults.standard.string(forKey: "island.quota") ?? "") ?? .rings {
+        didSet { UserDefaults.standard.set(deckViewMode.rawValue, forKey: "island.quota") }
+    }
     @Published var billingPeriod: AiBillingPeriod = .today
     @Published var billingCurrencyCNY: Bool = false {
         didSet { publishWidgetSnapshot() }
@@ -729,13 +735,19 @@ final class AiQuotaManager: ObservableObject {
         for cfg in providerConfigs where cfg.enabled {
             var matching = snapshots.filter { $0.providerId == cfg.providerId }
             let acctList = accounts(for: cfg.providerId)
+            for account in acctList where !matching.contains(where: { $0.accountId == account.id }) {
+                matching.append(AiQuotaSnapshotItem(providerId: cfg.providerId, accountId: account.id,
+                    accountLabel: account.email, available: false, isBalanceBased: false, primary: nil,
+                    secondary: nil, balanceAmount: nil, balanceCurrency: nil, balanceTotalReference: nil,
+                    planLabel: nil, statusMessage: isRefreshing ? "正在刷新" : "等待更新", updatedEpoch: 0, updatedCredentialsJSON: nil))
+            }
             if !acctList.isEmpty {
                 matching.sort { a, b in
                     accountSortRank(for: a, in: acctList) < accountSortRank(for: b, in: acctList)
                 }
             }
             for snap in matching {
-                if snap.available {
+                if snap.available || snap.previouslyAvailable == true || acctList.contains(where: { $0.id == snap.accountId }) {
                     ordered.append(snap)
                 } else if let p = AiQuotaProviderId(rawValue: cfg.providerId),
                           p.requiresApiKey,
@@ -777,6 +789,8 @@ final class AiQuotaManager: ObservableObject {
         schedulePolling()
         if !suspended && startupRefreshPending {
             Task { await runStartupRefresh() }
+        } else if !suspended && Defaults[.aiQuotaRefreshIntervalMinutes] > 0 {
+            Task { await refreshNow(force: false) }
         }
     }
 
@@ -790,6 +804,8 @@ final class AiQuotaManager: ObservableObject {
                         self.startupRefreshPending = true
                         await self.runStartupRefresh()
                     } else {
+                        self.retryTask?.cancel()
+                        self.requestTokens.removeAll()
                         self.startupRefreshPending = false
                         self.stopPolling()
                         self.activeDeckSubMode = .controls
@@ -859,21 +875,24 @@ final class AiQuotaManager: ObservableObject {
         }
 
         var added = 0
+        var failed = 0
         for item in imported {
             if let existingIdx = antigravityAccounts.firstIndex(where: { $0.email.lowercased() == item.email.lowercased() }) {
                 let existingId = antigravityAccounts[existingIdx].id
-                setSecret(item.credentialsJSON, accountKey: antigravityKeychainKey(existingId))
+                if !setSecret(item.credentialsJSON, accountKey: antigravityKeychainKey(existingId)) { failed += 1 }
             } else {
                 let rec = AntigravityAccountRecord(id: item.id, email: item.email, label: item.label)
+                guard !antigravityAccounts.contains(where: { $0.id == rec.id }),
+                      setSecret(item.credentialsJSON, accountKey: antigravityKeychainKey(rec.id)) else { failed += 1; continue }
                 antigravityAccounts.append(rec)
-                setSecret(item.credentialsJSON, accountKey: antigravityKeychainKey(rec.id))
                 added += 1
             }
         }
         saveAntigravityAccountsToDisk()
 
         if !silent {
-            if imported.isEmpty {
+            if failed > 0 { lastTestFeedback["antigravity"] = "部分账号未保存，请检查钥匙串或账号冲突" }
+            else if imported.isEmpty {
                 lastTestFeedback["antigravity"] = "未在 CodexBar 中找到已登录账号"
             } else {
                 lastTestFeedback["antigravity"] = "导入成功 · 共 \(antigravityAccounts.count) 个账号（卸载 CodexBar 后仍可用）"
@@ -902,15 +921,7 @@ final class AiQuotaManager: ObservableObject {
         }
 
         let email = (reply.email?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Google 账号"
-        if let existingIdx = antigravityAccounts.firstIndex(where: { $0.email.lowercased() == email.lowercased() }) {
-            let existingId = antigravityAccounts[existingIdx].id
-            setSecret(credJSON, accountKey: antigravityKeychainKey(existingId))
-        } else {
-            let rec = AntigravityAccountRecord(id: UUID().uuidString, email: email, label: email)
-            antigravityAccounts.append(rec)
-            setSecret(credJSON, accountKey: antigravityKeychainKey(rec.id))
-        }
-        saveAntigravityAccountsToDisk()
+        guard upsertAccount(providerId: "antigravity", email: email, credentialsJSON: credJSON) else { return }
         lastTestFeedback["antigravity"] = "已添加 \(email)，正在拉取额度…"
         await testSingleProvider("antigravity")
     }
@@ -947,24 +958,29 @@ final class AiQuotaManager: ObservableObject {
         }
     }
 
-    private func upsertAccount(providerId: String, email: String, credentialsJSON: String) {
+    private func upsertAccount(providerId: String, email: String, credentialsJSON: String, manual: Bool = false) -> Bool {
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayEmail = trimmedEmail.isEmpty ? "\(AiQuotaProviderId(rawValue: providerId)?.displayName ?? providerId) 账号" : trimmedEmail
         var list = accounts(for: providerId)
-        if let existingIdx = list.firstIndex(where: { $0.email.lowercased() == displayEmail.lowercased() }) {
-            let existingId = list[existingIdx].id
-            setSecret(credentialsJSON, accountKey: providerAccountKeychainKey(providerId: providerId, accountId: existingId))
-        } else {
-            let rec = AntigravityAccountRecord(id: UUID().uuidString, email: displayEmail, label: displayEmail)
-            list.append(rec)
-            setSecret(credentialsJSON, accountKey: providerAccountKeychainKey(providerId: providerId, accountId: rec.id))
+        let existing = list.first { $0.email.caseInsensitiveCompare(displayEmail) == .orderedSame }
+        if existing != nil && (manual || !trimmedEmail.contains("@")) {
+            lastTestFeedback[providerId] = "已有同名账号，请使用不同名称或明确移除旧账号后再添加"
+            return false
         }
+        let id = existing?.id ?? UUID().uuidString
+        guard setSecret(credentialsJSON, accountKey: providerAccountKeychainKey(providerId: providerId, accountId: id)) else {
+            lastTestFeedback[providerId] = "钥匙串写入失败，请解锁后重试"
+            return false
+        }
+        if existing == nil { list.append(AntigravityAccountRecord(id: id, email: displayEmail, label: displayEmail)) }
+        requestTokens[providerId] = nil
         setAccounts(list, for: providerId)
         if let idx = providerConfigs.firstIndex(where: { $0.providerId == providerId }), !providerConfigs[idx].enabled {
             providerConfigs[idx].enabled = true
             saveConfigsToDisk()
         }
         publishWidgetSnapshot()
+        return true
     }
 
     func moveAccount(providerId: String, accountId: String, delta: Int) {
@@ -978,10 +994,30 @@ final class AiQuotaManager: ObservableObject {
         publishWidgetSnapshot()
     }
 
+    func renameAccount(providerId: String, accountId: String, newLabel: String) {
+        let trimmed = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        var list = accounts(for: providerId)
+        guard let idx = list.firstIndex(where: { $0.id == accountId }) else { return }
+        let resolved = trimmed.isEmpty ? list[idx].email : trimmed
+        list[idx].label = resolved
+        setAccounts(list, for: providerId)
+        var updated = snapshots
+        for i in updated.indices where updated[i].providerId == providerId && updated[i].accountId == accountId {
+            updated[i].accountLabel = resolved
+        }
+        snapshots = updated
+        saveCacheToDisk()
+        publishWidgetSnapshot()
+    }
+
     func removeAccount(providerId: String, accountId: String) {
         var list = accounts(for: providerId)
         list.removeAll { $0.id == accountId }
-        setSecret("", accountKey: providerAccountKeychainKey(providerId: providerId, accountId: accountId))
+        guard setSecret("", accountKey: providerAccountKeychainKey(providerId: providerId, accountId: accountId)) else {
+            lastTestFeedback[providerId] = "钥匙串删除失败"
+            return
+        }
+        requestTokens[providerId] = nil
         snapshots.removeAll { $0.providerId == providerId && $0.accountId == accountId }
         setAccounts(list, for: providerId)
         saveCacheToDisk()
@@ -1013,7 +1049,7 @@ final class AiQuotaManager: ObservableObject {
         }
 
         let email = (reply.email?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "\(name) 账号"
-        upsertAccount(providerId: providerId, email: email, credentialsJSON: credJSON)
+        guard upsertAccount(providerId: providerId, email: email, credentialsJSON: credJSON) else { return }
         lastTestFeedback[providerId] = "已添加 \(email)，正在拉取额度…"
         await testSingleProvider(providerId)
     }
@@ -1081,7 +1117,7 @@ final class AiQuotaManager: ObservableObject {
         }
         let cleanCustom = customLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let email = !cleanCustom.isEmpty ? cleanCustom : ((reply.email?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Claude 账号")
-        upsertAccount(providerId: "claude", email: email, credentialsJSON: credJSON)
+        guard upsertAccount(providerId: "claude", email: email, credentialsJSON: credJSON) else { return false }
         lastTestFeedback["claude"] = "已添加 \(email)，正在拉取额度…"
         await testSingleProvider("claude")
         return true
@@ -1105,7 +1141,7 @@ final class AiQuotaManager: ObservableObject {
         }
         let email = (reply.email?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
             ?? "\(AiQuotaProviderId(rawValue: providerId)?.displayName ?? providerId) 账号"
-        upsertAccount(providerId: providerId, email: email, credentialsJSON: credJSON)
+        guard upsertAccount(providerId: providerId, email: email, credentialsJSON: credJSON) else { return }
         lastTestFeedback[providerId] = "已导入 \(email)，正在拉取额度…"
         await testSingleProvider(providerId)
     }
@@ -1133,7 +1169,7 @@ final class AiQuotaManager: ObservableObject {
             storedJSON = trimmedCred
         }
 
-        upsertAccount(providerId: providerId, email: finalLabel, credentialsJSON: storedJSON)
+        guard upsertAccount(providerId: providerId, email: finalLabel, credentialsJSON: storedJSON, manual: true) else { return }
         lastTestFeedback[providerId] = "已添加 \(finalLabel)，正在拉取额度…"
         await testSingleProvider(providerId)
     }
@@ -1146,7 +1182,8 @@ final class AiQuotaManager: ObservableObject {
         accounts(for: providerId).compactMap { rec in
             let json = getSecret(accountKey: providerAccountKeychainKey(providerId: providerId, accountId: rec.id))
             guard !json.isEmpty else { return nil }
-            return AntigravityAccountBridgePayload(id: rec.id, label: rec.email, credentialsJSON: json)
+            let customLabel = rec.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            return AntigravityAccountBridgePayload(id: rec.id, label: customLabel.isEmpty ? rec.email : customLabel, credentialsJSON: json)
         }
     }
 
@@ -1178,6 +1215,67 @@ final class AiQuotaManager: ObservableObject {
         }
     }
 
+    private var requestTokens: [String: UUID] = [:]
+    private var retryTask: Task<Void, Never>?
+
+    private func retryIncompleteRefresh() {
+        guard retryTask == nil else { return }
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(45))
+            guard let self else { return }
+            defer { self.retryTask = nil }
+            guard !Task.isCancelled, !self.pollingSuspended, Defaults[.aiQuotaRefreshIntervalMinutes] > 0 else { return }
+            await self.refreshNow(force: true)
+        }
+    }
+
+    private func mergeQuota(_ results: [AiQuotaSnapshotItem], providers: Set<String>) {
+        let fresh = results.filter { providers.contains($0.providerId) }
+        persistRefreshedCredentialsIfNeeded(fresh)
+        let now = Date().timeIntervalSince1970
+        var merged = snapshots
+        for i in merged.indices where providers.contains(merged[i].providerId) {
+            if merged[i].available {
+                merged[i].previouslyAvailable = true
+                if merged[i].cachedSince == nil { merged[i].cachedSince = merged[i].updatedEpoch }
+                if now - merged[i].updatedEpoch > 3600 { merged[i].available = false }
+            }
+        }
+        for result in fresh {
+            var next = stripCredentials(result)
+            if let aid = next.accountId,
+               let rec = accounts(for: next.providerId).first(where: { $0.id == aid }) {
+                let customLabel = rec.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !customLabel.isEmpty { next.accountLabel = customLabel }
+            }
+            if let index = merged.firstIndex(where: { $0.id == next.id }) {
+                let old = merged[index]
+                next.previouslyAvailable = old.available || old.previouslyAvailable == true
+                let stamp = old.cachedSince ?? old.updatedEpoch
+                if old.available && now - stamp < 3600 {
+                    if !next.available { continue }
+                    if next.providerId == "antigravity" {
+                        let current = [next.primary, next.secondary].compactMap { $0 }
+                        let previous = [old.primary, old.secondary].compactMap { $0 }.filter { ($0.resetEpoch ?? .infinity) > now }
+                        let windows = current + previous
+                        if let five = windows.first(where: { $0.label == "5小时" }),
+                           let week = windows.first(where: { $0.label == "7天" }) {
+                            next.primary = five
+                            next.secondary = week
+                            if current.count < 2 { next.cachedSince = stamp }
+                        }
+                    }
+                }
+                merged[index] = next
+            } else { merged.append(next) }
+        }
+        snapshots = merged
+        if !providers.isSubset(of: Set(fresh.filter(\.available).map(\.providerId))) ||
+            visibleSnapshots.contains(where: { providers.contains($0.providerId) && (!$0.available || $0.cachedSince != nil) }) {
+            retryIncompleteRefresh()
+        }
+    }
+
     func refreshNow(force: Bool = true) async {
         guard Defaults[.aiQuotaEnabled] else { return }
         if isRefreshing { return }
@@ -1195,6 +1293,8 @@ final class AiQuotaManager: ObservableObject {
         defer { isRefreshing = false }
 
         let totalStart = ProcessInfo.processInfo.systemUptime
+        let token = UUID()
+        for cfg in enabledConfigs { requestTokens[cfg.providerId] = token }
         let requestItems = enabledConfigs.map { buildRequestItem(for: $0) }
 
         guard let reqData = try? JSONEncoder().encode(AiQuotaBridgeRequest(items: requestItems)),
@@ -1202,6 +1302,8 @@ final class AiQuotaManager: ObservableObject {
               let respStr = await XPCHelperClient.shared.fetchAiQuotas(requestJSON: reqStr),
               let respData = respStr.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(AiQuotaBridgeResponse.self, from: respData) else {
+            let valid = Set(enabledConfigs.map(\.providerId).filter { requestTokens[$0] == token })
+            if isEnabled && !valid.isEmpty { mergeQuota([], providers: valid) }
             let totalMs = (ProcessInfo.processInfo.systemUptime - totalStart) * 1000.0
             RuntimeDiagnostics.shared.recordModuleExecution(
                 id: "ai.quota",
@@ -1215,23 +1317,10 @@ final class AiQuotaManager: ObservableObject {
         }
 
         let localStart = ProcessInfo.processInfo.systemUptime
-        persistRefreshedCredentialsIfNeeded(decoded.results)
-
-        var merged: [AiQuotaSnapshotItem] = []
-        for fresh in decoded.results {
-            let cleaned = stripCredentials(fresh)
-            if cleaned.available {
-                merged.append(cleaned)
-            } else if let prev = snapshots.first(where: { $0.id == cleaned.id && $0.available }),
-                      Date().timeIntervalSince1970 - prev.updatedEpoch < 3600,
-                      cleaned.statusMessage == "网络不可达" {
-                merged.append(prev)
-            } else {
-                merged.append(cleaned)
-            }
-        }
-
-        snapshots = merged
+        let valid = Set(enabledConfigs.map(\.providerId).filter { requestTokens[$0] == token })
+        guard !valid.isEmpty, isEnabled else { return }
+        mergeQuota(decoded.results, providers: valid)
+        let merged = snapshots.filter { valid.contains($0.providerId) && $0.cachedSince == nil }
         lastUpdated = Date()
         saveCacheToDisk()
         publishWidgetSnapshot()
@@ -1255,6 +1344,8 @@ final class AiQuotaManager: ObservableObject {
 
     func testSingleProvider(_ providerId: String) async {
         guard let cfg = providerConfigs.first(where: { $0.providerId == providerId }) else { return }
+        let token = UUID()
+        requestTokens[providerId] = token
         lastTestFeedback[providerId] = "正在测试…"
         let req = AiQuotaBridgeRequest(items: [buildRequestItem(for: cfg)])
         guard let reqData = try? JSONEncoder().encode(req),
@@ -1267,11 +1358,11 @@ final class AiQuotaManager: ObservableObject {
             return
         }
 
-        persistRefreshedCredentialsIfNeeded(decoded.results)
+        guard requestTokens[providerId] == token else { return }
+        mergeQuota(decoded.results, providers: [providerId])
         let cleaned = decoded.results.map { stripCredentials($0) }
 
-        snapshots.removeAll { $0.providerId == providerId }
-        snapshots.append(contentsOf: cleaned)
+
         lastUpdated = Date()
         saveCacheToDisk()
         publishWidgetSnapshot()
@@ -1645,7 +1736,11 @@ final class AiQuotaManager: ObservableObject {
     }
 
     func setApiKey(_ key: String, for providerId: String) {
-        setSecret(key, accountKey: providerId)
+        guard setSecret(key, accountKey: providerId) else {
+            lastTestFeedback[providerId] = "钥匙串保存失败"
+            return
+        }
+        requestTokens[providerId] = nil
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty,
            let idx = providerConfigs.firstIndex(where: { $0.providerId == providerId }),

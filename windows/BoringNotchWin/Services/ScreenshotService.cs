@@ -52,13 +52,17 @@ namespace BoringNotchWin.Services
                 if (!Directory.Exists(ScreenshotsDirectory)) return;
                 var files = Directory.GetFiles(ScreenshotsDirectory)
                     .Where(f => SupportedExtensions.Contains(Path.GetExtension(f)))
-                    .OrderByDescending(File.GetCreationTimeUtc)
-                    .Take(Math.Clamp(SettingsService.Shared.Current.ScreenshotMaxCount, 10, 200));
+                    .OrderByDescending(File.GetCreationTimeUtc);
+                int remaining = Math.Clamp(SettingsService.Shared.Current.ScreenshotMaxCount, 10, 200);
 
                 foreach (string path in files)
                 {
+                    bool star = MediaActions.Store.Get(path).Star;
+                    if (!star && remaining <= 0) continue;
                     var item = BuildItem(path);
-                    if (item != null) _items.Add(item);
+                    if (item == null) continue;
+                    _items.Add(item);
+                    if (!star) remaining--;
                 }
             }
             catch { }
@@ -79,6 +83,7 @@ namespace BoringNotchWin.Services
 
                 _items.Insert(0, item);
                 EnforceMaxCount();
+                OperationFeedback.Result(NotchTab.Capture);
                 ItemsChanged?.Invoke();
 
                 if (forceCopyToClipboard || SettingsService.Shared.Current.ScreenshotAutoCopy)
@@ -109,6 +114,7 @@ namespace BoringNotchWin.Services
                 if (item == null) { File.Delete(path); return false; }
                 _items.Insert(0, item);
                 EnforceMaxCount();
+                OperationFeedback.Result(NotchTab.Capture);
                 ItemsChanged?.Invoke();
                 StatusToast?.Invoke($"系统截图已收入截录 ({item.PixelWidth}×{item.PixelHeight})");
                 return true;
@@ -135,6 +141,7 @@ namespace BoringNotchWin.Services
 
                 _items.Insert(0, item);
                 EnforceMaxCount();
+                OperationFeedback.Result(NotchTab.Capture);
                 ItemsChanged?.Invoke();
                 return item;
             }

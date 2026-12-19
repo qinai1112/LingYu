@@ -325,6 +325,15 @@
                             <Border Style="{StaticResource RowDivider}"/>
                             <Grid>
                                 <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="下次展开优先显示最近完成的操作" Style="{StaticResource RowTitle}"/>
+                                    <TextBlock Text="截录、下载、转换和快传完成后，10 分钟内首次悬停进入对应页面" Style="{StaticResource RowSubtitle}"/>
+                                </StackPanel>
+                                <CheckBox x:Name="SmartPageToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
+                                          Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                            </Grid>
+                            <Border Style="{StaticResource RowDivider}"/>
+                            <Grid>
+                                <StackPanel Margin="0,0,48,0">
                                     <TextBlock Text="全屏游戏 / 全屏视频时自动彻底隐藏" Style="{StaticResource RowTitle}"/>
                                     <TextBlock Text="零焦点抢占、防干扰，退出全屏自动恢复" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
@@ -1412,6 +1421,7 @@
                                         <ComboBox x:Name="AiEdgeHudSideCombo" Style="{StaticResource NotchComboBox}" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged">
                                             <ComboBoxItem Content="屏幕左侧边缘" Tag="left"/>
                                             <ComboBoxItem Content="屏幕右侧边缘" Tag="right"/>
+                                            <ComboBoxItem Content="屏幕底部横排" Tag="bottom"/>
                                         </ComboBox>
                                     </Grid>
                                     <Border Style="{StaticResource RowDivider}"/>
@@ -1574,7 +1584,7 @@
                             <Grid>
                                 <StackPanel Margin="0,0,48,0">
                                     <TextBlock Text="Claude Code 胶囊内直接审批（允许 / 拒绝）" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="安装 Claude Code PermissionRequest Hook，55 秒超时自动退回终端防卡死" Style="{StaticResource RowSubtitle}"/>
+                                    <TextBlock Text="修改后请点击「更新 Hooks」使设置生效，55 秒超时自动退回终端" Style="{StaticResource RowSubtitle}"/>
                                 </StackPanel>
                                 <CheckBox x:Name="ClaudeApprovalToggle" Style="{StaticResource NotchToggleSwitch}" HorizontalAlignment="Right"
                                           Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>

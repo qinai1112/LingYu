@@ -235,6 +235,7 @@ internal sealed class DownloadCenter : IDisposable
 
     internal void Publish(bool completed = false)
     {
+        if (completed) OperationFeedback.Result(BoringNotchWin.Models.NotchTab.Shelf);
         int ended = 0;
         _items.RemoveAll(x => !x.Running && (++ended > 50 || DateTime.UtcNow - x.Started > TimeSpan.FromDays(1)));
         Changed?.Invoke();

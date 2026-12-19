@@ -58,6 +58,8 @@ let op=manager.stageDeletion(src,in:staging,label:"删除截图")!
 precondition(!fm.fileExists(atPath:src.path))
 let center=ActionFeedbackCenter.shared
 center.reportUndoable(id:"test",title:"已删除截图",operation:op)
+precondition(center.activeBanner == nil && center.recentHistory.first?.undoOperationId == op.id)
+center.reportError(id:"retry",title:"失败",retryAction:ActionFeedbackAction(label:"重试") { _ = center.undoLatest() })
 win.contentView=NSHostingView(rootView:Demo())
 win.orderFrontRegardless()
 DispatchQueue.main.asyncAfter(deadline:.now()+0.5){
@@ -96,7 +98,7 @@ DispatchQueue.main.asyncAfter(deadline:.now()+1.2){
  precondition(center.activeBanner == nil)
  center.reportSuccess(id:"saved",title:"saved",mirrorToClosedNotch:false)
  center.dismissProgress(id:"saved")
- precondition(center.activeBanner?.id == "saved")
+ precondition(center.activeBanner == nil && center.recentHistory.first?.id == "saved")
  center.dismiss(id:"saved")
  let recording=dir.appendingPathComponent("test.mp4")
  try! replacement.write(to:recording)
@@ -104,7 +106,7 @@ DispatchQueue.main.asyncAfter(deadline:.now()+1.2){
  precondition(manager.performUndo(operationId:movieOp.id).restoredCount == 1)
  precondition((try? Data(contentsOf:recording))==replacement)
  precondition(manager.performUndo(operationId:movieOp.id).restoredCount == 0)
- let batch=manager.stageDeletions([src,recording],in:staging,label:"批量")!
+ let batch=manager.stageGroupedDeletion([(src,staging),(recording,dir.appendingPathComponent("movies"))],label:"批量")!
  precondition(batch.entries.count==2)
  center.reportUndoable(id:"batch",title:"批量",operation:batch)
  win.makeKey()

@@ -175,6 +175,8 @@ namespace BoringNotchWin.Services
         public string? StatusMessage { get; set; }
         public double UpdatedEpoch { get; set; }
 
+        public bool HadData { get; set; }
+        public double? CachedSince { get; set; }
         public string SnapshotKey => !string.IsNullOrWhiteSpace(AccountId) ? $"{ProviderId}:{AccountId}" : ProviderId;
 
         public string? ShortAccountTag
@@ -238,7 +240,7 @@ namespace BoringNotchWin.Services
                 return $"{sym}{bal:0.0}";
             }
             double val = showRemaining ? PrimaryRemainingPercent : (100.0 - PrimaryRemainingPercent);
-            return $"{Math.Round(val):0}%";
+            return (CachedSince == null ? "" : "≈") + $"{Math.Round(val):0}%";
         }
     }
 
@@ -604,11 +606,14 @@ namespace BoringNotchWin.Services
                     var acctList = GetProviderAccountListLocked(cfg.ProviderId, createIfMissing: false);
                     if (acctList != null && acctList.Count > 0)
                     {
+                        foreach (var account in acctList)
+                            if (!matches.Any(x => x.AccountId == account.Id))
+                                matches.Add(Unavailable(cfg.ProviderId, false, "等待更新", account.Id, account.Email));
                         matches.Sort((a, b) => AccountSortRank(a, acctList).CompareTo(AccountSortRank(b, acctList)));
                     }
                     foreach (var snap in matches)
                     {
-                        if (snap.Available)
+                        if (snap.Available || snap.HadData || acctList?.Any(a => a.Id == snap.AccountId) == true)
                         {
                             list.Add(snap);
                         }
@@ -685,6 +690,62 @@ namespace BoringNotchWin.Services
             }
         }
 
+        private readonly Dictionary<string, Guid> _requests = new(StringComparer.OrdinalIgnoreCase);
+
+        private void MergeLocked(IEnumerable<AiQuotaSnapshotItem> items, HashSet<string> valid)
+        {
+            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach (var old in _snapshots.Where(x => valid.Contains(x.ProviderId) && x.Available))
+            {
+                old.HadData = true;
+                old.CachedSince ??= old.UpdatedEpoch;
+                if (now-old.UpdatedEpoch > 3600) { old.Available=false; old.StatusMessage="等待更新"; }
+            }
+            foreach (var item in items.Where(x => valid.Contains(x.ProviderId)))
+            {
+                if (!string.IsNullOrWhiteSpace(item.AccountId))
+                {
+                    var rec = GetProviderAccountListLocked(item.ProviderId, false)?
+                        .FirstOrDefault(a => string.Equals(a.Id, item.AccountId, StringComparison.OrdinalIgnoreCase));
+                    if (rec != null && !string.IsNullOrWhiteSpace(rec.Label))
+                        item.AccountLabel = rec.Label.Trim();
+                }
+                int index = _snapshots.FindIndex(x => x.SnapshotKey == item.SnapshotKey);
+                if (index < 0) { _snapshots.Add(item); continue; }
+                var old = _snapshots[index];
+                item.HadData = old.HadData || old.Available;
+                if (old.Available && !item.Available) continue;
+                if (item.ProviderId == "antigravity" && item.Available && item.Secondary == null &&
+                    old.Available && now-(old.CachedSince ?? old.UpdatedEpoch) < 3600)
+                {
+                    var windows = new[] { item.Primary, old.Primary, old.Secondary };
+                    var five = windows.FirstOrDefault(w => w?.Label == "5小时" && (w.ResetEpoch == null || w.ResetEpoch > now));
+                    var week = windows.FirstOrDefault(w => w?.Label == "7天" && (w.ResetEpoch == null || w.ResetEpoch > now));
+                    if (five != null && week != null)
+                    {
+                        item.Primary=five; item.Secondary=week; item.CachedSince=old.CachedSince ?? old.UpdatedEpoch;
+                    }
+                }
+                _snapshots[index] = item;
+            }
+            _lastUpdatedUtc = DateTimeOffset.UtcNow;
+            SaveCacheToDiskLocked();
+        }
+
+        private int _pendingRetry;
+        private async Task RetryIncompleteAsync()
+        {
+            if (Interlocked.Exchange(ref _pendingRetry, 1) != 0) return;
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(45)).ConfigureAwait(false);
+                if (!_disposed && IsEnabled && SettingsService.Shared.Current.AiQuotaRefreshIntervalMinutes > 0 &&
+                    GetVisibleSnapshots().Any(x => x.CachedSince != null || !x.Available))
+                    await RefreshNowAsync().ConfigureAwait(false);
+            }
+            finally { Interlocked.Exchange(ref _pendingRetry, 0); }
+        }
+
         public async Task RefreshNowAsync(bool force = true)
         {
             if (!IsEnabled || _disposed) return;
@@ -696,10 +757,12 @@ namespace BoringNotchWin.Services
             RaiseStateChanged();
             try
             {
+                var token = Guid.NewGuid();
                 List<AiQuotaProviderConfig> enabled;
                 lock (StateLock)
                 {
                     enabled = _configs.Where(c => c.Enabled).ToList();
+                    foreach (var cfg in enabled) _requests[cfg.ProviderId] = token;
                 }
 
                 if (enabled.Count == 0)
@@ -710,35 +773,21 @@ namespace BoringNotchWin.Services
 
                 var tasks = enabled.Select(cfg => FetchSingleSafeAsync(cfg)).ToArray();
                 var batchResults = await Task.WhenAll(tasks).ConfigureAwait(false);
+                if (_disposed || !IsEnabled) return;
                 var results = batchResults.SelectMany(x => x).ToList();
 
                 List<AiQuotaSnapshotItem> merged = new();
                 lock (StateLock)
                 {
-                    double nowEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                    foreach (var fresh in results)
-                    {
-                        if (fresh.Available)
-                        {
-                            merged.Add(fresh);
-                        }
-                        else
-                        {
-                            var prev = _snapshots.FirstOrDefault(x =>
-                                string.Equals(x.SnapshotKey, fresh.SnapshotKey, StringComparison.OrdinalIgnoreCase) && x.Available);
-                            if (prev != null && nowEpoch - prev.UpdatedEpoch < 3600 && fresh.StatusMessage == "网络不可达")
-                                merged.Add(prev);
-                            else
-                                merged.Add(fresh);
-                        }
-                    }
-                    _snapshots.Clear();
-                    _snapshots.AddRange(merged);
-                    _lastUpdatedUtc = DateTimeOffset.UtcNow;
-                    SaveCacheToDiskLocked();
+                    var valid = enabled.Where(c => c.Enabled && _requests.GetValueOrDefault(c.ProviderId) == token)
+                        .Select(c => c.ProviderId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    MergeLocked(results, valid);
+                    merged = results.Where(x => valid.Contains(x.ProviderId) && x.Available && x.CachedSince == null).ToList();
                 }
 
                 EvaluateLowQuotaAlerts(merged);
+                if (GetVisibleSnapshots().Any(x => x.CachedSince != null || !x.Available))
+                    _ = RetryIncompleteAsync();
             }
             catch { }
             finally
@@ -750,9 +799,11 @@ namespace BoringNotchWin.Services
 
         public async Task<(bool Ok, string Message)> TestSingleProviderAsync(string providerId)
         {
+            var token = Guid.NewGuid();
             AiQuotaProviderConfig? cfg;
             lock (StateLock)
             {
+                _requests[providerId] = token;
                 cfg = _configs.FirstOrDefault(c => string.Equals(c.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
             }
             if (cfg == null) return (false, "未找到该提供商");
@@ -760,10 +811,8 @@ namespace BoringNotchWin.Services
             var items = await FetchSingleSafeAsync(cfg).ConfigureAwait(false);
             lock (StateLock)
             {
-                _snapshots.RemoveAll(x => string.Equals(x.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
-                _snapshots.AddRange(items);
-                _lastUpdatedUtc = DateTimeOffset.UtcNow;
-                SaveCacheToDiskLocked();
+                if (_requests.GetValueOrDefault(providerId) != token) return (false,"已有更新的请求");
+                MergeLocked(items, new(StringComparer.OrdinalIgnoreCase) { providerId });
             }
             RaiseStateChanged();
 
@@ -929,19 +978,14 @@ namespace BoringNotchWin.Services
                 lock (StateLock)
                 {
                     var existing = _antigravityAccounts.FirstOrDefault(a => string.Equals(a.Email, email, StringComparison.OrdinalIgnoreCase));
-                    string id;
-                    if (existing != null)
+                    string id = existing?.Id ?? Guid.NewGuid().ToString("N");
+                    if (!StoreCredentialLocked($"antigravity_acct_{id}", trimmed)) return (false, "无法保存账号凭据");
+                    _requests.Remove("antigravity");
+                    if (existing == null)
                     {
-                        id = existing.Id;
-                    }
-                    else
-                    {
-                        id = Guid.NewGuid().ToString("N");
                         _antigravityAccounts.Add(new AntigravityAccountRecord { Id = id, Email = email, Label = email });
                         SaveAntigravityAccountsToDiskLocked();
                     }
-                    _encryptedKeys[$"antigravity_acct_{id}"] = ProtectDpapi(trimmed);
-                    SaveSecretsToDiskLocked();
                 }
                 RaiseStateChanged();
                 return (true, $"已保存账号 {email}");
@@ -976,20 +1020,15 @@ namespace BoringNotchWin.Services
             {
                 var list = GetProviderAccountListLocked(pid, createIfMissing: true)!;
                 var existing = list.FirstOrDefault(a => string.Equals(a.Email, cleanEmail, StringComparison.OrdinalIgnoreCase));
-                string id;
-                if (existing != null)
+                if (existing != null && !cleanEmail.Contains('@')) throw new InvalidOperationException("已有同名账号，请使用其他名称");
+                string id = existing?.Id ?? Guid.NewGuid().ToString("N");
+                if (!StoreCredentialLocked(AccountSecretKey(pid,id),credentialsJson)) throw new InvalidOperationException("无法保存账号凭据");
+                _requests.Remove(pid);
+                if (existing == null)
                 {
-                    id = existing.Id;
-                }
-                else
-                {
-                    id = Guid.NewGuid().ToString("N");
                     list.Add(new AntigravityAccountRecord { Id = id, Email = cleanEmail, Label = cleanEmail });
                     SaveAccountsForProviderLocked(pid);
                 }
-                _encryptedKeys[AccountSecretKey(pid, id)] = ProtectDpapi(credentialsJson);
-                SaveSecretsToDiskLocked();
-
                 var cfg = _configs.FirstOrDefault(c => string.Equals(c.ProviderId, pid, StringComparison.OrdinalIgnoreCase));
                 if (cfg != null && !cfg.Enabled)
                 {
@@ -1019,11 +1058,34 @@ namespace BoringNotchWin.Services
             RaiseStateChanged();
         }
 
+        public void RenameProviderAccount(string providerId, string accountId, string newLabel)
+        {
+            string trimmed = (newLabel ?? "").Trim();
+            lock (StateLock)
+            {
+                var list = GetProviderAccountListLocked(providerId, createIfMissing: false);
+                var rec = list?.FirstOrDefault(a => string.Equals(a.Id, accountId, StringComparison.OrdinalIgnoreCase));
+                if (rec == null) return;
+                string resolved = string.IsNullOrWhiteSpace(trimmed) ? rec.Email : trimmed;
+                rec.Label = resolved;
+                foreach (var snap in _snapshots.Where(s =>
+                             string.Equals(s.ProviderId, providerId, StringComparison.OrdinalIgnoreCase) &&
+                             string.Equals(s.AccountId, accountId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    snap.AccountLabel = resolved;
+                }
+                SaveAccountsForProviderLocked(providerId);
+                SaveCacheToDiskLocked();
+            }
+            RaiseStateChanged();
+        }
+
         public void RemoveProviderAccount(string providerId, string accountId)
         {
             lock (StateLock)
             {
                 var list = GetProviderAccountListLocked(providerId, createIfMissing: false);
+                _requests.Remove(providerId);
                 list?.RemoveAll(a => string.Equals(a.Id, accountId, StringComparison.OrdinalIgnoreCase));
                 _encryptedKeys.Remove(AccountSecretKey(providerId, accountId));
                 _snapshots.RemoveAll(s => string.Equals(s.ProviderId, providerId, StringComparison.OrdinalIgnoreCase) &&
@@ -1133,6 +1195,7 @@ namespace BoringNotchWin.Services
 
                 return (false, "该平台暂不支持多账号");
             }
+            catch (InvalidOperationException error) { return (false,error.Message); }
             catch
             {
                 return (false, "凭据格式无效");
@@ -1515,7 +1578,8 @@ namespace BoringNotchWin.Services
                 }
                 else
                 {
-                    _encryptedKeys[providerId] = ProtectDpapi(trimmed);
+                    if (!StoreCredentialLocked(providerId,trimmed)) { OperationFeedback.Post("保存凭据失败"); return; }
+                    _requests.Remove(providerId);
                     var cfg = _configs.FirstOrDefault(x => string.Equals(x.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
                     if (cfg != null && !cfg.Enabled)
                     {
@@ -1561,6 +1625,13 @@ namespace BoringNotchWin.Services
                     "openrouter" => new List<AiQuotaSnapshotItem> { await FetchOpenRouterAsync(key, cfg.BudgetReference).ConfigureAwait(false) },
                     "custom_relay" => new List<AiQuotaSnapshotItem> { await FetchCustomRelayAsync(key, cfg.BaseUrl, cfg.BudgetReference).ConfigureAwait(false) },
                     _ => new List<AiQuotaSnapshotItem> { Unavailable(cfg.ProviderId, false, "暂不支持") }
+                };
+            }
+            catch (TaskCanceledException)
+            {
+                return new List<AiQuotaSnapshotItem>
+                {
+                    Unavailable(cfg.ProviderId, GetMeta(cfg.ProviderId)?.IsBalanceBased ?? false, "请求超时，稍后重试")
                 };
             }
             catch
@@ -1643,8 +1714,8 @@ namespace BoringNotchWin.Services
                     });
                     lock (StateLock)
                     {
-                        _encryptedKeys[AccountSecretKey("claude", acct.Id)] = ProtectDpapi(updatedJson);
-                        SaveSecretsToDiskLocked();
+                        if (GetProviderAccountListLocked("claude", false)?.Any(a => a.Id == acct.Id) == true)
+                            StoreCredentialLocked(AccountSecretKey("claude", acct.Id), updatedJson);
                     }
                     res = await FetchClaudeWithTokenAsync(refreshed.Value.AccessToken, acct.Id, acct.Email).ConfigureAwait(false);
                 }
@@ -1707,6 +1778,7 @@ namespace BoringNotchWin.Services
             req.Headers.TryAddWithoutValidation("User-Agent", "LingYu-Quota/1.0");
             using var resp = await Http.SendAsync(req).ConfigureAwait(false);
             if ((int)resp.StatusCode is 401 or 403) return Unavailable("claude", false, "令牌已过期，请重新授权或打开 claude 续期", accountId, accountLabel);
+            if ((int)resp.StatusCode == 429) return Unavailable("claude", false, "请求限流 (HTTP 429)，稍后重试", accountId, accountLabel);
             if (!resp.IsSuccessStatusCode) return Unavailable("claude", false, $"HTTP {(int)resp.StatusCode}", accountId, accountLabel);
 
             using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
@@ -1792,8 +1864,8 @@ namespace BoringNotchWin.Services
                     });
                     lock (StateLock)
                     {
-                        _encryptedKeys[AccountSecretKey("codex", acct.Id)] = ProtectDpapi(updatedJson);
-                        SaveSecretsToDiskLocked();
+                        if (GetProviderAccountListLocked("codex", false)?.Any(a => a.Id == acct.Id) == true)
+                            StoreCredentialLocked(AccountSecretKey("codex", acct.Id), updatedJson);
                     }
                     res = await FetchCodexWithTokenAsync(refreshed.Value.AccessToken, nextAccId, acct.Id, acct.Email).ConfigureAwait(false);
                 }
@@ -1856,6 +1928,7 @@ namespace BoringNotchWin.Services
 
             using var resp = await Http.SendAsync(req).ConfigureAwait(false);
             if ((int)resp.StatusCode is 401 or 403) return Unavailable("codex", false, "登录已过期，请重新授权", accountId, accountLabel);
+            if ((int)resp.StatusCode == 429) return Unavailable("codex", false, "请求限流 (HTTP 429)，稍后重试", accountId, accountLabel);
             if (!resp.IsSuccessStatusCode) return Unavailable("codex", false, $"HTTP {(int)resp.StatusCode}", accountId, accountLabel);
 
             using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
@@ -2052,6 +2125,8 @@ namespace BoringNotchWin.Services
             using var resp = await Http.SendAsync(req).ConfigureAwait(false);
             if ((int)resp.StatusCode is 401 or 403)
                 return Unavailable("antigravity", false, "授权失效，请重新导入", acct.Id, acct.Email);
+            if ((int)resp.StatusCode == 429)
+                return Unavailable("antigravity", false, "请求限流 (HTTP 429)，稍后重试", acct.Id, acct.Email);
 
             if (resp.IsSuccessStatusCode)
             {
@@ -2383,8 +2458,8 @@ namespace BoringNotchWin.Services
                             });
                             lock (StateLock)
                             {
-                                _encryptedKeys[AccountSecretKey("gemini", acct.Id)] = ProtectDpapi(updatedJson);
-                                SaveSecretsToDiskLocked();
+                                if (GetProviderAccountListLocked("gemini", false)?.Any(a => a.Id == acct.Id) == true)
+                            StoreCredentialLocked(AccountSecretKey("gemini", acct.Id), updatedJson);
                             }
                             res = await FetchGeminiCliWithTokenAsync(newAccess, acct.Id, acct.Email).ConfigureAwait(false);
                         }
@@ -2422,6 +2497,7 @@ namespace BoringNotchWin.Services
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             using var resp = await Http.SendAsync(req).ConfigureAwait(false);
             if ((int)resp.StatusCode is 401 or 403) return Unavailable("gemini", false, "令牌已过期，运行 gemini 续期", accountId, accountLabel);
+            if ((int)resp.StatusCode == 429) return Unavailable("gemini", false, "请求限流 (HTTP 429)，稍后重试", accountId, accountLabel);
             if (!resp.IsSuccessStatusCode) return Unavailable("gemini", false, $"HTTP {(int)resp.StatusCode}", accountId, accountLabel);
 
             using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
@@ -2868,14 +2944,28 @@ namespace BoringNotchWin.Services
             catch { }
         }
 
-        private void SaveSecretsToDiskLocked()
+        private bool StoreCredentialLocked(string key, string value)
+        {
+            string encrypted = ProtectDpapi(value);
+            if (string.IsNullOrEmpty(encrypted)) return false;
+            _encryptedKeys.TryGetValue(key, out var previous);
+            _encryptedKeys[key] = encrypted;
+            if (SaveSecretsToDiskLocked()) return true;
+            if (previous == null) _encryptedKeys.Remove(key); else _encryptedKeys[key] = previous;
+            return false;
+        }
+
+        private bool SaveSecretsToDiskLocked()
         {
             try
             {
                 Directory.CreateDirectory(AppPaths.LocalDataDir);
-                File.WriteAllText(SecretsPath, JsonSerializer.Serialize(_encryptedKeys, JsonOpts));
+                var pending = SecretsPath + ".tmp";
+                File.WriteAllText(pending, JsonSerializer.Serialize(_encryptedKeys, JsonOpts));
+                File.Move(pending, SecretsPath, true);
+                return true;
             }
-            catch { }
+            catch { return false; }
         }
 
         private void LoadCacheFromDisk()

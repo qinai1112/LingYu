@@ -390,7 +390,8 @@ final class QuickTransferManager: ObservableObject {
                     let msg = fromPrefix.isEmpty ? "已接收：\(newest.title)" : "收到\(fromPrefix)\(newest.title)"
                     showClosedToast(msg)
                     let savedFilePath = newest.filePath
-                    ActionFeedbackCenter.shared.reportSuccess(
+                    BoringViewCoordinator.shared.resultReady(.transfer)
+                ActionFeedbackCenter.shared.reportSuccess(
                         id: "transfer.recv.\(newest.id)",
                         title: msg,
                         primaryAction: savedFilePath.map { path in
@@ -764,6 +765,7 @@ final class QuickTransferManager: ObservableObject {
             guard self.pendingSendIDs.remove(opId) != nil else { return }
             if ok {
                 self.showStatus("已直传 \(paths.count) 个文件到 \(peer.deviceName)")
+                BoringViewCoordinator.shared.resultReady(.transfer)
                 ActionFeedbackCenter.shared.reportSuccess(
                     id: opId,
                     title: "已发送到 \(peer.deviceName)（\(label)）",
@@ -837,6 +839,7 @@ final class QuickTransferManager: ObservableObject {
             await self.refreshStateOnce()
             if ok {
                 self.showStatus("已发送文字到 \(peer.deviceName)")
+                BoringViewCoordinator.shared.resultReady(.transfer)
                 ActionFeedbackCenter.shared.reportSuccess(
                     id: opId,
                     title: "已发送文字到 \(peer.deviceName)",

@@ -38,7 +38,7 @@
                 <StackPanel HorizontalAlignment="Center">
                     <!-- Drag Handle -->
                     <Border x:Name="DragHandle" Width="32" Height="12" Background="Transparent" Cursor="SizeAll"
-                            ToolTip="按住上下拖动调高度，拖过屏幕中线可吸附另一侧边缘"
+                            ToolTip="拖到屏幕左侧、右侧或底部停靠"
                             MouseLeftButtonDown="OnDragHandleMouseDown"
                             MouseMove="OnDragHandleMouseMove"
                             MouseLeftButtonUp="OnDragHandleMouseUp">

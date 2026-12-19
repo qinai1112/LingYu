@@ -1556,9 +1556,9 @@ private struct AiEdgeHudRailRootView: View {
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.24) : .clear,
-            radius: enableShadow ? 5 : 0,
+            radius: enableShadow ? 4 : 0,
             x: 0,
-            y: enableShadow ? 2 : 0
+            y: enableShadow ? 1 : 0
         )
         .padding(AiEdgeHudController.capsuleInset)
     }
@@ -2595,8 +2595,8 @@ private struct EdgeHudHoverQuickPill: View {
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.22) : .clear,
-            radius: enableShadow ? 5 : 0,
-            y: enableShadow ? 2 : 0
+            radius: enableShadow ? 4 : 0,
+            y: enableShadow ? 1 : 0
         )
         .scaleEffect(appeared ? 1.0 : 0.94)
         .offset(x: appeared ? 0 : (side == .right ? 6 : (side == .left ? -6 : 0)), y: appeared ? 0 : (side == .bottom ? 6 : 0))
@@ -2673,8 +2673,8 @@ private struct EdgeHudDetailCardView: View {
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.24) : .clear,
-            radius: enableShadow ? 6 : 0,
-            y: enableShadow ? 2 : 0
+            radius: enableShadow ? 4.5 : 0,
+            y: enableShadow ? 1 : 0
         )
         .scaleEffect(appeared ? 1.0 : 0.93, anchor: popAnchor)
         .opacity(appeared ? 1.0 : 0.0)
@@ -3205,8 +3205,8 @@ private struct EdgeHudAgentReplyPill: View {
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.24) : .clear,
-            radius: enableShadow ? 5 : 0,
-            y: enableShadow ? 2 : 0
+            radius: enableShadow ? 4 : 0,
+            y: enableShadow ? 1 : 0
         )
     }
 }
@@ -3343,8 +3343,8 @@ private struct EdgeHudAgentInboxCard: View {
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.24) : .clear,
-            radius: enableShadow ? 6 : 0,
-            y: enableShadow ? 2 : 0
+            radius: enableShadow ? 4.5 : 0,
+            y: enableShadow ? 1 : 0
         )
     }
 
@@ -3492,8 +3492,8 @@ private struct EdgeHudAgentActionCard: View {
         )
         .shadow(
             color: enableShadow ? Color.black.opacity(0.26) : .clear,
-            radius: enableShadow ? 6 : 0,
-            y: enableShadow ? 2 : 0
+            radius: enableShadow ? 4.5 : 0,
+            y: enableShadow ? 1 : 0
         )
     }
 }

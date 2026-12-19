@@ -1,3 +1,4 @@
+using System.Windows.Media.Animation;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -236,6 +237,9 @@ namespace BoringNotchWin.Views
             }
         }
 
+        private bool wasBottom;
+        private bool agentAnimating;
+        private bool IsBottomDock => SettingsService.Shared.Current.AiEdgeHudSide == "bottom";
         private bool IsLeftDock => !string.Equals(SettingsService.Shared.Current.AiEdgeHudSide, "right", StringComparison.OrdinalIgnoreCase);
 
         private bool IsExpandedRail
@@ -272,12 +276,29 @@ namespace BoringNotchWin.Views
             }
 
             // Arrange MainRow children for Left vs Right dock
-            if(previousSide!=left)
+            if(previousSide!=left || wasBottom!=IsBottomDock)
             {
             previousSide=left;
             MainRow.Children.Clear();
-            MainRow.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-            if (left)
+            wasBottom = IsBottomDock;
+            MainRow.Orientation = wasBottom ? Orientation.Vertical : Orientation.Horizontal;
+            MainRow.VerticalAlignment = wasBottom ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+            MainRow.HorizontalAlignment = wasBottom ? HorizontalAlignment.Center : left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            var direction = wasBottom ? Orientation.Horizontal : Orientation.Vertical;
+            ((StackPanel)IconRailShell.Child).Orientation = direction;
+            ProviderIconsPanel.Orientation = direction;
+            GlowSegmentsPanel.Orientation = direction;
+            AgentsDivider.Width = wasBottom ? 1 : 24;
+            AgentsDivider.Height = wasBottom ? 24 : 1;
+            AgentsDivider.Margin = wasBottom ? new Thickness(5,0,5,0) : new Thickness(0,5,0,5);
+            GlowBarShell.Padding = wasBottom ? new Thickness(8,2.5,8,2.5) : new Thickness(2.5,8,2.5,8);
+            if (wasBottom)
+            {
+                MainRow.Children.Add(InwardHost);
+                MainRow.Children.Add(IconRailShell);
+                MainRow.Children.Add(GlowBarHost);
+            }
+            else if (left)
             {
                 MainRow.Children.Add(GlowBarHost);
                 MainRow.Children.Add(IconRailShell);
@@ -291,13 +312,36 @@ namespace BoringNotchWin.Views
             }
 
             }
-            GlowBarHost.Padding = left ? new Thickness(0, 0, Math.Round(6 * sc), 0) : new Thickness(Math.Round(6 * sc), 0, 0, 0);
-            GlowBarShell.CornerRadius = left ? new CornerRadius(0, Math.Round(5 * sc), Math.Round(5 * sc), 0) : new CornerRadius(Math.Round(5 * sc), 0, 0, Math.Round(5 * sc));
+            if (IsBottomDock)
+            {
+                double pad5 = Math.Round(5 * sc);
+                double pad8 = Math.Round(8 * sc);
+                GlowBarHost.Padding = new Thickness(0, pad5, 0, 0);
+                GlowBarShell.CornerRadius = new CornerRadius(pad5, pad5, 0, 0);
+                IconRailShell.Padding = new Thickness(pad8, pad5, pad8, pad5);
+                DragHandle.Width = Math.Round(12 * sc);
+                DragHandle.Height = Math.Round(28 * sc);
+                if (DragHandle.Child is Border grip)
+                {
+                    grip.Width = Math.Round(3 * sc);
+                    grip.Height = Math.Round(18 * sc);
+                }
+            }
+            else
+            {
+                GlowBarHost.Padding = left ? new Thickness(0, 0, Math.Round(6 * sc), 0) : new Thickness(Math.Round(6 * sc), 0, 0, 0);
+                GlowBarShell.CornerRadius = left ? new CornerRadius(0, Math.Round(5 * sc), Math.Round(5 * sc), 0) : new CornerRadius(Math.Round(5 * sc), 0, 0, Math.Round(5 * sc));
+                IconRailShell.Padding = new Thickness(Math.Round(5 * sc), Math.Round(8 * sc), Math.Round(5 * sc), Math.Round(8 * sc));
+                DragHandle.Width = Math.Round(32 * sc);
+                DragHandle.Height = Math.Round(12 * sc);
+                if (DragHandle.Child is Border grip)
+                {
+                    grip.Width = Math.Round(18 * sc);
+                    grip.Height = Math.Round(3 * sc);
+                }
+            }
             IconRailShell.CornerRadius = new CornerRadius(Math.Round((s.AiEdgeHudShowPercent ? 18 : 23) * sc));
-            IconRailShell.Padding = new Thickness(Math.Round(5 * sc), Math.Round(8 * sc), Math.Round(5 * sc), Math.Round(8 * sc));
             IconRailShell.BorderBrush = MakeLiquidGlassBorder(76, 16, 36);
-            DragHandle.Width = Math.Round(32 * sc);
-            DragHandle.Height = Math.Round(12 * sc);
             DetailCardShell.Width = Math.Round(284 * sc);
             DetailCardShell.CornerRadius = new CornerRadius(Math.Round(14 * sc));
             DetailCardShell.Padding = new Thickness(Math.Round(12 * sc));
@@ -318,14 +362,15 @@ namespace BoringNotchWin.Views
             GlowBarHost.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
             IconRailShell.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
 
-            // 1. Render L0 Glow Bar Segments
+            // 1. Render L0 Glow Bar Segments (orientation-aware without post-swap)
+            bool bottom = IsBottomDock;
             GlowSegmentsPanel.Children.Clear();
             if (items.Count == 0)
             {
                 GlowSegmentsPanel.Children.Add(new Border
                 {
-                    Width = Math.Round(3.5 * sc, 1),
-                    Height = Math.Round(22 * sc),
+                    Width = bottom ? Math.Round(22 * sc) : Math.Round(3.5 * sc, 1),
+                    Height = bottom ? Math.Round(3.5 * sc, 1) : Math.Round(22 * sc),
                     CornerRadius = new CornerRadius(2),
                     Background = new SolidColorBrush(Color.FromArgb(180, 56, 189, 248))
                 });
@@ -337,9 +382,11 @@ namespace BoringNotchWin.Views
                     var segColor = GetGlowSegmentColor(it);
                     GlowSegmentsPanel.Children.Add(new Border
                     {
-                        Width = Math.Round(3.5 * sc, 1),
-                        Height = Math.Round(16 * sc),
-                        Margin = new Thickness(0, Math.Round(2 * sc), 0, Math.Round(2 * sc)),
+                        Width = bottom ? Math.Round(16 * sc) : Math.Round(3.5 * sc, 1),
+                        Height = bottom ? Math.Round(3.5 * sc, 1) : Math.Round(16 * sc),
+                        Margin = bottom
+                            ? new Thickness(Math.Round(2 * sc), 0, Math.Round(2 * sc), 0)
+                            : new Thickness(0, Math.Round(2 * sc), 0, Math.Round(2 * sc)),
                         CornerRadius = new CornerRadius(2),
                         Background = new SolidColorBrush(segColor)
                     });
@@ -352,7 +399,9 @@ namespace BoringNotchWin.Views
                 {
                     Width = Math.Round(5.5 * sc, 1),
                     Height = Math.Round(5.5 * sc, 1),
-                    Margin = new Thickness(0, Math.Round(3 * sc), 0, 0),
+                    Margin = bottom
+                        ? new Thickness(Math.Round(3 * sc), 0, 0, 0)
+                        : new Thickness(0, Math.Round(3 * sc), 0, 0),
                     Fill = new SolidColorBrush(waiting ? Color.FromRgb(245, 158, 11) : Color.FromRgb(56, 189, 248))
                 });
             }
@@ -402,7 +451,7 @@ namespace BoringNotchWin.Views
                         badgeIndex = seen;
                     }
                     string key=it.SnapshotKey;
-                    string signature=$"{it.Available}:{it.PrimaryRemainingPercent}:{it.Secondary?.RemainingPercent}:{s.AiQuotaShowRemaining}:{s.AiEdgeHudShowPercent}:{_selectedKey==key}:{_hoveredKey==key}:{GetHealthColor(it)}:{badgeIndex}:{sc:0.00}";
+                    string signature=$"{it.Available}:{it.CachedSince}:{it.PrimaryRemainingPercent}:{it.Secondary?.RemainingPercent}:{s.AiQuotaShowRemaining}:{s.AiEdgeHudShowPercent}:{_selectedKey==key}:{_hoveredKey==key}:{GetHealthColor(it)}:{badgeIndex}:{sc:0.00}";
                     if(providerVisuals.TryGetValue(key,out var previous)&&previous==signature)continue;
                     providerVisuals[key]=signature;
                     int index=Array.IndexOf(keys,key);
@@ -422,6 +471,20 @@ namespace BoringNotchWin.Views
                         }
                     }
                 }
+            }
+
+            bool animate = agents.Count > 0 && expanded && IsVisible && SystemParameters.ClientAreaAnimation;
+            if (animate != agentAnimating)
+            {
+                agentAnimating = animate;
+                var rotation = new RotateTransform();
+                AgentsRingBorder.RenderTransformOrigin = new Point(.5,.5);
+                AgentsRingBorder.RenderTransform = rotation;
+                AgentsRingBorder.StrokeDashArray = animate ? new DoubleCollection { 12, 4, 2, 4 } : null;
+                if (animate) rotation.BeginAnimation(RotateTransform.AngleProperty,
+                    new DoubleAnimation(0,360,TimeSpan.FromSeconds(2.4)) { RepeatBehavior=RepeatBehavior.Forever });
+                AgentsIconPath.BeginAnimation(OpacityProperty, animate ? new DoubleAnimation(.58,1,TimeSpan.FromSeconds(1.1))
+                    { AutoReverse=true, RepeatBehavior=RepeatBehavior.Forever } : null);
             }
 
             // 3. Agents trigger button
@@ -470,6 +533,7 @@ namespace BoringNotchWin.Views
             }
 
             bool panel=DetailCardShell.Visibility==Visibility.Visible||AgentsDrawerShell.Visibility==Visibility.Visible||HoverQuickPill.Visibility==Visibility.Visible;
+            InwardHost.Visibility = panel ? Visibility.Visible : Visibility.Collapsed;
             if(IsVisible && SystemParameters.ClientAreaAnimation)
             {
                 void Enter(FrameworkElement element)
@@ -477,7 +541,7 @@ namespace BoringNotchWin.Views
                     var shift=new TranslateTransform();
                     element.RenderTransform=shift;
                     var duration=TimeSpan.FromMilliseconds(165);
-                    shift.BeginAnimation(TranslateTransform.XProperty,new System.Windows.Media.Animation.DoubleAnimation(left?-8:8,0,duration){DecelerationRatio=.8});
+                    shift.BeginAnimation(IsBottomDock ? TranslateTransform.YProperty : TranslateTransform.XProperty,new System.Windows.Media.Animation.DoubleAnimation(IsBottomDock ? 8 : left?-8:8,0,duration){DecelerationRatio=.8});
                     element.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.25,1,duration));
                 }
                 if(expanded&&!previousExpanded)Enter(IconRailShell);
@@ -1137,7 +1201,7 @@ namespace BoringNotchWin.Views
                     var captured = item;
                     var xBtn = new TextBlock
                     {
-                        Text = "✕",
+                        Text = item.Source == LiveActivitySource.AiAgent && item.Status is LiveActivityStatus.Success or LiveActivityStatus.Error ? "稍后查看" : "✕",
                         FontSize = 9,
                         Foreground = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)),
                         HorizontalAlignment = HorizontalAlignment.Right,
@@ -1145,6 +1209,8 @@ namespace BoringNotchWin.Views
                     };
                     xBtn.MouseLeftButtonUp += (_, _) =>
                     {
+                        if (captured.Source == LiveActivitySource.AiAgent && captured.Status is LiveActivityStatus.Success or LiveActivityStatus.Error)
+                            AgentInbox.Add(captured);
                         LiveActivityHub.Shared.DismissActivity(captured);
                         RenderAll();
                     };
@@ -1264,10 +1330,23 @@ namespace BoringNotchWin.Views
                 h = Math.Max(Math.Round(92 * sc), Math.Round((count * 22.0 + (hasAgents ? 20.0 : 0.0) + 26.0) * sc));
             }
 
+            var wa = SystemParameters.WorkArea;
+            if (IsBottomDock)
+            {
+                bool detail = _selectedKey != null || _showAgentsDrawer;
+                bool hover = _hoveredKey != null;
+                double rail = (count * 42 + (hasAgents ? 54 : 0) + 106) * sc;
+                w = IsExpandedRail ? Math.Max(rail, 326 * sc) : Math.Max(96, (count * 22 + 46) * sc);
+                h = IsExpandedRail ? (detail ? 402 : hover ? 146 : 94) * sc : 18 * sc;
+                Width = Math.Min(w,wa.Width);
+                Height = Math.Min(h,wa.Height);
+                Left = wa.Left + (wa.Width - Width)/2;
+                Top = wa.Bottom - Height;
+                return;
+            }
             Width = w;
             Height = h;
 
-            var wa = SystemParameters.WorkArea;
             double ratio = Math.Clamp(SettingsService.Shared.Current.AiEdgeHudVerticalRatio, 0.14, 0.86);
             Left = IsLeftDock ? wa.Left : (wa.Right - w);
             double rawTop = wa.Top + wa.Height * ratio - h / 2.0;
@@ -1348,7 +1427,7 @@ namespace BoringNotchWin.Views
             double dipY = screenPt.Y / dpiY;
 
             var wa = SystemParameters.WorkArea;
-            string newSide = dipX < (wa.Left + wa.Width / 2.0) ? "left" : "right";
+            string newSide = dipY > wa.Bottom - 64 ? "bottom" : dipX < (wa.Left + wa.Width / 2.0) ? "left" : "right";
             double desiredCenterY = dipY - _dragGrabOffsetY;
             double ratio = Math.Clamp((desiredCenterY - wa.Top) / Math.Max(1, wa.Height), 0.14, 0.86);
 

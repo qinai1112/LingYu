@@ -303,6 +303,7 @@ struct IslandTabsSettings: View {
         Form {
             Section("打开方式") {
                 Toggle("记住上次使用的页面",isOn:$coordinator.openLastTabByDefault)
+                Toggle("下次展开优先显示最近完成的操作", isOn: $coordinator.smartResultPage)
                 Picker("默认页面",selection:$initial) {
                     ForEach(rows) { t in Text(t.label).tag(t.view.rawValue) }
                 }.disabled(coordinator.openLastTabByDefault)

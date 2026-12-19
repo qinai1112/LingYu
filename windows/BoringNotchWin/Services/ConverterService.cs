@@ -523,6 +523,7 @@ namespace BoringNotchWin.Services
                 Progress = 1.0;
                 OutputPath = outPath;
                 Phase = ConverterPhase.Completed;
+                OperationFeedback.Result(BoringNotchWin.Models.NotchTab.Convert);
                 StageText = "转换完成";
                 StateChanged?.Invoke();
             }

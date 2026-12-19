@@ -1508,9 +1508,10 @@ final class ScrollingCaptureManager: ObservableObject {
         let display = content.displays.first(where: { $0.displayID == targetDisplayID }) ?? content.displays.first
         guard let display else { return nil }
 
-        let ownBundleId = Bundle.main.bundleIdentifier
-        let excludedApps = content.applications.filter { $0.bundleIdentifier == ownBundleId }
-        let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
+        // Preserve normal app windows (especially Settings) while excluding floating overlays.
+        let floating = Set(NSApp.windows.filter { $0.level != .normal || $0 is ScrollingNonActivatingPanel }.map(\.windowNumber))
+        let excluded = content.windows.filter { floating.contains(Int($0.windowID)) }
+        let filter = SCContentFilter(display: display, excludingWindows: excluded)
 
         let scale = screen.backingScaleFactor
         let config = SCStreamConfiguration()
