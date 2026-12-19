@@ -120,14 +120,9 @@ struct SettingsView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar(removing: .sidebarToggle)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text(groups.lazy.flatMap { $0.pages }.first { $0.id == selectedTab }?.title ?? "灵屿设置")
-                    .font(.headline)
-            }
-        }
+        .navigationTitle(groups.lazy.flatMap { $0.pages }.first { $0.id == selectedTab }?.title ?? "灵屿设置")
         .formStyle(.grouped)
-        .frame(minWidth: 700, idealWidth: 800, maxWidth: .infinity, minHeight: 490)
+        .frame(minWidth: 760, idealWidth: 840, maxWidth: .infinity, minHeight: 520)
         .background(Color(NSColor.windowBackgroundColor))
         .tint(accentColor)
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("AccentColorChanged"))) { _ in

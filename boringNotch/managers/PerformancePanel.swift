@@ -95,6 +95,7 @@ struct PerformancePanel: View {
             moduleStatsSection
         }
         .formStyle(.grouped)
+        .navigationTitle("性能与诊断")
         .onAppear {
             visible = true
             // Populate read-only local diagnostics & feature statuses immediately so the UI is live on frame 1

@@ -1000,6 +1000,7 @@ struct AiQuotaSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .navigationTitle("AI 额度")
         .sheet(isPresented: $showGeminiLoginSheet) {
             GeminiWebLoginSheet { cookieHeader in
                 draftKeys[AiQuotaProviderId.geminiWeb.rawValue] = cookieHeader
@@ -1082,20 +1083,25 @@ struct AiQuotaSettingsView: View {
 
             if provider.requiresBaseUrl {
                 HStack(spacing: 8) {
-                    TextField("中转站 Base URL（如 https://api.example.com）", text: Binding(
+                    TextField("", text: Binding(
                         get: { draftBaseUrls[cfg.providerId] ?? cfg.baseUrl ?? "" },
                         set: { draftBaseUrls[cfg.providerId] = $0 }
-                    ))
+                    ), prompt: Text("中转站 Base URL（如 https://api.example.com）"))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
 
                     Button("保存地址") {
                         manager.setProviderBaseUrl(cfg.providerId, baseUrl: draftBaseUrls[cfg.providerId] ?? "")
                     }
                     .buttonStyle(.bordered)
+                    .fixedSize()
                 }
             }
 
-            if provider.requiresApiKey || provider.supportsOptionalToken || (provider.supportsOptionalCookie && !provider.supportsWebLogin) {
+            let showsKeyInput = provider.requiresApiKey || provider.supportsOptionalToken || (provider.supportsOptionalCookie && !provider.supportsWebLogin)
+            let showsOptionsRow = provider.supportsRegion || provider.isBalanceBased
+
+            if showsKeyInput {
                 let placeholder: String = {
                     if provider == .cursor {
                         return "可选：留空自动读取本机 Cursor，或粘贴 Cookie"
@@ -1107,10 +1113,11 @@ struct AiQuotaSettingsView: View {
                     return "粘贴 \(provider.displayName) API Key"
                 }()
                 HStack(spacing: 8) {
-                    SecureField(placeholder, text: Binding(
+                    SecureField("", text: Binding(
                         get: { draftKeys[cfg.providerId] ?? "" },
                         set: { draftKeys[cfg.providerId] = $0 }
-                    ))
+                    ), prompt: Text(placeholder))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
 
                     Button("保存") {
@@ -1121,59 +1128,86 @@ struct AiQuotaSettingsView: View {
                         Task { await manager.testSingleProvider(cfg.providerId) }
                     }
                     .buttonStyle(.bordered)
+                    .fixedSize()
+
+                    if !showsOptionsRow {
+                        testConnectionButton(cfg: cfg, provider: provider)
+                    }
                 }
             }
 
-            HStack(spacing: 10) {
-                if provider.supportsRegion {
-                    Picker("区域", selection: Binding(
+            if showsOptionsRow || !showsKeyInput {
+                let regionControl = HStack(spacing: 6) {
+                    Text("区域")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    Picker("", selection: Binding(
                         get: { cfg.region },
                         set: { manager.setProviderRegion(cfg.providerId, region: $0) }
                     )) {
                         Text("中国大陆 (.cn)").tag("cn")
                         Text("国际版 (Global)").tag("global")
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 190)
+                    .fixedSize()
                 }
-
-                if provider.isBalanceBased {
-                    HStack(spacing: 4) {
-                        Text("满环参考:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("100", value: Binding(
-                            get: { cfg.budgetReference },
-                            set: { manager.setProviderBudget(cfg.providerId, budget: $0) }
-                        ), format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 64)
-                    }
-                }
-
-                Spacer()
-
-                Button("测试连接") {
-                    if provider.requiresBaseUrl {
-                        manager.setProviderBaseUrl(cfg.providerId, baseUrl: draftBaseUrls[cfg.providerId] ?? "")
-                    }
-                    if provider.requiresApiKey || provider.supportsOptionalToken || (provider.supportsOptionalCookie && !provider.supportsWebLogin) {
-                        manager.setApiKey(draftKeys[cfg.providerId] ?? "", for: cfg.providerId)
-                    }
-                    Task { await manager.testSingleProvider(cfg.providerId) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
-            }
-                if let fb = feedback {
-                    Text(fb)
+                let budgetControl = HStack(spacing: 6) {
+                    Text("满环参考")
                         .font(.caption)
-                        .foregroundStyle(fb.contains("成功") || fb.contains("已添加") ? Color.green : Color.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    TextField("", value: Binding(
+                        get: { cfg.budgetReference },
+                        set: { manager.setProviderBudget(cfg.providerId, budget: $0) }
+                    ), format: .number, prompt: Text("100"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 72)
                 }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        if provider.supportsRegion { regionControl }
+                        if provider.isBalanceBased { budgetControl }
+                        Spacer(minLength: 8)
+                        testConnectionButton(cfg: cfg, provider: provider)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        if provider.supportsRegion { regionControl }
+                        HStack(spacing: 10) {
+                            if provider.isBalanceBased { budgetControl }
+                            Spacer(minLength: 8)
+                            testConnectionButton(cfg: cfg, provider: provider)
+                        }
+                    }
+                }
+            }
+            if let fb = feedback {
+                Text(fb)
+                    .font(.caption)
+                    .foregroundStyle(fb.contains("成功") || fb.contains("已添加") ? Color.green : Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func testConnectionButton(cfg: AiQuotaProviderConfig, provider: AiQuotaProviderId) -> some View {
+        Button("测试连接") {
+            if provider.requiresBaseUrl {
+                manager.setProviderBaseUrl(cfg.providerId, baseUrl: draftBaseUrls[cfg.providerId] ?? "")
+            }
+            if provider.requiresApiKey || provider.supportsOptionalToken || (provider.supportsOptionalCookie && !provider.supportsWebLogin) {
+                manager.setApiKey(draftKeys[cfg.providerId] ?? "", for: cfg.providerId)
+            }
+            Task { await manager.testSingleProvider(cfg.providerId) }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
     }
 
     @ViewBuilder
@@ -1344,10 +1378,12 @@ struct AiQuotaSettingsView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     HStack(spacing: 6) {
-                        TextField("账号备注（可选，如 work）", text: $claudeAccountLabelDraft)
+                        TextField("", text: $claudeAccountLabelDraft, prompt: Text("账号备注（可选，如 work）"))
+                            .labelsHidden()
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 140)
-                        TextField("粘贴 Claude 页面返回的授权码（code#state）", text: $claudeAuthCodeDraft)
+                        TextField("", text: $claudeAuthCodeDraft, prompt: Text("粘贴 Claude 页面返回的授权码（code#state）"))
+                            .labelsHidden()
                             .textFieldStyle(.roundedBorder)
                         Button("确认绑定") {
                             let code = claudeAuthCodeDraft
@@ -1395,10 +1431,12 @@ struct AiQuotaSettingsView: View {
                     }
                 }()
                 HStack(spacing: 6) {
-                    TextField("账号名 / 备注", text: $manualAccountLabelDraft)
+                    TextField("", text: $manualAccountLabelDraft, prompt: Text("账号名 / 备注"))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 120)
-                    SecureField(credPlaceholder, text: $manualAccountCredDraft)
+                    SecureField("", text: $manualAccountCredDraft, prompt: Text(credPlaceholder))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                     Button("添加") {
                         let lbl = manualAccountLabelDraft
@@ -1460,10 +1498,11 @@ struct AiQuotaSettingsView: View {
 
             DisclosureGroup("手动粘贴 Cookie（可选）", isExpanded: $showManualCookieBox) {
                 HStack(spacing: 8) {
-                    SecureField("粘贴 gemini.google.com 的 Cookie 请求头", text: Binding(
+                    SecureField("", text: Binding(
                         get: { draftKeys[AiQuotaProviderId.geminiWeb.rawValue] ?? "" },
                         set: { draftKeys[AiQuotaProviderId.geminiWeb.rawValue] = $0 }
-                    ))
+                    ), prompt: Text("粘贴 gemini.google.com 的 Cookie 请求头"))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
 
                     Button("保存") {
