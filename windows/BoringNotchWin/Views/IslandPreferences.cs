@@ -79,9 +79,15 @@ public partial class NotchWindow
     }
     private void WireIsland()
     {
-        void InputResult(bool ok)=>Dispatcher.BeginInvoke(()=>ShowClosedToast(ok?"已发送显示器切换指令":"显示器切换失败，请检查 DDC/CI"));
+        void InputResult(bool ok)=>Dispatcher.BeginInvoke(()=>{
+            if(ok){ShowClosedToast("已发送显示器切换指令");return;}
+            string hint=DisplayControlService.Shared.LastDdcErrorHint;
+            ShowClosedToast(string.IsNullOrEmpty(hint)?"显示器切换失败，请检查 DDC/CI":$"显示器切换失败（{hint}），请检查 DDC/CI");
+        });
+        void AudioToast(string msg)=>Dispatcher.BeginInvoke(()=>ShowClosedToast(msg));
         DisplayControlService.Shared.InputResult+=InputResult;
-        Closed+=(_,_)=>DisplayControlService.Shared.InputResult-=InputResult;
+        AudioControlService.Shared.StatusToast+=AudioToast;
+        Closed+=(_,_)=>{DisplayControlService.Shared.InputResult-=InputResult;AudioControlService.Shared.StatusToast-=AudioToast;};
         OperationFeedback.Posted+=Operation;
         LanTransferService.Shared.TransferProgressChanged+=IncomingProgress;
         Closed+=(_,_)=>{OperationFeedback.Posted-=Operation;LanTransferService.Shared.TransferProgressChanged-=IncomingProgress;};

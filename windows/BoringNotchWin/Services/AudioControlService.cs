@@ -56,10 +56,15 @@ namespace BoringNotchWin.Services
         private volatile bool _started;
         private volatile bool _disposed;
         private volatile bool _usingDdcBridge;
+        private volatile bool _ddcVolumeDisabledForSession;
+        private volatile bool _canToggleDdcBridge;
+        private string _lastDefaultEndpointId = "";
+        private int _lastMasterRequestedPercent = 100;
         private bool _ddcMuted;
         private int _preMuteDdcVolume = 20;
         private float _lastObservedEndpointScalar = DdcAnchorScalar;
         private long _lastEndpointMuteToggleTick;
+        private static readonly object AudioLogLock = new();
 
         // Long-lived COM references for default-device notifications, DDC endpoint volume bridge, & per-app guard
         private IMMDeviceEnumerator? _notifyEnumerator;
@@ -76,10 +81,12 @@ namespace BoringNotchWin.Services
         private long _reapplyVersion;
 
         public bool IsUsingDdcBridge => _usingDdcBridge;
+        public bool CanToggleDdcBridge => _canToggleDdcBridge;
 
         public event Action<bool>? DdcBridgeStateChanged;
         public event Action<int, bool>? DdcVolumeChanged;
         public event Action<int, bool>? DdcHardwareKeyAdjusted;
+        public event Action<string>? StatusToast;
 
         private AudioControlService() { }
 
@@ -89,12 +96,106 @@ namespace BoringNotchWin.Services
             _started = true;
 
             DisplayControlService.Shared.StateChanged += OnDisplayStateChanged;
+            DisplayControlService.Shared.VcpWriteCompleted += OnDisplayVcpWriteCompleted;
 
             _ = Task.Run(() =>
             {
                 RegisterDefaultDeviceWatcher();
                 EvaluateDdcBridgeMode();
             });
+        }
+
+        public void ResetDdcVolumeFallback()
+        {
+            lock (_bridgeLock)
+            {
+                _ddcVolumeDisabledForSession = false;
+            }
+            _ = Task.Run(EvaluateDdcBridgeMode);
+        }
+
+        public void CycleVolumeBridgeMode()
+        {
+            var settings = SettingsService.Shared.Current;
+            string nextMode = _usingDdcBridge ? "system" : "ddc";
+            settings.AudioVolumeMode = nextMode;
+            SettingsService.Shared.Save();
+
+            lock (_bridgeLock)
+            {
+                _ddcVolumeDisabledForSession = nextMode == "system";
+            }
+
+            if (nextMode == "system")
+            {
+                int restorePct = Math.Clamp(_lastMasterRequestedPercent, 0, 100);
+                UpdateBridgeFlag(false);
+                ApplyEndpointMasterVolume(restorePct);
+                try { StatusToast?.Invoke("已切换为 Windows 系统音量控制"); } catch { }
+            }
+            else
+            {
+                EvaluateDdcBridgeMode();
+                if (_usingDdcBridge)
+                {
+                    try { StatusToast?.Invoke("已切换为显示器 DDC 硬件音量"); } catch { }
+                }
+                else
+                {
+                    try { StatusToast?.Invoke("当前输出设备不支持 DDC 音量，继续使用系统音量"); } catch { }
+                }
+            }
+        }
+
+        private void OnDisplayVcpWriteCompleted(byte vcpCode, bool ok, uint win32Error)
+        {
+            if (_disposed || vcpCode != DisplayControlService.VcpCodeAudioVolume) return;
+            if (ok) return;
+
+            bool shouldFallback;
+            int applyPct;
+            lock (_bridgeLock)
+            {
+                shouldFallback = _usingDdcBridge && !_ddcVolumeDisabledForSession;
+                _ddcVolumeDisabledForSession = true;
+                applyPct = Math.Clamp(_lastMasterRequestedPercent, 0, 100);
+            }
+            if (!shouldFallback) return;
+
+            // Release DDC anchor immediately and apply user's requested volume directly on Windows WASAPI!
+            UpdateBridgeFlag(false);
+            ApplyEndpointMasterVolume(applyPct);
+            string hint = DisplayControlService.DescribeDdcError(win32Error);
+            string suffix = string.IsNullOrEmpty(hint) ? "" : $"（{hint}）";
+            AppendAudioLog($"DDC volume failed err=0x{win32Error:X8} ({hint}); auto-fallback to WASAPI {applyPct}%");
+            try { DdcVolumeChanged?.Invoke(applyPct, applyPct == 0); } catch { }
+            try { StatusToast?.Invoke($"显示器 DDC 音量无响应{suffix}，已自动切回系统音量"); } catch { }
+        }
+
+        private bool ShouldEnableDdcBridge(string defaultId, string defaultFriendly, DisplayState displaySnap, out bool canToggle)
+        {
+            bool defaultIsMonitor = IsMonitorOrHdmiName(defaultFriendly, displaySnap.DisplayName);
+            canToggle = defaultIsMonitor && displaySnap.SupportsDdcVolume;
+
+            lock (_bridgeLock)
+            {
+                if (!string.IsNullOrEmpty(defaultId) &&
+                    !string.Equals(defaultId, _lastDefaultEndpointId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _lastDefaultEndpointId = defaultId;
+                    _ddcVolumeDisabledForSession = false;
+                }
+            }
+
+            if (!canToggle) return false;
+
+            string mode = (SettingsService.Shared.Current.AudioVolumeMode ?? "auto").ToLowerInvariant();
+            if (mode == "system") return false;
+            lock (_bridgeLock)
+            {
+                if (_ddcVolumeDisabledForSession) return false;
+            }
+            return true;
         }
 
         private void OnDisplayStateChanged(DisplayState state)
@@ -174,8 +275,9 @@ namespace BoringNotchWin.Services
                 // 2. Read Master Volume & Mute + Per-App Sessions from default device
                 if (defaultDevice != null)
                 {
-                    bool defaultIsMonitor = IsMonitorOrHdmiName(defaultFriendly, displaySnap.DisplayName);
-                    bool shouldUseDdc = defaultIsMonitor && displaySnap.SupportsDdcVolume;
+                    bool shouldUseDdc = ShouldEnableDdcBridge(defaultId, defaultFriendly, displaySnap, out bool canToggle);
+                    _canToggleDdcBridge = canToggle;
+                    state.CanToggleDdcBridge = canToggle;
 
                     if (shouldUseDdc)
                     {
@@ -201,8 +303,10 @@ namespace BoringNotchWin.Services
                             state.MasterVolume = masterVol;
                             state.IsMuted = isMuted;
                             state.UsingDdcVolumeBridge = false;
+                            _lastMasterRequestedPercent = isMuted ? 0 : masterVol;
                         }
-                        else if (displaySnap.SupportsDdcVolume || displaySnap.SupportsDdc)
+                        else if (canToggle && !_ddcVolumeDisabledForSession &&
+                                 !string.Equals(SettingsService.Shared.Current.AudioVolumeMode, "system", StringComparison.OrdinalIgnoreCase))
                         {
                             UpdateBridgeFlag(true);
                             state.MasterVolume = displaySnap.MonitorVolume;
@@ -247,10 +351,12 @@ namespace BoringNotchWin.Services
                     return;
                 }
 
+                string defaultId = "";
+                if (defaultDevice.GetId(out string id) == 0) defaultId = id ?? "";
                 string friendly = ReadFriendlyName(defaultDevice);
                 var displaySnap = DisplayControlService.Shared.GetStateSnapshot();
-                bool defaultIsMonitor = IsMonitorOrHdmiName(friendly, displaySnap.DisplayName);
-                bool shouldUseDdc = defaultIsMonitor && displaySnap.SupportsDdcVolume;
+                bool shouldUseDdc = ShouldEnableDdcBridge(defaultId, friendly, displaySnap, out bool canToggle);
+                _canToggleDdcBridge = canToggle;
 
                 if (shouldUseDdc)
                 {
@@ -266,7 +372,9 @@ namespace BoringNotchWin.Services
                 else
                 {
                     bool masterOk = TryReadEndpointMaster(defaultDevice, out _, out _);
-                    UpdateBridgeFlag(!masterOk && (displaySnap.SupportsDdcVolume || displaySnap.SupportsDdc));
+                    bool allowFallbackBridge = !masterOk && canToggle && !_ddcVolumeDisabledForSession &&
+                                               !string.Equals(SettingsService.Shared.Current.AudioVolumeMode, "system", StringComparison.OrdinalIgnoreCase);
+                    UpdateBridgeFlag(allowFallbackBridge);
                 }
             }
             catch
@@ -387,16 +495,19 @@ namespace BoringNotchWin.Services
 
         private void SnapBridgeEndpointToAnchor()
         {
+            if (!_usingDdcBridge) return;
             lock (_bridgeLock)
             {
+                if (!_usingDdcBridge) return;
                 _lastObservedEndpointScalar = DdcAnchorScalar;
             }
             WithDefaultEndpointVolume(ep =>
             {
-                if (ep.GetMasterVolumeLevelScalar(out float s) == 0 && Math.Abs(s - DdcAnchorScalar) > 0.005f)
-                    ep.SetMasterVolumeLevelScalar(DdcAnchorScalar, LingyuAudioEventContext);
-                if (ep.GetMute(out bool m) == 0 && m)
-                    ep.SetMute(false, LingyuAudioEventContext);
+                if (!_usingDdcBridge) return;
+                if (ep.GetMasterVolumeLevelScalar(out float s) == 0 && Math.Abs(s - DdcAnchorScalar) > 0.005f && _usingDdcBridge)
+                    ep.SetMasterVolumeLevelScalar(DdcAnchorScalar, in LingyuAudioEventContext);
+                if (ep.GetMute(out bool m) == 0 && m && _usingDdcBridge)
+                    ep.SetMute(false, in LingyuAudioEventContext);
             });
         }
 
@@ -461,11 +572,11 @@ namespace BoringNotchWin.Services
                 if (needsVol)
                 {
                     lock (_bridgeLock) { _lastObservedEndpointScalar = DdcAnchorScalar; }
-                    ep.SetMasterVolumeLevelScalar(DdcAnchorScalar, LingyuAudioEventContext);
+                    ep.SetMasterVolumeLevelScalar(DdcAnchorScalar, in LingyuAudioEventContext);
                 }
                 if (needsUnmute)
                 {
-                    ep.SetMute(false, LingyuAudioEventContext);
+                    ep.SetMute(false, in LingyuAudioEventContext);
                 }
             }
             catch { }
@@ -507,6 +618,8 @@ namespace BoringNotchWin.Services
         public void SetMasterVolume(int percent)
         {
             int clamped = Math.Clamp(percent, 0, 100);
+            _lastMasterRequestedPercent = clamped;
+
             if (_usingDdcBridge)
             {
                 bool muted;
@@ -517,18 +630,28 @@ namespace BoringNotchWin.Services
                     if (clamped > 0) _preMuteDdcVolume = clamped;
                 }
                 DisplayControlService.Shared.SetMonitorVolume(clamped);
-                SnapBridgeEndpointToAnchor();
-                try { DdcVolumeChanged?.Invoke(clamped, muted); } catch { }
+                if (_usingDdcBridge)
+                {
+                    SnapBridgeEndpointToAnchor();
+                    try { DdcVolumeChanged?.Invoke(clamped, muted); } catch { }
+                }
                 return;
             }
 
-            WithDefaultEndpointVolume(ep =>
+            ApplyEndpointMasterVolume(clamped);
+        }
+
+        private static void ApplyEndpointMasterVolume(int clamped)
+        {
+            float scalar = Math.Clamp(clamped, 0, 100) / 100f;
+            bool shouldMute = clamped == 0;
+            WithDefaultEndpointVolumes(ep =>
             {
-                float scalar = clamped / 100f;
-                ep.SetMasterVolumeLevelScalar(scalar, LingyuAudioEventContext);
-                if (clamped > 0)
+                int hrVol = ep.SetMasterVolumeLevelScalar(scalar, in LingyuAudioEventContext);
+                int hrMute = ep.SetMute(shouldMute, in LingyuAudioEventContext);
+                if (hrVol != 0 || hrMute != 0)
                 {
-                    ep.SetMute(false, LingyuAudioEventContext);
+                    AppendAudioLog($"WASAPI SetMasterVolume({clamped}%) hrVol=0x{hrVol:X8} hrMute=0x{hrMute:X8}");
                 }
             });
         }
@@ -568,25 +691,31 @@ namespace BoringNotchWin.Services
                         targetVol = Math.Clamp(_preMuteDdcVolume > 0 ? _preMuteDdcVolume : 10, 2, 100);
                     }
                 }
+                _lastMasterRequestedPercent = targetVol;
                 DisplayControlService.Shared.SetMonitorVolume(targetVol);
-                try { DdcVolumeChanged?.Invoke(targetVol, targetMute); } catch { }
+                if (_usingDdcBridge)
+                {
+                    try { DdcVolumeChanged?.Invoke(targetVol, targetMute); } catch { }
+                }
                 return (targetVol, targetMute);
             }
 
             int resultVol = 50;
             bool resultMuted = false;
-            WithDefaultEndpointVolume(ep =>
+            WithDefaultEndpointVolumes(ep =>
             {
                 if (ep.GetMute(out bool muted) == 0)
                 {
                     resultMuted = !muted;
-                    ep.SetMute(resultMuted, LingyuAudioEventContext);
+                    int hr = ep.SetMute(resultMuted, in LingyuAudioEventContext);
+                    if (hr != 0) AppendAudioLog($"WASAPI ToggleMute hr=0x{hr:X8}");
                 }
                 if (ep.GetMasterVolumeLevelScalar(out float scalar) == 0)
                 {
                     resultVol = (int)Math.Clamp(Math.Round(scalar * 100f), 0, 100);
                 }
             });
+            _lastMasterRequestedPercent = resultMuted ? 0 : resultVol;
             return (resultMuted ? 0 : resultVol, resultMuted);
         }
 
@@ -617,10 +746,10 @@ namespace BoringNotchWin.Services
 
             ModifyMatchingAppSessions(appKey, simpleVol =>
             {
-                simpleVol.SetMasterVolume(scalar, LingyuAudioEventContext);
+                simpleVol.SetMasterVolume(scalar, in LingyuAudioEventContext);
                 if (clamped > 0)
                 {
-                    simpleVol.SetMute(false, LingyuAudioEventContext);
+                    simpleVol.SetMute(false, in LingyuAudioEventContext);
                 }
             });
 
@@ -644,7 +773,7 @@ namespace BoringNotchWin.Services
                         observedPercent = (int)Math.Clamp(Math.Round(sc * 100f), 0, 100);
                     }
                 }
-                simpleVol.SetMute(targetMute.Value, LingyuAudioEventContext);
+                simpleVol.SetMute(targetMute.Value, in LingyuAudioEventContext);
             });
 
             if (targetMute.HasValue)
@@ -945,11 +1074,11 @@ namespace BoringNotchWin.Services
             {
                 if (simpleVol.GetMasterVolume(out float curScalar) == 0 && Math.Abs(curScalar - targetScalar) > 0.015f)
                 {
-                    simpleVol.SetMasterVolume(targetScalar, LingyuAudioEventContext);
+                    simpleVol.SetMasterVolume(targetScalar, in LingyuAudioEventContext);
                 }
                 if (simpleVol.GetMute(out bool curMute) == 0 && curMute != targetMuted)
                 {
-                    simpleVol.SetMute(targetMuted, LingyuAudioEventContext);
+                    simpleVol.SetMute(targetMuted, in LingyuAudioEventContext);
                 }
             });
         }
@@ -1007,11 +1136,11 @@ namespace BoringNotchWin.Services
                             float targetScalar = Math.Clamp(ov.Percent, 0, 100) / 100f;
                             if (simpleVol.GetMasterVolume(out float curScalar) == 0 && Math.Abs(curScalar - targetScalar) > 0.015f)
                             {
-                                simpleVol.SetMasterVolume(targetScalar, LingyuAudioEventContext);
+                                simpleVol.SetMasterVolume(targetScalar, in LingyuAudioEventContext);
                             }
                             if (simpleVol.GetMute(out bool curMute) == 0 && curMute != ov.IsMuted)
                             {
-                                simpleVol.SetMute(ov.IsMuted, LingyuAudioEventContext);
+                                simpleVol.SetMute(ov.IsMuted, in LingyuAudioEventContext);
                             }
                         }
                     }
@@ -1151,12 +1280,12 @@ namespace BoringNotchWin.Services
                                 float targetScalar = Math.Clamp(ov.Percent, 0, 100) / 100f;
                                 if (Math.Abs(volPercent - ov.Percent) > 1)
                                 {
-                                    simpleVol.SetMasterVolume(targetScalar, LingyuAudioEventContext);
+                                    simpleVol.SetMasterVolume(targetScalar, in LingyuAudioEventContext);
                                     volPercent = ov.Percent;
                                 }
                                 if (isMuted != ov.IsMuted)
                                 {
-                                    simpleVol.SetMute(ov.IsMuted, LingyuAudioEventContext);
+                                    simpleVol.SetMute(ov.IsMuted, in LingyuAudioEventContext);
                                     isMuted = ov.IsMuted;
                                 }
                             }
@@ -1338,13 +1467,80 @@ namespace BoringNotchWin.Services
                 ep = endpointVol;
                 action(ep);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppendAudioLog($"WithDefaultEndpointVolume ex: {ex.Message}");
+            }
             finally
             {
                 if (ep != null) Marshal.ReleaseComObject(ep);
                 if (defaultDevice != null) Marshal.ReleaseComObject(defaultDevice);
                 if (enumerator != null) Marshal.ReleaseComObject(enumerator);
             }
+        }
+
+        private static void WithDefaultEndpointVolumes(Action<IAudioEndpointVolume> action)
+        {
+            IMMDeviceEnumerator? enumerator = null;
+            var handledIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+                foreach (var role in new[] { ERole.eMultimedia, ERole.eConsole })
+                {
+                    IMMDevice? dev = null;
+                    IAudioEndpointVolume? ep = null;
+                    try
+                    {
+                        if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, role, out dev) != 0 || dev == null)
+                            continue;
+                        if (dev.GetId(out string id) == 0 && !string.IsNullOrEmpty(id) && !handledIds.Add(id))
+                            continue;
+                        Guid iid = typeof(IAudioEndpointVolume).GUID;
+                        if (dev.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out object obj) != 0 ||
+                            obj is not IAudioEndpointVolume endpointVol)
+                            continue;
+                        ep = endpointVol;
+                        action(ep);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendAudioLog($"WithDefaultEndpointVolumes({role}) ex: {ex.Message}");
+                    }
+                    finally
+                    {
+                        if (ep != null) Marshal.ReleaseComObject(ep);
+                        if (dev != null) Marshal.ReleaseComObject(dev);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendAudioLog($"WithDefaultEndpointVolumes ex: {ex.Message}");
+            }
+            finally
+            {
+                if (enumerator != null) Marshal.ReleaseComObject(enumerator);
+            }
+        }
+
+        private static void AppendAudioLog(string message)
+        {
+            try
+            {
+                string path = Path.Combine(AppPaths.LocalDataDir, "audio.log");
+                lock (AudioLogLock)
+                {
+                    Directory.CreateDirectory(AppPaths.LocalDataDir);
+                    if (File.Exists(path) && new FileInfo(path).Length > 32 * 1024)
+                    {
+                        var lines = File.ReadAllLines(path);
+                        File.WriteAllLines(path, lines.Skip(Math.Max(0, lines.Length - 120)));
+                    }
+                    File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {message}{Environment.NewLine}");
+                }
+            }
+            catch { }
         }
 
         private static string ReadFriendlyName(IMMDevice device)
@@ -1425,6 +1621,7 @@ namespace BoringNotchWin.Services
             _disposed = true;
 
             try { DisplayControlService.Shared.StateChanged -= OnDisplayStateChanged; } catch { }
+            try { DisplayControlService.Shared.VcpWriteCompleted -= OnDisplayVcpWriteCompleted; } catch { }
             ReleaseBridgeEndpointWatcher();
 
             lock (_guardLock)
@@ -1664,15 +1861,15 @@ namespace BoringNotchWin.Services
             [PreserveSig] int RegisterControlChangeNotify(IAudioEndpointVolumeCallback pNotify);
             [PreserveSig] int UnregisterControlChangeNotify(IAudioEndpointVolumeCallback pNotify);
             [PreserveSig] int GetChannelCount(out uint pnChannelCount);
-            [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, Guid pguidEventContext);
-            [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
+            [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, in Guid pguidEventContext);
+            [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, in Guid pguidEventContext);
             [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
             [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
-            [PreserveSig] int SetChannelVolumeLevel(uint nChannel, float fLevelDB, Guid pguidEventContext);
-            [PreserveSig] int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, Guid pguidEventContext);
+            [PreserveSig] int SetChannelVolumeLevel(uint nChannel, float fLevelDB, in Guid pguidEventContext);
+            [PreserveSig] int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, in Guid pguidEventContext);
             [PreserveSig] int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
             [PreserveSig] int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
-            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
+            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, in Guid pguidEventContext);
             [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
         }
 
@@ -1749,9 +1946,9 @@ namespace BoringNotchWin.Services
         [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface ISimpleAudioVolume
         {
-            [PreserveSig] int SetMasterVolume(float fLevel, Guid eventContext);
+            [PreserveSig] int SetMasterVolume(float fLevel, in Guid eventContext);
             [PreserveSig] int GetMasterVolume(out float pfLevel);
-            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid eventContext);
+            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, in Guid eventContext);
             [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
         }
 

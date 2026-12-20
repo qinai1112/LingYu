@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -19,14 +21,19 @@ namespace BoringNotchWin.Services
     {
         public static DisplayControlService Shared { get; } = new DisplayControlService();
 
+        internal const byte VcpCodeInputSource = 0x60;
+        internal const byte VcpCodeAudioVolume = 0x62;
+
         private const byte VcpBrightness = 0x10;
         private const byte VcpContrast = 0x12;
         public event Action<bool>? InputResult;
-        private const byte VcpInputSource = 0x60;
-        private const byte VcpAudioVolume = 0x62;
+        public event Action<byte, bool, uint>? VcpWriteCompleted;
+        private const byte VcpInputSource = VcpCodeInputSource;
+        private const byte VcpAudioVolume = VcpCodeAudioVolume;
 
         private readonly object _stateLock = new();
         private readonly object _ddcLock = new();
+        private static readonly object LogLock = new();
         private readonly ConcurrentDictionary<byte, uint> _pendingWrites = new();
         private readonly AutoResetEvent _writeSignal = new(false);
         private readonly Thread _writerThread;
@@ -36,6 +43,10 @@ namespace BoringNotchWin.Services
         private readonly bool _isKvmAgentProcess;
 
         public event Action<DisplayState>? StateChanged;
+        public uint LastDdcErrorCode { get; private set; }
+        public string LastDdcErrorHint { get; private set; } = "";
+        public bool InputWriteKnownFailing { get; private set; }
+
         private bool _canWriteBrightnessDdc;
         private bool _hasConfirmedDdc;
         private int _preferredMonitorIndex;
@@ -43,6 +54,11 @@ namespace BoringNotchWin.Services
         private uint _brightnessMax = 100;
         private uint _contrastMax = 100;
         private uint _volumeMax = 100;
+        private int _lastObservedHardwareVolume = -1;
+        private int _pendingVolumeVerifyTarget = -1;
+        private int _pendingVolumeVerifyBefore = -1;
+        private uint _pendingVolumeVerifyRaw;
+        private bool _volumeWriteVerified;
         private NightOverlayWindow? _nightOverlay;
 
         private DisplayControlService()
@@ -117,10 +133,24 @@ namespace BoringNotchWin.Services
             });
         }
 
-        public Task<DisplayState> RefreshAsync()
+        public Task<DisplayState> RefreshAsync() => RefreshAsync(resetWriteFailures: false);
+
+        public Task<DisplayState> RefreshAsync(bool resetWriteFailures)
         {
             return Task.Run(() =>
             {
+                if (resetWriteFailures)
+                {
+                    InputWriteKnownFailing = false;
+                    LastDdcErrorCode = 0;
+                    LastDdcErrorHint = "";
+                    lock (_stateLock)
+                    {
+                        _volumeWriteVerified = false;
+                        _pendingVolumeVerifyTarget = -1;
+                    }
+                }
+
                 var names = Win32Native.GetActiveMonitorFriendlyNames();
                 string displayName = names.FirstOrDefault() ?? "主显示器";
 
@@ -133,25 +163,31 @@ namespace BoringNotchWin.Services
                 int contrast = 50;
                 int inputSource = 0x0F;
                 int monitorVolume = 100;
+                int seenMonitors = 0;
+                uint probeErr = 0;
 
                 lock (_ddcLock)
                 {
                     // Probe up to 2 passes (handles transient I2C stall right after sleep/wake or Mac->Win input switch)
                     for (int pass = 0; pass < 2 && !supportsDdc; pass++)
                     {
-                        if (pass > 0) Thread.Sleep(180);
+                        if (pass > 0) Thread.Sleep(220);
 
                         int candidateIdx = 0;
                         ForEachActivePhysicalMonitor((hPhys, _desc) =>
                         {
                             int myIdx = candidateIdx++;
+                            seenMonitors = candidateIdx;
 
-                            // Probe ALL VCP codes independently so Windows HDR blocking 0x10 (Brightness)
-                            // NEVER skips 0x60 (Input Source) or 0x12 (Contrast)!
-                            bool bOk = TryGetVcpWithRetry(hPhys, VcpBrightness, out uint curB, out uint maxB, attempts: 3) && maxB > 0;
-                            bool iOk = TryGetVcpWithRetry(hPhys, VcpInputSource, out uint curIn, out uint _, attempts: 3);
-                            bool cOk = TryGetVcpWithRetry(hPhys, VcpContrast, out uint curC, out uint maxC, attempts: 2) && maxC > 0;
-                            bool vOk = TryGetVcpWithRetry(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol, attempts: 2) && maxVol > 0;
+                            // Probe ALL VCP codes independently with gentle spacing so Windows HDR blocking 0x10
+                            // NEVER skips 0x60 (Input Source) and back-to-back reads don't stall DP AUX / I2C.
+                            bool bOk = TryGetVcpWithRetry(hPhys, VcpBrightness, out uint curB, out uint maxB, out uint bErr, attempts: 3) && maxB > 0;
+                            Thread.Sleep(50);
+                            bool iOk = TryGetVcpWithRetry(hPhys, VcpInputSource, out uint curIn, out uint _, out uint iErr, attempts: 3);
+                            Thread.Sleep(50);
+                            bool cOk = TryGetVcpWithRetry(hPhys, VcpContrast, out uint curC, out uint maxC, out uint cErr, attempts: 2) && maxC > 0;
+                            Thread.Sleep(50);
+                            bool vOk = TryGetVcpWithRetry(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol, out uint vErr, attempts: 2) && maxVol > 0;
 
                             if (bOk || iOk || cOk || vOk)
                             {
@@ -183,9 +219,21 @@ namespace BoringNotchWin.Services
                                 }
                                 return false; // Found working DDC monitor
                             }
+                            probeErr = iErr != 0 ? iErr : (vErr != 0 ? vErr : (bErr != 0 ? bErr : cErr));
                             return true; // Continue to next physical monitor
                         });
                     }
+                }
+
+                if (!supportsDdc)
+                {
+                    LastDdcErrorCode = probeErr;
+                    LastDdcErrorHint = DescribeDdcError(probeErr);
+                    AppendDdcLog($"probe failed display='{displayName}' monitors={seenMonitors} err=0x{probeErr:X8} ({LastDdcErrorHint})");
+                }
+                else if (resetWriteFailures)
+                {
+                    AppendDdcLog($"probe ok display='{displayName}' idx={_preferredMonitorIndex} b={gotBrightness} i={gotInput}(0x{inputSource:X2}) c={gotContrast} v={gotVolume}({monitorVolume}%)");
                 }
 
                 lock (_stateLock)
@@ -203,7 +251,11 @@ namespace BoringNotchWin.Services
                             _state.Brightness = _softBrightnessPercent;
                         if (gotContrast) _state.Contrast = contrast;
                         if (gotInput) _state.InputSource = inputSource;
-                        if (gotVolume) _state.MonitorVolume = monitorVolume;
+                        if (gotVolume)
+                        {
+                            _state.MonitorVolume = monitorVolume;
+                            _lastObservedHardwareVolume = monitorVolume;
+                        }
                     }
                     else
                     {
@@ -267,12 +319,33 @@ namespace BoringNotchWin.Services
         public void SetMonitorVolume(int percent)
         {
             int clamped = Math.Clamp(percent, 0, 100);
+            uint raw;
+            bool shouldEnqueue;
             lock (_stateLock)
             {
-                if (!_state.SupportsDdc && !_state.SupportsDdcVolume) return;
-                _state.MonitorVolume = clamped;
+                shouldEnqueue = _state.SupportsDdcVolume;
+                if (shouldEnqueue)
+                {
+                    int before = _lastObservedHardwareVolume >= 0 ? _lastObservedHardwareVolume : _state.MonitorVolume;
+                    _state.MonitorVolume = clamped;
+                    raw = (uint)Math.Clamp(Math.Round(clamped * _volumeMax / 100.0), 0, _volumeMax);
+                    if (!_volumeWriteVerified && Math.Abs(clamped - before) >= 15)
+                    {
+                        _pendingVolumeVerifyTarget = clamped;
+                        _pendingVolumeVerifyBefore = before;
+                        _pendingVolumeVerifyRaw = raw;
+                    }
+                }
+                else
+                {
+                    raw = 0;
+                }
             }
-            uint raw = (uint)Math.Clamp(Math.Round(clamped * _volumeMax / 100.0), 0, _volumeMax);
+            if (!shouldEnqueue)
+            {
+                try { VcpWriteCompleted?.Invoke(VcpAudioVolume, false, 0xC026258A); } catch { }
+                return;
+            }
             EnqueueDdcWrite(VcpAudioVolume, raw);
         }
 
@@ -425,28 +498,175 @@ namespace BoringNotchWin.Services
                     if (_disposed) break;
                     if (_pendingWrites.TryRemove(code, out uint val))
                     {
+                        bool written;
+                        uint lastErr;
                         lock (_ddcLock)
                         {
-                            bool written = WriteVcpWithFallback(code, val);
-                            if(code==VcpInputSource)InputResult?.Invoke(written);
-                            if (written && code == VcpInputSource)
+                            written = WriteVcpWithFallback(code, val, out lastErr);
+                        }
+
+                        if (!written)
+                        {
+                            LastDdcErrorCode = lastErr;
+                            LastDdcErrorHint = DescribeDdcError(lastErr);
+                            AppendDdcLog($"write FAILED vcp=0x{code:X2} val=0x{val:X} err=0x{lastErr:X8} ({LastDdcErrorHint})");
+                        }
+
+                        if (code == VcpInputSource)
+                        {
+                            InputWriteKnownFailing = !written;
+                            if (written)
                             {
+                                LastDdcErrorCode = 0;
+                                LastDdcErrorHint = "";
                                 lock (_stateLock)
                                 {
                                     _hasConfirmedDdc = true;
                                     _state.SupportsDdc = true;
                                 }
                             }
+                            try { InputResult?.Invoke(written); } catch { }
+                            try { VcpWriteCompleted?.Invoke(code, written, lastErr); } catch { }
+                        }
+                        else if (code == VcpAudioVolume)
+                        {
+                            if (!written)
+                            {
+                                lock (_stateLock)
+                                {
+                                    if (_lastObservedHardwareVolume >= 0)
+                                        _state.MonitorVolume = _lastObservedHardwareVolume;
+                                    _pendingVolumeVerifyTarget = -1;
+                                }
+                                try { VcpWriteCompleted?.Invoke(code, false, lastErr); } catch { }
+                            }
+                            else
+                            {
+                                // Perform a single one-shot read-back verification when user stops dragging and delta >= 15%,
+                                // catching monitors that return TRUE from SetVCPFeature(0x62) as a firmware no-op!
+                                int verifyTarget;
+                                int verifyBefore;
+                                uint verifyRaw;
+                                bool shouldVerify;
+                                lock (_stateLock)
+                                {
+                                    shouldVerify = !_volumeWriteVerified && _pendingVolumeVerifyTarget >= 0 && !_pendingWrites.ContainsKey(VcpAudioVolume);
+                                    verifyTarget = _pendingVolumeVerifyTarget;
+                                    verifyBefore = _pendingVolumeVerifyBefore;
+                                    verifyRaw = _pendingVolumeVerifyRaw;
+                                    if (shouldVerify) _pendingVolumeVerifyTarget = -1;
+                                }
+
+                                if (shouldVerify && !_pendingWrites.ContainsKey(VcpAudioVolume))
+                                {
+                                    Thread.Sleep(240);
+                                    if (!_pendingWrites.ContainsKey(VcpAudioVolume))
+                                    {
+                                        bool effective = VerifyMonitorVolumeWrite(verifyTarget, verifyBefore, verifyRaw, out int actualPct);
+                                        if (effective)
+                                        {
+                                            lock (_stateLock)
+                                            {
+                                                _volumeWriteVerified = true;
+                                                if (actualPct >= 0)
+                                                    _lastObservedHardwareVolume = actualPct;
+                                            }
+                                            try { VcpWriteCompleted?.Invoke(code, true, 0); } catch { }
+                                        }
+                                        else
+                                        {
+                                            AppendDdcLog($"verify FAILED vcp=0x62 target={verifyTarget}% before={verifyBefore}% actual={actualPct}%");
+                                            lock (_stateLock)
+                                            {
+                                                if (actualPct >= 0)
+                                                {
+                                                    _lastObservedHardwareVolume = actualPct;
+                                                    _state.MonitorVolume = actualPct;
+                                                }
+                                            }
+                                            LastDdcErrorCode = 0xE0000062;
+                                            LastDdcErrorHint = "显示器未响应 DDC 音量指令";
+                                            try { VcpWriteCompleted?.Invoke(code, false, 0xE0000062); } catch { }
+                                        }
+                                    }
+                                }
+                                else
+                                {
+                                    try { VcpWriteCompleted?.Invoke(code, true, 0); } catch { }
+                                }
+                            }
+                        }
+                        else
+                        {
+                            try { VcpWriteCompleted?.Invoke(code, written, lastErr); } catch { }
                         }
                     }
                 }
             }
         }
 
-        private bool WriteVcpWithFallback(byte code, uint val)
+        private bool VerifyMonitorVolumeWrite(int targetPct, int beforePct, uint raw, out int actualPct)
+        {
+            actualPct = -1;
+            lock (_ddcLock)
+            {
+                if (TryReadCurrentVolumePercentLocked(out int readPct))
+                {
+                    actualPct = readPct;
+                    if (Math.Abs(readPct - targetPct) <= 15) return true;
+                    // One gentle retry if read-back still looks stale (slow monitor scalar firmware)
+                    Thread.Sleep(120);
+                    WriteVcpWithFallback(VcpAudioVolume, raw, out _);
+                    Thread.Sleep(240);
+                    if (TryReadCurrentVolumePercentLocked(out int readPct2))
+                    {
+                        actualPct = readPct2;
+                        if (Math.Abs(readPct2 - targetPct) <= 15) return true;
+                        // If value did not move toward target from beforePct at all, treat as firmware no-op!
+                        if (Math.Abs(readPct2 - beforePct) <= 3) return false;
+                        return true;
+                    }
+                }
+            }
+            // Write-only monitors (read-back unsupported) should not be falsely disabled
+            return true;
+        }
+
+        private bool TryReadCurrentVolumePercentLocked(out int percent)
+        {
+            percent = -1;
+            int found = -1;
+            int idx = 0;
+            int preferredIdx = _preferredMonitorIndex;
+            uint maxCached = Math.Max(1u, _volumeMax);
+
+            ForEachActivePhysicalMonitor((hPhys, _desc) =>
+            {
+                if (_hasConfirmedDdc && preferredIdx >= 0 && idx++ != preferredIdx) return true;
+                if (TryGetVcpWithRetry(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol, out _, attempts: 2) && maxVol > 0)
+                {
+                    found = (int)Math.Clamp(Math.Round(curVol * 100.0 / Math.Max(1u, maxVol)), 0, 100);
+                    return false;
+                }
+                return true;
+            });
+
+            if (found >= 0)
+            {
+                percent = found;
+                return true;
+            }
+            _ = maxCached;
+            return false;
+        }
+
+        private bool WriteVcpWithFallback(byte code, uint val, out uint lastError)
         {
             bool succeeded = false;
+            lastError = 0;
             int preferredIdx = _preferredMonitorIndex;
+            bool triedPreferred = false;
+            uint errLocal = 0;
 
             // Pass 1: try preferred confirmed DDC monitor first if known
             if (_hasConfirmedDdc && preferredIdx >= 0)
@@ -455,40 +675,81 @@ namespace BoringNotchWin.Services
                 ForEachActivePhysicalMonitor((hPhys, _desc) =>
                 {
                     if (idx++ != preferredIdx) return true;
-                    succeeded = TrySetVcpWithRetry(hPhys, code, val, attempts: 3);
+                    triedPreferred = true;
+                    succeeded = TrySetVcpWithRetry(hPhys, code, val, out errLocal, attempts: 3);
                     return false;
                 });
-                if (succeeded) return true;
+                if (succeeded)
+                {
+                    lastError = 0;
+                    return true;
+                }
+                // Give DP AUX / I2C bus breathing room before reopening physical monitor handles
+                Thread.Sleep(120);
             }
 
-            // Pass 2: iterate all active physical monitors (primary first, then secondary) until one accepts VCP
+            // Pass 2: iterate other active physical monitors (or give a single monitor one cooled-down final retry)
+            int totalMonitors = 0;
             int scanIdx = 0;
             ForEachActivePhysicalMonitor((hPhys, _desc) =>
             {
+                totalMonitors++;
                 int myIdx = scanIdx++;
-                if (TrySetVcpWithRetry(hPhys, code, val, attempts: 3))
+                if (triedPreferred && myIdx == preferredIdx) return true;
+                if (TrySetVcpWithRetry(hPhys, code, val, out uint e2, attempts: 3))
                 {
                     succeeded = true;
                     _preferredMonitorIndex = myIdx;
+                    errLocal = 0;
                     return false;
                 }
+                if (e2 != 0) errLocal = e2;
                 return true;
             });
 
+            if (!succeeded && triedPreferred && totalMonitors == 1)
+            {
+                Thread.Sleep(180);
+                int idx = 0;
+                ForEachActivePhysicalMonitor((hPhys, _desc) =>
+                {
+                    if (idx++ != preferredIdx) return true;
+                    if (TrySetVcpWithRetry(hPhys, code, val, out uint e3, attempts: 1))
+                    {
+                        succeeded = true;
+                        errLocal = 0;
+                    }
+                    else if (e3 != 0)
+                    {
+                        errLocal = e3;
+                    }
+                    return false;
+                });
+            }
+
+            lastError = succeeded ? 0 : errLocal;
             return succeeded;
         }
 
-        private static bool TrySetVcpWithRetry(IntPtr hPhys, byte code, uint val, int attempts = 3)
+        private static bool TrySetVcpWithRetry(IntPtr hPhys, byte code, uint val, out uint lastError, int attempts = 3)
         {
+            lastError = 0;
             for (int attempt = 0; attempt < attempts; attempt++)
             {
                 try
                 {
                     if (Win32Native.SetVCPFeature(hPhys, code, val))
+                    {
+                        lastError = 0;
                         return true;
+                    }
+                    lastError = unchecked((uint)Marshal.GetLastWin32Error());
                 }
-                catch { }
-                if (attempt + 1 < attempts) Thread.Sleep(45);
+                catch
+                {
+                    lastError = 0;
+                }
+                if (attempt + 1 < attempts) Thread.Sleep(attempt == 0 ? 80 : 140);
             }
             return false;
         }
@@ -555,21 +816,61 @@ namespace BoringNotchWin.Services
             }
         }
 
-        private static bool TryGetVcpWithRetry(IntPtr hPhys, byte code, out uint current, out uint max, int attempts = 3)
+        private static bool TryGetVcpWithRetry(IntPtr hPhys, byte code, out uint current, out uint max, out uint lastError, int attempts = 3)
         {
             current = 0;
             max = 0;
+            lastError = 0;
             for (int attempt = 0; attempt < attempts; attempt++)
             {
                 try
                 {
                     if (Win32Native.GetVCPFeatureAndVCPFeatureReply(hPhys, code, out _, out current, out max))
+                    {
+                        lastError = 0;
                         return true;
+                    }
+                    lastError = unchecked((uint)Marshal.GetLastWin32Error());
                 }
                 catch { }
-                if (attempt + 1 < attempts) Thread.Sleep(40);
+                if (attempt + 1 < attempts) Thread.Sleep(attempt == 0 ? 60 : 100);
             }
             return false;
+        }
+
+        internal static string DescribeDdcError(uint code) => code switch
+        {
+            0 => "",
+            0xC0262580 => "I2C 设备不存在",
+            0xC0262581 => "I2C 发送失败",
+            0xC0262582 => "I2C 接收失败",
+            0xC0262583 => "DDC 返回数据无效",
+            0xC0262584 => "DDC 时序校验异常",
+            0xC0262585 => "能力字符串无效",
+            0xC026258A => "不支持此 VCP 指令",
+            0xE0000062 => "显示器未响应音量指令",
+            0x00000006 => "显示器句柄无效",
+            0x00000005 => "访问被拒绝",
+            _ => $"0x{code:X8}"
+        };
+
+        private static void AppendDdcLog(string message)
+        {
+            try
+            {
+                string path = Path.Combine(AppPaths.LocalDataDir, "ddc.log");
+                lock (LogLock)
+                {
+                    Directory.CreateDirectory(AppPaths.LocalDataDir);
+                    if (File.Exists(path) && new FileInfo(path).Length > 64 * 1024)
+                    {
+                        var lines = File.ReadAllLines(path);
+                        File.WriteAllLines(path, lines.Skip(Math.Max(0, lines.Length - 200)));
+                    }
+                    File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {message}{Environment.NewLine}");
+                }
+            }
+            catch { }
         }
 
         public void CleanupOnExit()

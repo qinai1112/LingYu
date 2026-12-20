@@ -113,10 +113,17 @@ namespace BoringNotchWin.Views
             {
                 if (_draggingMaster) return;
                 bool mutedOrZero = muted || vol == 0;
+                int shownVol = muted ? 0 : vol;
                 MasterVolumeIcon.Data = (Geometry)FindResource(mutedOrZero ? "IconMute" : "IconVolume");
                 MasterVolumeIcon.Stroke = new SolidColorBrush(mutedOrZero ? Color.FromRgb(248, 113, 113) : Color.FromArgb(240, 255, 255, 255));
-                MasterVolumeSlider.Value = muted ? 0 : vol;
-                MasterVolumeText.Text = $"DDC {(muted ? 0 : vol)}%";
+                MasterVolumeSlider.Value = shownVol;
+                bool usingDdc = AudioControlService.Shared.IsUsingDdcBridge;
+                bool canToggle = AudioControlService.Shared.CanToggleDdcBridge;
+                MasterVolumeText.Text = usingDdc ? $"DDC {shownVol}%" : (canToggle ? $"系统 {shownVol}%" : $"{shownVol}%");
+                MasterVolumeText.Cursor = canToggle ? Cursors.Hand : Cursors.Arrow;
+                MasterVolumeText.ToolTip = canToggle
+                    ? (usingDdc ? "当前：显示器 DDC 音量 · 点击切为 Windows 系统音量" : "当前：Windows 系统音量 · 点击切回显示器 DDC 音量")
+                    : null;
             });
             AudioControlService.Shared.DdcVolumeChanged += _ddcVolumeHandler;
             Unloaded += (_, _) =>
@@ -146,13 +153,13 @@ namespace BoringNotchWin.Views
             }
         }
 
-        public async Task RefreshDisplayOnlyAsync()
+        public async Task RefreshDisplayOnlyAsync(bool resetWriteFailures = false)
         {
             if (_isRefreshingDisplay) return;
             _isRefreshingDisplay = true;
             try
             {
-                var display = await DisplayControlService.Shared.RefreshAsync();
+                var display = await DisplayControlService.Shared.RefreshAsync(resetWriteFailures);
                 RenderDisplayState(display);
 
                 // If monitor I2C was still settling (e.g. just switched back from Mac or woke from sleep),
@@ -189,7 +196,9 @@ namespace BoringNotchWin.Views
             DdcBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252));
             DdcBadgeBorder.Background = new SolidColorBrush(Color.FromArgb(46, 56, 189, 248));
             _scheduledDdcRetry = true;
-            await RefreshDisplayOnlyAsync();
+            AudioControlService.Shared.ResetDdcVolumeFallback();
+            await RefreshDisplayOnlyAsync(resetWriteFailures: true);
+            await RefreshAudioOnlyAsync();
         }
 
         internal int InputButtonsCount => InputButtonsPanel.Children.Count;
@@ -545,7 +554,13 @@ namespace BoringNotchWin.Views
             if (!_draggingMaster)
             {
                 MasterVolumeSlider.Value = a.MasterVolume;
-                MasterVolumeText.Text = a.UsingDdcVolumeBridge ? $"DDC {a.MasterVolume}%" : $"{a.MasterVolume}%";
+                MasterVolumeText.Text = a.UsingDdcVolumeBridge
+                    ? $"DDC {a.MasterVolume}%"
+                    : (a.CanToggleDdcBridge ? $"系统 {a.MasterVolume}%" : $"{a.MasterVolume}%");
+                MasterVolumeText.Cursor = a.CanToggleDdcBridge ? Cursors.Hand : Cursors.Arrow;
+                MasterVolumeText.ToolTip = a.CanToggleDdcBridge
+                    ? (a.UsingDdcVolumeBridge ? "当前：显示器 DDC 音量 · 点击切为 Windows 系统音量" : "当前：Windows 系统音量 · 点击切回显示器 DDC 音量")
+                    : null;
             }
 
             // Per-App Volume Sessions (avoid rebuilding while dragging a slider!)
@@ -723,6 +738,14 @@ namespace BoringNotchWin.Views
         {
             AudioControlService.Shared.ToggleMasterMute();
             await RefreshAllAsync();
+        }
+
+        private async void OnMasterVolumeModeClick(object sender, MouseButtonEventArgs e)
+        {
+            if (!AudioControlService.Shared.CanToggleDdcBridge) return;
+            e.Handled = true;
+            AudioControlService.Shared.CycleVolumeBridgeMode();
+            await RefreshAudioOnlyAsync();
         }
 
         // MARK: - AI Quota Sub-Mode UI (1:1 macOS MediaDeckView + AiQuotaView)

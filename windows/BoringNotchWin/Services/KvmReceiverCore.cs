@@ -30,6 +30,7 @@ namespace BoringNotchWin.Services
         public const byte MsgEnterControl = 0x10;
         public const byte MsgLeaveControl = 0x11;
         public const byte MsgReleaseRequest = 0x12;
+        public const byte MsgSwitchDisplay = 0x13;
         public const byte MsgMouseButton = 0x20;
         public const byte MsgMouseWheel = 0x21;
         public const byte MsgKeyEvent = 0x22;
@@ -1106,6 +1107,22 @@ namespace BoringNotchWin.Services
 
                                 case KvmWireConstants.MsgReleaseRequest:
                                     ParseAndEmitRelease(payload);
+                                    break;
+
+                                case KvmWireConstants.MsgSwitchDisplay:
+                                    if (payload.Length > 0)
+                                    {
+                                        try
+                                        {
+                                            using var swDoc = JsonDocument.Parse(payload);
+                                            if (swDoc.RootElement.TryGetProperty("switchDisplayVcp", out var sv) &&
+                                                sv.TryGetInt32(out int vcpCode) && vcpCode > 0)
+                                            {
+                                                _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(vcpCode));
+                                            }
+                                        }
+                                        catch { }
+                                    }
                                     break;
 
                                 case KvmWireConstants.MsgMouseButton:

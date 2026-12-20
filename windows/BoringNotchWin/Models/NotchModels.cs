@@ -320,6 +320,8 @@ namespace BoringNotchWin.Models
         public bool GitHubCiMonitorEnabled { get; set; } = false;
         public string GitHubCiRepos { get; set; } = "";
 
+        public string AudioVolumeMode { get; set; } = "auto"; // "auto" | "system" | "ddc"
+
         // AI Coding Agent Live Capsules (Default OFF on Windows for zero overhead)
         public bool CodingAgentMonitorEnabled { get; set; } = false;
         public bool ClaudeInlineApprovalEnabled { get; set; } = true;
@@ -560,6 +562,7 @@ namespace BoringNotchWin.Models
         public int MasterVolume { get; set; } = 50;
         public bool IsMuted { get; set; }
         public bool UsingDdcVolumeBridge { get; set; }
+        public bool CanToggleDdcBridge { get; set; }
         public List<AppAudioSessionItem> AppSessions { get; set; } = new List<AppAudioSessionItem>();
     }
 

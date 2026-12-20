@@ -214,7 +214,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="20"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="52"/>
+                    <ColumnDefinition Width="58"/>
                 </Grid.ColumnDefinitions>
                 <Button x:Name="MasterMuteBtn" Grid.Column="0" Style="{StaticResource NotchCircleButton}"
                         Width="20" Height="20" Background="Transparent" Click="OnMasterMuteClick" ToolTip="静音 / 取消静音">
@@ -224,7 +224,8 @@
                 <controls:SlimSlider x:Name="MasterVolumeSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="50"
                                      ShowThumb="True" FillBrush="#F2FFFFFF" Margin="5,0"/>
                 <TextBlock x:Name="MasterVolumeText" Grid.Column="2" Text="50%" FontFamily="Consolas" FontSize="10.5"
-                           Foreground="#DBFFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                           Foreground="#DBFFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"
+                           MouseLeftButtonUp="OnMasterVolumeModeClick"/>
             </Grid>
 
             <!-- Subtle Horizontal Divider -->

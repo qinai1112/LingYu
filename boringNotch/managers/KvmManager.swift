@@ -215,6 +215,7 @@ private enum KvmWire {
     static let msgEnterControl: UInt8 = 0x10
     static let msgLeaveControl: UInt8 = 0x11
     static let msgReleaseRequest: UInt8 = 0x12
+    static let msgSwitchDisplay: UInt8 = 0x13
     static let msgMouseButton: UInt8 = 0x20
     static let msgMouseWheel: UInt8 = 0x21
     static let msgKeyEvent: UInt8 = 0x22
@@ -996,6 +997,10 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
         let reason: String
     }
 
+    private struct SwitchDisplayMsg: Codable {
+        let switchDisplayVcp: Int
+    }
+
     private func handleIncomingClient(fd: Int32, remoteIP: String) {
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
@@ -1280,6 +1285,14 @@ private final class KvmNetworkAndInputEngine: @unchecked Sendable {
 
             case KvmWire.msgReleaseRequest:
                 handleReleaseRequestPayload(payload)
+
+            case KvmWire.msgSwitchDisplay:
+                if !payload.isEmpty,
+                   let msg = try? JSONDecoder().decode(SwitchDisplayMsg.self, from: payload),
+                   msg.switchDisplayVcp > 0 {
+                    NSLog("[KVM] SwitchDisplay request from %@: vcp=0x%02X", authedPeerName, msg.switchDisplayVcp)
+                    onSwitchDisplayRequested?(msg.switchDisplayVcp)
+                }
 
             case KvmWire.msgMouseButton:
                 if payload.count >= 2 {

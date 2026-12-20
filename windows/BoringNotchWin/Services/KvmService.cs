@@ -77,6 +77,10 @@ namespace BoringNotchWin.Services
         private float _hostScreenH = 1080f;
         private bool _hostMouseDirty;
         private bool _hostConnected;
+        private bool _vcpWriteHooked;
+        private int _pendingLinkedSwitchVcp;
+        private int _pendingLinkedSwitchGen;
+        private bool _pendingLinkedSwitchFailedBeforeConnect;
         private long rtt=-1,clipboardAt,connectedAt;
         public string Diagnostics
         {
@@ -188,6 +192,11 @@ namespace BoringNotchWin.Services
 
         public void StartIfEnabled()
         {
+            if (!_vcpWriteHooked)
+            {
+                _vcpWriteHooked = true;
+                DisplayControlService.Shared.VcpWriteCompleted += OnLocalVcpWriteCompleted;
+            }
             lock (_lock)
             {
                 _config = KvmConfigStore.Load();
@@ -685,6 +694,45 @@ namespace BoringNotchWin.Services
             StateChanged?.Invoke();
         }
 
+        private void OnLocalVcpWriteCompleted(byte vcpCode, bool ok, uint win32Error)
+        {
+            if (vcpCode != DisplayControlService.VcpCodeInputSource) return;
+
+            int vcpToRelay = 0;
+            bool sendNow = false;
+            lock (_lock)
+            {
+                if (_pendingLinkedSwitchVcp <= 0 || !_hostActive || _hostGen != _pendingLinkedSwitchGen)
+                    return;
+                if (ok)
+                {
+                    _pendingLinkedSwitchVcp = 0;
+                    _pendingLinkedSwitchFailedBeforeConnect = false;
+                    return;
+                }
+                vcpToRelay = _pendingLinkedSwitchVcp;
+                if (_hostConnected)
+                {
+                    _pendingLinkedSwitchVcp = 0;
+                    _pendingLinkedSwitchFailedBeforeConnect = false;
+                    sendNow = true;
+                }
+                else
+                {
+                    _pendingLinkedSwitchFailedBeforeConnect = true;
+                }
+            }
+
+            if (sendNow && vcpToRelay > 0)
+            {
+                byte[] payload = JsonSerializer.SerializeToUtf8Bytes(new { switchDisplayVcp = vcpToRelay });
+                EnqueueHostTcpFrame(KvmWireConstants.MsgSwitchDisplay, payload);
+                string hint = DisplayControlService.DescribeDdcError(win32Error);
+                string detail = string.IsNullOrEmpty(hint) ? "" : $"（{hint}）";
+                StatusToast?.Invoke($"本机 DDC 切屏失败{detail}，已请求对方协助切换；连按 3 次 Esc 可归还键鼠");
+            }
+        }
+
         // MARK: - User Actions & Display Input Switch Linkage
 
         /// <summary>
@@ -733,9 +781,10 @@ namespace BoringNotchWin.Services
             }
             if (cur == KvmSessionState.ControlledByRemote)
             {
-                // Release remote controller immediately AND switch monitor back to remote's input from Windows's active port!
-                RequestActiveControllerRelease(0, "user_button");
-                if (cfg.LinkDisplaySwitch && cfg.RemoteInputSource > 0)
+                // If local Windows DDC input write already failed in this session, ask peer (e.g. Mac IOAVService) to switch back immediately.
+                bool preferPeerSwitch = cfg.LinkDisplaySwitch && cfg.RemoteInputSource > 0 && DisplayControlService.Shared.InputWriteKnownFailing;
+                RequestActiveControllerRelease(preferPeerSwitch ? cfg.RemoteInputSource : 0, "user_button");
+                if (cfg.LinkDisplaySwitch && cfg.RemoteInputSource > 0 && !preferPeerSwitch)
                 {
                     int targetVcp = cfg.RemoteInputSource;
                     _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(targetVcp));
@@ -954,7 +1003,22 @@ namespace BoringNotchWin.Services
             // When waiting for an offline PC to boot, defer DDC switch until it actually connects (prevents No-Signal bounce-back)!
             if (!waitForBoot && shouldSwitchDisplay && remoteVcp > 0)
             {
+                lock (_lock)
+                {
+                    _pendingLinkedSwitchVcp = remoteVcp;
+                    _pendingLinkedSwitchGen = gen;
+                    _pendingLinkedSwitchFailedBeforeConnect = false;
+                }
                 _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(remoteVcp));
+            }
+            else
+            {
+                lock (_lock)
+                {
+                    _pendingLinkedSwitchVcp = 0;
+                    _pendingLinkedSwitchGen = gen;
+                    _pendingLinkedSwitchFailedBeforeConnect = false;
+                }
             }
 
             _ = Task.Run(() => HostConnectionLoopAsync(gen, peer.Secret, waitForBoot));
@@ -981,6 +1045,8 @@ namespace BoringNotchWin.Services
                 _hostUdpEndpoint = null;
                 _hostSessionPrefix = Array.Empty<byte>();
                 _hostMouseDirty = false;
+                _pendingLinkedSwitchVcp = 0;
+                _pendingLinkedSwitchFailedBeforeConnect = false;
                 if (wasActive && _state is KvmSessionState.ControllingRemote or KvmSessionState.WaitingBoot)
                 {
                     _state = KvmSessionState.Idle;
@@ -1142,6 +1208,7 @@ namespace BoringNotchWin.Services
 
                     bool autoSwitchOnBoot;
                     int bootRemoteVcp;
+                    int fallbackPeerSwitchVcp = 0;
                     lock (_lock)
                     {
                         if (!_hostActive || _hostGen != generation)
@@ -1186,15 +1253,33 @@ namespace BoringNotchWin.Services
                         _state = KvmSessionState.ControllingRemote;
                         autoSwitchOnBoot = waitForBoot && _config.LinkDisplaySwitch;
                         bootRemoteVcp = _config.RemoteInputSource;
+                        if (_pendingLinkedSwitchFailedBeforeConnect && _pendingLinkedSwitchGen == generation && _pendingLinkedSwitchVcp > 0)
+                        {
+                            fallbackPeerSwitchVcp = _pendingLinkedSwitchVcp;
+                            _pendingLinkedSwitchVcp = 0;
+                            _pendingLinkedSwitchFailedBeforeConnect = false;
+                        }
                     }
                     if (waitForBoot)
                     {
                         StartHostHookCapture();
                     }
                     StateChanged?.Invoke();
+                    if (fallbackPeerSwitchVcp > 0)
+                    {
+                        byte[] swPayload = JsonSerializer.SerializeToUtf8Bytes(new { switchDisplayVcp = fallbackPeerSwitchVcp });
+                        EnqueueHostTcpFrame(KvmWireConstants.MsgSwitchDisplay, swPayload);
+                        StatusToast?.Invoke("本机 DDC 切屏失败，已请求对方协助切换；连按 3 次 Esc 可归还键鼠");
+                    }
                     if (autoSwitchOnBoot && bootRemoteVcp > 0)
                     {
                         int v = bootRemoteVcp;
+                        lock (_lock)
+                        {
+                            _pendingLinkedSwitchVcp = v;
+                            _pendingLinkedSwitchGen = generation;
+                            _pendingLinkedSwitchFailedBeforeConnect = false;
+                        }
                         _ = Task.Run(() => DisplayControlService.Shared.SetInputSource(v));
                     }
                     string encTag = cipher != null ? "（已加密）" : "";
