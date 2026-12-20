@@ -126,8 +126,9 @@ namespace BoringNotchWin.Controls
             if (ShowThumb)
             {
                 double thumbR = _isDragging ? 5.5 : (IsMouseOver ? 4.8 : 4.2);
-                double cx = Math.Clamp(w * ratio, thumbR, w - thumbR);
-                dc.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(Color.FromArgb(95, 0, 0, 0)), 0.9), new Point(cx, h / 2.0), thumbR, thumbR);
+                double safeR = Math.Min(thumbR, w / 2.0);
+                double cx = w > safeR * 2 ? Math.Clamp(w * ratio, safeR, w - safeR) : w / 2.0;
+                dc.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(Color.FromArgb(95, 0, 0, 0)), 0.9), new Point(cx, h / 2.0), safeR, safeR);
             }
         }
 
