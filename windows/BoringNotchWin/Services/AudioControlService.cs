@@ -1583,14 +1583,15 @@ namespace BoringNotchWin.Services
             if (string.IsNullOrWhiteSpace(name)) return false;
             string l = name.ToLowerInvariant();
             if (l.Contains("hdmi") || l.Contains("displayport") || l.Contains("monitor") ||
-                l.Contains("nvidia high definition") || l.Contains("amd high definition") ||
-                l.Contains("intel(r) display audio") || l.Contains("display audio"))
+                l.Contains("nvidia high definition") || l.Contains("nvidia audio") ||
+                l.Contains("amd high definition") || l.Contains("intel(r) display audio") ||
+                l.Contains("display audio") || l.Contains("dp audio") || l.Contains("显示器"))
             {
                 return true;
             }
             if (!string.IsNullOrWhiteSpace(activeDisplayName) &&
                 !string.Equals(activeDisplayName, "主显示器", StringComparison.Ordinal) &&
-                activeDisplayName.Length >= 4 &&
+                activeDisplayName.Length >= 3 &&
                 name.Contains(activeDisplayName, StringComparison.OrdinalIgnoreCase))
             {
                 return true;

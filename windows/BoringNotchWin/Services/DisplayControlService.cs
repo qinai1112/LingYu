@@ -89,7 +89,14 @@ namespace BoringNotchWin.Services
                 {
                     if (delayMs > 0) await Task.Delay(delayMs).ConfigureAwait(false);
                     if (_disposed) return;
-                    await RefreshAsync().ConfigureAwait(false);
+                    var first = await RefreshAsync().ConfigureAwait(false);
+                    // Handle DP link training / monitor wake settle right after Mac->Win switch or sleep
+                    if (!first.SupportsDdc && !_disposed)
+                    {
+                        await Task.Delay(2200).ConfigureAwait(false);
+                        if (_disposed) return;
+                        await RefreshAsync().ConfigureAwait(false);
+                    }
                 }
                 catch { }
             });
@@ -163,77 +170,107 @@ namespace BoringNotchWin.Services
                 int contrast = 50;
                 int inputSource = 0x0F;
                 int monitorVolume = 100;
+                uint bestBrightnessMax = _brightnessMax;
+                uint bestContrastMax = _contrastMax;
+                uint bestVolumeMax = _volumeMax;
+                int bestIdx = _preferredMonitorIndex;
+                int bestScore = 0;
+                string bestDesc = "";
+                IntPtr bestHandle = new IntPtr(-1);
                 int seenMonitors = 0;
                 uint probeErr = 0;
+                uint enumErr = 0;
+                bool wasConfirmedBefore = _hasConfirmedDdc;
 
                 lock (_ddcLock)
                 {
                     // Probe up to 2 passes (handles transient I2C stall right after sleep/wake or Mac->Win input switch)
-                    for (int pass = 0; pass < 2 && !supportsDdc; pass++)
+                    for (int pass = 0; pass < 2 && bestScore == 0; pass++)
                     {
                         if (pass > 0) Thread.Sleep(220);
 
                         int candidateIdx = 0;
-                        ForEachActivePhysicalMonitor((hPhys, _desc) =>
+                        ForEachActivePhysicalMonitor((hPhys, desc) =>
                         {
                             int myIdx = candidateIdx++;
                             seenMonitors = candidateIdx;
 
-                            // Probe ALL VCP codes independently with gentle spacing so Windows HDR blocking 0x10
-                            // NEVER skips 0x60 (Input Source) and back-to-back reads don't stall DP AUX / I2C.
-                            bool bOk = TryGetVcpWithRetry(hPhys, VcpBrightness, out uint curB, out uint maxB, out uint bErr, attempts: 3) && maxB > 0;
-                            Thread.Sleep(50);
+                            // Probe 0x60 (Input Source) & 0x62 (Monitor Volume) FIRST so Windows HDR / OSD presets
+                            // blocking 0x10 (Brightness) never stall or poison I2C before signal & volume detection.
                             bool iOk = TryGetVcpWithRetry(hPhys, VcpInputSource, out uint curIn, out uint _, out uint iErr, attempts: 3);
-                            Thread.Sleep(50);
-                            bool cOk = TryGetVcpWithRetry(hPhys, VcpContrast, out uint curC, out uint maxC, out uint cErr, attempts: 2) && maxC > 0;
-                            Thread.Sleep(50);
-                            bool vOk = TryGetVcpWithRetry(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol, out uint vErr, attempts: 2) && maxVol > 0;
+                            Thread.Sleep(45);
+                            bool vRawOk = TryGetVcpWithRetry(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol, out uint vErr, attempts: 2);
+                            bool vOk = vRawOk && (maxVol > 0 || curVol <= 100);
+                            uint effVolMax = maxVol > 0 ? maxVol : 100u;
+                            Thread.Sleep(45);
+                            bool bRawOk = TryGetVcpWithRetry(hPhys, VcpBrightness, out uint curB, out uint maxB, out uint bErr, attempts: 2);
+                            bool bOk = bRawOk && (maxB > 0 || curB <= 100);
+                            uint effBMax = maxB > 0 ? maxB : 100u;
+                            Thread.Sleep(45);
+                            bool cRawOk = TryGetVcpWithRetry(hPhys, VcpContrast, out uint curC, out uint maxC, out uint cErr, attempts: 2);
+                            bool cOk = cRawOk && (maxC > 0 || curC <= 100);
+                            uint effCMax = maxC > 0 ? maxC : 100u;
 
-                            if (bOk || iOk || cOk || vOk)
+                            int score = (iOk ? 4 : 0) + (vOk ? 4 : 0) + (bOk ? 2 : 0) + (cOk ? 1 : 0);
+                            if (score > bestScore)
                             {
+                                bestScore = score;
                                 supportsDdc = true;
-                                _preferredMonitorIndex = myIdx;
+                                bestIdx = myIdx;
+                                bestDesc = desc;
+                                bestHandle = hPhys;
+                                gotInput = iOk;
+                                gotVolume = vOk;
+                                gotBrightness = bOk;
+                                gotContrast = cOk;
 
+                                if (iOk) inputSource = (int)(curIn & 0xFF);
+                                if (vOk)
+                                {
+                                    bestVolumeMax = effVolMax;
+                                    monitorVolume = (int)Math.Clamp(Math.Round(curVol * 100.0 / effVolMax), 0, 100);
+                                }
                                 if (bOk)
                                 {
-                                    gotBrightness = true;
-                                    _brightnessMax = maxB;
-                                    brightness = (int)Math.Clamp(Math.Round(curB * 100.0 / maxB), 0, 100);
+                                    bestBrightnessMax = effBMax;
+                                    brightness = (int)Math.Clamp(Math.Round(curB * 100.0 / effBMax), 0, 100);
                                 }
                                 if (cOk)
                                 {
-                                    gotContrast = true;
-                                    _contrastMax = maxC;
-                                    contrast = (int)Math.Clamp(Math.Round(curC * 100.0 / maxC), 0, 100);
+                                    bestContrastMax = effCMax;
+                                    contrast = (int)Math.Clamp(Math.Round(curC * 100.0 / effCMax), 0, 100);
                                 }
-                                if (iOk)
-                                {
-                                    gotInput = true;
-                                    inputSource = (int)(curIn & 0xFF);
-                                }
-                                if (vOk)
-                                {
-                                    gotVolume = true;
-                                    _volumeMax = maxVol;
-                                    monitorVolume = (int)Math.Clamp(Math.Round(curVol * 100.0 / maxVol), 0, 100);
-                                }
-                                return false; // Found working DDC monitor
+
+                                // Fast-stop once we have full input + volume + brightness on this display
+                                if (iOk && vOk && bOk) return false;
                             }
-                            probeErr = iErr != 0 ? iErr : (vErr != 0 ? vErr : (bErr != 0 ? bErr : cErr));
-                            return true; // Continue to next physical monitor
-                        });
+                            else if (score == 0)
+                            {
+                                probeErr = iErr != 0 ? iErr : (vErr != 0 ? vErr : (bErr != 0 ? bErr : cErr));
+                            }
+                            return true; // Continue inspecting remaining monitors for a better DDC match
+                        }, out enumErr);
                     }
+                }
+
+                if (supportsDdc)
+                {
+                    _preferredMonitorIndex = bestIdx;
+                    _brightnessMax = bestBrightnessMax;
+                    _contrastMax = bestContrastMax;
+                    _volumeMax = bestVolumeMax;
                 }
 
                 if (!supportsDdc)
                 {
-                    LastDdcErrorCode = probeErr;
-                    LastDdcErrorHint = DescribeDdcError(probeErr);
-                    AppendDdcLog($"probe failed display='{displayName}' monitors={seenMonitors} err=0x{probeErr:X8} ({LastDdcErrorHint})");
+                    uint effectiveErr = probeErr != 0 ? probeErr : enumErr;
+                    LastDdcErrorCode = effectiveErr;
+                    LastDdcErrorHint = DescribeDdcError(effectiveErr);
+                    AppendDdcLog($"probe failed display='{displayName}' monitors={seenMonitors} err=0x{effectiveErr:X8} (probe=0x{probeErr:X8}, enum=0x{enumErr:X8}, {LastDdcErrorHint})");
                 }
-                else if (resetWriteFailures)
+                else if (resetWriteFailures || !wasConfirmedBefore)
                 {
-                    AppendDdcLog($"probe ok display='{displayName}' idx={_preferredMonitorIndex} b={gotBrightness} i={gotInput}(0x{inputSource:X2}) c={gotContrast} v={gotVolume}({monitorVolume}%)");
+                    AppendDdcLog($"probe ok display='{displayName}' desc='{bestDesc}' idx={bestIdx} hPhys=0x{bestHandle.ToInt64():X} b={gotBrightness} i={gotInput}(0x{inputSource:X2}) c={gotContrast} v={gotVolume}({monitorVolume}%)");
                 }
 
                 lock (_stateLock)
@@ -559,7 +596,7 @@ namespace BoringNotchWin.Services
 
                                 if (shouldVerify && !_pendingWrites.ContainsKey(VcpAudioVolume))
                                 {
-                                    Thread.Sleep(240);
+                                    Thread.Sleep(320);
                                     if (!_pendingWrites.ContainsKey(VcpAudioVolume))
                                     {
                                         bool effective = VerifyMonitorVolumeWrite(verifyTarget, verifyBefore, verifyRaw, out int actualPct);
@@ -613,17 +650,17 @@ namespace BoringNotchWin.Services
                 if (TryReadCurrentVolumePercentLocked(out int readPct))
                 {
                     actualPct = readPct;
-                    if (Math.Abs(readPct - targetPct) <= 15) return true;
+                    if (Math.Abs(readPct - targetPct) <= 18 || Math.Abs(readPct - beforePct) >= 4) return true;
                     // One gentle retry if read-back still looks stale (slow monitor scalar firmware)
-                    Thread.Sleep(120);
+                    Thread.Sleep(140);
                     WriteVcpWithFallback(VcpAudioVolume, raw, out _);
-                    Thread.Sleep(240);
+                    Thread.Sleep(320);
                     if (TryReadCurrentVolumePercentLocked(out int readPct2))
                     {
                         actualPct = readPct2;
-                        if (Math.Abs(readPct2 - targetPct) <= 15) return true;
+                        if (Math.Abs(readPct2 - targetPct) <= 18 || Math.Abs(readPct2 - beforePct) >= 4) return true;
                         // If value did not move toward target from beforePct at all, treat as firmware no-op!
-                        if (Math.Abs(readPct2 - beforePct) <= 3) return false;
+                        if (Math.Abs(readPct2 - beforePct) <= 2) return false;
                         return true;
                     }
                 }
@@ -638,14 +675,14 @@ namespace BoringNotchWin.Services
             int found = -1;
             int idx = 0;
             int preferredIdx = _preferredMonitorIndex;
-            uint maxCached = Math.Max(1u, _volumeMax);
 
             ForEachActivePhysicalMonitor((hPhys, _desc) =>
             {
                 if (_hasConfirmedDdc && preferredIdx >= 0 && idx++ != preferredIdx) return true;
-                if (TryGetVcpWithRetry(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol, out _, attempts: 2) && maxVol > 0)
+                if (TryGetVcpWithRetry(hPhys, VcpAudioVolume, out uint curVol, out uint maxVol, out _, attempts: 2) && (maxVol > 0 || curVol <= 100))
                 {
-                    found = (int)Math.Clamp(Math.Round(curVol * 100.0 / Math.Max(1u, maxVol)), 0, 100);
+                    uint effMax = maxVol > 0 ? maxVol : 100u;
+                    found = (int)Math.Clamp(Math.Round(curVol * 100.0 / effMax), 0, 100);
                     return false;
                 }
                 return true;
@@ -656,7 +693,6 @@ namespace BoringNotchWin.Services
                 percent = found;
                 return true;
             }
-            _ = maxCached;
             return false;
         }
 
@@ -763,8 +799,14 @@ namespace BoringNotchWin.Services
         [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "CloseDesktop", SetLastError = true)]
         private static extern bool CloseDesktopDdc(IntPtr hDesktop);
 
-        private static void ForEachActivePhysicalMonitor(Func<IntPtr, string, bool> visitor)
+        internal static bool IsValidPhysicalMonitorHandle(IntPtr hPhys) => hPhys != new IntPtr(-1);
+
+        private static void ForEachActivePhysicalMonitor(Func<IntPtr, string, bool> visitor) =>
+            ForEachActivePhysicalMonitor(visitor, out _);
+
+        private static void ForEachActivePhysicalMonitor(Func<IntPtr, string, bool> visitor, out uint lastEnumError)
         {
+            lastEnumError = 0;
             var hMonitors = Win32Native.GetActiveMonitorsPrimaryFirst();
             foreach (IntPtr hMon in hMonitors)
             {
@@ -773,7 +815,11 @@ namespace BoringNotchWin.Services
                 try
                 {
                     if (!Win32Native.GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out count) || count == 0)
+                    {
+                        uint err = unchecked((uint)Marshal.GetLastWin32Error());
+                        if (err != 0) lastEnumError = err;
                         continue;
+                    }
                 }
                 catch
                 {
@@ -785,6 +831,11 @@ namespace BoringNotchWin.Services
                 try
                 {
                     got = Win32Native.GetPhysicalMonitorsFromHMONITOR(hMon, count, monitors);
+                    if (!got)
+                    {
+                        uint err = unchecked((uint)Marshal.GetLastWin32Error());
+                        if (err != 0) lastEnumError = err;
+                    }
                 }
                 catch
                 {
@@ -798,7 +849,10 @@ namespace BoringNotchWin.Services
                     for (int i = 0; i < monitors.Length; i++)
                     {
                         IntPtr hPhys = monitors[i].hPhysicalMonitor;
-                        if (hPhys == IntPtr.Zero) continue;
+                        // CRITICAL: Windows dxva2.dll physical monitor handles are 0-based per-process indices!
+                        // Handle 0 (IntPtr.Zero) IS a valid handle for the first physical monitor when
+                        // GetPhysicalMonitorsFromHMONITOR succeeds; skipping IntPtr.Zero skips the primary display!
+                        if (!IsValidPhysicalMonitorHandle(hPhys)) continue;
                         string desc = monitors[i].szPhysicalMonitorDescription ?? "";
                         if (!visitor(hPhys, desc))
                         {

@@ -20,6 +20,7 @@ namespace BoringNotchWin.Views
         private readonly Action _kvmStateHandler;
         private readonly Action _aiQuotaStateHandler;
         private readonly Action<int, bool> _ddcVolumeHandler;
+        private readonly Action<bool> _ddcBridgeStateHandler;
 
         public event Action<string?>? OpenSettingsRequested;
         private bool _draggingBrightness;
@@ -64,7 +65,9 @@ namespace BoringNotchWin.Views
             MasterVolumeSlider.UserValueChanged += v =>
             {
                 int p = (int)Math.Round(v);
-                MasterVolumeText.Text = $"{p}%";
+                bool usingDdc = AudioControlService.Shared.IsUsingDdcBridge;
+                bool canToggle = AudioControlService.Shared.CanToggleDdcBridge;
+                MasterVolumeText.Text = usingDdc ? $"DDC {p}%" : (canToggle ? $"系统 {p}%" : $"{p}%");
                 AudioControlService.Shared.SetMasterVolume(p);
             };
 
@@ -126,12 +129,18 @@ namespace BoringNotchWin.Views
                     : null;
             });
             AudioControlService.Shared.DdcVolumeChanged += _ddcVolumeHandler;
+            _ddcBridgeStateHandler = _ => Dispatcher.BeginInvoke(async () =>
+            {
+                if (IsVisible) await RefreshAudioOnlyAsync();
+            });
+            AudioControlService.Shared.DdcBridgeStateChanged += _ddcBridgeStateHandler;
             Unloaded += (_, _) =>
             {
                 _refreshTimer.Stop();
                 KvmService.Shared.StateChanged -= _kvmStateHandler;
                 AiQuotaService.Shared.StateChanged -= _aiQuotaStateHandler;
                 AudioControlService.Shared.DdcVolumeChanged -= _ddcVolumeHandler;
+                AudioControlService.Shared.DdcBridgeStateChanged -= _ddcBridgeStateHandler;
             };
             RenderDisplayState(DisplayControlService.Shared.GetStateSnapshot());
             RenderKvmStrip();
@@ -186,7 +195,9 @@ namespace BoringNotchWin.Views
 
         public async Task RefreshAllAsync()
         {
-            await Task.WhenAll(RefreshDisplayOnlyAsync(), RefreshAudioOnlyAsync());
+            // Refresh display DDC first so AudioControlService immediately sees live SupportsDdcVolume
+            await RefreshDisplayOnlyAsync();
+            await RefreshAudioOnlyAsync();
         }
 
         private async void OnDdcBadgeClick(object sender, MouseButtonEventArgs e)

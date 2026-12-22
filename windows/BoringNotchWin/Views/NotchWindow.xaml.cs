@@ -609,6 +609,11 @@ namespace BoringNotchWin.Views
             UpdateLayout();
             await MediaDeckView.RefreshAllAsync();
             UpdateLayout();
+            if (!DisplayControlService.IsValidPhysicalMonitorHandle(IntPtr.Zero) ||
+                DisplayControlService.IsValidPhysicalMonitorHandle(new IntPtr(-1)))
+            {
+                throw new InvalidOperationException("DisplayControlService physical monitor handle validation failed (0 must be valid, -1 invalid).");
+            }
             if (MediaDeckView.InputButtonsCount < 3 || !MediaDeckView.AreAllInputButtonsEnabled)
             {
                 throw new InvalidOperationException(
