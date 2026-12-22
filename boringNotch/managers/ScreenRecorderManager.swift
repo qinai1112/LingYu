@@ -19,107 +19,39 @@ import QuartzCore
 import ScreenCaptureKit
 import SwiftUI
 
-// MARK: - Models
-
-enum RecordingTargetMode: String, CaseIterable, Identifiable {
-    case fullScreen
-    case window
-    case region
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .fullScreen: return "全屏"
-        case .window: return "窗口"
-        case .region: return "区域"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .fullScreen: return "display"
-        case .window: return "macwindow"
-        case .region: return "dashed"
-        }
-    }
-}
-
-enum ScreenRecordingPhase: Equatable {
-    case idle
-    case selectingTarget
-    case countdown(Int)
-    case recording
-    case paused
-    case finalizing
-}
-
-struct RecordingItem: Identifiable, Hashable {
-    let id: String
-    let url: URL
-    let fileName: String
-    let createdAt: Date
-    let duration: Double
-    let fileSize: Int64
-    let pixelWidth: Int
-    let pixelHeight: Int
-    let isExported: Bool
-
-    var displayName: String {
-        url.deletingPathExtension().lastPathComponent
-    }
-
-    var fileExtensionUpper: String {
-        url.pathExtension.uppercased()
-    }
-
-    var formattedDuration: String {
-        ScreenRecorderManager.formatDuration(duration)
-    }
-
-    var formattedFileSize: String {
-        ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
-    }
-
-    var resolutionLabel: String {
-        guard pixelWidth > 0 && pixelHeight > 0 else { return "" }
-        return "\(pixelWidth)×\(pixelHeight)"
-    }
-}
-
 // MARK: - Main Manager
 
 @MainActor
 final class ScreenRecorderManager: ObservableObject {
     static let shared = ScreenRecorderManager()
 
-    @Published private(set) var phase: ScreenRecordingPhase = .idle
-    @Published private(set) var elapsedSeconds: TimeInterval = 0
-    @Published private(set) var items: [RecordingItem] = []
+    @Published var phase: ScreenRecordingPhase = .idle
+    @Published var elapsedSeconds: TimeInterval = 0
+    @Published var items: [RecordingItem] = []
     @Published var selectedMode: RecordingTargetMode = .fullScreen
     @Published var statusError: String?
     @Published var latestSavedItem: RecordingItem?
     @Published var isShowingSavedBanner: Bool = false
 
-    private var activeSession: CaptureWriterSession?
+    var activeSession: CaptureWriterSession?
     private(set) var activeOutputURL: URL?
-    private var elapsedTimer: Timer?
-    private var activeStartWallTime: Date?
-    private var accumulatedActiveDuration: TimeInterval = 0
-    private var sleepAssertionID: IOPMAssertionID = 0
-    private var hasSleepAssertion: Bool = false
-    private var countdownTask: Task<Void, Never>?
-    private var savedBannerTask: Task<Void, Never>?
+    var elapsedTimer: Timer?
+    var activeStartWallTime: Date?
+    var accumulatedActiveDuration: TimeInterval = 0
+    var sleepAssertionID: IOPMAssertionID = 0
+    var hasSleepAssertion: Bool = false
+    var countdownTask: Task<Void, Never>?
+    var savedBannerTask: Task<Void, Never>?
     var cachedItemCount: Int { thumbnailCache.count }
     var estimatedCacheBytes: UInt64 { UInt64(thumbnailCache.bytes) }
     func purgeDerivedCache() { thumbnailCache.removeAll() }
-    private let thumbnailCache = MediaThumbCache(megabytes: 12)
+    let thumbnailCache = MediaThumbCache(megabytes: 12)
 
-    private var regionPicker: RegionSelectionOverlayController?
-    private var windowPicker: WindowSelectionOverlayController?
-    private var clickHighlightOverlay: ClickHighlightOverlayController?
-    private var countdownOverlay: RecordingCountdownOverlayController?
-    private var maxCountCancellable: AnyCancellable?
+    var regionPicker: RegionSelectionOverlayController?
+    var windowPicker: WindowSelectionOverlayController?
+    var clickHighlightOverlay: ClickHighlightOverlayController?
+    var countdownOverlay: RecordingCountdownOverlayController?
+    var maxCountCancellable: AnyCancellable?
 
     nonisolated static let supportedExtensions: Set<String> = ["mp4", "mov", "gif", "m4v"]
 
@@ -364,7 +296,7 @@ final class ScreenRecorderManager: ObservableObject {
 
     // MARK: - Countdown & Picker Helpers
 
-    private func beginWithCountdownIfNeeded(startAction: @escaping @MainActor () async -> Void) {
+    func beginWithCountdownIfNeeded(startAction: @escaping @MainActor () async -> Void) {
         let seconds = max(0, min(5, Defaults[.recordingCountdownSeconds]))
         guard seconds > 0 else {
             Task { @MainActor in
@@ -399,7 +331,7 @@ final class ScreenRecorderManager: ObservableObject {
         }
     }
 
-    private func presentWindowPicker() async {
+    func presentWindowPicker() async {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let myBundleID = Bundle.main.bundleIdentifier
@@ -446,7 +378,7 @@ final class ScreenRecorderManager: ObservableObject {
 
     // MARK: - Capture Starters
 
-    private func startFullScreenCapture(on screen: NSScreen) async {
+    func startFullScreenCapture(on screen: NSScreen) async {
         do {
             let overlayWindows = await prepareClickHighlightIfNeeded(on: screen)
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -477,7 +409,7 @@ final class ScreenRecorderManager: ObservableObject {
         }
     }
 
-    private func startRegionCapture(on screen: NSScreen, displayLocalRect: CGRect) async {
+    func startRegionCapture(on screen: NSScreen, displayLocalRect: CGRect) async {
         do {
             let overlayWindows = await prepareClickHighlightIfNeeded(on: screen)
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -515,7 +447,7 @@ final class ScreenRecorderManager: ObservableObject {
         }
     }
 
-    private func startWindowCapture(window: SCWindow) async {
+    func startWindowCapture(window: SCWindow) async {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let freshWindow = content.windows.first(where: { $0.windowID == window.windowID }) ?? window
@@ -538,7 +470,7 @@ final class ScreenRecorderManager: ObservableObject {
         }
     }
 
-    private func makeDisplayFilter(
+    func makeDisplayFilter(
         content: SCShareableContent,
         display: SCDisplay,
         includeOverlayWindowIDs: Set<CGWindowID>
@@ -554,7 +486,7 @@ final class ScreenRecorderManager: ObservableObject {
         }
     }
 
-    private func prepareClickHighlightIfNeeded(on screen: NSScreen) async -> Set<CGWindowID> {
+    func prepareClickHighlightIfNeeded(on screen: NSScreen) async -> Set<CGWindowID> {
         guard Defaults[.recordingClickHighlight] else { return [] }
         let overlay = ClickHighlightOverlayController(screen: screen)
         overlay.show()
@@ -567,7 +499,7 @@ final class ScreenRecorderManager: ObservableObject {
         return []
     }
 
-    private func launchCaptureSession(
+    func launchCaptureSession(
         filter: SCContentFilter,
         pixelWidth: Int,
         pixelHeight: Int,
@@ -615,14 +547,14 @@ final class ScreenRecorderManager: ObservableObject {
         startTimerAndAssertion()
     }
 
-    private func handleStartFailure(_ error: Error) {
+    func handleStartFailure(_ error: Error) {
         clickHighlightOverlay?.dismiss()
         clickHighlightOverlay = nil
         phase = .idle
         statusError = "录屏启动失败：\(error.localizedDescription)"
     }
 
-    private func cleanupAfterStop() {
+    func cleanupAfterStop() {
         clickHighlightOverlay?.dismiss()
         clickHighlightOverlay = nil
         stopTimerAndAssertion()
@@ -634,7 +566,7 @@ final class ScreenRecorderManager: ObservableObject {
 
     // MARK: - Timer & Sleep Assertion
 
-    private func startTimerAndAssertion() {
+    func startTimerAndAssertion() {
         stopTimerAndAssertion()
 
         var assertionID: IOPMAssertionID = 0
@@ -659,7 +591,7 @@ final class ScreenRecorderManager: ObservableObject {
         elapsedTimer = timer
     }
 
-    private func stopTimerAndAssertion() {
+    func stopTimerAndAssertion() {
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         if hasSleepAssertion {
@@ -671,12 +603,12 @@ final class ScreenRecorderManager: ObservableObject {
 
     // MARK: - Resolution & Geometry Helpers
 
-    private func activeCursorScreen() -> NSScreen {
+    func activeCursorScreen() -> NSScreen {
         let loc = NSEvent.mouseLocation
         return NSScreen.screens.first(where: { $0.frame.contains(loc) }) ?? NSScreen.main ?? NSScreen.screens[0]
     }
 
-    private func screenContainingQuartzRect(_ qRect: CGRect) -> NSScreen? {
+    func screenContainingQuartzRect(_ qRect: CGRect) -> NSScreen? {
         let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
             ?? NSScreen.main?.frame.height ?? 1440
         let centerAppKit = CGPoint(
@@ -686,7 +618,7 @@ final class ScreenRecorderManager: ObservableObject {
         return NSScreen.screens.first(where: { $0.frame.contains(centerAppKit) })
     }
 
-    private func effectiveScaleFactor(for screen: NSScreen, display: SCDisplay) -> CGFloat {
+    func effectiveScaleFactor(for screen: NSScreen, display: SCDisplay) -> CGFloat {
         // Prefer actual native monitor pixel mode so 2K 2560x1440 (1x) records at true 2560x1440
         // and HiDPI 2x modes don't accidentally request 5K@144fps.
         if let mode = CGDisplayCopyDisplayMode(display.displayID), display.width > 0 {
@@ -696,7 +628,7 @@ final class ScreenRecorderManager: ObservableObject {
         return max(1.0, min(2.0, screen.backingScaleFactor))
     }
 
-    private func applyMaxHeightLimit(width: Int, height: Int) -> (Int, Int) {
+    func applyMaxHeightLimit(width: Int, height: Int) -> (Int, Int) {
         var w = max(64, width)
         var h = max(64, height)
 
@@ -710,7 +642,7 @@ final class ScreenRecorderManager: ObservableObject {
         return (max(64, (w / 2) * 2), max(64, (h / 2) * 2))
     }
 
-    private func makeNewRecordingURL() -> URL {
+    func makeNewRecordingURL() -> URL {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyyMMdd_HHmmss"
@@ -726,10 +658,10 @@ final class ScreenRecorderManager: ObservableObject {
 
     // MARK: - Saved Recordings Gallery & Actions
 
-    private var scanTask: Task<Void, Never>?
-    private var knownFiles = [URL: Date]()
-    private var indexedItems = [URL: RecordingItem]()
-    private var scanCallbacks: [@MainActor () -> Void] = []
+    var scanTask: Task<Void, Never>?
+    var knownFiles = [URL: Date]()
+    var indexedItems = [URL: RecordingItem]()
+    var scanCallbacks: [@MainActor () -> Void] = []
     func loadSavedRecordings(onLoaded: (@MainActor () -> Void)? = nil) {
         if let onLoaded { scanCallbacks.append(onLoaded) }
         scanTask?.cancel()
@@ -755,7 +687,7 @@ final class ScreenRecorderManager: ObservableObject {
 
     /// Display-only cap: keeps all favorited recordings plus the newest `recordingMaxCount` items in LingYu's UI
     /// without ever deleting or moving older files on disk.
-    private func applyDisplayLimit(_ sortedItems: [RecordingItem]) -> [RecordingItem] {
+    func applyDisplayLimit(_ sortedItems: [RecordingItem]) -> [RecordingItem] {
         let limit = max(3, Defaults[.recordingMaxCount])
         guard sortedItems.count > limit else { return sortedItems }
         var kept: [RecordingItem] = []
@@ -940,13 +872,13 @@ final class ScreenRecorderManager: ObservableObject {
         MediaCatalog.shared.reloadTrash()
     }
 
-    private func pruneOldRawRecordingsIfNeeded() {
+    func pruneOldRawRecordingsIfNeeded() {
         // Non-destructive policy: never delete or move older recordings on disk.
         // Display limit is enforced purely on the in-memory UI list via `applyDisplayLimit(_:)`.
         items = applyDisplayLimit(items)
     }
 
-    private func showSavedBanner(for item: RecordingItem) {
+    func showSavedBanner(for item: RecordingItem) {
         savedBannerTask?.cancel()
         withAnimation(.smooth) {
             isShowingSavedBanner = true
@@ -958,1003 +890,6 @@ final class ScreenRecorderManager: ObservableObject {
                 self?.isShowingSavedBanner = false
             }
         }
-    }
-}
-
-// MARK: - Capture Writer Session (Dedicated Serial Queue, Zero Main-Thread Contention)
-
-private final class CaptureWriterSession: NSObject, SCStreamOutput, SCStreamDelegate {
-    private let outputURL: URL
-    private let pixelWidth: Int
-    private let pixelHeight: Int
-    private let fps: Int
-    private let captureSystemAudio: Bool
-    private let captureMicrophone: Bool
-    private let sourceRect: CGRect?
-    private let onUnexpectedStop: (String) -> Void
-
-    private let captureQueue = DispatchQueue(label: "boringNotch.screenCapture.writer", qos: .userInitiated)
-    private var stream: SCStream?
-    private var assetWriter: AVAssetWriter?
-    private var videoInput: AVAssetWriterInput?
-    private var systemAudioInput: AVAssetWriterInput?
-    private var micAudioInput: AVAssetWriterInput?
-
-    private var isWriting: Bool = false
-    private var sessionStarted: Bool = false
-    private var firstAdjustedPTS: CMTime = .invalid
-    private var isPaused: Bool = false
-    private var pauseStartPTS: CMTime?
-    private var totalPausedOffset: CMTime = .zero
-    private var lastVideoPTS: CMTime = .invalid
-    private var hasStopped: Bool = false
-
-    init(
-        outputURL: URL,
-        pixelWidth: Int,
-        pixelHeight: Int,
-        fps: Int,
-        captureSystemAudio: Bool,
-        captureMicrophone: Bool,
-        sourceRect: CGRect?,
-        onUnexpectedStop: @escaping (String) -> Void
-    ) {
-        self.outputURL = outputURL
-        self.pixelWidth = pixelWidth
-        self.pixelHeight = pixelHeight
-        self.fps = fps
-        self.captureSystemAudio = captureSystemAudio
-        self.captureMicrophone = captureMicrophone
-        self.sourceRect = sourceRect
-        self.onUnexpectedStop = onUnexpectedStop
-        super.init()
-    }
-
-    func start(with filter: SCContentFilter) async throws {
-        try setupWriter()
-
-        let config = SCStreamConfiguration()
-        config.width = pixelWidth
-        config.height = pixelHeight
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.showsCursor = true
-        config.queueDepth = fps > 60 ? 6 : 4
-        if let rect = sourceRect {
-            config.sourceRect = rect
-        }
-
-        if captureSystemAudio {
-            config.capturesAudio = true
-            config.excludesCurrentProcessAudio = true
-            config.sampleRate = 48_000
-            config.channelCount = 2
-        }
-
-        if captureMicrophone {
-            if #available(macOS 15.0, *) {
-                config.captureMicrophone = true
-            }
-        }
-
-        let scStream = SCStream(filter: filter, configuration: config, delegate: self)
-        try scStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
-        if captureSystemAudio {
-            try scStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: captureQueue)
-        }
-        if captureMicrophone {
-            if #available(macOS 15.0, *) {
-                try scStream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: captureQueue)
-            }
-        }
-
-        stream = scStream
-        try await scStream.startCapture()
-        captureQueue.sync {
-            self.isWriting = true
-        }
-    }
-
-    func setPaused(_ paused: Bool) {
-        captureQueue.async { [weak self] in
-            guard let self, self.isWriting else { return }
-            self.isPaused = paused
-        }
-    }
-
-    func stopAndFinalize() async -> URL? {
-        let shouldStop = captureQueue.sync { () -> Bool in
-            if hasStopped { return false }
-            hasStopped = true
-            isWriting = false
-            return true
-        }
-        guard shouldStop else { return nil }
-
-        if let scStream = stream {
-            try? await scStream.stopCapture()
-            stream = nil
-        }
-
-        return await withCheckedContinuation { continuation in
-            captureQueue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                guard let writer = self.assetWriter else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-
-                guard self.sessionStarted, writer.status == .writing else {
-                    writer.cancelWriting()
-                    try? FileManager.default.removeItem(at: self.outputURL)
-                    self.releaseWriter()
-                    continuation.resume(returning: nil)
-                    return
-                }
-
-                self.videoInput?.markAsFinished()
-                self.systemAudioInput?.markAsFinished()
-                self.micAudioInput?.markAsFinished()
-
-                writer.finishWriting { [weak self] in
-                    guard let self else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
-                    let ok = writer.status == .completed && FileManager.default.fileExists(atPath: self.outputURL.path)
-                    let resultURL = ok ? self.outputURL : nil
-                    if !ok {
-                        try? FileManager.default.removeItem(at: self.outputURL)
-                    }
-                    self.releaseWriter()
-                    continuation.resume(returning: resultURL)
-                }
-            }
-        }
-    }
-
-    func stopSyncForTermination() {
-        let sem = DispatchSemaphore(value: 0)
-        Task.detached {
-            _ = await self.stopAndFinalize()
-            sem.signal()
-        }
-        _ = sem.wait(timeout: .now() + 2.0)
-    }
-
-    // MARK: - Writer Setup
-
-    private func setupWriter() throws {
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try? FileManager.default.removeItem(at: outputURL)
-        }
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
-        writer.shouldOptimizeForNetworkUse = true
-
-        // Use HEVC VideoToolbox above 60fps (required for smooth 2K@144fps on Apple M4)
-        let useHEVC = fps > 60
-        let pixelsPerSec = Double(pixelWidth * pixelHeight) * Double(fps)
-        let targetBitrate: Int = useHEVC
-            ? min(40_000_000, max(12_000_000, Int(pixelsPerSec * 0.085)))
-            : min(24_000_000, max(6_000_000, Int(pixelsPerSec * 0.10)))
-
-        var compressionProps: [String: Any] = [
-            AVVideoAverageBitRateKey: targetBitrate,
-            AVVideoExpectedSourceFrameRateKey: fps,
-            AVVideoMaxKeyFrameIntervalKey: fps * 2,
-            AVVideoAllowFrameReorderingKey: false
-        ]
-        if !useHEVC {
-            compressionProps[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
-        }
-
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: useHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
-            AVVideoWidthKey: pixelWidth,
-            AVVideoHeightKey: pixelHeight,
-            AVVideoCompressionPropertiesKey: compressionProps
-        ]
-
-        let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
-        vInput.expectsMediaDataInRealTime = true
-        guard writer.canAdd(vInput) else {
-            throw NSError(domain: "ScreenRecorder", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法初始化视频编码器"])
-        }
-        writer.add(vInput)
-
-        var stereoLayout = AudioChannelLayout()
-        stereoLayout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo
-        let layoutData = Data(bytes: &stereoLayout, count: MemoryLayout<AudioChannelLayout>.size)
-
-        let audioSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: 48_000,
-            AVNumberOfChannelsKey: 2,
-            AVEncoderBitRateKey: 192_000,
-            AVChannelLayoutKey: layoutData
-        ]
-
-        if captureSystemAudio {
-            let aInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-            aInput.expectsMediaDataInRealTime = true
-            if writer.canAdd(aInput) {
-                writer.add(aInput)
-                systemAudioInput = aInput
-            }
-        }
-
-        if captureMicrophone {
-            if #available(macOS 15.0, *) {
-                let mInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-                mInput.expectsMediaDataInRealTime = true
-                if writer.canAdd(mInput) {
-                    writer.add(mInput)
-                    micAudioInput = mInput
-                }
-            }
-        }
-
-        guard writer.startWriting() else {
-            throw writer.error ?? NSError(domain: "ScreenRecorder", code: -2, userInfo: [NSLocalizedDescriptionKey: "无法开始写入录屏文件"])
-        }
-
-        assetWriter = writer
-        videoInput = vInput
-    }
-
-    private func releaseWriter() {
-        assetWriter = nil
-        videoInput = nil
-        systemAudioInput = nil
-        micAudioInput = nil
-    }
-
-    // MARK: - SCStreamOutput
-
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard isWriting,
-              CMSampleBufferIsValid(sampleBuffer),
-              CMSampleBufferDataIsReady(sampleBuffer),
-              let writer = assetWriter,
-              writer.status == .writing else { return }
-
-        let rawPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        guard rawPTS.isValid && rawPTS.isNumeric else { return }
-
-        switch type {
-        case .screen:
-            // Filter out idle/blank/suspended frames
-            if let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-               let statusRaw = attachmentsArray.first?[.status] as? Int,
-               let status = SCFrameStatus(rawValue: statusRaw),
-               status != .complete {
-                return
-            }
-            guard CMSampleBufferGetImageBuffer(sampleBuffer) != nil else { return }
-
-            if isPaused {
-                if pauseStartPTS == nil {
-                    pauseStartPTS = rawPTS
-                }
-                return
-            }
-
-            if let pStart = pauseStartPTS {
-                let delta = CMTimeSubtract(rawPTS, pStart)
-                if delta.isValid && delta.seconds > 0 {
-                    totalPausedOffset = CMTimeAdd(totalPausedOffset, delta)
-                }
-                pauseStartPTS = nil
-            }
-
-            guard let adjustedBuffer = retimeSampleBuffer(sampleBuffer, offset: totalPausedOffset) else { return }
-            let adjustedPTS = CMSampleBufferGetPresentationTimeStamp(adjustedBuffer)
-
-            if lastVideoPTS.isValid && CMTimeCompare(adjustedPTS, lastVideoPTS) <= 0 {
-                return
-            }
-
-            if !sessionStarted {
-                writer.startSession(atSourceTime: adjustedPTS)
-                firstAdjustedPTS = adjustedPTS
-                sessionStarted = true
-            }
-
-            if let vInput = videoInput, vInput.isReadyForMoreMediaData {
-                if vInput.append(adjustedBuffer) {
-                    lastVideoPTS = adjustedPTS
-                }
-            }
-
-        case .audio:
-            guard sessionStarted, !isPaused, pauseStartPTS == nil,
-                  let aInput = systemAudioInput, aInput.isReadyForMoreMediaData else { return }
-            guard let adjustedBuffer = retimeSampleBuffer(sampleBuffer, offset: totalPausedOffset) else { return }
-            let adjustedPTS = CMSampleBufferGetPresentationTimeStamp(adjustedBuffer)
-            if firstAdjustedPTS.isValid && CMTimeCompare(adjustedPTS, firstAdjustedPTS) < 0 { return }
-            _ = aInput.append(adjustedBuffer)
-
-        default:
-            if #available(macOS 15.0, *), type == .microphone {
-                guard sessionStarted, !isPaused, pauseStartPTS == nil,
-                      let mInput = micAudioInput, mInput.isReadyForMoreMediaData else { return }
-                guard let adjustedBuffer = retimeSampleBuffer(sampleBuffer, offset: totalPausedOffset) else { return }
-                let adjustedPTS = CMSampleBufferGetPresentationTimeStamp(adjustedBuffer)
-                if firstAdjustedPTS.isValid && CMTimeCompare(adjustedPTS, firstAdjustedPTS) < 0 { return }
-                _ = mInput.append(adjustedBuffer)
-            }
-        }
-    }
-
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
-        let wasActive = captureQueue.sync { isWriting && !hasStopped }
-        if wasActive {
-            onUnexpectedStop("录屏意外中断：\(error.localizedDescription)")
-        }
-    }
-
-    private func retimeSampleBuffer(_ buffer: CMSampleBuffer, offset: CMTime) -> CMSampleBuffer? {
-        if offset == .zero { return buffer }
-        var count: CMItemCount = 0
-        guard CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count) == noErr,
-              count > 0 else { return nil }
-        var timingInfo = Array(repeating: CMSampleTimingInfo(), count: count)
-        guard CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: count, arrayToFill: &timingInfo, entriesNeededOut: &count) == noErr else {
-            return nil
-        }
-        for i in 0..<count {
-            if timingInfo[i].presentationTimeStamp.isValid {
-                timingInfo[i].presentationTimeStamp = CMTimeSubtract(timingInfo[i].presentationTimeStamp, offset)
-            }
-            if timingInfo[i].decodeTimeStamp.isValid {
-                timingInfo[i].decodeTimeStamp = CMTimeSubtract(timingInfo[i].decodeTimeStamp, offset)
-            }
-        }
-        var outBuffer: CMSampleBuffer?
-        let status = CMSampleBufferCreateCopyWithNewTiming(
-            allocator: kCFAllocatorDefault,
-            sampleBuffer: buffer,
-            sampleTimingEntryCount: count,
-            sampleTimingArray: &timingInfo,
-            sampleBufferOut: &outBuffer
-        )
-        return status == noErr ? outBuffer : nil
-    }
-}
-
-// MARK: - Interactive Region Selection Overlay
-
-@MainActor
-private final class RegionSelectionOverlayController {
-    private var panel: KeyableOverlayPanel?
-    private let screen: NSScreen
-    private let completion: (CGRect?) -> Void
-    private var finished = false
-
-    init(screen: NSScreen, completion: @escaping (CGRect?) -> Void) {
-        self.screen = screen
-        self.completion = completion
-    }
-
-    func show() {
-        let p = KeyableOverlayPanel(
-            contentRect: screen.frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        p.level = .screenSaver
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = false
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.ignoresMouseEvents = false
-
-        let canvas = RegionSelectionCanvasView(
-            frame: NSRect(origin: .zero, size: screen.frame.size),
-            backingScale: screen.backingScaleFactor,
-            onConfirm: { [weak self] rect in
-                self?.finish(rect: rect)
-            },
-            onCancel: { [weak self] in
-                self?.finish(rect: nil)
-            }
-        )
-        p.contentView = canvas
-        panel = p
-        p.makeKeyAndOrderFront(nil)
-        p.makeFirstResponder(canvas)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func dismiss() {
-        panel?.orderOut(nil)
-        panel?.close()
-        panel = nil
-    }
-
-    private func finish(rect: CGRect?) {
-        guard !finished else { return }
-        finished = true
-        dismiss()
-        completion(rect)
-    }
-}
-
-private final class KeyableOverlayPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-}
-
-private final class RegionSelectionCanvasView: NSView {
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-
-    private let backingScale: CGFloat
-    private let onConfirm: (CGRect) -> Void
-    private let onCancel: () -> Void
-
-    private var dragOrigin: CGPoint?
-    private var selectionRect: CGRect = .zero
-    private var isDraggingMove: Bool = false
-    private var moveAnchorOffset: CGPoint = .zero
-    private var confirmButtonRect: CGRect = .zero
-    private var cancelButtonRect: CGRect = .zero
-
-    init(
-        frame: NSRect,
-        backingScale: CGFloat,
-        onConfirm: @escaping (CGRect) -> Void,
-        onCancel: @escaping () -> Void
-    ) {
-        self.backingScale = backingScale
-        self.onConfirm = onConfirm
-        self.onCancel = onCancel
-        super.init(frame: frame)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .crosshair)
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { // Esc
-            onCancel()
-        } else if (event.keyCode == 36 || event.keyCode == 76) && selectionRect.width >= 32 && selectionRect.height >= 32 {
-            onConfirm(selectionRect)
-        }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        if selectionRect.width >= 32 && selectionRect.height >= 32 {
-            if confirmButtonRect.contains(p) {
-                onConfirm(selectionRect)
-                return
-            }
-            if cancelButtonRect.contains(p) {
-                onCancel()
-                return
-            }
-            if selectionRect.contains(p) {
-                isDraggingMove = true
-                moveAnchorOffset = CGPoint(x: p.x - selectionRect.origin.x, y: p.y - selectionRect.origin.y)
-                return
-            }
-        }
-        isDraggingMove = false
-        dragOrigin = p
-        selectionRect = CGRect(origin: p, size: .zero)
-        needsDisplay = true
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        if isDraggingMove {
-            let nx = max(0, min(bounds.width - selectionRect.width, p.x - moveAnchorOffset.x))
-            let ny = max(0, min(bounds.height - selectionRect.height, p.y - moveAnchorOffset.y))
-            selectionRect.origin = CGPoint(x: nx, y: ny)
-            needsDisplay = true
-            return
-        }
-        guard let origin = dragOrigin else { return }
-        let x = min(origin.x, p.x)
-        let y = min(origin.y, p.y)
-        let w = abs(p.x - origin.x)
-        let h = abs(p.y - origin.y)
-        selectionRect = CGRect(x: x, y: y, width: w, height: h).intersection(bounds)
-        needsDisplay = true
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        dragOrigin = nil
-        isDraggingMove = false
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-
-        // Dim overlay with clear cutout for selection
-        ctx.saveGState()
-        let fullPath = CGMutablePath()
-        fullPath.addRect(bounds)
-        if selectionRect.width >= 4 && selectionRect.height >= 4 {
-            fullPath.addRect(selectionRect)
-            ctx.addPath(fullPath)
-            ctx.setFillColor(NSColor.black.withAlphaComponent(0.45).cgColor)
-            ctx.fillPath(using: .evenOdd)
-        } else {
-            ctx.setFillColor(NSColor.black.withAlphaComponent(0.38).cgColor)
-            ctx.fill(bounds)
-        }
-        ctx.restoreGState()
-
-        if selectionRect.width < 16 || selectionRect.height < 16 {
-            drawCenterHint("拖拽框选录制区域 · 按 Esc 取消")
-            confirmButtonRect = .zero
-            cancelButtonRect = .zero
-            return
-        }
-
-        // Selection frame border + corner handles
-        let borderPath = NSBezierPath(rect: selectionRect)
-        borderPath.lineWidth = 2
-        NSColor.systemRed.withAlphaComponent(0.95).setStroke()
-        borderPath.stroke()
-
-        let handles: [CGPoint] = [
-            CGPoint(x: selectionRect.minX, y: selectionRect.minY),
-            CGPoint(x: selectionRect.maxX, y: selectionRect.minY),
-            CGPoint(x: selectionRect.minX, y: selectionRect.maxY),
-            CGPoint(x: selectionRect.maxX, y: selectionRect.maxY)
-        ]
-        NSColor.white.setFill()
-        for pt in handles {
-            NSBezierPath(ovalIn: CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)).fill()
-        }
-
-        // Dimensions badge above selection
-        let pxW = Int(round(selectionRect.width * backingScale))
-        let pxH = Int(round(selectionRect.height * backingScale))
-        let dimText = "\(pxW) × \(pxH) px"
-        drawPill(text: dimText, at: CGPoint(x: selectionRect.minX, y: max(12, selectionRect.minY - 30)), bg: NSColor.black.withAlphaComponent(0.8))
-
-        // Action bar below selection
-        let barY = min(bounds.height - 46, selectionRect.maxY + 10)
-        let barX = max(12, min(bounds.width - 208, selectionRect.maxX - 196))
-        cancelButtonRect = CGRect(x: barX, y: barY, width: 76, height: 30)
-        confirmButtonRect = CGRect(x: barX + 84, y: barY, width: 112, height: 30)
-
-        drawButton(rect: cancelButtonRect, title: "取消", bg: NSColor.black.withAlphaComponent(0.82), fg: .white)
-        drawButton(rect: confirmButtonRect, title: "● 开始录制", bg: NSColor.systemRed, fg: .white)
-    }
-
-    private func drawCenterHint(_ text: String) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 15, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
-        let pillRect = CGRect(
-            x: bounds.midX - size.width / 2 - 18,
-            y: bounds.midY - size.height / 2 - 10,
-            width: size.width + 36,
-            height: size.height + 20
-        )
-        NSColor.black.withAlphaComponent(0.75).setFill()
-        NSBezierPath(roundedRect: pillRect, xRadius: pillRect.height / 2, yRadius: pillRect.height / 2).fill()
-        (text as NSString).draw(at: CGPoint(x: pillRect.minX + 18, y: pillRect.minY + 10), withAttributes: attrs)
-    }
-
-    private func drawPill(text: String, at origin: CGPoint, bg: NSColor) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
-        let rect = CGRect(x: origin.x, y: origin.y, width: size.width + 16, height: 22)
-        bg.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
-        (text as NSString).draw(at: CGPoint(x: rect.minX + 8, y: rect.minY + 3.5), withAttributes: attrs)
-    }
-
-    private func drawButton(rect: CGRect, title: String, bg: NSColor, fg: NSColor) {
-        bg.setFill()
-        let path = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-        path.fill()
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
-            .foregroundColor: fg
-        ]
-        let size = (title as NSString).size(withAttributes: attrs)
-        (title as NSString).draw(
-            at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
-            withAttributes: attrs
-        )
-    }
-}
-
-// MARK: - Interactive Window Picker Overlay
-
-@MainActor
-private final class WindowSelectionOverlayController {
-    private var panels: [KeyableOverlayPanel] = []
-    private let windows: [SCWindow]
-    private let completion: (SCWindow?) -> Void
-    private var finished = false
-
-    init(windows: [SCWindow], completion: @escaping (SCWindow?) -> Void) {
-        self.windows = windows
-        self.completion = completion
-    }
-
-    func show() {
-        let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
-            ?? NSScreen.main?.frame.height ?? 1440
-
-        for screen in NSScreen.screens {
-            let p = KeyableOverlayPanel(
-                contentRect: screen.frame,
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-            p.level = .screenSaver
-            p.isOpaque = false
-            p.backgroundColor = .clear
-            p.hasShadow = false
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-            let view = WindowSelectionCanvasView(
-                frame: NSRect(origin: .zero, size: screen.frame.size),
-                screenFrameAppKit: screen.frame,
-                primaryScreenHeight: primaryHeight,
-                windows: windows,
-                onSelect: { [weak self] win in self?.finish(win) },
-                onCancel: { [weak self] in self?.finish(nil) }
-            )
-            p.contentView = view
-            panels.append(p)
-            p.makeKeyAndOrderFront(nil)
-            p.makeFirstResponder(view)
-        }
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func dismiss() {
-        for p in panels {
-            p.orderOut(nil)
-            p.close()
-        }
-        panels.removeAll()
-    }
-
-    private func finish(_ window: SCWindow?) {
-        guard !finished else { return }
-        finished = true
-        dismiss()
-        completion(window)
-    }
-}
-
-private final class WindowSelectionCanvasView: NSView {
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-
-    private let screenFrameAppKit: CGRect
-    private let primaryScreenHeight: CGFloat
-    private let windows: [SCWindow]
-    private let onSelect: (SCWindow) -> Void
-    private let onCancel: () -> Void
-    private var hoveredWindow: SCWindow?
-    private var trackingAreaRef: NSTrackingArea?
-
-    init(
-        frame: NSRect,
-        screenFrameAppKit: CGRect,
-        primaryScreenHeight: CGFloat,
-        windows: [SCWindow],
-        onSelect: @escaping (SCWindow) -> Void,
-        onCancel: @escaping () -> Void
-    ) {
-        self.screenFrameAppKit = screenFrameAppKit
-        self.primaryScreenHeight = primaryScreenHeight
-        self.windows = windows
-        self.onSelect = onSelect
-        self.onCancel = onCancel
-        super.init(frame: frame)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let existing = trackingAreaRef {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingAreaRef = area
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onCancel() }
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        let local = convert(event.locationInWindow, from: nil)
-        let globalQuartz = localToQuartzGlobal(local)
-        hoveredWindow = windows.first { $0.frame.contains(globalQuartz) }
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let local = convert(event.locationInWindow, from: nil)
-        let globalQuartz = localToQuartzGlobal(local)
-        if let target = windows.first(where: { $0.frame.contains(globalQuartz) }) {
-            onSelect(target)
-        } else {
-            onCancel()
-        }
-    }
-
-    private func localToQuartzGlobal(_ localFlipped: CGPoint) -> CGPoint {
-        let appKitX = screenFrameAppKit.origin.x + localFlipped.x
-        let appKitY = screenFrameAppKit.maxY - localFlipped.y
-        return CGPoint(x: appKitX, y: primaryScreenHeight - appKitY)
-    }
-
-    private func quartzRectToLocal(_ qRect: CGRect) -> CGRect {
-        let appKitY = primaryScreenHeight - (qRect.origin.y + qRect.height)
-        let localX = qRect.origin.x - screenFrameAppKit.origin.x
-        let localY = screenFrameAppKit.maxY - (appKitY + qRect.height)
-        return CGRect(x: localX, y: localY, width: qRect.width, height: qRect.height)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.26).setFill()
-        bounds.fill()
-
-        if let win = hoveredWindow {
-            let rect = quartzRectToLocal(win.frame).intersection(bounds)
-            if rect.width > 10 && rect.height > 10 {
-                NSColor.systemCyan.withAlphaComponent(0.16).setFill()
-                let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
-                path.fill()
-                path.lineWidth = 3
-                NSColor.systemCyan.withAlphaComponent(0.95).setStroke()
-                path.stroke()
-
-                let appName = win.owningApplication?.applicationName ?? "应用窗口"
-                let title = (win.title?.isEmpty == false) ? "\(appName) · \(win.title!)" : appName
-                let label = "单击录制：\(title)（Esc 取消）"
-                drawBanner(label, centeredIn: rect)
-            }
-        } else {
-            drawBanner("移动鼠标悬停到目标窗口并单击录制 · 按 Esc 取消", centeredIn: bounds)
-        }
-    }
-
-    private func drawBanner(_ text: String, centeredIn rect: CGRect) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13.5, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        let clampedText = text.count > 48 ? String(text.prefix(48)) + "…" : text
-        let size = (clampedText as NSString).size(withAttributes: attrs)
-        let pill = CGRect(
-            x: max(16, min(bounds.width - size.width - 48, rect.midX - size.width / 2 - 16)),
-            y: max(16, min(bounds.height - 50, rect.midY - size.height / 2 - 9)),
-            width: size.width + 32,
-            height: size.height + 18
-        )
-        NSColor.black.withAlphaComponent(0.82).setFill()
-        NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
-        (clampedText as NSString).draw(at: CGPoint(x: pill.minX + 16, y: pill.minY + 9), withAttributes: attrs)
-    }
-}
-
-// MARK: - Click Highlight Ripple Overlay (Zero Idle Cost)
-
-@MainActor
-private final class ClickHighlightOverlayController {
-    private var panel: NSPanel?
-    private var canvas: ClickRippleCanvasView?
-    private var mouseMonitor: Any?
-    private let screen: NSScreen
-
-    var windowID: CGWindowID? {
-        guard let num = panel?.windowNumber, num > 0 else { return nil }
-        return CGWindowID(num)
-    }
-
-    init(screen: NSScreen) {
-        self.screen = screen
-    }
-
-    func show() {
-        let p = NSPanel(
-            contentRect: screen.frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        p.level = .screenSaver
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = false
-        p.ignoresMouseEvents = true
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-        let view = ClickRippleCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
-        view.wantsLayer = true
-        p.contentView = view
-        p.orderFrontRegardless()
-        panel = p
-        canvas = view
-
-        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let globalPt = NSEvent.mouseLocation
-                guard self.screen.frame.contains(globalPt) else { return }
-                let localPt = CGPoint(
-                    x: globalPt.x - self.screen.frame.origin.x,
-                    y: globalPt.y - self.screen.frame.origin.y
-                )
-                let color: NSColor = (event.type == .rightMouseDown) ? .systemOrange : .systemCyan
-                self.canvas?.spawnRipple(at: localPt, color: color)
-            }
-        }
-    }
-
-    func dismiss() {
-        if let monitor = mouseMonitor {
-            NSEvent.removeMonitor(monitor)
-            mouseMonitor = nil
-        }
-        panel?.orderOut(nil)
-        panel?.close()
-        panel = nil
-        canvas = nil
-    }
-}
-
-private final class ClickRippleCanvasView: NSView {
-    func spawnRipple(at point: CGPoint, color: NSColor) {
-        guard let rootLayer = layer else { return }
-        let ring = CAShapeLayer()
-        let baseDiameter: CGFloat = 14
-        ring.bounds = CGRect(x: 0, y: 0, width: baseDiameter, height: baseDiameter)
-        ring.position = point
-        ring.path = CGPath(ellipseIn: ring.bounds, transform: nil)
-        ring.fillColor = color.withAlphaComponent(0.24).cgColor
-        ring.strokeColor = color.withAlphaComponent(0.95).cgColor
-        ring.lineWidth = 2.5
-        rootLayer.addSublayer(ring)
-
-        let scaleAnim = CABasicAnimation(keyPath: "transform.scale")
-        scaleAnim.fromValue = 0.6
-        scaleAnim.toValue = 3.4
-
-        let opacityAnim = CABasicAnimation(keyPath: "opacity")
-        opacityAnim.fromValue = 1.0
-        opacityAnim.toValue = 0.0
-
-        let group = CAAnimationGroup()
-        group.animations = [scaleAnim, opacityAnim]
-        group.duration = 0.36
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        group.isRemovedOnCompletion = false
-        group.fillMode = .forwards
-
-        CATransaction.begin()
-        CATransaction.setCompletionBlock {
-            ring.removeFromSuperlayer()
-        }
-        ring.add(group, forKey: "ripple")
-        CATransaction.commit()
-    }
-}
-
-// MARK: - Countdown Overlay
-
-@MainActor
-private final class RecordingCountdownOverlayController {
-    private var panel: KeyableOverlayPanel?
-    private let screen: NSScreen
-    private let onCancel: () -> Void
-    private var label: NSTextField?
-
-    init(screen: NSScreen, onCancel: @escaping () -> Void) {
-        self.screen = screen
-        self.onCancel = onCancel
-    }
-
-    func show(count: Int) {
-        let size = NSSize(width: 150, height: 150)
-        let origin = NSPoint(x: screen.frame.midX - size.width / 2, y: screen.frame.midY - size.height / 2)
-        let p = KeyableOverlayPanel(
-            contentRect: NSRect(origin: origin, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        p.level = .screenSaver
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = true
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-        let container = CountdownContainerView(frame: NSRect(origin: .zero, size: size), onCancel: onCancel)
-        container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
-        container.layer?.cornerRadius = 75
-        container.layer?.borderWidth = 2
-        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
-
-        let tf = NSTextField(labelWithString: "\(count)")
-        tf.font = NSFont.monospacedDigitSystemFont(ofSize: 64, weight: .bold)
-        tf.textColor = .white
-        tf.alignment = .center
-        tf.frame = NSRect(x: 0, y: 40, width: 150, height: 76)
-        container.addSubview(tf)
-
-        let hint = NSTextField(labelWithString: "Esc 取消")
-        hint.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        hint.textColor = NSColor.white.withAlphaComponent(0.65)
-        hint.alignment = .center
-        hint.frame = NSRect(x: 0, y: 18, width: 150, height: 18)
-        container.addSubview(hint)
-
-        p.contentView = container
-        panel = p
-        label = tf
-        p.makeKeyAndOrderFront(nil)
-        p.makeFirstResponder(container)
-    }
-
-    func update(count: Int) {
-        label?.stringValue = "\(count)"
-    }
-
-    func dismiss() {
-        panel?.orderOut(nil)
-        panel?.close()
-        panel = nil
-        label = nil
-    }
-}
-
-private final class CountdownContainerView: NSView {
-    override var acceptsFirstResponder: Bool { true }
-    private let onCancel: () -> Void
-    init(frame: NSRect, onCancel: @escaping () -> Void) {
-        self.onCancel = onCancel
-        super.init(frame: frame)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onCancel() }
-    }
-}
-
-// MARK: - NSScreen Display ID Helper
-
-private extension NSScreen {
-    var displayIDNumber: CGDirectDisplayID {
-        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID($0.uint32Value) } ?? CGMainDisplayID()
     }
 }
 
