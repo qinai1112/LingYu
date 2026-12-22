@@ -82,6 +82,21 @@ final class SharingStateManager: ObservableObject {
 		endInteraction()
 	}
 
+	/// Self-heals a stuck internal drag flag if AppKit ended or cancelled an outgoing
+	/// NSDraggingSession without invoking `draggingSession(_:endedAt:operation:)`.
+	func forceResetInternalFileDragIfStuck() {
+		guard Self.isInternalFileDragActive || internalDragDepth > 0 else { return }
+		guard (NSEvent.pressedMouseButtons & 1) == 0 else { return }
+		let leakedDepth = internalDragDepth
+		internalDragDepth = 0
+		Self.isInternalFileDragActive = false
+		Self.internalFileDragSource = nil
+		Self.internalDropConsumedInternally = false
+		if leakedDepth > 0 {
+			activeSessions = max(0, activeSessions - leakedDepth)
+		}
+	}
+
 	func makeDelegate(onEnd: (() -> Void)? = nil) -> SharingLifecycleDelegate {
 		let id = UUID()
 		let delegate = SharingLifecycleDelegate(id: id, onEnd: { [weak self] in

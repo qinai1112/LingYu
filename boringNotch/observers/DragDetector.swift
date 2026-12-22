@@ -23,12 +23,17 @@ final class DragDetector {
 
     private var globalMouseDownMonitor: Any?
     private var localMouseDownMonitor: Any?
-    private var mouseDraggedMonitor: Any?
+    private var globalMouseDraggedMonitor: Any?
+    private var localMouseDraggedMonitor: Any?
     private var globalMouseUpMonitor: Any?
     private var localMouseUpMonitor: Any?
     private var mouseMovedHealMonitor: Any?
+    private var activeDragPollTimer: Timer?
 
-    private var pasteboardChangeCount: Int
+    /// Baseline `NSPasteboard(name: .drag).changeCount` captured ONLY while no mouse button is held.
+    /// Never blindly overwritten on `leftMouseDown` because Finder / Electron / browsers frequently
+    /// write to `.drag` BEFORE a background app's async global `leftMouseDown` monitor runs!
+    private var idlePasteboardChangeCount: Int
     private var isDragging: Bool = false
     private var isContentDragging: Bool = false
     private var hasEnteredNotchRegion: Bool = false
@@ -46,39 +51,117 @@ final class DragDetector {
         self.openNotchRegion = notchRegion
         self.closedTriggerRegion = closedTriggerRegion ?? notchRegion
         self.isNotchOpenProvider = isNotchOpenProvider
-        self.pasteboardChangeCount = dragPasteboard.changeCount
+        self.idlePasteboardChangeCount = dragPasteboard.changeCount
     }
 
     // MARK: - Private Helpers
     
-    /// Checks if the drag pasteboard contains valid content types that can be dropped on the shelf
+    /// Checks if the drag pasteboard contains valid content types that can be dropped on the notch
     private func hasValidDragContent() -> Bool {
-        let validTypes: [NSPasteboard.PasteboardType] = [
+        let validTypes: Set<NSPasteboard.PasteboardType> = [
             .fileURL,
             .png,
             .tiff,
+            .string,
+            NSPasteboard.PasteboardType("NSFilenamesPboardType"),
+            NSPasteboard.PasteboardType("com.apple.finder.node"),
+            NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-url"),
+            NSPasteboard.PasteboardType("com.apple.NSFilePromiseItemMetaData"),
+            NSPasteboard.PasteboardType("public.utf8-plain-text"),
             NSPasteboard.PasteboardType(UTType.url.identifier),
             NSPasteboard.PasteboardType(UTType.jpeg.identifier),
             NSPasteboard.PasteboardType(UTType.image.identifier),
-            .string
         ]
-        return dragPasteboard.types?.contains(where: validTypes.contains) ?? false
+        guard let types = dragPasteboard.types else { return false }
+        return types.contains { validTypes.contains($0) }
+    }
+
+    private func startActiveDragPollTimer() {
+        guard activeDragPollTimer == nil else { return }
+        // Runs ONLY while left mouse button is actively held (0% idle CPU).
+        // Compensates for macOS CoreDrag / Menu Bar swallowing global `.leftMouseDragged` or `.leftMouseUp`.
+        let timer = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
+            self?.handleDragActivityTick()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        activeDragPollTimer = timer
+    }
+
+    private func stopActiveDragPollTimer() {
+        activeDragPollTimer?.invalidate()
+        activeDragPollTimer = nil
     }
 
     private func handleMouseDown() {
-        pasteboardChangeCount = dragPasteboard.changeCount
+        // Only refresh idle baseline if no content drag has already incremented `.drag` during this click.
+        // (If Finder already started a fast drag before our async global monitor ran, preserve the delta!)
+        let currentCount = dragPasteboard.changeCount
+        let alreadyWroteDragContent = (currentCount != idlePasteboardChangeCount) && hasValidDragContent()
         isDragging = true
-        isContentDragging = false
+        isContentDragging = alreadyWroteDragContent
         hasEnteredNotchRegion = false
+        startActiveDragPollTimer()
+        if alreadyWroteDragContent {
+            handleDragActivityTick()
+        }
+    }
+
+    private func handleDragActivityTick() {
+        // Guard against stray events when left mouse button is no longer held
+        guard (NSEvent.pressedMouseButtons & 1) != 0 else {
+            if isDragging || isContentDragging || hasEnteredNotchRegion || activeDragPollTimer != nil {
+                handleDragFinish()
+            } else {
+                idlePasteboardChangeCount = dragPasteboard.changeCount
+            }
+            return
+        }
+        if SharingStateManager.isInternalFileDragActive {
+            return
+        }
+
+        if !isDragging {
+            isDragging = true
+            startActiveDragPollTimer()
+        }
+
+        // Require an ACTUAL new write to NSPasteboard(name: .drag) since the last idle state.
+        // Stale `.drag` content from prior drags can never falsely open Shelf because idle baseline
+        // is synced on every drag-finish and idle mouse move.
+        let newContent = dragPasteboard.changeCount != idlePasteboardChangeCount
+        if newContent && !isContentDragging && hasValidDragContent() {
+            isContentDragging = true
+        }
+
+        // Only process position when real content is being dragged
+        if isContentDragging {
+            let mouseLocation = NSEvent.mouseLocation
+            onDragMove?(mouseLocation)
+
+            // Use the compact top trigger zone while closed (so dragging windows/tabs lower on screen
+            // doesn't accidentally pop the notch), and the full open region once entered or open.
+            let activeRegion = (hasEnteredNotchRegion || isNotchOpenProvider())
+                ? openNotchRegion
+                : closedTriggerRegion
+            let containsMouse = activeRegion.contains(mouseLocation)
+            if containsMouse && !hasEnteredNotchRegion {
+                hasEnteredNotchRegion = true
+                onDragEntersNotchRegion?()
+            } else if !containsMouse && hasEnteredNotchRegion {
+                hasEnteredNotchRegion = false
+                onDragExitsNotchRegion?()
+            }
+        }
     }
 
     private func handleDragFinish() {
+        stopActiveDragPollTimer()
         let wasEntered = hasEnteredNotchRegion
         let wasContentDragging = isContentDragging
         isDragging = false
         isContentDragging = false
         hasEnteredNotchRegion = false
-        pasteboardChangeCount = dragPasteboard.changeCount
+        idlePasteboardChangeCount = dragPasteboard.changeCount
         if wasEntered {
             onDragExitsNotchRegion?()
         }
@@ -86,19 +169,19 @@ final class DragDetector {
             onDragEnded?()
         }
         Task { @MainActor in
-            // Safety net: ensure internal shelf drag flag can never stay stuck after mouse-up
+            // Safety net: ensure internal drag flags can never stay stuck after mouse-up
             if ShelfSelectionModel.shared.isDragging {
                 ShelfSelectionModel.shared.endDrag()
             }
+            SharingStateManager.shared.forceResetInternalFileDragIfStuck()
         }
     }
 
     func startMonitoring() {
         stopMonitoring()
-        pasteboardChangeCount = dragPasteboard.changeCount
+        idlePasteboardChangeCount = dragPasteboard.changeCount
 
-        // Track pasteboard baseline on both global and local mouse-down so stale drag pasteboard
-        // contents from earlier drags can NEVER falsely trigger a file drag.
+        // Track click-down on both global and local monitors to start active drag tracking
         globalMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
             self?.handleMouseDown()
         }
@@ -107,51 +190,13 @@ final class DragDetector {
             return event
         }
 
-        // Track drag movement and notch region intersection
-        mouseDraggedMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
-            guard let self = self else { return }
-
-            // Guard against stray events when left mouse button is no longer held, or internal notch drags
-            guard (NSEvent.pressedMouseButtons & 1) != 0 else {
-                if self.isDragging || self.isContentDragging || self.hasEnteredNotchRegion {
-                    self.handleDragFinish()
-                }
-                return
-            }
-            if SharingStateManager.isInternalFileDragActive {
-                return
-            }
-
-            if !self.isDragging {
-                self.isDragging = true
-            }
-
-            // Require an ACTUAL new write to NSPasteboard(name: .drag) since the last mouseDown/mouseUp.
-            // Never decrement pasteboardChangeCount artificially, because macOS retains stale .drag content forever.
-            let newContent = self.dragPasteboard.changeCount != self.pasteboardChangeCount
-            if newContent && !self.isContentDragging && self.hasValidDragContent() {
-                self.isContentDragging = true
-            }
-
-            // Only process position when real content is being dragged
-            if self.isContentDragging {
-                let mouseLocation = NSEvent.mouseLocation
-                self.onDragMove?(mouseLocation)
-
-                // Use the compact top trigger zone while closed (so dragging windows/tabs lower on screen
-                // doesn't accidentally pop the notch), and the full open region once entered or open.
-                let activeRegion = (self.hasEnteredNotchRegion || self.isNotchOpenProvider())
-                    ? self.openNotchRegion
-                    : self.closedTriggerRegion
-                let containsMouse = activeRegion.contains(mouseLocation)
-                if containsMouse && !self.hasEnteredNotchRegion {
-                    self.hasEnteredNotchRegion = true
-                    self.onDragEntersNotchRegion?()
-                } else if !containsMouse && self.hasEnteredNotchRegion {
-                    self.hasEnteredNotchRegion = false
-                    self.onDragExitsNotchRegion?()
-                }
-            }
+        // Track BOTH global and local drag movement so entering LingYu's own window never stalls detection
+        globalMouseDraggedMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
+            self?.handleDragActivityTick()
+        }
+        localMouseDraggedMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] event in
+            self?.handleDragActivityTick()
+            return event
         }
 
         // Monitor BOTH global and local leftMouseUp so drops inside LingYu's own window always reset drag state.
@@ -163,21 +208,31 @@ final class DragDetector {
             return event
         }
 
-        // Lightweight self-heal: if AppKit's Cocoa drag session swallowed leftMouseUp, clear stale flags on next move.
+        // Idle self-heal: keep idle pasteboard baseline fresh when no button is pressed,
+        // and clear any stale drag flags if AppKit's Cocoa drag session swallowed leftMouseUp.
         mouseMovedHealMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
             guard let self = self else { return }
-            guard self.isDragging || self.isContentDragging || self.hasEnteredNotchRegion else { return }
-            if (NSEvent.pressedMouseButtons & 1) == 0 {
+            guard (NSEvent.pressedMouseButtons & 1) == 0 else { return }
+            if self.isDragging || self.isContentDragging || self.hasEnteredNotchRegion || self.activeDragPollTimer != nil {
                 self.handleDragFinish()
+            } else {
+                self.idlePasteboardChangeCount = self.dragPasteboard.changeCount
+                if SharingStateManager.isInternalFileDragActive {
+                    Task { @MainActor in
+                        SharingStateManager.shared.forceResetInternalFileDragIfStuck()
+                    }
+                }
             }
         }
     }
 
     func stopMonitoring() {
+        stopActiveDragPollTimer()
         [
             globalMouseDownMonitor,
             localMouseDownMonitor,
-            mouseDraggedMonitor,
+            globalMouseDraggedMonitor,
+            localMouseDraggedMonitor,
             globalMouseUpMonitor,
             localMouseUpMonitor,
             mouseMovedHealMonitor
@@ -188,7 +243,8 @@ final class DragDetector {
         }
         globalMouseDownMonitor = nil
         localMouseDownMonitor = nil
-        mouseDraggedMonitor = nil
+        globalMouseDraggedMonitor = nil
+        localMouseDraggedMonitor = nil
         globalMouseUpMonitor = nil
         localMouseUpMonitor = nil
         mouseMovedHealMonitor = nil

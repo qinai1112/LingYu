@@ -10,24 +10,69 @@ import SkyLightWindow
 import Defaults
 import Combine
 
+// Private CoreGraphics / SkyLight space helpers so lock-screen elevation NEVER evicts
+// the notch window from managed User Spaces (mask 0x7). On macOS 26+, WindowManager's
+// `com.apple.windowmanager.dragserver` (CoreDrag) only hit-tests windows that belong to
+// a managed User Space; calling SkyLightWindow's `SLSSpaceAddWindowsAndRemoveFromSpaces(..., 7)`
+// strips the window from Space 1 permanently across unlock, causing all file drops to fall
+// straight through LingYu onto the Desktop behind it.
+fileprivate typealias LYCGSConnectionID = UInt
+fileprivate typealias LYCGSSpaceID = UInt64
+
+@_silgen_name("_CGSDefaultConnection")
+fileprivate func LYCGSDefaultConnection() -> LYCGSConnectionID
+@_silgen_name("CGSCopySpacesForWindows")
+fileprivate func LYCGSCopySpacesForWindows(_ cid: LYCGSConnectionID, _ mask: Int, _ wids: NSArray) -> NSArray?
+@_silgen_name("CGSCopySpaces")
+fileprivate func LYCGSCopySpaces(_ cid: LYCGSConnectionID, _ mask: Int) -> NSArray?
+@_silgen_name("CGSGetActiveSpace")
+fileprivate func LYCGSGetActiveSpace(_ cid: LYCGSConnectionID) -> LYCGSSpaceID
+@_silgen_name("CGSAddWindowsToSpaces")
+fileprivate func LYCGSAddWindowsToSpaces(_ cid: LYCGSConnectionID, _ windows: NSArray, _ spaces: NSArray)
+@_silgen_name("CGSRemoveWindowsFromSpaces")
+fileprivate func LYCGSRemoveWindowsFromSpaces(_ cid: LYCGSConnectionID, _ windows: NSArray, _ spaces: NSArray)
+
 extension SkyLightOperator {
+    /// Attaches the window to the lock-screen SkyLight space WITHOUT evicting it from managed User Spaces (`mask 0x7`).
+    func attachWindowPreservingUserSpaces(_ window: NSWindow) {
+        let winNum = window.windowNumber
+        guard winNum > 0 else { return }
+        let cid = LYCGSDefaultConnection()
+        let skySpace = LYCGSSpaceID(bitPattern: Int64(space))
+        LYCGSAddWindowsToSpaces(cid, [winNum] as NSArray, [skySpace] as NSArray)
+    }
+
+    /// Removes the window from the lock-screen SkyLight space and guarantees it remains in managed User Spaces (`mask 0x7`).
     func undelegateWindow(_ window: NSWindow) {
-        typealias F_SLSRemoveWindowsFromSpaces = @convention(c) (Int32, CFArray, CFArray) -> Int32
-        
-        let handler = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight", RTLD_NOW)
-        guard let SLSRemoveWindowsFromSpaces = unsafeBitCast(
-            dlsym(handler, "SLSRemoveWindowsFromSpaces"),
-            to: F_SLSRemoveWindowsFromSpaces?.self
-        ) else {
+        let winNum = window.windowNumber
+        guard winNum > 0 else { return }
+        let cid = LYCGSDefaultConnection()
+        let skySpace = LYCGSSpaceID(bitPattern: Int64(space))
+        LYCGSRemoveWindowsFromSpaces(cid, [winNum] as NSArray, [skySpace] as NSArray)
+        ensureWindowInManagedUserSpaces(window)
+    }
+
+    /// Verifies the window belongs to managed User Spaces (`mask 0x7`) so macOS CoreDrag / WindowManager
+    /// always hit-tests it above Desktop and Menubar. Restores membership immediately if missing.
+    func ensureWindowInManagedUserSpaces(_ window: NSWindow) {
+        let winNum = window.windowNumber
+        guard winNum > 0 else { return }
+        let cid = LYCGSDefaultConnection()
+        let currentUserSpaces = (LYCGSCopySpacesForWindows(cid, 0x7, [winNum] as NSArray) as? [LYCGSSpaceID]) ?? []
+        let activeSpace = LYCGSGetActiveSpace(cid)
+
+        // Check if already present in the active managed user space (or any user space if active is 0)
+        if !currentUserSpaces.isEmpty && (activeSpace == 0 || currentUserSpaces.contains(activeSpace)) {
             return
         }
-        
-        // Remove the window from the SkyLight space
-        _ = SLSRemoveWindowsFromSpaces(
-            connection,
-            [window.windowNumber] as CFArray,
-            [space] as CFArray
-        )
+
+        let managedSpaces = (LYCGSCopySpaces(cid, 0x7) as? [LYCGSSpaceID]) ?? []
+        let targetSpaces: [LYCGSSpaceID] = !managedSpaces.isEmpty
+            ? managedSpaces
+            : (activeSpace != 0 ? [activeSpace] : [])
+        guard !targetSpaces.isEmpty else { return }
+
+        LYCGSAddWindowsToSpaces(cid, [winNum] as NSArray, targetSpaces as NSArray)
     }
 }
 
@@ -100,17 +145,44 @@ class BoringNotchSkyLightWindow: NSPanel {
         }
     }
     
+    static var isSystemScreenLocked: Bool {
+        guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        if let locked = dict["CGSSessionScreenIsLocked"] as? Bool {
+            return locked
+        }
+        if let lockedNum = dict["CGSSessionScreenIsLocked"] as? NSNumber {
+            return lockedNum.boolValue
+        }
+        return false
+    }
+
     func enableSkyLight() {
         if !isSkyLightEnabled {
-            SkyLightOperator.shared.delegateWindow(self)
+            SkyLightOperator.shared.attachWindowPreservingUserSpaces(self)
             isSkyLightEnabled = true
         }
     }
     
     func disableSkyLight() {
+        // Always detach SkyLight space and verify managed user-space membership even if
+        // `isSkyLightEnabled` was out of sync across sleep/wake transitions.
+        SkyLightOperator.shared.undelegateWindow(self)
+        isSkyLightEnabled = false
+        collectionBehavior = [
+            .fullScreenAuxiliary,
+            .stationary,
+            .canJoinAllSpaces,
+            .ignoresCycle,
+        ]
+    }
+
+    func ensureUserSpaceMembership(isScreenLocked: Bool) {
+        guard !isScreenLocked && !Self.isSystemScreenLocked else { return }
         if isSkyLightEnabled {
+            disableSkyLight()
+        } else {
+            // Defensively detach any stray SkyLight space and ensure managed user-space membership (`mask 0x7`)
             SkyLightOperator.shared.undelegateWindow(self)
-            isSkyLightEnabled = false
         }
     }
     

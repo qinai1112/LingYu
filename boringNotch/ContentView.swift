@@ -626,6 +626,10 @@ struct ContentView: View {
                         .onHover { hovering in
                             handleHover(hovering)
                         }
+                        .onDrop(
+                            of: DropInfo.lingyuAcceptedDropTypes,
+                            delegate: makeUniversalDropDelegate()
+                        )
                         .transition(.asymmetric(
                             insertion: .offset(x: 24).combined(with: .scale(scale: 0.78, anchor: .trailing)).combined(with: .opacity),
                             removal: .offset(x: 28).combined(with: .scale(scale: 0.72, anchor: .trailing)).combined(with: .opacity)
@@ -733,6 +737,10 @@ struct ContentView: View {
                         .animation(vm.notchState == .open ? openSpring : closeSpring, value: vm.notchState)
                         .animation(.spring(response: 0.34, dampingFraction: 0.84), value: gestureProgress)
                         .contentShape(Rectangle())
+                        .onDrop(
+                            of: DropInfo.lingyuAcceptedDropTypes,
+                            delegate: makeUniversalDropDelegate()
+                        )
                         .onHover { hovering in
                             handleHover(hovering)
                         }
@@ -884,6 +892,10 @@ struct ContentView: View {
                         } : nil
                     )
                     .padding(.top, max(0, (vm.effectiveClosedNotchHeight - sideBubbleDiameter) / 2))
+                    .onDrop(
+                        of: DropInfo.lingyuAcceptedDropTypes,
+                        delegate: makeUniversalDropDelegate()
+                    )
                 }
 
                 if showRightMicroPod {
@@ -911,6 +923,10 @@ struct ContentView: View {
                     .onHover { hovering in
                         handleHover(hovering)
                     }
+                    .onDrop(
+                        of: DropInfo.lingyuAcceptedDropTypes,
+                        delegate: makeUniversalDropDelegate()
+                    )
                     .contextMenu {
                         Menu("右侧胶囊 · 左槽") {
                             ForEach(ClosedNotchMicroWidget.allCases) { item in
@@ -1326,31 +1342,31 @@ struct ContentView: View {
                 .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
             }
         }
-        .onDrop(
-            of: DropInfo.lingyuAcceptedDropTypes,
-            delegate: NotchUniversalDropDelegate(
-                isTargeted: $vm.generalDropTargeting,
-                currentView: coordinator.currentView,
-                onPerformFallbackDrop: { providers in
-                    vm.dropEvent = true
-                    if coordinator.currentView == .converter {
-                        let preferred = FileConverterManager.shared.preferredModeForDrop()
-                        FileConverterManager.shared.clearDragHoverState()
-                        return FileConverterManager.shared.handleDroppedProviders(providers, preferredMode: preferred)
-                    } else if coordinator.currentView == .transfer {
-                        return QuickTransferManager.shared.handleDroppedProviders(providers)
-                    } else {
-                        if coordinator.currentView != .shelf {
-                            withAnimation(.smooth) {
-                                coordinator.currentView = .shelf
-                            }
+    }
+
+    private func makeUniversalDropDelegate() -> NotchUniversalDropDelegate {
+        NotchUniversalDropDelegate(
+            isTargeted: $vm.generalDropTargeting,
+            currentView: coordinator.currentView,
+            onPerformFallbackDrop: { providers in
+                vm.dropEvent = true
+                if coordinator.currentView == .converter {
+                    let preferred = FileConverterManager.shared.preferredModeForDrop()
+                    FileConverterManager.shared.clearDragHoverState()
+                    return FileConverterManager.shared.handleDroppedProviders(providers, preferredMode: preferred)
+                } else if coordinator.currentView == .transfer {
+                    return QuickTransferManager.shared.handleDroppedProviders(providers)
+                } else {
+                    if coordinator.currentView != .shelf {
+                        withAnimation(.smooth) {
+                            coordinator.currentView = .shelf
                         }
-                        coordinator.confirmShelfDrop()
-                        ShelfStateViewModel.shared.load(providers)
-                        return true
                     }
+                    coordinator.confirmShelfDrop()
+                    ShelfStateViewModel.shared.load(providers)
+                    return true
                 }
-            )
+            }
         )
     }
 

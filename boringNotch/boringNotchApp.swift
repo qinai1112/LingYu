@@ -329,10 +329,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             width: notchWidth,
             height: notchHeight
         )
-        // Compact top strip used while the notch is closed so dragging windows/tabs lower on screen
-        // does not accidentally pop open the Shelf.
-        let closedStripWidth = min(max(notchWidth * 0.72, 420), screenFrame.width)
-        let closedStripHeight: CGFloat = 74
+        // Compact top strip used while the notch is closed (covers main pill + detached wing capsules
+        // while keeping lower screen space untouched so dragging windows/tabs never falsely pops Shelf).
+        let closedStripWidth = min(max(notchWidth * 0.86, 560), screenFrame.width)
+        let closedStripHeight: CGFloat = 84
         let closedTriggerRegion = CGRect(
             x: screenFrame.midX - closedStripWidth / 2,
             y: screenFrame.maxY - closedStripHeight,
@@ -354,7 +354,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         detector.onDragEntersNotchRegion = { [weak self] in
             Task { @MainActor in
-                self?.handleDragEntersNotchRegion(onScreen: screen)
+                self?.handleDragEntersNotchRegion(onScreenUUID: uuid)
             }
         }
         detector.onDragExitsNotchRegion = { [weak self] in
@@ -399,10 +399,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         detector.startMonitoring()
     }
 
-    private func handleDragEntersNotchRegion(onScreen screen: NSScreen) {
-        guard let uuid = screen.displayUUID else { return }
-        
+    private func handleDragEntersNotchRegion(onScreenUUID uuid: String) {
         if Defaults[.showOnAllDisplays], let viewModel = viewModels[uuid] {
+            if let skyWin = windows[uuid] as? BoringNotchSkyLightWindow {
+                skyWin.ensureUserSpaceMembership(isScreenLocked: isScreenLocked)
+            }
             let wasClosed = (viewModel.notchState == .closed)
             viewModel.generalDropTargeting = true
             if wasClosed {
@@ -410,7 +411,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 viewModel.open()
             }
             windows[uuid]?.orderFrontRegardless()
-        } else if !Defaults[.showOnAllDisplays], let windowScreen = window?.screen, screen == windowScreen {
+        } else if !Defaults[.showOnAllDisplays] {
+            // Compare by stable display UUID rather than cached NSScreen object equality
+            // (AppKit recreates NSScreen instances after wake / KVM input switch / display change).
+            let activeUUID = window?.screen?.displayUUID ?? coordinator.selectedScreenUUID
+            guard activeUUID.isEmpty || activeUUID == uuid else { return }
+            if let skyWin = window as? BoringNotchSkyLightWindow {
+                skyWin.ensureUserSpaceMembership(isScreenLocked: isScreenLocked)
+            }
             let wasClosed = (vm.notchState == .closed)
             vm.generalDropTargeting = true
             if wasClosed {
@@ -427,13 +435,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         let window = BoringNotchSkyLightWindow(contentRect: rect, styleMask: styleMask, backing: .buffered, defer: false)
         
-        // Enable SkyLight only when screen is locked
-        if isScreenLocked {
-            window.enableSkyLight()
-        } else {
-            window.disableSkyLight()
-        }
-
         let hostingView = NSHostingView(
             rootView: ContentView()
                 .environmentObject(viewModel)
@@ -443,6 +444,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
+
+        // Attach/detach SkyLight AFTER `orderFrontRegardless()` so `windowNumber > 0` and
+        // managed User Space (`mask 0x7`) membership is guaranteed for macOS CoreDrag.
+        if isScreenLocked && BoringNotchSkyLightWindow.isSystemScreenLocked {
+            window.enableSkyLight()
+        } else {
+            window.disableSkyLight()
+        }
 
         // Observe when the window's screen changes so we can update drag detectors
         let obs = NotificationCenter.default.addObserver(
@@ -820,16 +829,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.adjustWindowPosition(changeAlpha: false)
-                self?.window?.orderFrontRegardless()
-                self?.windows.values.forEach { $0.orderFrontRegardless() }
-                self?.setupDragDetectors()
-                if self?.isScreenLocked == false { AiQuotaManager.shared.setPollingSuspended(false) }
+                guard let self else { return }
+                let lockedNow = BoringNotchSkyLightWindow.isSystemScreenLocked
+                if !lockedNow && self.isScreenLocked {
+                    self.isScreenLocked = false
+                }
+                self.adjustWindowPosition(changeAlpha: false)
+                if !lockedNow {
+                    self.disableSkyLightOnAllWindows()
+                }
+                self.window?.orderFrontRegardless()
+                self.windows.values.forEach { $0.orderFrontRegardless() }
+                self.setupDragDetectors()
+                if !self.isScreenLocked { AiQuotaManager.shared.setPollingSuspended(false) }
                 KvmManager.shared.handleSystemWake()
                 QuickTransferManager.shared.refreshNetworkStateIfRunning()
             }
         }
-        workspaceObservers.append(contentsOf: [powerOffObs, sleepObs, wakeObs])
+        let activeSpaceObs = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                guard !self.isScreenLocked && !BoringNotchSkyLightWindow.isSystemScreenLocked else { return }
+                if Defaults[.showOnAllDisplays] {
+                    self.windows.values.forEach { win in
+                        (win as? BoringNotchSkyLightWindow)?.ensureUserSpaceMembership(isScreenLocked: false)
+                    }
+                } else {
+                    (self.window as? BoringNotchSkyLightWindow)?.ensureUserSpaceMembership(isScreenLocked: false)
+                }
+            }
+        }
+        workspaceObservers.append(contentsOf: [powerOffObs, sleepObs, wakeObs, activeSpaceObs])
 
         if coordinator.firstLaunch {
             DispatchQueue.main.async {
