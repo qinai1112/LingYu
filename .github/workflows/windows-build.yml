@@ -33,6 +33,11 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore windows/BoringNotchWin/BoringNotchWin.csproj -r win-x64
 
+      - name: Run Core & MediaStore Regression Tests
+        run: |
+          dotnet run --project windows/Tests/MediaStore/MediaStore.Tests.csproj -c Release
+          dotnet run --project windows/Tests/CoreTests/CoreTests.csproj -c Release
+
       - name: Publish Multi-File Build for Inno Setup (optimal LZMA2 solid ratio)
         run: |
           dotnet publish windows/BoringNotchWin/BoringNotchWin.csproj `

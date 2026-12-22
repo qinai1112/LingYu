@@ -12,7 +12,6 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BoringNotchWin.Interop;
 using BoringNotchWin.Models;
-using BoringNotchWin.Views;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using Drawing = System.Drawing;

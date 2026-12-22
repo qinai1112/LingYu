@@ -29,14 +29,6 @@ namespace BoringNotchWin.Services
             Timeout = TimeSpan.FromSeconds(9)
         };
 
-        private static readonly Regex LrcTagRegex = new Regex(
-            @"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]",
-            RegexOptions.Compiled);
-
-        private static readonly Regex LrcOffsetRegex = new Regex(
-            @"^\[offset:([+-]?\d+)\]$",
-            RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
         private static readonly string[] MusicPlayerAllowTokens =
         {
             "cloudmusic", "qqmusic", "kugou", "kuwo", "spotify", "applemusic",

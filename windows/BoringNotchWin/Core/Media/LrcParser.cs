@@ -1,27 +1,28 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Net;
-using System.Net.Http;
-using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using BoringNotchWin.Interop;
-using BoringNotchWin.Models;
 
-namespace BoringNotchWin.Services
+namespace BoringNotchWin.Core.Media
 {
-    public sealed partial class LyricsService
+    /// <summary>
+    /// Pure System-only synced LRC parser (zero WPF/Win32/Interop dependencies).
+    /// Supports [mm:ss], [mm:ss.xx], [mm:ss.xxx], multi-timestamps per line, and [offset:ms].
+    /// </summary>
+    public static class LrcParser
     {
-        public static List<LyricLine> ParseLrc(string raw)
+        private static readonly Regex LrcTagRegex = new Regex(
+            @"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]",
+            RegexOptions.Compiled);
+
+        private static readonly Regex LrcOffsetRegex = new Regex(
+            @"^\[offset:([+-]?\d+)\]$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        public static List<(double TimeSeconds, string Text)> ParseLrcRaw(string raw)
         {
-            var list = new List<LyricLine>();
+            var list = new List<(double TimeSeconds, string Text)>();
             if (string.IsNullOrWhiteSpace(raw)) return list;
 
             double offsetSeconds = 0;
@@ -69,11 +70,7 @@ namespace BoringNotchWin.Services
                         };
                     }
 
-                    list.Add(new LyricLine
-                    {
-                        TimeSeconds = Math.Max(0, min * 60.0 + sec + frac - offsetSeconds),
-                        Text = text
-                    });
+                    list.Add((Math.Max(0, min * 60.0 + sec + frac - offsetSeconds), text));
                 }
             }
 
